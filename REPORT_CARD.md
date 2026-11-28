@@ -102,6 +102,7 @@ minicpm5-2b is ~2.7× faster to decode and prefill than the 4B models and uses t
 - **Gemma 4 26B A4B StyleTune V2 Q6_K**: `ngram, chunk512, mtp0, short32` (local sweep anomalous/regressed; prior 111.5 tok/s@8K kept as reference) — `strata-Gemma-4-26B-A4B-StyleTune-V2.i1-Q6_K.json`
 - **Inkling-2-Mini-Uncensored-AD-Q4_K**: `ngram-simple, vrm128, chunk256, mtp0, short32` — `strata-Inkling-2-Mini-Uncensored-AD-Q4_K.json`
 - **Swift 1.5 Qwen3.8 27B UD-IQ3_S**: `ngram-mod d4 n12, vrm512, chunk256, mtp0, short32, kv q8, dev0,1` — `strata-Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP-UD-IQ3_S-dev0-1.json`
+- **Agents-A1 35B Q4_K_M**: `ngram-mod d4 n6, vrm512, chunk2048, mtp0, short32, kv q8, dev0,1` — `strata-Agents-A1-Q4_K_M-dev0-1.json`
 
 | Model | Quant | Speculation | Decode@512/2K/8K | Prefill@512/2K/8K | TTFT@512/2K/8K | VRAM |
 |---|---|---|---:|---:|---:|---:|
@@ -113,6 +114,7 @@ minicpm5-2b is ~2.7× faster to decode and prefill than the 4B models and uses t
 | Gemma 4 26B A4B StyleTune V2 | Q6_K | MTP+ngram (mismatched drafter) | 22.8/18.7/13.6 | 71/100/88 | 7.36s/20.54s/93.50s | ~10.4GB |
 | Bonsai 2.5 27B | Q2_0 ternary | none (llama.cpp b12766) | 32.4/31.8/30.2 | 514/569/578 | 1.09s/3.76s/14.50s | ~10.6GB (2 GPUs) |
 | Swift 1.5 Qwen3.8 27B Uncensored (Dynamic-MTP) | IQ3_S | ngram-mod d4 n12, mtp0 (kv q8, dev0,1) | 40.9/31.7/34.9 | 329/528/603 | 1.67s/3.98s/13.70s | ~12.4GB (2 GPUs) |
+| Agents-A1 35B Q4_K_M + mmproj | Q4_K_M | ngram-mod d4 n6, mtp0 (kv q8, dev0,1) | 149.7/136.8/172.8 | 626/1546/1890 | 844ms/1.35s/4.36s | ~21.4GB (2 GPUs) |
 | Inkling-2-Mini | Q4_K | ngram (no MTP head) | 23.9/21.1/21.3 | 122/136/130 | 4.48s/15.29s/63.15s | ~5.9GB |
 | Inkling-2-Mini Uncensored AD + mmproj BF16 | AD-Q4_K | ngram-simple, vrm128 | 42.7/36.1/37.3 | 234/276/238 | 2.33s/7.55s/34.62s | 10.8GB |
 
