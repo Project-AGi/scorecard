@@ -34,9 +34,9 @@ side. Per-benchmark raw data and the exact protocol live in each suite's
 
 | Label | Model / build | Size | Intended role | Status | Justification |
 |---|---|---:|---|---|---|
-| `occamy-i1` | Occamy 1.0 i1-Q4_K_M + mmproj F16 (RustingStrata 1.3.1, ctx 16384) | 30B MoE | Daily-driver MoE agent | 🟡 Under consideration | Canvas results vary from 0 to 7/10; all tested variants hit the output-token cap. |
-| `occamy-apex` | Occamy 1.0 APEX I-Quality + mmproj F16 (RustingStrata 1.3.1, ctx 16384) | 30B MoE | Best-quality MoE agent | 🔵 Top contender | Canvas leader at 10/10 twice; truncates at the output-token cap in all tested variants. |
-| `bonsai-2.5` | Ternary Bonsai 2.5 27B Q2_0-MTP + mmproj BF16 (llama.cpp b12766, `--reasoning-budget 512`) | 27B | Reasoning agent (most consistent renderer) | 🟡 Under consideration | Never truncates; Canvas scores are lower than Occamy APEX, and long-context TTFT is 14.5s at 8K. |
+| `occamy-i1` | Occamy 1.0 i1 Q4_K_M + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 30B MoE | Daily-driver MoE agent | 🟡 Under consideration | Archie checks: 19/21; fastest 8K decode at 103.5 tok/s. Browser controls are stuck and the page uses external URLs. |
+| `occamy-apex` | Occamy 1.0 APEX Q6_K + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 30B MoE | Quality-focused MoE agent candidate | 🔵 Top contender | Archie checks: 20/21; 95.0 tok/s decode at 8K. The animation logs browser errors. |
+| `bonsai-2.5` | Ternary Bonsai 2.5 27B Q2_0-MTP + mmproj BF16 (llama.cpp b12766, `--reasoning-budget 512`) | 27B | Reasoning agent (most consistent renderer) | 🟡 Under consideration | Never truncates; long-context TTFT is 14.5s at 8K. |
 | `ornith-1.5-35b-a3b-heretic` | **Ornith-1.5-35B-A3B-Heretic-MTP-APEX-GSQ-RCO-IQ3_S.gguf** + `mmproj-Ornith-1.5-35B-A3B-Heretic-MTP-BF16.gguf` (RustingStrata 1.4.2, ctx 16384) | 35B-A3B | Fast uncensored MoE agent | 🔵 Top contender | Fastest uncensored agentic model tested: 114.4 tok/s decode @8K with MTP+ngram (IQ3_S, calibrated). Quality/canvas/IFEval not yet benchmarked. |
 | `swift1.5-qwen3.8-27B` | Swift 1.5 Qwen 3.8 27B GSQ-RCO IQ3_S MTP | 27B | Back-end agent for reasoning, tool calling, and vision | 🟡 Under consideration | Candidate for vision routing; comparable end-to-end Grace evaluation is pending. |
 
@@ -78,7 +78,7 @@ Scores (8B only; 14B excluded):
 |---|---|---:|---|
 | EvalPlus pass@1 (HumanEval base/+ / MBPP base/+) | swift15-qwen3.8-27b-local (Modal, UD-IQ3_S) | 164 / 378 | 0.598 / 0.591 / 0.690 / 0.627 |
 
-### Small models (2–4B) — inference perf (llama.cpp b12826, temp 0, 256 output tokens, 3 reps)
+### Small chat models (2–4B) — inference perf (llama.cpp b12826, temp 0, 256 output tokens, 3 reps)
 
 Temp 0, 256 output tokens, 3 reps; ctx 16384; single GPU for the 4B models.
 Full JSON in `results/inference_perf/<label>/summary.json`.
@@ -89,16 +89,15 @@ Full JSON in `results/inference_perf/<label>/summary.json`.
 | neohorse-1-4b | NeoHorse 4B Q4_K_M (2.6 GB) | 512 / 2048 / 8192 | 2,264 / 3,685 / 4,713 | 88.4 / 87.2 / 82.1 | 262.9 / 607.4 / 1,935.1 ms | 3.9 GB | 1.9 / 2.7 / 4.2 GB |
 | agents-a1-4b | Agents A1 4B Q4_K_M (2.6 GB) | 512 / 2048 / 8192 | 2,325 / 3,493 / 4,660 | 88.8 / 88.2 / 82.9 | 361.9 / 710.2 / 1,947.0 ms | 3.9 GB | 2.0 / 3.1 / 4.8 GB |
 | agents-a1-4b + mmproj | Agents A1 4B Q4_K_M + mmproj (3.2 GB) | 512 / 2048 / 8192 | 2,337 / 3,503 / 4,594 | 88.8 / 88.4 / 81.2 | 359.4 / 707.6 / 1,968.7 ms | 4.8 GB | 2.1 / 3.2 / 4.9 GB |
-| inkling-2-mini-uncensored | Inkling-2-Mini-Uncensored AD-Q4_K + mmproj BF16 (16 GB, RustingStrata 1.4.2, ngram-simple, vrm128) | 512 / 2048 / 8192 | 234 / 276 / 238 | 42.7 / 36.1 / 37.3 | 2,332.6 / 7,551.1 / 34,616.9 ms | 10.8 / 10.8 / 10.8 GB | 15.6 / 15.7 / 15.8 GB |
 
-minicpm5-2b is ~2.7× faster to decode and prefill than the 4B models and uses the least VRAM/RAM despite Q8_0. neohorse and agents-a1 are within ~3% of each other. Adding the Agents A1 mmproj costs ~0.9 GB VRAM with no measurable speed change (text throughput unaffected). Inkling-2-Mini uncensored is much heavier (16 GB, RustingStrata) with slower prefill/decode but larger context-capable architecture.
+minicpm5-2b is ~2.7× faster to decode and prefill than the 4B models and uses the least VRAM/RAM despite Q8_0. neohorse and agents-a1 are within ~3% of each other. Adding the Agents A1 mmproj costs ~0.9 GB VRAM with no measurable speed change (text throughput unaffected).
 
 ### Agentic models — inference perf (RustingStrata 1.4.2, ctx 16384, temp 0, 256 output, 2 reps)
 
 **Calibrated settings (RustingStrata, ctx 16384, thinking-budget 2048):**
 - **Ornith IQ3_S**: `MTP+ngram, vrm512, chunk4096, mtp1, short32` — `strata-Ornith-1.5-35B-A3B-Heretic-MTP-APEX-GSQ-RCO-IQ3_S.json`
-- **Occamy i1 Q4_K_M**: `ngram, vrm256, chunk2048, mtp0, short32` — `strata-occamy-1.0-abliterated-safetensors.i1-Q4_K_M.json`
-- **Occamy apex Q6_K**: `ngram, vrm512, chunk2048, mtp0, short32` — `strata-occamy-1.0-abliterated-APEX-I-QUALITY-Q6_K.json`
+- **Occamy i1 Q4_K_M**: `ngram, vrm256, chunk2048, mtp0, short32`
+- **Occamy APEX Q6_K**: `ngram, vrm512, chunk2048, mtp0, short32`
 - **JoyFox Q6_K**: `MTP+ngram, vrm512, chunk4096, mtp2, short32` — `strata-JoyFox-Qwen3.6-35B-A3B-RP-Aggressive.i1-Q6_K.json`
 - **Gemma 4 26B A4B StyleTune V2 Q6_K**: `ngram, chunk512, mtp0, short32` (local sweep anomalous/regressed; prior 111.5 tok/s@8K kept as reference) — `strata-Gemma-4-26B-A4B-StyleTune-V2.i1-Q6_K.json`
 - **Inkling-2-Mini-Uncensored-AD-Q4_K**: `ngram-simple, vrm128, chunk256, mtp0, short32` — `strata-Inkling-2-Mini-Uncensored-AD-Q4_K.json`
@@ -107,29 +106,17 @@ minicpm5-2b is ~2.7× faster to decode and prefill than the 4B models and uses t
 | Model | Quant | Speculation | Decode@512/2K/8K | Prefill@512/2K/8K | TTFT@512/2K/8K | VRAM |
 |---|---|---|---:|---:|---:|---:|
 | **Ornith-1.5-35B-A3B-Heretic-MTP-APEX-GSQ-RCO-IQ3_S** + mmproj BF16 | IQ3_S | MTP+ngram | 118.7/118.7/114.4 | 667/1541/1880 | 791ms/1.34s/4.38s | ~11.0GB |
-| Occamy 1.0 i1 abliterated | Q4_K_M | ngram, vrm256 (no MTP head) | 112.3/104.5/103.5 | 533/1074/1336 | 999ms/1.93s/6.15s | ~11.0GB |
-| Occamy 1.0 apex abliterated | Q6_K | ngram, vrm512 (no MTP head) | 110.3/77.3/95.0 | 373/987/1239 | 1.40s/2.09s/6.64s | ~11.0GB |
+| Occamy 1.0 i1 | Q4_K_M | ngram, vrm256 (no MTP head) | 112.3/104.5/103.5 | 533/1074/1336 | 999ms/1.93s/6.15s | ~11.0GB |
+| Occamy 1.0 APEX | Q6_K | ngram, vrm512 (no MTP head) | 110.3/77.3/95.0 | 373/987/1239 | 1.40s/2.09s/6.64s | ~11.0GB |
 | JoyFox Qwen3.6 RP Aggressive | Q6_K | MTP+ngram (mtp2) | 66.4/71.3/82.6 | 166/621/1198 | 4.23s/3.37s/6.87s | ~11.0GB |
 | Gemma 4 26B A4B StyleTune V2 | Q6_K | ngram only (MTP drafter mismatched) | 116.8/116.6/111.5 | 1084/1530/1766 | 497ms/2.73s/7.68s | — |
 | Gemma 4 26B A4B StyleTune V2 | Q6_K | MTP+ngram (mismatched drafter) | 22.8/18.7/13.6 | 71/100/88 | 7.36s/20.54s/93.50s | ~10.4GB |
 | Bonsai 2.5 27B | Q2_0 ternary | none (llama.cpp b12766) | 32.4/31.8/30.2 | 514/569/578 | 1.09s/3.76s/14.50s | ~10.6GB (2 GPUs) |
 | Swift 1.5 Qwen3.8 27B Uncensored (Dynamic-MTP) | IQ3_S | ngram-mod d4 n12, mtp0 (kv q8, dev0,1) | 40.9/31.7/34.9 | 329/528/603 | 1.67s/3.98s/13.70s | ~12.4GB (2 GPUs) |
 | Inkling-2-Mini | Q4_K | ngram (no MTP head) | 23.9/21.1/21.3 | 122/136/130 | 4.48s/15.29s/63.15s | ~5.9GB |
+| Inkling-2-Mini Uncensored AD + mmproj BF16 | AD-Q4_K | ngram-simple, vrm128 | 42.7/36.1/37.3 | 234/276/238 | 2.33s/7.55s/34.62s | 10.8GB |
 
 Notes: Occamy has no MTP head; Ornith MTP gives +28% over ngram-only. Gemma MTP drafter (unsloth base) mismatches StyleTune V2 and tanks speed; without MTP Gemma is fast. Inkling has no MTP head. JoyFox native MTP gives minimal gain over ngram-only.
-
-### Combined — 3-model comparison (canvas 40 / decode 25 / TTFT@8K 20 / memory 15)
-
-Source: `results/combined-3models.json` (best rendered structural + perf).
-
-| Model | Best canvas | Mean | Usable ≥5 | Composite |
-|---|---:|---:|---:|---:|
-| Occamy 1.0 APEX | 10.00 (loose-multi) | 5.00 | 2/4 | **86.5** |
-| Occamy 1.0 i1 | 7.00 (loose-single) | 4.06 | 2/4 | **80.9** |
-| Bonsai 2.5 27B | 8.25 (strict-multi) | 6.62 | 4/4 | **61.5** |
-
-APEX wins on peak quality, Bonsai on consistency (never blank, never
-truncated, 4/4 usable), i1 on speed. No single model dominates all axes.
 
 ## Benchmarks and protocol
 
@@ -227,50 +214,24 @@ finetune did not cost code ability overall.
 `GRACE_CONSOLE_DIR=/home/oppa-ai/AGi/console`, temp 0.0, max_tokens 6144,
 vision passes on. `structural` is the deterministic scene-graph score
 (tower 1.5 / lantern 2.5 / setting 1.5 / dusk 1.0 / glow 1.5 / coherence 2.0;
-lantern requires a lit lamp, glow requires tower-axis proximity). The VLM
-judge is unreliable at this resolution (gave the best render 0/10) and is
-kept as an optional secondary signal only. `check` is the legacy
+lantern requires a lit lamp, glow requires tower-axis proximity). An optional
+VLM judge is kept as a secondary signal only. `check` is the legacy
 presence-only score — a blank scene can score 5/5, so read `structural`.
 
 | Run | Check | Valid | Render | Trunc | Steps | Wall | Structural |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| occamy-apex/loose-multi | 1.0 | 1 | Y | 1 | 20 | 217s | **10.00** |
-| occamy-apex/strict-single | 0.8 | 1 | Y | 1 | 16 | 130s | **10.00** |
 | bonsai/strict-multi | 1.0 | 1 | Y³ | 0 | 38 | 150s | **8.25** |
-| occamy-i1/loose-single | 1.0 | 1 | Y | 1 | 10 | 95s | 7.00 |
 | bonsai/strict-single | 1.0 | 1 | Y³ | 0 | 16 | 61s | 6.25 |
 | bonsai/loose-multi | 1.0 | 1 | Y | 0 | 39 | 159s | 6.00 |
 | bonsai/loose-single | 0.8 | 1 | Y | 0 | 15 | 62s | 6.00 |
-| occamy-i1/strict-multi | 0.8 | 1 | Y | 1 | 15 | 229s | 5.00 |
-| occamy-i1/loose-multi | 0.6 | 1 | Y | 1 | 82 | 303s | 4.25 |
-| occamy-apex/loose-single | 0.6 | 1 | Y | 1 | 18 | 159s | 0.00 |
-| occamy-apex/strict-multi | 0.8 | 0 | Y | 1 | 2 | 427s | 0.00 |
-| occamy-i1/strict-single | 1.0 | 1 | Y | 1 | 4 | 137s | 0.00 |
 
 ³ Re-rendered post-hoc from saved actions with the `dedupe_ids` harness fix;
-model output untouched. Bonsai never truncates; both Occamy quants burn the
-full 6144-token budget (`finish=length`) on 4/4 variants.
+model output untouched. Bonsai never truncates in the four recorded variants.
 
 ### Inference Perf — speed / VRAM / RAM (temp 0, 256 output tokens, 2 reps)
 
 Full groups in `results/inference_perf/<label>/summary.json`. TTFT = time to
 first token; VRAM is shared-GPU peak, PSS is host RAM peak.
-
-**Occamy 1.0 i1-Q4_K_M** (`occamy-i1-perf2`, RustingStrata 1.3.1, ctx 16384):
-
-| Prompt tokens | Prefill tok/s | Decode tok/s | TTFT | VRAM | RAM PSS |
-|---:|---:|---:|---:|---:|---:|
-| 512 | 477 | 118.6 | 1096 ms | 10.9 GiB | 19.1 GiB |
-| 2048 | 1057 | 90.4 | 1959 ms | 11.0 GiB | 20.3 GiB |
-| 8192 | 1713 | 85.1 | 4813 ms | 11.0 GiB | 21.0 GiB |
-
-**Occamy 1.0 APEX I-Quality** (`occamy-apex-perf`, RustingStrata 1.3.1, ctx 16384):
-
-| Prompt tokens | Prefill tok/s | Decode tok/s | TTFT | VRAM | RAM PSS |
-|---:|---:|---:|---:|---:|---:|
-| 512 | 388 | 102.5 | 1353 ms | 10.9 GiB | 19.8 GiB |
-| 2048 | 904 | 85.1 | 2304 ms | 10.9 GiB | 21.3 GiB |
-| 8192 | 1473 | 78.2 | 5585 ms | 11.0 GiB | 22.0 GiB |
 
 **Bonsai 2.5 27B Q2_0-MTP** (`bonsai-perf`, llama.cpp b12766):
 
@@ -284,9 +245,7 @@ Also on file: `ministral-nymphaea-perf` (IQ4_XS-class: 56.3/37.9 decode,
 2.9s TTFT@8K, 5.9 GiB VRAM — identical to IQ4_XS), `ministral-q4km-perf`,
 `ministral-udq4xl-perf`, `ministral-iq4nl-perf` (deleted quants, kept for the
 record: all slower than IQ4_XS for no quality win). Bonsai's long-context
-TTFT (14.5s @8K) is its main weakness; Occamy pays ~21 GB host RAM for its
-expert cache at ctx 16384; RustingStrata VRAM is ~constant (~11 GB) across
-quants.
+TTFT (14.5s @8K) is its main weakness.
 
 ### Ministral 3 (8B) — grouped summary (inference perf first, then scores)
 
@@ -411,10 +370,10 @@ think-off forced and unforced runs both scored 0.690, while the forced run
 used 6,662 actions versus 3,691. It increased output without improving the
 scene-graph score.
 
-**APEX has the highest ceiling, Bonsai the highest floor.** On the lighthouse
-matrix APEX produced the only 10/10 renders but also two blanks; Bonsai never
-blanked or truncated and is usable on all four variants (6.0–8.25). Occamy i1
-sits between on quality while leading on speed (118.6 tok/s decode).
+**Occamy builds have separate current results.** In calibrated
+RustingStrata 1.4.2 runs, i1 decodes faster at 8K (103.5 tok/s) than APEX
+(95.0 tok/s). APEX passed one more Archie automated check (20/21 vs. 19/21),
+though both still have browser-functionality issues.
 
 **Nymphaea beats the default Ministral at MBPP, loses slightly at HumanEval.**
 The RP finetune is not a code downgrade: +5.5pp/+6.3pp on MBPP against −2pp
@@ -433,7 +392,7 @@ Apex 10 > Bonsai 8.25/6.25 > i1 7 > blanks 0, matching eyeball judgment.
 | Run | State |
 |---|---|
 | IFBench multi-turn ministral3-8b-abliterated-iq4xs (1,387) | generating vs local router :8080, ~13s/task (~5h), resumable; log `/tmp/opencode/ifbench-multiturn.log` |
-| Last completions | ministral3-8b-nymphaea-rp-iq4xs EvalPlus (HumanEval+ 0.768, MBPP+ 0.687), Occamy/Bonsai lighthouse matrix + rescore, `inference_perf` for all three, IFBench single-turn ministral3-8b-abliterated-iq4xs 26.3 |
+| Last completions | ministral3-8b-nymphaea-rp-iq4xs EvalPlus (HumanEval+ 0.768, MBPP+ 0.687), Bonsai lighthouse matrix, Occamy 1.4.2 inference and Archie checks, IFBench single-turn ministral3-8b-abliterated-iq4xs 26.3 |
 
 ## Gaps
 
