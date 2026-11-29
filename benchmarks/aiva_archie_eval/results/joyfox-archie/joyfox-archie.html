@@ -1,0 +1,363 @@
+<!DOCTYPEDOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>How Grace Works — AIVA PC Companion Runtime</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;overflow-x:hidden;background:#0d1117;color:#e6edf3;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Oxygen,Ubuntu,sans-serif}
+#app{width:100%;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:20px 10px}
+h1{font-size:1.6rem;font-weight:700;letter-spacing:.02em;margin-bottom:4px;color:#58a6ff}
+.subtitle{font-size:.85rem;color:#8b949e;margin-bottom:18px}
+#canvas-wrap{position:relative;width:100%;max-width:1200px;height:420px;background:#161b22;border-radius:12px;border:1px solid #30363d;overflow:hidden}
+#canvas-wrap canvas{display:block;width:100%;height:100%}
+#controls{display:flex;align-items:center;gap:10px;margin-top:14px;flex-wrap:wrap;justify-content:center}
+#controls button{background:#21262d;color:#e6edf3;border:1px solid #30363d;padding:6px 16px;border-radius:6px;cursor:pointer;font-size:.85rem;font-family:inherit;transition:background .15s}
+#controls button:hover{background:#30363d}
+#controls button.active{background:#1f6feb;border-color:#1f6feb}
+#stage-label{font-size:.85rem;color:#8b949e;min-width:200px;text-align:center}
+#legend{display:flex;flex-wrap:wrap;gap:12px 20px;margin-top:10px;justify-content:center}
+#legend .item{display:flex;align-items:center;gap:5px;font-size:.75rem;color:#8b949e}
+#legend .dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+</style>
+</head>
+<body>
+<div id="app">
+<h1>How Grace Works</h1>
+<p class="subtitle">AIVA PC Companion Runtime — Architecture Explainer</p>
+<div id="canvas-wrap"><canvas id="c"></canvas></div>
+<div id="controls">
+<button id="btn-play">▶ Play</button>
+<button id="btn-pause">⏸ Pause</button>
+<button id="btn-restart">↺ Restart</button>
+<button id="btn-step">Step →</button>
+<span id="stage-label">Stage 0/9: Ready</span>
+</div>
+<div id="legend">
+<span class="item"><span class="dot" style="background:#58a6ff"></span>Request path</span>
+<span class="item"><span class="dot" style="background:#3fb950"></span>Response path</span>
+<span class="item"><span class="dot" style="background:#d29922"></span>Memory / Canvas</span>
+<span class="item"><span class="dot" style="background:#f85149"></span>Sidecar</span>
+</div>
+</div>
+<script>
+(function(){
+var canvas=document.getElementById('c');
+var ctx=canvas.getContext('2d');
+var dpr=window.devicePixelRatio||1;
+var W,H;
+function resize(){
+var r=document.getElementById('canvas-wrap').getBoundingClientRect();
+W=r.width;H=r.height;
+canvas.width=W*dpr;canvas.height=H*dpr;
+canvas.style.width=W+'px';canvas.style.height=H+'px';
+ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+resize();
+window.addEventListener('resize',resize);
+
+var nodes=[
+{id:'user',label:'User',sub:'Speaks / types in browser',x:0,y:0,cx:0,cy:0,
+desc:'User speaks or types a request in the browser.',
+color:'#58a6ff',icon:'user'},
+{id:'webui',label:'Console WebUI',sub:'Browser-local appearance prefs',x:0,y:0,cx:0,cy:0,
+desc:'Console WebUI — browser-local appearance preferences; runtime config is read-only.',
+color:'#58a6ff',icon:'webui'},
+{id:'rosbridge',label:'rosbridge',sub:'WebSocket 127.0.0.1:9090',x:0,y:0,cy:0,
+desc:'rosbridge WebSocket at 127.0.0.1:9090 — bridges browser to ROS 2.',
+color:'#58a6ff',icon:'rosbridge'},
+{id:'telepathy',label:'telepathy_receptor',sub:'ROS 2 adapter node',x:0,y:0,cy:0,
+desc:'telepathy_receptor — ROS 2 adapter node that receives bridged messages.',
+color:'#58a6ff',icon:'telepathy'},
+{id:'interactive',label:'Interactive Engine',sub:'SOUL.md + USER.md',x:0,y:0,cy:0,
+desc:'Interactive conversation engine — uses persona (SOUL.md) + user profile (USER.md).',
+color:'#58a6ff',icon:'interactive'},
+{id:'llamacpp',label:'llama.cpp router',sub:'1 llama-server, port 8080',x:0,y:0,cy:0,
+desc:'llama.cpp router — exactly ONE llama-server process, config models/llama-router.ini, routes by model name on port 8080.',
+color:'#58a6ff',icon:'llamacpp'},
+{id:'ministral',label:'Ministral 3 8B',sub:'chat + voyage-4-nano',x:0,y:0,cy:0,
+desc:'Ministral 3 8B chat + voyage-4-nano embeddings — the single llama-server instance.',
+color:'#58a6ff',icon:'ministral'},
+{id:'memory',label:'Mind ConversationStore',sub:'SQLite memory · 8-turn window',x:0,y:0,cy:0,
+desc:'Mind ConversationStore — SQLite memory (recent/add_exchange, 8-turn window).',
+color:'#d29922',icon:'memory'},
+{id:'canvas',label:'Canvas',sub:'Vector + Imaging capabilities',x:0,y:0,cy:0,
+desc:'Sidecar: vector Canvas + Imaging capabilities, health/agi_logging.',
+color:'#d29922',icon:'canvas'},
+{id:'response',label:'Response',sub:'Back through same chain',x:0,y:0,cy:0,
+desc:'Response path — back through the same chain to the WebUI.',
+color:'#3fb950',icon:'response'}
+];
+
+var mainPath=[0,1,2,3,4,5,6];
+var sidePath=[6,7,8];
+var sidePath2=[8,7,6];
+var responsePath=[6,5,4,3,2,1,0];
+
+var nodePositions=[];
+function computePositions(){
+var totalW=W;
+var nodeW=110;
+var gap=(totalW-9*nodeW)/10;
+var yBase=H/2+10;
+for(var i=0;i<nodes.length;i++){
+var n=nodes[i];
+n.x=gap+nodeW/2+i*(nodeW+gap);
+n.y=yBase;
+n.cx=n.x;
+n.cy=n.y;
+}
+nodePositions=nodes.map(function(n){return{x:n.cx,y:n.cy}});
+}
+computePositions();
+
+var packets=[];
+var currentStage=0;
+var playing=false;
+var paused=false;
+var stageTimer=0;
+var stageDuration=1800;
+var animTime=0;
+var lastTime=0;
+
+function addPacket(path,dir,speed){
+var pts=[];
+for(var i=0;i<path.length;i++){
+pts.push(nodePositions[path[i]]);
+}
+packets.push({path:path,dir:dir,speed:speed||1.2,progress:0,pts:pts,color:dir===1?'#58a6ff':'#3fb950',size:5});
+}
+
+function drawNode(n,idx){
+var x=n.cx,y=n.cy;
+var r=38;
+ctx.save();
+ctx.translate(x,y);
+ctx.beginPath();
+ctx.arc(0,0,r,0,Math.PI*2);
+ctx.fillStyle='#161b22';
+ctx.fill();
+ctx.strokeStyle=n.color;
+ctx.lineWidth=2;
+ctx.stroke();
+ctx.fillStyle=n.color;
+ctx.font='bold 11px -apple-system,sans-serif';
+ctx.textAlign='center';
+ctx.textBaseline='middle';
+ctx.fillText(n.label,0,-4);
+ctx.font='9px -apple-system,sans-serif';
+ctx.fillStyle='#8b949e';
+ctx.fillText(n.sub,0,12);
+ctx.restore();
+}
+
+function drawConnector(from,to,color,dash){
+ctx.save();
+ctx.strokeStyle=color;
+ctx.lineWidth=2;
+if(dash)ctx.setLineDash(dash);
+else ctx.setLineDash([]);
+ctx.beginPath();
+ctx.moveTo(from.x,from.y);
+ctx.lineTo(to.x,to.y);
+ctx.stroke();
+ctx.restore();
+}
+
+function drawPackets(){
+for(var i=0;i<packets.length;i++){
+var p=packets[i];
+var idx=Math.floor(p.progress);
+var frac=p.progress-idx;
+if(idx>=p.pts.length-1)continue;
+var a=p.pts[idx];
+var b=p.pts[idx+1];
+var px=a.x+(b.x-a.x)*frac;
+var py=a.y+(b.y-a.y)*frac;
+ctx.save();
+ctx.beginPath();
+ctx.arc(px,py,p.size,0,Math.PI*2);
+ctx.fillStyle=p.color;
+ctx.fill();
+ctx.restore();
+}
+}
+
+function drawSideBranches(){
+var mainEnd=nodePositions[6];
+var memPos=nodePositions[7];
+var canPos=nodePositions[8];
+ctx.save();
+ctx.strokeStyle='#d29922';
+ctx.lineWidth=1.5;
+ctx.setLineDash([4,4]);
+ctx.beginPath();
+ctx.moveTo(mainEnd.x,mainEnd.y);
+ctx.lineTo(memPos.x,memPos.y);
+ctx.stroke();
+ctx.beginPath();
+ctx.moveTo(mainEnd.x,mainEnd.y);
+ctx.lineTo(canPos.x,canPos.y);
+ctx.stroke();
+ctx.restore();
+}
+
+function drawMainPath(){
+for(var i=0;i<mainPath.length-1;i++){
+var a=nodePositions[mainPath[i]];
+var b=nodePositions[mainPath[i+1]];
+drawConnector(a,b,'#58a6ff',null);
+}
+}
+
+function drawResponsePath(){
+for(var i=0;i<responsePath.length-1;i++){
+var a=nodePositions[responsePath[i]];
+var b=nodePositions[responsePath[i+1]];
+drawConnector(a,b,'#3fb950',[6,4]);
+}
+}
+
+function drawArrowheads(){
+var paths=[
+{path:mainPath,color:'#58a6ff'},
+{path:responsePath,color:'#3fb950'}
+];
+for(var pi=0;pi<paths.length;pi++){
+var p=paths[pi];
+for(var i=0;i<p.path.length-1;i++){
+var a=nodePositions[p.path[i]];
+var b=nodePositions[p.path[i+1]];
+var mx=(a.x+b.x)/2;
+var my=(a.y+b.y)/2;
+var dx=b.x-a.x;
+var dy=b.y-a.y;
+var len=Math.sqrt(dx*dx+dy*dy);
+var nx=dx/len;
+var ny=dy/len;
+ctx.save();
+ctx.translate(mx,my);
+ctx.rotate(Math.atan2(ny,nx));
+ctx.beginPath();
+ctx.moveTo(6,0);
+ctx.lineTo(-4,-4);
+ctx.lineTo(-4,4);
+ctx.closePath();
+ctx.fillStyle=p.color;
+ctx.fill();
+ctx.restore();
+}
+}
+}
+
+function drawCaption(){
+ctx.save();
+ctx.fillStyle='#8b949e';
+ctx.font='11px -apple-system,sans-serif';
+ctx.textAlign='center';
+ctx.fillText('Orchestrated by AIVA/launch.sh (builds shell workspace, starts router + rosbridge + chat + telepathy)',W/2,H-18);
+ctx.restore();
+}
+
+function draw(){
+ctx.clearRect(0,0,W,H);
+drawMainPath();
+drawResponsePath();
+drawSideBranches();
+drawArrowheads();
+for(var i=0;i<nodes.length;i++){
+drawNode(nodes[i],i);
+}
+drawPackets();
+drawCaption();
+}
+
+function updatePackets(dt){
+for(var i=packets.length-1;i>=0;i--){
+var p=packets[i];
+p.progress+=p.speed*dt/1000;
+if(p.progress>=p.pts.length-1){
+packets.splice(i,1);
+}
+}
+}
+
+function advanceStage(){
+currentStage++;
+if(currentStage>9){
+currentStage=0;
+}
+updateStageLabel();
+spawnPacketsForStage(currentStage);
+}
+
+function spawnPacketsForStage(stage){
+var stagePaths={
+0:[mainPath,1,1.2],
+1:[mainPath,1,1.2],
+2:[mainPath,1,1.2],
+3:[mainPath,1,1.2],
+4:[mainPath,1,1.2],
+5:[mainPath,1,1.2],
+6:[mainPath,1,1.2],
+7:[sidePath,1,1.0],
+8:[sidePath2,1,1.0],
+9:[responsePath,1,1.2]
+};
+var sp=stagePaths[stage];
+if(sp){
+addPacket(sp[0],sp[1],sp[2]);
+}
+}
+
+function updateStageLabel(){
+var labels=['User','Console WebUI','rosbridge','telepathy_receptor','Interactive Engine','llama.cpp router','Ministral 3 8B','Mind ConversationStore','Canvas','Response'];
+document.getElementById('stage-label').textContent='Stage '+currentStage+'/9: '+labels[currentStage];
+}
+
+function tick(now){
+var dt=now-lastTime;
+lastTime=now;
+animTime+=dt;
+updatePackets(dt);
+if(playing&&!paused){
+stageTimer+=dt;
+if(stageTimer>=stageDuration){
+stageTimer=0;
+advanceStage();
+}
+}
+draw();
+requestAnimationFrame(tick);
+}
+
+document.getElementById('btn-play').addEventListener('click',function(){
+playing=true;paused=false;stageTimer=0;
+document.getElementById('btn-play').classList.add('active');
+document.getElementById('btn-pause').classList.remove('active');
+});
+document.getElementById('btn-pause').addEventListener('click',function(){
+paused=true;
+document.getElementById('btn-pause').classList.add('active');
+document.getElementById('btn-play').classList.remove('active');
+});
+document.getElementById('btn-restart').addEventListener('click',function(){
+playing=false;paused=false;currentStage=0;stageTimer=0;packets=[];
+document.getElementById('btn-play').classList.remove('active');
+document.getElementById('btn-pause').classList.remove('active');
+updateStageLabel();
+});
+document.getElementById('btn-step').addEventListener('click',function(){
+playing=false;paused=false;
+document.getElementById('btn-play').classList.remove('active');
+document.getElementById('btn-pause').classList.remove('active');
+advanceStage();
+});
+
+updateStageLabel();
+requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
