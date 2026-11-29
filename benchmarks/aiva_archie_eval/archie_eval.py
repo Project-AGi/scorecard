@@ -13,6 +13,7 @@ import argparse
 import json
 import re
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -45,8 +46,8 @@ def complete(base_url: str, model: str, api_key: str, max_tokens: int,
              timeout: int, out_dir, think_off: bool = False,
              reasoning_effort: str = "medium",
              no_reasoning_effort: bool = False,
-             reasoning_budget: int | None = 4096) -> str:
-    url = base_url.rstrip("/") + "/chat/completions"
+             reasoning_budget: int | None = 4096,
+             backend: str = "llamacpp") -> str:
     url = base_url.rstrip("/") + "/chat/completions"
     body = {"model": model, "temperature": 0, "top_p": 1,
             "max_tokens": max_tokens,
@@ -64,13 +65,20 @@ def complete(base_url: str, model: str, api_key: str, max_tokens: int,
         # Hard cap on <think> tokens; server closes the think block and
         # forces the answer when exhausted. Essential for long-output tasks
         # so thinking cannot eat the whole max_tokens budget.
-        body["reasoning_budget_tokens"] = reasoning_budget
+        body["thinking_budget" if backend == "rustingstrata" else "reasoning_budget_tokens"] = reasoning_budget
     req = urllib.request.Request(
         url, data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json",
                  "Authorization": f"Bearer {api_key}"})
+    started = time.perf_counter()
     with urllib.request.urlopen(req, timeout=timeout) as r:
         data = json.load(r)
+    elapsed = time.perf_counter() - started
+    (out_dir / "generation.json").write_text(json.dumps({
+        "elapsed_s": elapsed, "usage": data.get("usage"),
+        "finish_reason": data["choices"][0].get("finish_reason"),
+        "request": body, "response": data,
+    }, indent=2))
     msg = data["choices"][0]["message"]
     text = msg.get("content", "")
     # save any stripped thinking trace for diagnostics (not scored)
@@ -174,6 +182,7 @@ def browser_check(html_path: Path) -> dict:
                 pg.on("pageerror", lambda e: errors.append(str(e)))
                 pg.goto(f"file://{html_path.resolve()}", wait_until="load", timeout=30000)
                 pg.wait_for_timeout(4000)
+                pg.screenshot(path=str(html_path.with_suffix(".png")), full_page=True)
                 before = _stage_text(pg)
                 stepped = False
                 if _click_first(pg, STEP_SELS):
@@ -215,6 +224,7 @@ def main() -> None:
     ap.add_argument("--output", type=Path, required=True)
     ap.add_argument("--max-tokens", type=int, default=16384)
     ap.add_argument("--request-timeout", type=int, default=900)
+    ap.add_argument("--backend", choices=["llamacpp", "rustingstrata"], default="llamacpp")
     ap.add_argument("--api-key", default=None)
     ap.add_argument("--think-off", action="store_true", default=False,
                     help="disable thinking on Qwen-family models (overrides "
@@ -234,10 +244,11 @@ def main() -> None:
 
     a.output.mkdir(parents=True, exist_ok=True)
     print(f"[{a.label}] requesting explainer HTML from {a.model} ...", flush=True)
+    started = time.perf_counter()
     html = complete(a.base_url, a.model, api_key, a.max_tokens,
                     a.request_timeout, a.output, a.think_off,
                     a.reasoning_effort, a.no_reasoning_effort,
-                    a.reasoning_budget)
+                    a.reasoning_budget, a.backend)
     html_path = a.output / f"{a.label}.html"
     html_path.write_text(html)
     print(f"[{a.label}] saved {len(html)/1024:.0f} KB -> {html_path}", flush=True)
@@ -248,14 +259,16 @@ def main() -> None:
     failed = [c["name"] for c in checks if c.get("ok") is False]
     report = {"label": a.label, "model": a.model, "base_url": a.base_url,
               "bytes": len(html), "passed": passed, "total": len(checks),
-              "failed": failed, "checks": checks}
+              "failed": failed, "checks": checks,
+              "elapsed_s": time.perf_counter() - started}
     (a.output / f"{a.label}.checks.json").write_text(json.dumps(report, indent=2))
     (a.output / f"{a.label}.meta.json").write_text(json.dumps(
         {"model": a.model, "max_tokens": a.max_tokens,
          "reasoning_effort": None if (a.think_off or a.no_reasoning_effort)
          else a.reasoning_effort,
          "think_off": a.think_off, "prompt_sha256":
-         __import__("hashlib").sha256(PROMPT.encode()).hexdigest()}, indent=2))
+         __import__("hashlib").sha256(PROMPT.encode()).hexdigest(),
+         "backend": a.backend, "reasoning_budget": a.reasoning_budget}, indent=2))
     print(f"[{a.label}] {passed}/{len(checks)} checks passed", flush=True)
     if failed:
         print(f"[{a.label}] FAILED: {failed}", flush=True)

@@ -56,5 +56,21 @@ hash to distinguish them from earlier runs.
 ```
 
 Output: `<label>.html`, `<label>.checks.json`, `<label>.meta.json`.
+`generation.json` records request elapsed seconds, token usage, finish reason,
+and the raw response. Browser checks also save a `<label>.png` screenshot.
+The check report's `elapsed_s` includes generation and verification; batch
+summary timing additionally includes model startup and shutdown.
+
+For RustingStrata, pass `--backend rustingstrata --no-reasoning-effort` so
+the request uses its native `thinking_budget` field. A 16,384-token output
+allowance needs context space for the prompt as well: the batch runner uses
+32,768 context tokens and a 2,048-token reasoning cap. These are different
+limits; the generation allowance includes reasoning and answer tokens.
+
+`rerun_16k.py` runs the previous eight-model lineup sequentially from the
+calibrated `run_rs` commands in a supplied launch script, plus Bonsai on
+llama.cpp. It saves new results and a `summary.csv`, uses port 18081, and
+terminates only the server processes it starts.
+
 Screenshots/contact sheet: open the HTML in Chromium and capture,
 or reuse `../aiva_canvas_eval/contact_sheet.py` conventions.
