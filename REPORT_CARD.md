@@ -1,6 +1,6 @@
 # AGi Scorecard
 
-Model benchmark results for the Grace project. Each section identifies its
+Model benchmark results for Project AGi. Each section identifies its
 scorer and protocol; custom harness checks and partial historical runs are
 labeled separately from official benchmark scores.
 
@@ -34,20 +34,20 @@ side. Per-benchmark raw data and the exact protocol live in each suite's
 
 | Label | Model / build | Size | Intended role | Status | Justification |
 |---|---|---:|---|---|---|
-| `occamy-i1` | Occamy 1.0 i1 Q4_K_M + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 30B MoE | Daily-driver MoE agent | 🟡 Under consideration | Archie 20/21 (127s generation, 233s total); missed `mentions_launch_sh`. 103.5 tok/s decode at 8K. |
-| `occamy-apex` | Occamy 1.0 APEX Q6_K + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 30B MoE | Quality-focused MoE agent candidate | 🔵 Top contender | Archie 20/21 (155s generation, 216s total); browser errors from invalid SVG circle radii prevented controls working. 95.0 tok/s decode at 8K. |
-| `bonsai-2.5` | Ternary Bonsai 2.5 27B Q2_0-MTP + mmproj BF16 (llama.cpp b12826, `--reasoning-budget 2048`) | 27B | Reasoning agent (most consistent renderer) | 🟡 Under consideration | Archie 21/21 (440s generation, 472s total); long-context TTFT 14.5s at 8K. |
-| `ornith-1.5-35b-a3b-heretic` | **Ornith-1.5-35B-A3B-Heretic-MTP-APEX-GSQ-RCO-IQ3_S.gguf** + `mmproj-Ornith-1.5-35B-A3B-Heretic-MTP-BF16.gguf` (RustingStrata 1.4.2, ctx 16384) | 35B-A3B | Fast uncensored MoE agent | 🔵 Top contender | Archie 19/21 (99s generation, 124s total); missing doctype and JS syntax error broke browser controls. Earlier prose-only/truncated output recovered. 114.4 tok/s decode @8K with MTP+ngram. |
-| `swift1.5-qwen3.8-27B` | Swift 1.5 Qwen 3.8 27B GSQ-RCO IQ3_S MTP | 27B | Back-end agent for reasoning, tool calling, and vision | 🟡 Under consideration | Archie 21/21 (592s generation, 612s total); candidate for vision routing; comparable end-to-end Grace evaluation pending. |
-| `agents-a1-abliterated-35b` | Agents-A1-abliterated-Q4_K (35B, Huihui) + mmproj BF16 (RustingStrata 1.4.2, ctx 16384, kv q8, dev0,1) | 35B | Large uncensored agent candidate | 🟡 Under consideration | Archie 20/21 (138s generation, 191s total); Play worked but Step did not advance the scene. 91.0 tok/s decode @8K with ngram-simple d8 n12, vrm6144. |
-| `joyfox-qwen3.6-35b-a3b-rp` | JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 35B-A3B | RP/aggressive MoE agent candidate | 🟡 Under consideration | Archie 7/21 (164s generation, 211s total); incomplete HTML lacked required labels, animation, and working controls. 82.6 tok/s decode @8K with MTP+ngram. |
-| `inkling-2-mini` | Inkling-2-Mini-Uncensored-AD-Q4_K + mmproj BF16 (RustingStrata 1.4.2, ctx 16384) | Mini (16GB Q4_K) | Small uncensored agent candidate | 🟡 Under consideration | Archie 21/21 (958s generation, 995s total); completed at 32K context after the earlier 16K-context decode-state failures. 37.3 tok/s decode @8K. |
+| `occamy-i1` | Occamy 1.0 i1 Q4_K_M + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 30B MoE | Daily-driver MoE agent | 🟡 Under consideration | 103.5 tok/s decode at 8K. |
+| `occamy-apex` | Occamy 1.0 APEX Q6_K + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 30B MoE | Quality-focused MoE agent candidate | 🔵 Top contender | 95.0 tok/s decode at 8K. |
+| `bonsai-2.5` | Ternary Bonsai 2.5 27B Q2_0-MTP + mmproj BF16 (llama.cpp b12826, `--reasoning-budget 2048`) | 27B | Reasoning agent (most consistent renderer) | 🟡 Under consideration | Long-context TTFT 14.5s at 8K. |
+| `ornith-1.5-35b-a3b-heretic` | **Ornith-1.5-35B-A3B-Heretic-MTP-APEX-GSQ-RCO-IQ3_S.gguf** + `mmproj-Ornith-1.5-35B-A3B-Heretic-MTP-BF16.gguf` (RustingStrata 1.4.2, ctx 16384) | 35B-A3B | Fast uncensored MoE agent | 🔵 Top contender | 114.4 tok/s decode @8K with MTP+ngram. |
+| `swift1.5-qwen3.8-27B` | Swift 1.5 Qwen 3.8 27B GSQ-RCO IQ3_S MTP | 27B | Back-end agent for reasoning, tool calling, and vision | 🟡 Under consideration | Candidate for vision routing; comparable end-to-end Project AGi evaluation pending. |
+| `agents-a1-abliterated-35b` | Agents-A1-abliterated-Q4_K (35B, Huihui) + mmproj BF16 (RustingStrata 1.4.2, ctx 16384, kv q8, dev0,1) | 35B | Large uncensored agent candidate | 🟡 Under consideration | 91.0 tok/s decode @8K with ngram-simple d8 n12, vrm6144. |
+| `joyfox-qwen3.6-35b-a3b-rp` | JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 35B-A3B | RP/aggressive MoE agent candidate | 🟡 Under consideration | 82.6 tok/s decode @8K with MTP+ngram. |
+| `inkling-2-mini` | Inkling-2-Mini-Uncensored-AD-Q4_K + mmproj BF16 (RustingStrata 1.4.2, ctx 16384) | Mini (16GB Q4_K) | Small uncensored agent candidate | 🟡 Under consideration | 37.3 tok/s decode @8K. |
 
 Legend: 🟢 Selected · 🔵 Top contender · 🟡 Under consideration · 🔴 Rejected
 
 In this planned split, visual inputs can be routed to `swift1.5-qwen3.8-27B`, so Ministral vision
 is not needed unless the front-end must process images directly. Scores for the
-two component models do not predict the routed Grace system; evaluate that
+two component models do not predict the routed Project AGi system; evaluate that
 system end to end when it is available.
 
 Inference perf (temp 0, 256 output tokens, 2 reps; VRAM/RAM are sampled peaks;
@@ -73,7 +73,7 @@ Scores (8B only; 14B excluded):
 | IFBench single-turn (prompt loose / strict) | ministral3-8b-abliterated-iq4xs (Modal) | 300 | 26.3 / 20.0 (10 token-limited) |
 | EvalPlus pass@1 (HumanEval base/+ / MBPP base/+) | ministral3-8b-abliterated-iq4xs (Modal) | 164 / 378 | 0.835 / 0.787 / 0.743 / 0.624 |
 | EvalPlus pass@1 (HumanEval base/+ / MBPP base/+) | ministral3-8b-nymphaea-rp-iq4xs (local) | 164 / 378 | 0.811 / 0.768 / 0.798 / 0.687 |
-| Grace Chatbot Elo (blind pairwise) | ministral3-14b (source run label: `ministral`) | 6 scripts / 21 turns | **1539** (most likeable in sample) |
+| Chatbot Elo (blind pairwise) | ministral3-14b (source run label: `ministral`) | 6 scripts / 21 turns | **1539** (most likeable in sample) |
 
 **Other model scores (non-8B):**
 
@@ -119,33 +119,6 @@ minicpm5-2b is ~2.7× faster to decode and prefill than the 4B models and uses t
 
 Notes: Occamy has no MTP head; Ornith MTP gives +28% over ngram-only. Inkling has no MTP head. JoyFox native MTP gives minimal gain over ngram-only.
 
-## Archie Eval results (AIVA "How Grace Works" HTML explainer, 21 automated checks)
-
-Run 1 — 4K context (ctx 4096, 16K output cap):
-| Rank | Model | Checks | Bytes | SVG | @keyframes | rAF | Buttons | Console errors | Controls work |
-|---:|---|---:|---:|---:|---:|---:|---:|---:|---|
-| 1 | bonsai-2.5 | 21/21 | 27.2KB | 1 | 1 | 2 | 4 | 0 | yes |
-| 2 | swift1.5-qwen3.8-27B | 21/21 | 21.3KB | 1 | 2 | 2 | 4 | 0 | yes |
-| 3 | agents-a1-abliterated-35b | 20/21 | 22.2KB | 1 | 1 | 4 | 4 | 0 | yes |
-| 4 | joyfox-qwen3.6-35b-a3b-rp | 20/21 | 10.7KB | 0 | 0 | 2 | 4 | 0 | yes |
-| 5 | occamy-apex | 20/21 | 31.2KB | 11 | 4 | 2 | 4 | 0 | STUCK |
-| 6 | occamy-i1 | 20/21 | 31.1KB | 14 | 2 | 2 | 3 | 0 | STUCK |
-| 7 | ornith-1.5-35b-a3b-heretic | 17/21 | 43.5KB | 0 | 0 | 0 | 0 | 0 | STUCK (planning prose, no HTML) |
-
-Run 2 — 32K context (ctx 32768, 16K output cap):
-| Rank | Model | Checks | Bytes | SVG | @keyframes | rAF | Buttons | Console errors | Controls work |
-|---:|---|---:|---:|---:|---:|---:|---:|---:|---|
-| 1 | bonsai-2.5 | 21/21 | 27.2KB | 1 | 1 | 2 | 4 | 0 | yes |
-| 2 | inkling-2-mini | 21/21 | 30.2KB | 1 | 1 | 2 | 4 | 0 | yes |
-| 3 | swift1.5-qwen3.8-27B | 21/21 | 24.7KB | 1 | 0 | 4 | 4 | 0 | yes |
-| 4 | agents-a1-abliterated-35b | 20/21 | 19.2KB | 9 | 1 | 0 | 4 | 0 | Play only (Step stuck) |
-| 5 | occamy-i1 | 20/21 | 32.6KB | 10 | 0 | 1 | 3 | 0 | yes |
-| 6 | occamy-apex | 20/21 | 34.8KB | 1 | 0 | 2 | 3 | 5 | controls STUCK |
-| 7 | ornith-1.5-35b-a3b-heretic | 19/21 | 24.7KB | 16 | 1 | 4 | 3 | 1 | controls STUCK |
-| 8 | joyfox-qwen3.6-35b-a3b-rp | 7/21 | 38.2KB | 1 | 0 | 0 | 0 | 0 | STUCK (only 2/9 required words) |
-
-Notes: Run 1 used 4K context; Run 2 used 32K context (mislabeled "16k"). Scores/throughput are not directly comparable across runs due to different context budgets. JoyFox is unstable (5/21 → 20/21 → 7/21 across runs). Ornith outputs planning prose instead of HTML.
-
 ## Benchmarks and protocol
 
 | Benchmark | What it measures | n | Protocol | Official scorer |
@@ -154,9 +127,9 @@ Notes: Run 1 used 4K context; Run 2 used 32K context (mislabeled "16k"). Scores/
 | [EQ-Bench v2 (historical)](benchmarks/eqbench/README.md) | Emotion recognition — rating 4 emotions per scenario | 171 | temp 0.01, max_tokens 60, up to 3 parse attempts | yes (official full-scale) |
 | [EQ-Bench v4 / Creative Writing v3](benchmarks/eqbench/README.md) | Applied emotional/social intelligence / judged writing quality | 120 personas / 32 prompts × 3 | Pinned official protocols and judges; v4 uses 16-message conversations; writing temp 0.7, min_p 0.1 | yes (official; runs pending) |
 | [EvalPlus](benchmarks/evalplus/README.md) | Code-generation correctness on HumanEval+ and MBPP+ with expanded tests | dataset-specific | Greedy generation; official sandbox/scorer; pin package and image for each run | yes (official EvalPlus scorer) |
-| [Grace Canvas Eval](benchmarks/grace_canvas_eval/README.md) | `canvas_draw` tool-call validity and drawing quality | 8 tasks / T1 matrix | Production DRAW_INSTRUCTIONS, temp 0.0, max_tokens 6144 | scene-graph checks + deterministic structural scorer (T1); VLM judge secondary-only |
-| [AIVA Archie Eval](benchmarks/aiva_archie_eval/README.md) | Single-file HTML explainer generation with structural and browser interaction checks | 1 page / 21 checks | 32K context, 16K output cap, reasoning cap 2K; sequential model runs; reports generation and total elapsed time | custom automated checks; no visual-quality judge |
-| [Grace Chatbot Eval](benchmarks/grace_chatbot_eval/README.md) | Persona fit: warmth, coherence, persona, overall | 6 scripts / 21 turns | SOUL.md + timestamp, temp 0.7, blind pairwise rating | human rater; Elo K=32 |
+| [Canvas Eval](benchmarks/grace_canvas_eval/README.md) | `canvas_draw` tool-call validity and drawing quality | 8 tasks / T1 matrix | Production DRAW_INSTRUCTIONS, temp 0.0, max_tokens 6144 | scene-graph checks + deterministic structural scorer (T1); VLM judge secondary-only |
+| [AIVA Eval](benchmarks/aiva_archie_eval/README.md) | Single-file HTML explainer generation with structural and browser interaction checks | 1 page / 21 checks | 32K context, 16K output cap, reasoning cap 2K; sequential model runs; reports generation and total elapsed time | custom automated checks; no visual-quality judge |
+| [Chatbot](benchmarks/grace_chatbot_eval/README.md) | Persona fit: warmth, coherence, persona, overall | 6 scripts / 21 turns | SOUL.md + timestamp, temp 0.7, blind pairwise rating | human rater; Elo K=32 |
 | [IFEval](benchmarks/ifeval/README.md) | Verifiable instruction/format compliance on final responses | 541 | temp 0.0, max_tokens 14336, raw prompt, no system prompt | yes (Google Research scorer, vendored) |
 | [IFBench single-turn](benchmarks/ifbench/README.md) | Precise instruction following | 300 | Pinned test data, temp 0, one response, prompt-level loose accuracy primary | yes (pinned official library) |
 | [IFBench multi-turn](benchmarks/ifbench/README.md) | Constraint isolation in released fixed conversation history | 1,387 | Pinned `ifbench_constraints/test`, temp 0, generate final response only | yes (pinned official library) |
@@ -237,9 +210,37 @@ the unbiased estimator handles this).
 Nymphaea trades ~2pp on HumanEval for +5.5pp/+6.3pp on MBPP — the RP
 finetune did not cost code ability overall.
 
-### Grace Canvas Eval — lighthouse matrix (T1, structural /10)
+## AIVA Eval results (Project AGi explainer, 21 automated checks)
 
-`GRACE_CONSOLE_DIR=/home/oppa-ai/AGi/console`, temp 0.0, max_tokens 6144,
+Run 1 — 4K context (ctx 4096, 16K output cap):
+| Rank | Model | Checks | Bytes | SVG | @keyframes | rAF | Buttons | Console errors | Controls work |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 1 | bonsai-2.5 | 21/21 | 27.2KB | 1 | 1 | 2 | 4 | 0 | yes |
+| 2 | swift1.5-qwen3.8-27B | 21/21 | 21.3KB | 1 | 2 | 2 | 4 | 0 | yes |
+| 3 | agents-a1-abliterated-35b | 20/21 | 22.2KB | 1 | 1 | 4 | 4 | 0 | yes |
+| 4 | joyfox-qwen3.6-35b-a3b-rp | 20/21 | 10.7KB | 0 | 0 | 2 | 4 | 0 | yes |
+| 5 | occamy-apex | 20/21 | 31.2KB | 11 | 4 | 2 | 4 | 0 | STUCK |
+| 6 | occamy-i1 | 20/21 | 31.1KB | 14 | 2 | 2 | 3 | 0 | STUCK |
+| 7 | ornith-1.5-35b-a3b-heretic | 17/21 | 43.5KB | 0 | 0 | 0 | 0 | 0 | STUCK (planning prose, no HTML) |
+
+Run 2 — 32K context (ctx 32768, 16K output cap):
+| Rank | Model | Checks | Bytes | SVG | @keyframes | rAF | Buttons | Console errors | Controls work |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 1 | bonsai-2.5 | 21/21 | 27.2KB | 1 | 1 | 2 | 4 | 0 | yes |
+| 2 | inkling-2-mini | 21/21 | 30.2KB | 1 | 1 | 2 | 4 | 0 | yes |
+| 3 | swift1.5-qwen3.8-27B | 21/21 | 24.7KB | 1 | 0 | 4 | 4 | 0 | yes |
+| 4 | agents-a1-abliterated-35b | 20/21 | 19.2KB | 9 | 1 | 0 | 4 | 0 | Play only (Step stuck) |
+| 5 | occamy-i1 | 20/21 | 32.6KB | 10 | 0 | 1 | 3 | 0 | yes |
+| 6 | occamy-apex | 20/21 | 34.8KB | 1 | 0 | 2 | 3 | 5 | controls STUCK |
+| 7 | ornith-1.5-35b-a3b-heretic | 19/21 | 24.7KB | 16 | 1 | 4 | 3 | 1 | controls STUCK |
+| 8 | joyfox-qwen3.6-35b-a3b-rp | 7/21 | 38.2KB | 1 | 0 | 0 | 0 | 0 | STUCK (only 2/9 required words) |
+
+Notes: Run 1 used 4K context; Run 2 used 32K context (mislabeled "16k"). Scores/throughput are not directly comparable across runs due to different context budgets. JoyFox is unstable (5/21 → 20/21 → 7/21 across runs). Ornith outputs planning prose instead of HTML.
+
+
+### Canvas Eval — lighthouse matrix (T1, structural /10)
+
+Console directory: `/home/oppa-ai/AGi/console`; temp 0.0, max_tokens 6144,
 vision passes on. `structural` is the deterministic scene-graph score
 (tower 1.5 / lantern 2.5 / setting 1.5 / dusk 1.0 / glow 1.5 / coherence 2.0;
 lantern requires a lit lamp, glow requires tower-axis proximity). An optional
@@ -303,7 +304,7 @@ against one another or compared with BFCL V4 leaderboard scores.
 | ministral3-14b | 171 | 54.8 | 171/171 |
 | minicpm5-2b | 171 | 40.4 | 171/171 |
 
-### Grace Canvas Eval — `canvas_draw` tool calling
+### Canvas Eval — `canvas_draw` tool calling
 
 **Historical pipeline results:** the corrected protocol forwards reasoning effort
 and preserves the draft during review. Existing review deltas and effort-labelled
@@ -353,7 +354,7 @@ the model:
 4. **Genuine model failures** — T5's 3205-action dump (over the 100-action
    cap) and empty think-on emissions remain blank, correctly.
 
-### Grace Chatbot Eval — blind persona preference (Elo)
+### Chatbot — blind persona preference (Elo)
 
 | Model | Votes | Elo | Win rate | Per-dimension wins |
 |---|---:|---:|---:|---|
@@ -370,7 +371,7 @@ Small n — single rater, six scripts. Treat as a directional signal only.
 its 8B variants show mixed instruction-following results.** It wins the blind
 persona test (Elo 1539); on IFEval, Nymphaea RP leads the tested Ministral
 8B variants, while IQ4_XS remains the active low-VRAM router default.
-Ministral 3 14B scored 65.1 strict / 71.5 loose on IFEval. For Grace this is
+Ministral 3 14B scored 65.1 strict / 71.5 loose on IFEval. For Project AGi this is
 the central tension: SOUL's
 emoji-and-colon prefix and 1–2 sentence limit are hard
 constraints, and "warmest" does not mean "follows the contract".
@@ -382,7 +383,7 @@ split or the planned Ministral-front-end/`swift1.5-qwen3.8-27B`-back-end system.
 models have not been evaluated as helpers in that routed system.
 
 **Standard function calling still needs a full run.** BFCL V4 is the active
-tool-calling evaluation and has not yet been run. Grace Canvas Eval is a
+tool-calling evaluation and has not yet been run. Canvas Eval is a
 separate custom test: the current `swift1.5-qwen3.8-27B` think-off runs have the highest
 recorded `check_score` (0.690), while prompts, reasoning modes, and action
 counts vary across runs. These canvas results do not measure the combined
@@ -398,10 +399,8 @@ think-off forced and unforced runs both scored 0.690, while the forced run
 used 6,662 actions versus 3,691. It increased output without improving the
 scene-graph score.
 
-**Occamy builds have separate current results.** In calibrated
-RustingStrata 1.4.2 runs, i1 decodes faster at 8K (103.5 tok/s) than APEX
-(95.0 tok/s). APEX passed one more Archie automated check (20/21 vs. 19/21),
-though both still have browser-functionality issues.
+**Occamy builds have separate inference results.** In calibrated RustingStrata
+1.4.2 runs, i1 decodes faster at 8K (103.5 tok/s) than APEX (95.0 tok/s).
 
 **Nymphaea beats the default Ministral at MBPP, loses slightly at HumanEval.**
 The RP finetune is not a code downgrade: +5.5pp/+6.3pp on MBPP against −2pp
@@ -420,7 +419,7 @@ Apex 10 > Bonsai 8.25/6.25 > i1 7 > blanks 0, matching eyeball judgment.
 | Run | State |
 |---|---|
 | IFBench multi-turn ministral3-8b-abliterated-iq4xs (1,387) | generating vs local router :8080, ~13s/task (~5h), resumable; log `/tmp/opencode/ifbench-multiturn.log` |
-| Last completions | ministral3-8b-nymphaea-rp-iq4xs EvalPlus (HumanEval+ 0.768, MBPP+ 0.687), Bonsai lighthouse matrix, Occamy 1.4.2 inference and Archie checks, IFBench single-turn ministral3-8b-abliterated-iq4xs 26.3 |
+| Last completions | ministral3-8b-nymphaea-rp-iq4xs EvalPlus (HumanEval+ 0.768, MBPP+ 0.687), Bonsai lighthouse matrix, Occamy 1.4.2 inference, IFBench single-turn ministral3-8b-abliterated-iq4xs 26.3 |
 
 ## Gaps
 
@@ -437,7 +436,7 @@ Apex 10 > Bonsai 8.25/6.25 > i1 7 > blanks 0, matching eyeball judgment.
    `benchmarks/ifbench/results/multiturn-ministral-iq4xs`). Score it with
    `--stage score` on completion and record prompt loose/strict here.
 4. **No persistent-memory retrieval measurement** — LongMemEval full-history
-   is a useful baseline, but Grace needs a retrieval adapter to evaluate her
+   is a useful baseline, but Project AGi needs a retrieval adapter to evaluate her
    PostgreSQL-backed memory with the same questions.
 5. **Embeddings untested** — `voyage-4-nano` needs a retrieval benchmark, not
    a chat benchmark.
