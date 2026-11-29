@@ -7,7 +7,6 @@ Writes results/judge-<judge-label>.json. Skips tasks whose PNG is missing.
 Resumable: existing judge file entries are kept, only missing ones are run.
 """
 import argparse
-import base64
 import json
 import sys
 import time
