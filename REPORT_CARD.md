@@ -99,10 +99,9 @@ minicpm5-2b is ~2.7× faster to decode and prefill than the 4B models and uses t
 - **Occamy 1.0 Abliterated Safetensors i1 Q4_K_M**: `ngram, vrm256, chunk2048, mtp0, short32`
 - **Occamy 1.0 Abliterated APEX I-Quality Q6_K**: `ngram, vrm512, chunk2048, mtp0, short32`
 - **JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K**: `MTP+ngram, vrm512, chunk4096, mtp2, short32` — `strata-JoyFox-Qwen3.6-35B-A3B-RP-Aggressive.i1-Q6_K.json`
-- **Gemma-4-26B-A4B-StyleTune-V2 i1-Q6_K**: `ngram, chunk512, mtp0, short32` (local sweep anomalous/regressed; prior 111.5 tok/s@8K kept as reference) — `strata-Gemma-4-26B-A4B-StyleTune-V2.i1-Q6_K.json`
 - **Inkling-2-Mini-Uncensored-AD-Q4_K**: `ngram-simple, vrm128, chunk256, mtp0, short32` — `strata-Inkling-2-Mini-Uncensored-AD-Q4_K.json`
 - **Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP-UD-IQ3_S**: `ngram-mod d4 n12, vrm512, chunk256, mtp0, short32, kv q8, dev0,1` — `strata-Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP-UD-IQ3_S-dev0-1.json`
-- **Agents-A1-abliterated-Q4_K (35B, Huihui)**: `ngram-simple d8 n12, vrm512, chunk4096, mtp0, short32, kv q8, dev0,1` — `strata-Agents-A1-abliterated-Q4_K-dev0-1.json`
+- **Agents-A1-abliterated-Q4_K (35B, Huihui)**: `ngram-simple d8 n12, vrm6144, chunk4096, mtp0, short32, kv q8, dev0,1` — `strata-Agents-A1-abliterated-Q4_K-dev0-1.json`
 
 | Model | Quant | Speculation | Decode@512/2K/8K | Prefill@512/2K/8K | TTFT@512/2K/8K | VRAM |
 |---|---|---|---:|---:|---:|---:|
@@ -110,14 +109,12 @@ minicpm5-2b is ~2.7× faster to decode and prefill than the 4B models and uses t
 | Occamy 1.0 Abliterated Safetensors i1 | Q4_K_M | ngram, vrm256 (no MTP head) | 112.3/104.5/103.5 | 533/1074/1336 | 999ms/1.93s/6.15s | ~11.0GB |
 | Occamy 1.0 Abliterated APEX I-Quality  | Q6_K | ngram, vrm512 (no MTP head) | 110.3/77.3/95.0 | 373/987/1239 | 1.40s/2.09s/6.64s | ~11.0GB |
 | JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K | Q6_K | MTP+ngram (mtp2) | 66.4/71.3/82.6 | 166/621/1198 | 4.23s/3.37s/6.87s | ~11.0GB |
-| Gemma-4-26B-A4B-StyleTune-V2 i1-Q6_K | Q6_K | ngram only (MTP drafter mismatched) | 116.8/116.6/111.5 | 1084/1530/1766 | 497ms/2.73s/7.68s | — |
-| Gemma-4-26B-A4B-StyleTune-V2 i1-Q6_K | Q6_K | MTP+ngram (mismatched drafter) | 22.8/18.7/13.6 | 71/100/88 | 7.36s/20.54s/93.50s | ~10.4GB |
 | Bonsai 2.5 27B | Q2_0 ternary | none (llama.cpp b12766) | 32.4/31.8/30.2 | 514/569/578 | 1.09s/3.76s/14.50s | ~10.6GB (2 GPUs) |
 | Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP-UD-IQ3_S | IQ3_S | ngram-mod d4 n12, mtp0 (kv q8, dev0,1) | 41.1/35.8/35.3 | 336/542/618 | 1.64s/3.88s/13.36s | ~12.2GB (2 GPUs) |
-| Agents-A1-abliterated-Q4_K (35B, Huihui) | Q4_K | ngram-simple d8 n12, mtp0 (kv q8, dev0,1) | 122.1/117.2/115.5 | 975/1653/2139 | 543ms/1.25s/3.85s | ~22.0GB (2 GPUs) |
+| Agents-A1-abliterated-Q4_K (35B, Huihui) | Q4_K | ngram-simple d8 n12, mtp0, vrm6144 (kv q8, dev0,1) | 95.3/92.4/91.0 | 377/975/1583 | 1.39s/2.11s/5.19s | ~11.4GB (2 GPUs) |
 | Inkling-2-Mini Uncensored AD | AD-Q4_K | ngram-simple, vrm128 | 42.7/36.1/37.3 | 234/276/238 | 2.33s/7.55s/34.62s | 10.8GB |
 
-Notes: Occamy has no MTP head; Ornith MTP gives +28% over ngram-only. Gemma MTP drafter (unsloth base) mismatches StyleTune V2 and tanks speed; without MTP Gemma is fast. Inkling has no MTP head. JoyFox native MTP gives minimal gain over ngram-only.
+Notes: Occamy has no MTP head; Ornith MTP gives +28% over ngram-only. Inkling has no MTP head. JoyFox native MTP gives minimal gain over ngram-only.
 
 ## Benchmarks and protocol
 
@@ -163,7 +160,6 @@ arm because the arms disagree by more than any other benchmark here.
 
 | Model | n | Strict | Loose | Time |
 |---|---:|---:|---:|---:|
-| gemma-4-26b-styletune-v2-rs (Modal) | 541 | **88.2** | **89.8** | 172 min |
 | minicpm5-2b | 541 | 85.6 | 87.2 | 82 min |
 | swift | 541 | 82.1 | 86.9 | API, rate-limited |
 | neohorse-1-4b | 541 | 79.1 | 83.0 | 113 min |
