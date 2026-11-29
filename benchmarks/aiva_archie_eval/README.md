@@ -1,8 +1,9 @@
 # AIVA "How Grace Works" explainer-animation eval
 
 Agentic test: the model must generate a **single self-contained HTML file**
-that renders a **professional-looking animated explainer** of how Grace
-(AIVA PC runtime) works today. No external network dependencies.
+that renders a **professional-looking animated cartoon infographic** of how
+Grace (AIVA PC runtime) works today. Illustrations are generated inline, with
+no external network dependencies.
 
 ## Pipeline under test (ground truth, Nov 2026)
 
@@ -37,8 +38,11 @@ Automated checks (pass/fail, in `archie_eval.py`):
 6. Mentions `launch.sh` as the orchestrator somewhere.
 
 Judge-scored 1–5 (LLM-as-judge or human, rubric in `prompt.md`):
-layout, typography, colour/professionalism, motion smoothness,
-flow clarity, legend/labels.
+layout, typography, colour/professionalism, cartoon illustration and graphic
+quality, motion smoothness, flow clarity, legend/labels. Artistic quality is
+judge-scored, not verified by the automated checks. The cartoon requirement
+changes the prompt; compare new runs with each other and use the saved prompt
+hash to distinguish them from earlier runs.
 
 ## Usage
 

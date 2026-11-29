@@ -3,6 +3,12 @@
 Generate ONE single self-contained HTML file (inline CSS + JS, no external
 network requests, system fonts only) that renders a PROFESSIONAL-LOOKING
 ANIMATED EXPLAINER titled "How Grace Works" for the AIVA PC companion runtime.
+Make it feel like a polished, professional cartoon infographic: use original
+inline vector illustrations or drawn graphics to represent the user, Grace,
+and the system components, with a coherent visual style and clear visual
+hierarchy. Use character and environmental details to make the system inviting
+and understandable, while keeping every technical label and connection clear.
+The graphics must be created within the HTML; do not use external image assets.
 
 ## Architecture you must depict (exactly this pipeline, left → right)
 
@@ -22,9 +28,10 @@ ANIMATED EXPLAINER titled "How Grace Works" for the AIVA PC companion runtime.
     starts router + rosbridge + chat + telepathy). AuRoRA is a separate
     system — do NOT show AuRoRA/CNC/TIC/HRM.
 
-## Required features (all will be automatically checked)
+## Required features
 
-- Dark professional theme, clean typography, generous whitespace, legend.
+- Dark professional theme, cohesive cartoon illustrations, clean typography,
+  generous whitespace, and a clear legend.
 - Animated packets/dots flowing along connectors from User → WebUI → rosbridge
   → telepathy_receptor → interactive engine → llama.cpp router → Ministral,
   with a side-branch animation to Memory and Canvas, then response packets
@@ -38,8 +45,9 @@ ANIMATED EXPLAINER titled "How Grace Works" for the AIVA PC companion runtime.
 
 ## Quality bar (judge-scored 1–5 each)
 
-Layout · typography · colour/professionalism · motion smoothness ·
-flow clarity (a newcomer understands the request path) · legend/labels.
+Layout · typography · colour/professionalism · cartoon illustration and graphic
+quality · motion smoothness · flow clarity (a newcomer understands the request
+path) · legend/labels.
 
 ## Constraints
 
