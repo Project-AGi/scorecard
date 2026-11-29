@@ -646,8 +646,6 @@ def _has_bright_warm(obj, threshold=0.55):
 def _intersects(a, b, tol=2.0):
     return (a[0] - tol <= b[2] and b[0] - tol <= a[2]
             and a[1] - tol <= b[3] and b[1] - tol <= a[3])
-    hue, light, sat = _hsl(colour)
-    return (hue <= 60 or hue >= 340) and sat >= 0.25 and light >= 0.2
 
 
 def _x_overlap(a, b):
