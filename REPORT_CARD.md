@@ -108,11 +108,11 @@ minicpm5-2b is ~2.7× faster to decode and prefill than the 4B models and uses t
 | **Ornith 1.5 35B A3B Heretic MTP APEX GSQ-RCO IQ3_S** + mmproj BF16 | IQ3_S | MTP+ngram | 118.7/118.7/114.4 | 667/1541/1880 | 791ms/1.34s/4.38s | ~11.0GB |
 | Occamy 1.0 Abliterated Safetensors i1 | Q4_K_M | ngram, vrm256 (no MTP head) | 112.3/104.5/103.5 | 533/1074/1336 | 999ms/1.93s/6.15s | ~11.0GB |
 | Occamy 1.0 Abliterated APEX I-Quality  | Q6_K | ngram, vrm512 (no MTP head) | 110.3/77.3/95.0 | 373/987/1239 | 1.40s/2.09s/6.64s | ~11.0GB |
-| JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K | Q6_K | MTP+ngram (mtp2) | 66.4/71.3/82.6 | 166/621/1198 | 4.23s/3.37s/6.87s | ~11.0GB |
-| Bonsai 2.5 27B | Q2_0 ternary | none (llama.cpp b12766) | 32.4/31.8/30.2 | 514/569/578 | 1.09s/3.76s/14.50s | ~10.6GB (2 GPUs) |
-| Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP-UD-IQ3_S | IQ3_S | ngram-mod d4 n12, mtp0 (kv q8, dev0,1) | 41.1/35.8/35.3 | 336/542/618 | 1.64s/3.88s/13.36s | ~12.2GB (2 GPUs) |
 | Agents-A1-abliterated-Q4_K (35B, Huihui) | Q4_K | ngram-simple d8 n12, mtp0, vrm6144 (kv q8, dev0,1) | 95.3/92.4/91.0 | 377/975/1583 | 1.39s/2.11s/5.19s | ~11.4GB (2 GPUs) |
+| JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K | Q6_K | MTP+ngram (mtp2) | 66.4/71.3/82.6 | 166/621/1198 | 4.23s/3.37s/6.87s | ~11.0GB |
 | Inkling-2-Mini Uncensored AD | AD-Q4_K | ngram-simple, vrm128 | 42.7/36.1/37.3 | 234/276/238 | 2.33s/7.55s/34.62s | 10.8GB |
+| Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP-UD-IQ3_S | IQ3_S | ngram-mod d4 n12, mtp0 (kv q8, dev0,1) | 41.1/35.8/35.3 | 336/542/618 | 1.64s/3.88s/13.36s | ~12.2GB (2 GPUs) |
+| Bonsai 2.5 27B | Q2_0 ternary | none (llama.cpp b12766) | 32.4/31.8/30.2 | 514/569/578 | 1.09s/3.76s/14.50s | ~10.6GB (2 GPUs) |
 
 Notes: Occamy has no MTP head; Ornith MTP gives +28% over ngram-only. Inkling has no MTP head. JoyFox native MTP gives minimal gain over ngram-only.
 
