@@ -119,6 +119,33 @@ minicpm5-2b is ~2.7× faster to decode and prefill than the 4B models and uses t
 
 Notes: Occamy has no MTP head; Ornith MTP gives +28% over ngram-only. Inkling has no MTP head. JoyFox native MTP gives minimal gain over ngram-only.
 
+## Archie Eval results (AIVA "How Grace Works" HTML explainer, 21 automated checks)
+
+Run 1 — 4K context (ctx 4096, 16K output cap):
+| Rank | Model | Checks | Bytes | SVG | @keyframes | rAF | Buttons | Console errors | Controls work |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 1 | bonsai-2.5 | 21/21 | 27.2KB | 1 | 1 | 2 | 4 | 0 | yes |
+| 2 | swift1.5-qwen3.8-27B | 21/21 | 21.3KB | 1 | 2 | 2 | 4 | 0 | yes |
+| 3 | agents-a1-abliterated-35b | 20/21 | 22.2KB | 1 | 1 | 4 | 4 | 0 | yes |
+| 4 | joyfox-qwen3.6-35b-a3b-rp | 20/21 | 10.7KB | 0 | 0 | 2 | 4 | 0 | yes |
+| 5 | occamy-apex | 20/21 | 31.2KB | 11 | 4 | 2 | 4 | 0 | STUCK |
+| 6 | occamy-i1 | 20/21 | 31.1KB | 14 | 2 | 2 | 3 | 0 | STUCK |
+| 7 | ornith-1.5-35b-a3b-heretic | 17/21 | 43.5KB | 0 | 0 | 0 | 0 | 0 | STUCK (planning prose, no HTML) |
+
+Run 2 — 32K context (ctx 32768, 16K output cap):
+| Rank | Model | Checks | Bytes | SVG | @keyframes | rAF | Buttons | Console errors | Controls work |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 1 | bonsai-2.5 | 21/21 | 27.2KB | 1 | 1 | 2 | 4 | 0 | yes |
+| 2 | inkling-2-mini | 21/21 | 30.2KB | 1 | 1 | 2 | 4 | 0 | yes |
+| 3 | swift1.5-qwen3.8-27B | 21/21 | 24.7KB | 1 | 0 | 4 | 4 | 0 | yes |
+| 4 | agents-a1-abliterated-35b | 20/21 | 19.2KB | 9 | 1 | 0 | 4 | 0 | Play only (Step stuck) |
+| 5 | occamy-i1 | 20/21 | 32.6KB | 10 | 0 | 1 | 3 | 0 | yes |
+| 6 | occamy-apex | 20/21 | 34.8KB | 1 | 0 | 2 | 3 | 5 | controls STUCK |
+| 7 | ornith-1.5-35b-a3b-heretic | 19/21 | 24.7KB | 16 | 1 | 4 | 3 | 1 | controls STUCK |
+| 8 | joyfox-qwen3.6-35b-a3b-rp | 7/21 | 38.2KB | 1 | 0 | 0 | 0 | 0 | STUCK (only 2/9 required words) |
+
+Notes: Run 1 used 4K context; Run 2 used 32K context (mislabeled "16k"). Scores/throughput are not directly comparable across runs due to different context budgets. JoyFox is unstable (5/21 → 20/21 → 7/21 across runs). Ornith outputs planning prose instead of HTML.
+
 ## Benchmarks and protocol
 
 | Benchmark | What it measures | n | Protocol | Official scorer |

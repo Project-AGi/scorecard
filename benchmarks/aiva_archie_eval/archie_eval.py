@@ -12,7 +12,9 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -50,7 +52,7 @@ def complete(base_url: str, model: str, api_key: str, max_tokens: int,
              backend: str = "llamacpp") -> str:
     url = base_url.rstrip("/") + "/chat/completions"
     body = {"model": model, "temperature": 0, "top_p": 1,
-            "max_tokens": max_tokens,
+            "max_tokens": max_tokens, "stream": True,
             "messages": [{"role": "user", "content": PROMPT}]}
     if think_off:
         # Qwen3-family (Swift): disable thinking for format-parity runs.
@@ -66,17 +68,92 @@ def complete(base_url: str, model: str, api_key: str, max_tokens: int,
         # forces the answer when exhausted. Essential for long-output tasks
         # so thinking cannot eat the whole max_tokens budget.
         body["thinking_budget" if backend == "rustingstrata" else "reasoning_budget_tokens"] = reasoning_budget
+    # Sample VRAM while the request is in flight (nvidia-smi, per-GPU).
+    vram_samples: list[list[int]] = []
+    vram_stop = threading.Event()
+
+    def _vram_sampler():
+        while not vram_stop.is_set():
+            try:
+                out = subprocess.check_output(
+                    ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+                    stderr=subprocess.DEVNULL, text=True, timeout=5)
+                vals = [int(x.strip()) for x in out.split() if x.strip().isdigit()]
+                if vals:
+                    vram_samples.append(vals)
+            except Exception:
+                pass
+            vram_stop.wait(1.0)
+
+    sampler = threading.Thread(target=_vram_sampler, daemon=True)
+    sampler.start()
     req = urllib.request.Request(
         url, data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json",
                  "Authorization": f"Bearer {api_key}"})
     started = time.perf_counter()
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        data = json.load(r)
+    ttft = None
+    chunks_text = []
+    chunks_reasoning = []
+    usage = None
+    finish_reason = None
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            for raw in r:
+                line = raw.decode("utf-8", errors="replace").strip()
+                if not line or not line.startswith("data:"):
+                    continue
+                payload = line[5:].strip()
+                if payload == "[DONE]":
+                    break
+                try:
+                    obj = json.loads(payload)
+                except json.JSONDecodeError:
+                    continue
+                if usage is None and obj.get("usage"):
+                    usage = obj["usage"]
+                choice = (obj.get("choices") or [{}])[0]
+                if choice.get("finish_reason"):
+                    finish_reason = choice["finish_reason"]
+                delta = choice.get("delta") or {}
+                if delta.get("content"):
+                    if ttft is None:
+                        ttft = time.perf_counter() - started
+                    chunks_text.append(delta["content"])
+                if delta.get("reasoning_content"):
+                    chunks_reasoning.append(delta["reasoning_content"])
+    finally:
+        vram_stop.set()
+        sampler.join(timeout=5)
     elapsed = time.perf_counter() - started
+    text = "".join(chunks_text)
+    think = "".join(chunks_reasoning)
+    data = {"choices": [{"message": {"content": text, "reasoning_content": think},
+                         "finish_reason": finish_reason}],
+            "usage": usage}
+
+    vram_summary = None
+    if vram_samples:
+        n_gpu = len(vram_samples[0])
+        peaks = [max(s[i] for s in vram_samples) for i in range(n_gpu)]
+        avgs = [round(sum(s[i] for s in vram_samples) / len(vram_samples)) for i in range(n_gpu)]
+        vram_summary = {
+            "samples": len(vram_samples),
+            "per_gpu_peak_mib": peaks,
+            "per_gpu_avg_mib": avgs,
+            "total_peak_mib": sum(peaks),
+            "total_avg_mib": sum(avgs),
+        }
+    comp_tokens = (usage or {}).get("completion_tokens")
+    decode_time = (elapsed - ttft) if (ttft is not None and elapsed > ttft) else None
+    throughput = (round(comp_tokens / decode_time, 2) if (comp_tokens and decode_time) else None)
     (out_dir / "generation.json").write_text(json.dumps({
-        "elapsed_s": elapsed, "usage": data.get("usage"),
-        "finish_reason": data["choices"][0].get("finish_reason"),
+        "elapsed_s": elapsed, "ttft_s": (round(ttft, 4) if ttft is not None else None),
+        "decode_time_s": (round(decode_time, 4) if decode_time is not None else None),
+        "decode_tok_s": throughput,
+        "usage": usage,
+        "finish_reason": finish_reason,
+        "vram": vram_summary,
         "request": body, "response": data,
     }, indent=2))
     msg = data["choices"][0]["message"]
@@ -252,6 +329,13 @@ def main() -> None:
     html_path = a.output / f"{a.label}.html"
     html_path.write_text(html)
     print(f"[{a.label}] saved {len(html)/1024:.0f} KB -> {html_path}", flush=True)
+    try:
+        g = json.loads((a.output / "generation.json").read_text())
+        print(f"[{a.label}] TTFT={g.get('ttft_s')}s decode={g.get('decode_tok_s')} tok/s "
+              f"elapsed={g.get('elapsed_s'):.1f}s finish={g.get('finish_reason')} "
+              f"vram_peak={ (g.get('vram') or {}).get('total_peak_mib') } MiB", flush=True)
+    except Exception:
+        pass
 
     checks = static_checks(html)
     checks.append({"name": "browser_zero_errors", **browser_check(html_path)})
