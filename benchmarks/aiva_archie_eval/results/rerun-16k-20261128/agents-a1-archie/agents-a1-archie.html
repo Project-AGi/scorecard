@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>How Grace Works - AIVA Runtime Explainer</title>
+    <style>
+        :root {
+            --bg-color: #121214;
+            --card-bg: #1e1e24;
+            --text-main: #e1e1e6;
+            --text-muted: #a8a8b3;
+            --accent-primary: #8257e5;
+            --accent-secondary: #04d361;
+            --accent-tertiary: #ff5757;
+            --connector-color: #323238;
+            --packet-color: #04d361;
+            --font-stack: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            font-family: var(--font-stack);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+
+        header {
+            text-align: center;
+            padding: 2rem 1rem;
+            max-width: 1200px;
+        }
+
+        h1 {
+            margin: 0;
+            font-size: 2.5rem;
+            font-weight: 800;
+            letter-spacing: -0.02em;
+            background: linear-gradient(90deg, #fff, #a8a8b3);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .subtitle {
+            color: var(--text-muted);
+            margin-top: 0.5rem;
+            font-size: 1.1rem;
+        }
+
+        /* Diagram Container */
+        #diagram-container {
+            position: relative;
+            width: 100%;
+            max-width: 1400px;
+            height: 600px;
+            margin: 2rem 0;
+            background: var(--card-bg);
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            overflow: hidden;
+            border: 1px solid #2c2c31;
+        }
+
+        /* SVG Layer */
+        svg {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+        }
+
+        .connector {
+            stroke: var(--connector-color);
+            stroke-width: 4;
+            fill: none;
+            stroke-dasharray: 10;
+            animation: dash 1s linear infinite;
+        }
+
+        @keyframes dash {
+            to { stroke-dashoffset: -20; }
+        }
+
+        /* Nodes */
+        .node {
+            position: absolute;
+            background: #2c2c31;
+            border: 1px solid #3e3e44;
+            border-radius: 8px;
+            padding: 1rem;
+            width: 160px;
+            text-align: center;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+            transition: transform 0.2s, border-color 0.2s;
+            z-index: 2;
+        }
+
+        .node:hover {
+            border-color: var(--accent-primary);
+            transform: translateY(-2px);
+        }
+
+        .node-icon {
+            width: 40px;
+            height: 40px;
+            margin: 0 auto 0.5rem;
+            fill: var(--text-muted);
+        }
+
+        .node-title {
+            font-size: 0.9rem;
+            font-weight: 700;
+            margin-bottom: 0.25rem;
+            color: var(--text-main);
+        }
+
+        .node-desc {
+            font-size: 0.75rem;
+            color: var(--text-muted);
+            line-height: 1.2;
+        }
+
+        /* Specific Node Positions (Approximate for 1400px width) */
+        #node-user { top: 250px; left: 20px; }
+        #node-webui { top: 250px; left: 220px; }
+        #node-rosbridge { top: 250px; left: 420px; }
+        #node-telepathy { top: 250px; left: 620px; }
+        #node-engine { top: 250px; left: 820px; }
+        #node-router { top: 250px; left: 1020px; }
+        
+        /* Side Nodes */
+        #node-memory { top: 100px; left: 1020px; }
+        #node-canvas { top: 400px; left: 1020px; }
+
+        /* Packet Animation */
+        .packet {
+            position: absolute;
+            width: 12px;
+            height: 12px;
+            background-color: var(--packet-color);
+            border-radius: 50%;
+            box-shadow: 0 0 10px var(--packet-color);
+            z-index: 10;
+            display: none; /* Hidden by default */
+            transition: top 0.1s linear, left 0.1s linear;
+        }
+
+        .packet-label {
+            position: absolute;
+            top: -20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0,0,0,0.8);
+            color: #fff;
+            font-size: 0.7rem;
+            padding: 2px 6px;
+            border-radius: 4px;
+            white-space: nowrap;
+            pointer-events: none;
+        }
+
+        /* Controls */
+        #controls {
+            background: var(--card-bg);
+            padding: 1.5rem;
+            border-radius: 12px;
+            margin-bottom: 2rem;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 1rem;
+            width: 90%;
+            max-width: 800px;
+            border: 1px solid #3e3e44;
+        }
+
+        .stage-indicator {
+            font-family: monospace;
+            font-size: 1.2rem;
+            color: var(--accent-primary);
+            background: #121214;
+            padding: 0.5rem 1rem;
+            border-radius: 4px;
+            border: 1px solid #3e3e44;
+        }
+
+        .button-group {
+            display: flex;
+            gap: 1rem;
+        }
+
+        button {
+            background: #3e3e44;
+            color: #fff;
+            border: none;
+            padding: 0.75rem 1.5rem;
+            border-radius: 6px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.2s;
+            font-size: 0.9rem;
+        }
+
+        button:hover {
+            background: #4e4e55;
+        }
+
+        button:active {
+            background: #5e5e66;
+        }
+
+        button.primary {
+            background: var(--accent-primary);
+        }
+        button.primary:hover { background: #724bc9; }
+
+        /* Legend */
+        #legend {
+            display: flex;
+            gap: 2rem;
+            font-size: 0.9rem;
+            color: var(--text-muted);
+            margin-bottom: 2rem;
+        }
+        .legend-item { display: flex; align-items: center; gap: 0.5rem; }
+        .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent-primary); }
+
+        /* Tooltip */
+        .tooltip {
+            position: absolute;
+            background: rgba(0,0,0,0.9);
+            color: #fff;
+            padding: 8px;
+            border-radius: 4px;
+            font-size: 0.8rem;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.2s;
+            z-index: 20;
+            max-width: 200px;
+            text-align: center;
+        }
+
+        /* Responsive adjustments */
+        @media (max-width: 1200px) {
+            #diagram-container { height: 800px; }
+            .node { width: 140px; font-size: 0.8rem; }
+            #node-memory { top: 150px; }
+            #node-canvas { top: 500px; }
+        }
+    </style>
+</head>
+<body>
+
+<header>
+    <h1>How Grace Works</h1>
+    <div class="subtitle">AIVA PC Companion Runtime Architecture</div>
+</header>
+
+<div id="diagram-container">
+    <!-- SVG Lines -->
+    <svg id="connections">
+        <!-- User -> WebUI -->
+        <path d="M 180 270 L 220 270" class="connector" id="line-1" />
+        <!-- WebUI -> rosbridge -->
+        <path d="M 380 270 L 420 270" class="connector" id="line-2" />
+        <!-- rosbridge -> telepathy -->
+        <path d="M 580 270 L 620 270" class="connector" id="line-3" />
+        <!-- telepathy -> Engine -->
+        <path d="M 780 270 L 820 270" class="connector" id="line-4" />
+        <!-- Engine -> Router -->
+        <path d="M 980 270 L 1020 270" class="connector" id="line-5" />
+        
+        <!-- Router -> Ministral (Down) -->
+        <path d="M 1100 270 L 1100 320 L 1100 320" class="connector" id="line-6" style="stroke-dasharray: 5;"/>
+        <!-- Router -> Memory (Up) -->
+        <path d="M 1100 270 L 1100 150 L 1100 150" class="connector" id="line-7" style="stroke-dasharray: 5;"/>
+        <!-- Router -> Canvas (Down) -->
+        <path d="M 1100 270 L 1100 420 L 1100 420" class="connector" id="line-8" style="stroke-dasharray: 5;"/>
+
+        <!-- Response Path (Simplified visual return) -->
+        <path d="M 1020 270 L 980 270" class="connector" id="line-9" style="stroke: #04d361; opacity: 0.3; stroke-dasharray: 10;"/>
+    </svg>
+
+    <!-- Nodes -->
+    <div class="node" id="node-user" style="top: 250px; left: 20px;">
+        <svg class="node-icon" viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+        <div class="node-title">User</div>
+        <div class="node-desc">Speaks or types in browser</div>
+    </div>
+
+    <div class="node" id="node-webui" style="top: 250px; left: 220px;">
+        <svg class="node-icon" viewBox="0 0 24 24"><path d="M20 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 14H4V8l8 5 8-5v10zm-8-7l-4-2.5V15h4v-4z"/></svg>
+        <div class="node-title">Console WebUI</div>
+        <div class="node-desc">Local appearance prefs & config</div>
+    </div>
+
+    <div class="node" id="node-rosbridge" style="top: 250px; left: 420px;">
+        <svg class="node-icon" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg>
+        <div class="node-title">rosbridge</div>
+        <div class="node-desc">WebSocket at 127.0.0.1:9090</div>
+    </div>
+
+    <div class="node" id="node-telepathy" style="top: 250px; left: 620px;">
+        <svg class="node-icon" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg>
+        <div class="node-title">telepathy_receptor</div>
+        <div class="node-desc">ROS 2 adapter node</div>
+    </div>
+
+    <div class="node" id="node-engine" style="top: 250px; left: 820px;">
+        <svg class="node-icon" viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H6l-2 2V4h16v12z"/></svg>
+        <div class="node-title">Interactive Engine</div>
+        <div class="node-desc">Persona (SOUL.md) + Profile (USER.md)</div>
+    </div>
+
+    <div class="node" id="node-router" style="top: 250px; left: 1020px;">
+        <svg class="node-icon" viewBox="0 0 24 24"><path d="M20 13H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1v-6c0-.55-.45-1-1-1zM7 19c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zM20 3H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1V4c0-.55-.45-1-1-1zM7 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"/></svg>
+        <div class="node-title">llama.cpp router</div>
+        <div class="node-desc">Routes by model name (port 8080)</div>
+    </div>
+
+    <!-- Side Nodes -->
+    <div class="node" id="node-memory" style="top: 100px; left: 1020px;">
+        <svg class="node-icon" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1-13h2v6h-2zm0 8h2v2h-2z"/></svg>
+        <div class="node-title">Mind ConversationStore</div>
+        <div class="node-desc">SQLite memory (8-turn window)</div>
+    </div>
+
+    <div class="node" id="node-canvas" style="top: 400px; left: 1020px;">
+        <svg class="node-icon" viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V5h14v14zm-5.04-6.71l-2.96 4.44-2.4-3.2L5 15.17l6.6 8.83 6.6-8.83-4.2-4.68z"/></svg>
+        <div class="node-title">Sidecars</div>
+        <div class="node-desc">Vector Canvas + Imaging</div>
+    </div>
+
+    <!-- Packet Element -->
+    <div id="packet" class="packet">
+        <div class="packet-label" id="packet-label">Data</div>
+    </div>
+
+    <!-- Tooltip -->
+    <div id="tooltip" class="tooltip"></div>
+</div>
+
+<div id="controls">
+    <div class="stage-indicator" id="stage-display">Stage 0/9: Idle</div>
+    <div class="button-group">
+        <button onclick="resetAnimation()">Restart</button>
+        <button onclick="stepBackward()">Step Back</button>
+        <button class="primary" id="play-btn" onclick="togglePlay()">Play</button>
+        <button onclick="stepForward()">Step Forward</button>
+    </div>
+    <div style="font-size: 0.8rem; color: var(--text-muted);">
+        Orchestration: AIVA/launch.sh (Builds workspace, starts router + rosbridge + chat)
+    </div>
+</div>
+
+<div id="legend">
+    <div class="legend-item"><div class="dot"></div> WebUI</div>
+    <div class="legend-item"><div class="dot"></div> rosbridge</div>
+    <div class="legend-item"><div class="dot"></div> telepathy</div>
+    <div class="legend-item"><div class="dot"></div> interactive</div>
+    <div class="legend-item"><div class="dot"></div> llama.cpp</div>
+    <div class="legend-item"><div class="dot"></div> Ministral</div>
+    <div class="legend-item"><div class="dot"></div> memory</div>
+    <div class="legend-item"><div class="dot"></div> Canvas</div>
+</div>
+
+<script>
+    // Configuration
+    const nodes = [
+        { id: 'node-user', x: 20, y: 250, w: 160, h: 70 },
+        { id: 'node-webui', x: 220, y: 250, w: 160, h: 70 },
+        { id: 'node-rosbridge', x: 420, y: 250, w: 160, h: 70 },
+        { id: 'node-telepathy', x: 620, y: 250, w: 160, h: 70 },
+        { id: 'node-engine', x: 820, y: 250, w: 160, h: 70 },
+        { id: 'node-router', x: 1020, y: 250, w: 160, h: 70 },
+        { id: 'node-memory', x: 1020, y: 100, w: 160, h: 70 },
+        { id: 'node-canvas', x: 1020, y: 400, w: 160, h: 70 }
+    ];
+
+    // Define the path stages
+    const pathStages = [
+        { from: 'node-user', to: 'node-webui', label: 'User Input' },
+        { from: 'node-webui', to: 'node-rosbridge', label: 'Config Read' },
+        { from: 'node-rosbridge', to: 'node-telepathy', label: 'WebSocket Handshake' },
+        { from: 'node-telepathy', to: 'node-engine', label: 'ROS 2 Adapter' },
+        { from: 'node-engine', to: 'node-router', label: 'Persona Context' },
+        { from: 'node-router', to: 'node-memory', label: 'Retrieve History', side: 'up' },
+        { from: 'node-router', to: 'node-canvas', label: 'Generate Visuals', side: 'down' },
+        { from: 'node-router', to: 'node-engine', label: 'LLM Response', side: 'return' }, // Simplified return
+        { from: 'node-engine', to: 'node-telepathy', label: 'Synthesize', side: 'return' },
+        { from: 'node-telepathy', to: 'node-rosbridge', label: 'Stream', side: 'return' },
+        { from: 'node-rosbridge', to: 'node-webui', label: 'Render', side: 'return' },
+        { from: 'node-webui', to: 'node-user', label: 'Display', side: 'return' }
+    ];
+
+    let currentStage = 0;
+    let isPlaying = false;
+    let playInterval = null;
+    const packet = document.getElementById('packet');
+    const packetLabel = document.getElementById('packet-label');
+    const stageDisplay = document.getElementById('stage-display');
+    const playBtn = document.getElementById('play-btn');
+
+    // Helper to get center coordinates of an element
+    function getCenter(elementId) {
+        const el = document.getElementById(elementId);
+        return {
+            x: el.offsetLeft + el.offsetWidth / 2,
+            y: el.offsetTop + el.offsetHeight / 2
+        };
+    }
+
+    function movePacketTo(stageIndex) {
+        if (stageIndex >= pathStages.length) {
+            // End of animation
+            isPlaying = false;
+            playBtn.textContent = "Play";
+            clearInterval(playInterval);
+            return;
+        }
+
+        const stage = pathStages[stageIndex];
+        const startNode = document.getElementById(stage.from);
+        const endNode = document.getElementById(stage.to);
+        
+        const start = getCenter(stage.from);
+        const end = getCenter(stage.to);
+
+        // Calculate distance for animation
+        const dist = Math.hypot(end.x - start.x, end.y - start.y);
+        
+        // Set packet position
+        packet.style.display = 'block';
+        packetLabel.textContent = stage.label;
+        
+        // Simple linear interpolation for movement
+        // We will use a simple CSS transition for smoothness, but for "Step" we need instant
+        // For Play, we rely on CSS transition set in JS
+        
+        // Reset transition for instant step
+        packet.style.transition = 'none';
+        packet.style.left = start.x + 'px';
+        packet.style.top = start.y + 'px';
+        
+        // Force reflow
+        void packet.offsetWidth;
+
+        // Animate to end
+        packet.style.transition = 'top 0.5s linear, left 0.5s linear';
+        packet.style.left = end.x + 'px';
+        packet.style.top = end.y + 'px';
+
+        // Update UI
+        stageDisplay.textContent = `Stage ${stageIndex + 1}/${pathStages.length}: ${stage.label}`;
+    }
+
+    function stepForward() {
+        if (currentStage < pathStages.length) {
+            movePacketTo(currentStage);
+            currentStage++;
+        }
+    }
+
+    function stepBackward() {
+        if (currentStage > 0) {
+            currentStage--;
+            movePacketTo(currentStage);
+        }
+    }
+
+    function resetAnimation() {
+        clearInterval(playInterval);
+        isPlaying = false;
+        playBtn.textContent = "Play";
+        currentStage = 0;
+        packet.style.display = 'none';
+        stageDisplay.textContent = "Stage 0/9: Idle";
+    }
+
+    function togglePlay() {
+        if (isPlaying) {
+            isPlaying = false;
+            playBtn.textContent = "Play";
+            clearInterval(playInterval);
+        } else {
+            isPlaying = true;
+            playBtn.textContent = "Pause";
+            if (currentStage >= pathStages.length) {
+                currentStage = 0;
+            }
+            playInterval = setInterval(() => {
+                if (isPlaying) {
+                    stepForward();
+                }
+            }, 1500); // Delay between steps
+        }
+    }
+
+    // Initialize
+    window.onload = () => {
+        // Center the diagram container roughly
+        const container = document.getElementById('diagram-container');
+        // Basic responsiveness logic could go here
+    };
+
+    // Tooltip logic
+    document.querySelectorAll('.node').forEach(node => {
+        node.addEventListener('mouseenter', (e) => {
+            const tooltip = document.getElementById('tooltip');
+            const title = node.querySelector('.node-title').textContent;
+            const desc = node.querySelector('.node-desc').textContent;
+            tooltip.innerHTML = `<strong>${title}</strong><br>${desc}`;
+            tooltip.style.opacity = 1;
+            tooltip.style.left = (e.clientX + 15) + 'px';
+            tooltip.style.top = (e.clientY + 15) + 'px';
+        });
+
+        node.addEventListener('mouseleave', () => {
+            document.getElementById('tooltip').style.opacity = 0;
+        });
+    });
+
+</script>
+</body>
+</html>
