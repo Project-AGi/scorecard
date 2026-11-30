@@ -187,9 +187,11 @@ def static_checks(html: str) -> list[dict]:
         ok, detail = _forbidden_check(low, w)
         out.append({"name": f"excludes_{w}", "ok": ok,
                     "detail": f"{detail}: {w}"})
-    has_anim = ("@keyframes" in low or "requestanimationframe" in low)
+    has_anim = ("@keyframes" in low or "requestanimationframe" in low
+                or "transition:" in low or "transition " in low)
     out.append({"name": "has_animation", "ok": has_anim,
-                "detail": "keyframes/rAF found" if has_anim else "no CSS/JS animation detected"})
+                "detail": ("keyframes/rAF/transition found" if has_anim
+                           else "no CSS/JS animation detected")})
     for ctl in ["play", "pause", "step", "restart"]:
         out.append({"name": f"control_{ctl}", "ok": ctl in low,
                     "detail": f"{'found' if ctl in low else 'MISSING'} button/label: {ctl}"})
@@ -250,6 +252,8 @@ def browser_check(html_path: Path) -> dict:
                 "detail": "playwright not installed; static checks only"}
     errors: list[str] = []
     notes: list[str] = []
+    # DOM + screenshot metrics (collected regardless of pass/fail)
+    dom: dict = {}
     try:
         with sync_playwright() as p:
             b = p.chromium.launch(headless=True)
@@ -259,8 +263,37 @@ def browser_check(html_path: Path) -> dict:
                 pg.on("pageerror", lambda e: errors.append(str(e)))
                 pg.goto(f"file://{html_path.resolve()}", wait_until="load", timeout=30000)
                 pg.wait_for_timeout(4000)
+                # DOM counts
+                try:
+                    dom = pg.evaluate("""() => {
+                        const q = (s) => document.querySelectorAll(s).length;
+                        const visible = (s) => [...document.querySelectorAll(s)].filter(e => {
+                            const r = e.getBoundingClientRect();
+                            return r.width > 0 && r.height > 0;
+                        }).length;
+                        return {
+                            svg: q('svg'), rect: q('rect'), circle: q('circle'),
+                            path: q('path'), text: q('text'), g: q('g'),
+                            line: q('line'), polygon: q('polygon'), ellipse: q('ellipse'),
+                            button: q('button'), canvas: q('canvas'),
+                            visible_text_nodes: visible('text,span,div,p,h1,h2,h3,h4,h5,h6,button,label'),
+                        };
+                    }""")
+                except Exception as e:
+                    dom = {"error": str(e)}
                 pg.screenshot(path=str(html_path.with_suffix(".png")), full_page=True)
+                # pixel variance (blank vs drawn)
+                try:
+                    from PIL import Image, ImageStat
+                    im = Image.open(html_path.with_suffix(".png")).convert("L")
+                    stat = ImageStat.Stat(im)
+                    dom["pixel_std"] = round(stat.stddev[0], 2)
+                    dom["pixel_mean"] = round(stat.mean[0], 2)
+                except Exception as e:
+                    dom["pixel_std"] = None
                 before = _stage_text(pg)
+                # motion diff: screenshot before Play
+                pg.screenshot(path=str(html_path.with_name(html_path.stem + "_t0.png")), full_page=True)
                 stepped = False
                 if _click_first(pg, STEP_SELS):
                     pg.wait_for_timeout(1500)
@@ -275,22 +308,43 @@ def browser_check(html_path: Path) -> dict:
                     after_play = _stage_text(pg)
                     played = bool(after_play) and after_play != before
                     notes.append(f"play: {before!r} -> {after_play!r}")
+                    pg.screenshot(path=str(html_path.with_name(html_path.stem + "_t1.png")), full_page=True)
+                    # motion diff
+                    try:
+                        from PIL import Image, ImageChops
+                        a = Image.open(html_path.with_name(html_path.stem + "_t0.png")).convert("L")
+                        b = Image.open(html_path.with_name(html_path.stem + "_t1.png")).convert("L")
+                        diff = list(ImageChops.difference(a, b).getdata())
+                        changed = sum(1 for x in diff if x > 10)
+                        dom["motion_changed_pixels_pct"] = round(100.0 * changed / len(diff), 2)
+                    except Exception:
+                        dom["motion_changed_pixels_pct"] = None
                 else:
                     notes.append("play: no play control clickable")
+                    dom["motion_changed_pixels_pct"] = None
             finally:
                 b.close()
     except Exception as e:
-        return {"ran": True, "ok": False, "detail": f"browser launch/load failed: {e}"}
+        return {"ran": True, "ok": False, "detail": f"browser launch/load failed: {e}", "dom": dom}
     ok_errors = not errors
     ok_func = stepped and played
-    ok = ok_errors and ok_func
+    # non-blank check
+    non_blank = (dom.get("pixel_std") or 0) > 5.0
+    # has real motion
+    motion = (dom.get("motion_changed_pixels_pct") or 0) > 1.0
+    # has drawn content (svg elements)
+    has_content = (dom.get("svg", 0) + dom.get("rect", 0) + dom.get("circle", 0) + dom.get("path", 0)) > 5
+    ok = ok_errors and ok_func and non_blank and motion and has_content
     detail = ("; ".join([
         "zero console errors" if ok_errors else f"{len(errors)} console error(s): {errors[:3]}",
         ("controls advance stage" if ok_func
          else f"controls STUCK (step={stepped}, play={played})"),
+        f"non_blank={non_blank} (std={dom.get('pixel_std')})",
+        f"motion={motion} ({dom.get('motion_changed_pixels_pct')}% pixels changed)",
+        f"has_content={has_content} (svg={dom.get('svg',0)} rects={dom.get('rect',0)} circles={dom.get('circle',0)} paths={dom.get('path',0)})",
         *notes,
     ]))
-    return {"ran": True, "ok": ok, "detail": detail}
+    return {"ran": True, "ok": ok, "detail": detail, "dom": dom}
 
 
 def main() -> None:
@@ -338,13 +392,27 @@ def main() -> None:
         pass
 
     checks = static_checks(html)
-    checks.append({"name": "browser_zero_errors", **browser_check(html_path)})
+    bres = browser_check(html_path)
+    checks.append({"name": "browser_zero_errors", **bres})
+    dom_metrics = bres.get("dom", {})
+    # Promote DOM/screenshot metrics to first-class checks
+    checks.append({"name": "non_blank_render",
+                   "ok": bool((dom_metrics.get("pixel_std") or 0) > 5.0),
+                   "detail": f"pixel_std={dom_metrics.get('pixel_std')}"})
+    checks.append({"name": "has_drawn_content",
+                   "ok": bool((dom_metrics.get("svg", 0) + dom_metrics.get("rect", 0) +
+                               dom_metrics.get("circle", 0) + dom_metrics.get("path", 0)) > 5),
+                   "detail": f"svg={dom_metrics.get('svg',0)} rect={dom_metrics.get('rect',0)} circle={dom_metrics.get('circle',0)} path={dom_metrics.get('path',0)}"})
+    checks.append({"name": "has_real_motion",
+                   "ok": bool((dom_metrics.get("motion_changed_pixels_pct") or 0) > 1.0),
+                   "detail": f"{dom_metrics.get('motion_changed_pixels_pct')}% pixels changed after Play"})
     passed = sum(1 for c in checks if c.get("ok") is True)
     failed = [c["name"] for c in checks if c.get("ok") is False]
     report = {"label": a.label, "model": a.model, "base_url": a.base_url,
               "bytes": len(html), "passed": passed, "total": len(checks),
               "failed": failed, "checks": checks,
-              "elapsed_s": time.perf_counter() - started}
+              "elapsed_s": time.perf_counter() - started,
+              "dom_metrics": dom_metrics}
     (a.output / f"{a.label}.checks.json").write_text(json.dumps(report, indent=2))
     (a.output / f"{a.label}.meta.json").write_text(json.dumps(
         {"model": a.model, "max_tokens": a.max_tokens,
