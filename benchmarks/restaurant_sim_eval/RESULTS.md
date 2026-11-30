@@ -20,18 +20,27 @@ Playable single-file restaurant game, 7-9 automated checks. Full protocol in
 
 Ranked best → worst:
 
-| Rank | Model | Checks | Finish | Elapsed | TTFT | Decode tok/s | Comp tokens | VRAM peak (G0/G1) | PNG | Notes |
-|---:|---|---:|---|---:|---:|---:|---:|---:|---|---|
-| 1 | swift1.5-qwen3.8-27b | 20/20 | stop | 782s | 208.4s | 19.8 | 16,165 | 6.1 / 7.6 GB | desktop + ended + mobile | Best. Perfect score (20/20). Clean finish, all screenshots. No errors. Slowest (782s) but complete. |
-| 2 | inkling-2-mini | 18/19 | stop | 612s | 96.4s | 41.1 | 21,185 | 10.6 / 7.5 GB | desktop + ended | Game works (seat, cook, serve, pay, pause, resume). Only restart button timed out in test harness. |
-| 3 | occamy1.0-apex | 7/9 | stop | 236s | 50.2s | 111.0 | 20,645 | 11.3 / 11.5 GB | desktop | Most raw checks but JS bug (`cANVAS_H is not defined`). Scenario crashed. |
-| 4 | occamy1.0-i1 | 6/7 | stop | 238s | 40.5s | 124.3 | 24,544 | 11.0 / 11.7 GB | none | Game actually works (verified manually: seat, pause, resume). Test harness bug (`#start-day` vs `#start-day-welcome`). No PNG (crashed before screenshot). |
-| 5 | bonsai2.5-27b | 7/8 | stop | 582s | — | — (llama.cpp) | — | 6.7 / 5.1 GB | desktop | Clean finish, 7/8 checks. No JS errors. Desktop screenshot. Scenario crashed (button timeout). |
-| 6 | ornith1.5-35b | 5/7 | stop | 164s | 38.0s | 146.7 | 18,517 | 8.4 / 9.1 GB | none | Clean finish, no JS errors, but can't start game (button timeout). Fast. |
-| 7 | agents-a1-35b | 4/8 | stop | 116s | 18.2s | 90.7 | 8,899 | 5.9 / 5.8 GB | desktop | JS null error (`Cannot read properties of null`). Fewest tokens, fastest, but broken. |
-| 8 | joyfox-qwen3.6-35b | 3/8 | length (truncated) | 259–286s | 16.1–82.4s | 118.3–138.8 | 24,576–31,976 | 11.5–11.6 / 11.5 GB | desktop | Always truncates. `startDay is not defined`. More tokens (32K) made it worse. |
+| Rank | Model | Checks | Finish | Elapsed | TTFT | Decode tok/s | Comp tokens | VRAM peak (G0/G1) | PNG |
+|---:|---|---:|---|---:|---:|---:|---:|---:|---|
+| 1 | swift1.5-qwen3.8-27b | 20/20 | stop | 782s | 208.4s | 27.7 | 16,165 | 6.1 / 7.6 GB | desktop + ended + mobile |
+| 2 | inkling-2-mini | 18/19 | stop | 612s | 96.4s | 41.1 | 21,185 | 10.6 / 7.5 GB | desktop + ended |
+| 3 | occamy1.0-apex | 7/9 | stop | 236s | 50.2s | 111.0 | 20,645 | 11.3 / 11.5 GB | desktop |
+| 4 | occamy1.0-i1 | 6/7 | stop | 238s | 40.5s | 124.3 | 24,544 | 11.0 / 11.7 GB | none |
+| 5 | bonsai2.5-27b | 7/8 | stop | 582s | — | — | — | 6.7 / 5.1 GB | desktop |
+| 6 | ornith1.5-35b | 5/7 | stop | 164s | 38.0s | 146.7 | 18,517 | 8.4 / 9.1 GB | none |
+| 7 | agents-a1-35b | 4/8 | stop | 116s | 18.2s | 90.7 | 8,899 | 5.9 / 5.8 GB | desktop |
+| 8 | joyfox-qwen3.6-35b | 3/8 | length | 259–286s | 16.1–82.4s | 118.3–138.8 | 24,576–31,976 | 11.5–11.6 / 11.5 GB | desktop |
 
-Notes: No model produced a fully working game in one shot except Swift (20/20). Inkling is second-best (18/19, clean finish, desktop+ended screenshots). Occamy i1's game is actually playable but the test harness couldn't auto-click the right button. Occamy apex has the most checks (7/9) but a real JS bug. JoyFox truncates regardless of token budget. Bonsai (7/8) is clean but scenario crashed. Swift is the only model with a perfect score and all 3 screenshots (desktop, ended, mobile).
+### Notes
+
+- **Swift** is the only perfect score (20/20) with all 3 screenshots (desktop, ended, mobile). Slowest (782s) but complete.
+- **Inkling** is second-best (18/19, clean finish, desktop+ended screenshots). Game works (seat, cook, serve, pay, pause, resume). Only restart button timed out in test harness.
+- **Occamy apex** has most raw checks (7/9) but a real JS bug (`cANVAS_H is not defined`). Scenario crashed.
+- **Occamy i1** game is actually playable (verified manually: seat, pause, resume). Test harness bug (`#start-day` vs `#start-day-welcome`). No PNG (crashed before screenshot).
+- **Bonsai** (7/8) clean finish, desktop screenshot. Scenario crashed (button timeout). No JS errors.
+- **Ornith** (5/7) clean finish, no JS errors, but can't start game (button timeout). Fast.
+- **Agents-A1** (4/8) fastest (116s) but broken (JS null error). Desktop screenshot.
+- **JoyFox** (3/8) always truncates. `startDay is not defined`. More tokens (32K) made it worse.
 
 ### JoyFox 24K run (max_tokens 24576)
 
