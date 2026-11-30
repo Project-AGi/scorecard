@@ -237,6 +237,19 @@ Run 2 — 32K context (ctx 32768, 16K output cap):
 
 Notes: Run 1 used 4K context; Run 2 used 32K context (mislabeled "16k"). Scores/throughput are not directly comparable across runs due to different context budgets. JoyFox is unstable (5/21 → 20/21 → 7/21 across runs). Ornith outputs planning prose instead of HTML.
 
+Run 3 — 16K context (ctx 16384, 16K output cap, reasoning cap 4096, RustingStrata, temp 0):
+| Rank | Model | Checks (3 runs) | Elapsed (avg) | TTFT | Decode tok/s | VRAM peak (G0/G1) | Controls work | Notes |
+|---:|---|---:|---:|---:|---:|---:|---|---|
+| 1 | bonsai-2.5 | 21/21 ×3 | 530s | 136s | — (llama.cpp) | 6.4–6.9 / 4.8–4.9 GB | yes | Most consistent; clean finish; zero errors. Slowest (513–550s). |
+| 2 | swift1.5-qwen3.8-27B | 21/21 ×3 | 662s | 208s | 27–30 | 6.1–6.6 / 7.3–7.5 GB | yes | Perfect scores all 3 runs. Slowest decode (27–30 tok/s). Highest VRAM. |
+| 3 | agents-a1-abliterated-35b | 20,20,21/21 | 98s | 10–31s | 98–101 | 5.8 / 5.8 GB | yes (run3) | Fast, improving across runs. Run3 hit 21/21. Best speed. |
+| 4 | occamy-i1 | 20/21 ×3 | 151s | 40s | 139 | 11.5–11.7 / 11.5–11.6 GB | Step only (Play dead) | Very consistent (20/21 all 3). Richest illustrations (14 SVGs). High VRAM (~23GB both GPUs). |
+| 5 | occamy-apex | 21,20,19/21 | 157s | 5–49s | 97–121 | 11.5–11.6 / 11.5 GB | yes (run1) | Degrading (21→19). 5 console errors on run3. No better than occamy-i1. |
+| 6 | joyfox-qwen3.6-35b-a3b-rp | 19,15,17/21 | 119s | 5–29s | 114–132 | 11.5–11.6 / 11.5 GB | yes (run1) | Highly unstable. Run1 short (4.5K tok, stop); runs 2/3 truncated (15.6K, length). |
+| 7 | ornith-1.5-35b-a3b-heretic | 17/21 ×3 | 131s | 38s | 164–173 | 8.9 / 9.2 GB | STUCK | Planning prose, no HTML. Fastest decode but unusable. Consistent failure. |
+| 8 | inkling-2-mini | 17/21 ×3 | 423s | 98–106s | — | 11.0 / 7.5 GB | STUCK | Planning prose. Slowest non-swift (421–446s). Low throughput. |
+
+Notes: Run 3 used 16K context with 4096 reasoning budget (RustingStrata, temp 0). All runs deterministic at temp 0 but JoyFox shows instability (likely thinking-budget pressure). VRAM peak per GPU. Bonsai uses llama.cpp (no token throughput in eval). Inkling decode tok/s not captured (streaming batched).
 
 ### Canvas Eval — lighthouse matrix (T1, structural /10)
 
