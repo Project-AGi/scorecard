@@ -18,7 +18,36 @@ Ranked best → worst:
 | 7 | ornith-1.5-35b-a3b-heretic | 17/21 ×3 | 131s | 38s | 164–173 | 8.9 / 9.2 GB | STUCK | Planning prose, no HTML. Fastest decode but unusable. Consistent failure. |
 | 8 | inkling-2-mini | 17/21 ×3 | 423s | 98–106s | — | 11.0 / 7.5 GB | STUCK | Planning prose. Slowest non-swift (421–446s). Low throughput. |
 
-Per-run detail (elapsed, TTFT, decode tok/s, completion tokens, VRAM peak, finish reason) is in each run's `generation.json` under `results/<model>-16k-x3/run{1,2,3}/`.
+### Per-run detail (Run 3, 16K context)
+
+| Model | Run | Checks | Elapsed | TTFT | Decode tok/s | Comp tok | Finish | VRAM peak (G0/G1 MiB) |
+|---|---:|---:|---:|---:|---:|---:|---|---:|
+| agents-a1 | 1 | 20/21 | 101s | 31.1s | 98.4 | 6,849 | stop | 5,857 / 5,855 |
+| agents-a1 | 2 | 20/21 | 78s | 10.4s | 100.0 | 6,780 | stop | 5,847 / 5,849 |
+| agents-a1 | 3 | 21/21 | 117s | 16.4s | 100.8 | 10,134 | stop | 5,818 / 5,849 |
+| bonsai-2.5 | 1 | 21/21 | 550s | 143.7s | — (llama.cpp) | — | stop | 6,856 / 4,925 |
+| bonsai-2.5 | 2 | 21/21 | 517s | 133.4s | — (llama.cpp) | — | stop | 6,859 / 4,791 |
+| bonsai-2.5 | 3 | 21/21 | 513s | 130.9s | — (llama.cpp) | — | stop | 6,425 / 4,791 |
+| joyfox | 1 | 19/21 | 68s | — | — | 4,474 | stop | 11,458 / 11,489 |
+| joyfox | 2 | 15/21 | 147s | 29.2s | 132.4 | 15,558 | length | 11,437 / 11,489 |
+| joyfox | 3 | 17/21 | 142s | 5.3s | 113.8 | 15,558 | length | 11,596 / 11,493 |
+| occamy-apex | 1 | 21/21 | 130s | 9.4s | 96.7 | 11,620 | stop | 11,590 / 11,455 |
+| occamy-apex | 2 | 20/21 | 165s | 5.2s | 97.7 | 15,558 | length | 11,497 / 11,455 |
+| occamy-apex | 3 | 19/21 | 177s | 49.1s | 121.3 | 15,558 | length | 11,640 / 11,455 |
+| occamy-i1 | 1 | 20/21 | 151s | 40.3s | 138.7 | 15,325 | stop | 11,544 / 11,563 |
+| occamy-i1 | 2 | 20/21 | 151s | 40.5s | 138.8 | 15,325 | stop | 11,591 / 11,563 |
+| occamy-i1 | 3 | 20/21 | 151s | 40.2s | 138.9 | 15,325 | stop | 11,655 / 11,563 |
+| ornith | 1 | 17/21 | 128s | 38.3s | 172.6 | 15,558 | length | 8,869 / 9,211 |
+| ornith | 2 | 17/21 | 134s | 38.4s | 163.5 | 15,558 | length | 8,854 / 9,211 |
+| ornith | 3 | 17/21 | 131s | 38.3s | 167.6 | 15,558 | length | 8,857 / 9,211 |
+| swift | 1 | 21/21 | 639s | 203.4s | 29.9 | 13,033 | stop | 6,124 / 7,289 |
+| swift | 2 | 21/21 | 678s | 201.2s | 27.3 | 13,033 | stop | 6,582 / 7,289 |
+| swift | 3 | 21/21 | 669s | 218.9s | 29.0 | 13,033 | stop | 6,411 / 7,451 |
+| inkling | 1 | 17/21 | 436s | 106.3s | — | — | None | 11,000 / 7,529 |
+| inkling | 2 | 17/21 | 421s | 99.0s | — | — | None | 11,097 / 7,529 |
+| inkling | 3 | 17/21 | 411s | 97.9s | — | — | None | 10,844 / 7,491 |
+
+Per-run raw data (elapsed, TTFT, tokens, VRAM, finish reason) is in each run's `generation.json` under `results/<model>-16k-x3/run{1,2,3}/`.
 
 ## Run 2 — 32K context (ctx 32768, 16K output cap)
 
