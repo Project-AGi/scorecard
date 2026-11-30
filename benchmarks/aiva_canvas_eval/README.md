@@ -61,7 +61,7 @@ optional multimodal judge that scores the rendered image against the brief.
 When this scorecard checkout sits inside the AGi workspace, the harness finds
 the AGi source checkout automatically; set `AGI_REPO` when it is elsewhere.
 Rendering also requires a Console checkout at `AGI_REPO/AIVA/console` containing
-the Canvas evaluation replay hook. Set `GRACE_CONSOLE_DIR` to its checkout if
+the Canvas evaluation replay hook. Set `AIVA_CONSOLE_DIR` to its checkout if
 it lives elsewhere. Record the Console revision with each run: its browser
 renderer determines the generated PNGs. Network requests from the rendering
 browser are blocked. Prior SVG-rendered images should not be treated as the
