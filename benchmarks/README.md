@@ -9,8 +9,8 @@ Choose benchmarks that exercise capabilities Grace has or is preparing to add. K
 - [Companion safety](companion_safety/README.md): INTIMA and AICompanionBench readiness, protocols, and artifact requirements.
 - [EQ-Bench and Creative Writing](eqbench/README.md): pinned EQ-Bench v4 and Creative Writing v3 plans; historical EQ-Bench v2 results remain separately labeled.
 - [EvalPlus](evalplus/README.md): HumanEval+ and MBPP+ code-generation correctness.
-- [Grace Canvas Eval](grace_canvas_eval/README.md): Grace's canvas tool tasks.
-- [Grace Chatbot Eval](grace_chatbot_eval/README.md): blind pairwise conversation preference.
+- [Grace Canvas Eval](aiva_canvas_eval/README.md): Grace's canvas tool tasks.
+- [Grace Chatbot Eval](aiva_chat_eval/README.md): blind pairwise conversation preference.
 - [IFEval](ifeval/README.md): strict and loose instruction following.
 - [IFBench](ifbench/README.md): single-turn and fixed-history multi-turn instruction following, reported separately.
 - [LiveCodeBench](livecodebench/README.md): pinned release_v6 code-generation baseline and official pass@k scoring.

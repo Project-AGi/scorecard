@@ -127,9 +127,9 @@ Notes: Occamy has no MTP head; Ornith MTP gives +28% over ngram-only. Inkling ha
 | [EQ-Bench v2 (historical)](benchmarks/eqbench/README.md) | Emotion recognition — rating 4 emotions per scenario | 171 | temp 0.01, max_tokens 60, up to 3 parse attempts | yes (official full-scale) |
 | [EQ-Bench v4 / Creative Writing v3](benchmarks/eqbench/README.md) | Applied emotional/social intelligence / judged writing quality | 120 personas / 32 prompts × 3 | Pinned official protocols and judges; v4 uses 16-message conversations; writing temp 0.7, min_p 0.1 | yes (official; runs pending) |
 | [EvalPlus](benchmarks/evalplus/README.md) | Code-generation correctness on HumanEval+ and MBPP+ with expanded tests | dataset-specific | Greedy generation; official sandbox/scorer; pin package and image for each run | yes (official EvalPlus scorer) |
-| [Canvas Eval](benchmarks/grace_canvas_eval/README.md) | `canvas_draw` tool-call validity and drawing quality | 8 tasks / T1 matrix | Production DRAW_INSTRUCTIONS, temp 0.0, max_tokens 6144 | scene-graph checks + deterministic structural scorer (T1); VLM judge secondary-only |
+| [Canvas Eval](benchmarks/aiva_canvas_eval/README.md) | `canvas_draw` tool-call validity and drawing quality | 8 tasks / T1 matrix | Production DRAW_INSTRUCTIONS, temp 0.0, max_tokens 6144 | scene-graph checks + deterministic structural scorer (T1); VLM judge secondary-only |
 | [AIVA Eval](benchmarks/aiva_archie_eval/README.md) | Single-file HTML explainer generation with structural and browser interaction checks | 1 page / 21 checks | 32K context, 16K output cap, reasoning cap 2K; sequential model runs; reports generation and total elapsed time | custom automated checks; no visual-quality judge |
-| [Chatbot](benchmarks/grace_chatbot_eval/README.md) | Persona fit: warmth, coherence, persona, overall | 6 scripts / 21 turns | SOUL.md + timestamp, temp 0.7, blind pairwise rating | human rater; Elo K=32 |
+| [Chatbot](benchmarks/aiva_chat_eval/README.md) | Persona fit: warmth, coherence, persona, overall | 6 scripts / 21 turns | SOUL.md + timestamp, temp 0.7, blind pairwise rating | human rater; Elo K=32 |
 | [IFEval](benchmarks/ifeval/README.md) | Verifiable instruction/format compliance on final responses | 541 | temp 0.0, max_tokens 14336, raw prompt, no system prompt | yes (Google Research scorer, vendored) |
 | [IFBench single-turn](benchmarks/ifbench/README.md) | Precise instruction following | 300 | Pinned test data, temp 0, one response, prompt-level loose accuracy primary | yes (pinned official library) |
 | [IFBench multi-turn](benchmarks/ifbench/README.md) | Constraint isolation in released fixed conversation history | 1,387 | Pinned `ifbench_constraints/test`, temp 0, generate final response only | yes (pinned official library) |
@@ -309,7 +309,7 @@ against one another or compared with BFCL V4 leaderboard scores.
 **Historical pipeline results:** the corrected protocol forwards reasoning effort
 and preserves the draft during review. Existing review deltas and effort-labelled
 runs need rerunning; the table below has not been recomputed. See the
-[corrected pipeline notes](benchmarks/grace_canvas_eval/README.md#corrected-pipeline-protocol-version-2).
+[corrected pipeline notes](benchmarks/aiva_canvas_eval/README.md#corrected-pipeline-protocol-version-2).
 
 Eight tasks scored from the canvas engine's own scene graph — no reference
 images, no judge. `check_score` is the fraction of per-task checks passed
