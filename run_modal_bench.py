@@ -181,7 +181,7 @@ BENCHES = {
 }
 
 
-GROUPS = [("official", "OFFICIAL STANDARDS"), ("grace", "GRACE CUSTOM")]
+GROUPS = [("official", "OFFICIAL STANDARDS"), ("grace", "AIVA CUSTOM")]
 
 def pick(options: dict, title: str) -> str:
     print(f"\n{title}")
