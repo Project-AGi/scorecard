@@ -42,10 +42,3 @@ Ranked best → worst:
 - **Agents-A1** (4/8) fastest (116s) but broken (JS null error). Desktop screenshot.
 - **JoyFox** (3/8) always truncates. `startDay is not defined`. More tokens (32K) made it worse.
 
-### JoyFox 24K run (max_tokens 24576)
-
-| Checks | Finish | Elapsed | Comp tokens | VRAM peak (G0/G1) | PNG |
-|---:|---|---:|---:|---:|---|
-| 3/8 | length (truncated) | 259s | 24,576 | 11.6 / 11.5 GB | desktop |
-
-Notes: Same failure as 32K run. `startDay is not defined`. Truncated at token cap.
