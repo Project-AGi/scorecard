@@ -32,10 +32,3 @@ Ranked best → worst:
 
 Notes: No model produced a fully working game in one shot. Inkling is the clear winner (18/19, clean finish, desktop+ended screenshots). Occamy i1's game is actually playable but the test harness couldn't auto-click the right button. Occamy apex has the most checks (7/9) but a real JS bug. JoyFox truncates regardless of token budget. Bonsai (7/8) is second-best after inkling — clean finish, desktop screenshot. Swift not yet tested.
 
-### JoyFox 24K run (max_tokens 24576)
-
-| Checks | Finish | Elapsed | Comp tokens | VRAM peak (G0/G1) | PNG |
-|---:|---|---:|---:|---:|---|
-| 3/8 | length (truncated) | 259s | 24,576 | 11.6 / 11.5 GB | desktop |
-
-Notes: Same failure as 32K run. `startDay is not defined`. Truncated at token cap.
