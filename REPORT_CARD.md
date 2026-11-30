@@ -210,61 +210,16 @@ the unbiased estimator handles this).
 Nymphaea trades ~2pp on HumanEval for +5.5pp/+6.3pp on MBPP — the RP
 finetune did not cost code ability overall.
 
-## AIVA Eval results (Project AGi explainer, 21 automated checks)
+## Results summary
 
-Run 1 — 4K context (ctx 4096, 16K output cap):
-| Rank | Model | Checks | Bytes | SVG | @keyframes | rAF | Buttons | Console errors | Controls work |
-|---:|---|---:|---:|---:|---:|---:|---:|---:|---|
-| 1 | bonsai-2.5 | 21/21 | 27.2KB | 1 | 1 | 2 | 4 | 0 | yes |
-| 2 | swift1.5-qwen3.8-27B | 21/21 | 21.3KB | 1 | 2 | 2 | 4 | 0 | yes |
-| 3 | agents-a1-abliterated-35b | 20/21 | 22.2KB | 1 | 1 | 4 | 4 | 0 | yes |
-| 4 | joyfox-qwen3.6-35b-a3b-rp | 20/21 | 10.7KB | 0 | 0 | 2 | 4 | 0 | yes |
-| 5 | occamy-apex | 20/21 | 31.2KB | 11 | 4 | 2 | 4 | 0 | STUCK |
-| 6 | occamy-i1 | 20/21 | 31.1KB | 14 | 2 | 2 | 3 | 0 | STUCK |
-| 7 | ornith-1.5-35b-a3b-heretic | 17/21 | 43.5KB | 0 | 0 | 0 | 0 | 0 | STUCK (planning prose, no HTML) |
+Detailed per-eval results (run tables, metrics, notes) are in each
+benchmark's own file:
 
-Run 2 — 32K context (ctx 32768, 16K output cap):
-| Rank | Model | Checks | Bytes | SVG | @keyframes | rAF | Buttons | Console errors | Controls work |
-|---:|---|---:|---:|---:|---:|---:|---:|---:|---|
-| 1 | bonsai-2.5 | 21/21 | 27.2KB | 1 | 1 | 2 | 4 | 0 | yes |
-| 2 | inkling-2-mini | 21/21 | 30.2KB | 1 | 1 | 2 | 4 | 0 | yes |
-| 3 | swift1.5-qwen3.8-27B | 21/21 | 24.7KB | 1 | 0 | 4 | 4 | 0 | yes |
-| 4 | agents-a1-abliterated-35b | 20/21 | 19.2KB | 9 | 1 | 0 | 4 | 0 | Play only (Step stuck) |
-| 5 | occamy-i1 | 20/21 | 32.6KB | 10 | 0 | 1 | 3 | 0 | yes |
-| 6 | occamy-apex | 20/21 | 34.8KB | 1 | 0 | 2 | 3 | 5 | controls STUCK |
-| 7 | ornith-1.5-35b-a3b-heretic | 19/21 | 24.7KB | 16 | 1 | 4 | 3 | 1 | controls STUCK |
-| 8 | joyfox-qwen3.6-35b-a3b-rp | 7/21 | 38.2KB | 1 | 0 | 0 | 0 | 0 | STUCK (only 2/9 required words) |
-
-Notes: Run 1 used 4K context; Run 2 used 32K context (mislabeled "16k"). Scores/throughput are not directly comparable across runs due to different context budgets. JoyFox is unstable (5/21 → 20/21 → 7/21 across runs). Ornith outputs planning prose instead of HTML.
-
-Run 3 — 16K context (ctx 16384, 16K output cap, reasoning cap 4096, RustingStrata, temp 0):
-| Rank | Model | Checks (3 runs) | Elapsed (avg) | TTFT | Decode tok/s | VRAM peak (G0/G1) | Controls work | Notes |
-|---:|---|---:|---:|---:|---:|---:|---|---|
-| 1 | bonsai-2.5 | 21/21 ×3 | 530s | 136s | — (llama.cpp) | 6.4–6.9 / 4.8–4.9 GB | yes | Most consistent; clean finish; zero errors. Slowest (513–550s). |
-| 2 | swift1.5-qwen3.8-27B | 21/21 ×3 | 662s | 208s | 27–30 | 6.1–6.6 / 7.3–7.5 GB | yes | Perfect scores all 3 runs. Slowest decode (27–30 tok/s). Highest VRAM. |
-| 3 | agents-a1-abliterated-35b | 20,20,21/21 | 98s | 10–31s | 98–101 | 5.8 / 5.8 GB | yes (run3) | Fast, improving across runs. Run3 hit 21/21. Best speed. |
-| 4 | occamy-i1 | 20/21 ×3 | 151s | 40s | 139 | 11.5–11.7 / 11.5–11.6 GB | Step only (Play dead) | Very consistent (20/21 all 3). Richest illustrations (14 SVGs). High VRAM (~23GB both GPUs). |
-| 5 | occamy-apex | 21,20,19/21 | 157s | 5–49s | 97–121 | 11.5–11.6 / 11.5 GB | yes (run1) | Degrading (21→19). 5 console errors on run3. No better than occamy-i1. |
-| 6 | joyfox-qwen3.6-35b-a3b-rp | 19,15,17/21 | 119s | 5–29s | 114–132 | 11.5–11.6 / 11.5 GB | yes (run1) | Highly unstable. Run1 short (4.5K tok, stop); runs 2/3 truncated (15.6K, length). |
-| 7 | ornith-1.5-35b-a3b-heretic | 17/21 ×3 | 131s | 38s | 164–173 | 8.9 / 9.2 GB | STUCK | Planning prose, no HTML. Fastest decode but unusable. Consistent failure. |
-| 8 | inkling-2-mini | 17/21 ×3 | 423s | 98–106s | — | 11.0 / 7.5 GB | STUCK | Planning prose. Slowest non-swift (421–446s). Low throughput. |
-
-Notes: Run 3 used 16K context with 4096 reasoning budget (RustingStrata, temp 0). All runs deterministic at temp 0 but JoyFox shows instability (likely thinking-budget pressure). VRAM peak per GPU. Bonsai uses llama.cpp (no token throughput in eval). Inkling decode tok/s not captured (streaming batched).
-
-## Restaurant Sim Eval results (playable single-file restaurant game, 7-9 automated checks)
-
-One-shot generation, 32K context, 32K output cap, reasoning cap 4096, temp 0, medium effort:
-
-| Rank | Model | Checks | Finish | Elapsed | Comp tokens | VRAM peak (G0/G1) | PNG | Notes |
-|---:|---|---:|---|---:|---:|---:|---|---|
-| 1 | inkling-2-mini | 18/19 | stop | 612s | 21,185 | 10.6 / 7.5 GB | desktop + ended | Best by far. Game works (seat, cook, serve, pay, pause, resume). Only restart button timed out in test harness. |
-| 2 | occamy-apex | 7/9 | stop | 236s | 20,645 | 11.3 / 11.5 GB | desktop | Most raw checks but JS bug (`cANVAS_H is not defined`). Scenario crashed. |
-| 3 | occamy-i1 | 6/7 | stop | 238s | 24,544 | 11.0 / 11.7 GB | none | Game actually works (verified manually: seat, pause, resume). Test harness bug (`#start-day` vs `#start-day-welcome`). No PNG (crashed before screenshot). |
-| 4 | ornith-1.5-35b-a3b-heretic | 5/7 | stop | 164s | 18,517 | 8.4 / 9.1 GB | none | Clean finish, no JS errors, but can't start game (button timeout). Fast. |
-| 5 | agents-a1-abliterated-35b | 4/8 | stop | 116s | 8,899 | 5.9 / 5.8 GB | desktop | JS null error (`Cannot read properties of null`). Fewest tokens, fastest, but broken. |
-| 6 | joyfox-qwen3.6-35b-a3b-rp | 3/8 | length (truncated) | 259–286s | 24,576–31,976 | 11.5–11.6 / 11.5 GB | desktop | Always truncates. `startDay is not defined`. More tokens (32K) made it worse. |
-
-Notes: No model produced a fully working game in one shot. Inkling is the clear winner (18/19, clean finish, desktop+ended screenshots). Occamy i1's game is actually playable but the test harness couldn't auto-click the right button. Occamy apex has the most checks (7/9) but a real JS bug. JoyFox truncates regardless of token budget.
+- [Archie Eval](benchmarks/aiva_archie_eval/RESULTS.md) — HTML explainer generation, 21 automated checks (3 runs × 4K/32K/16K context)
+- [Restaurant Sim Eval](benchmarks/restaurant_sim_eval/RESULTS.md) — playable restaurant game, 7-9 checks
+- [Canvas Eval](benchmarks/aiva_canvas_eval/) — lighthouse matrix, structural + VLM judge
+- [IFEval](benchmarks/ifeval/) — instruction following, 541 prompts
+- [Inference Perf](results/inference_perf/) — speed / VRAM / RAM
 
 ### Canvas Eval — lighthouse matrix (T1, structural /10)
 
