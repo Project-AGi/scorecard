@@ -1,0 +1,301 @@
+The user wants me to build a complete, self-contained HTML file for a restaurant management game called "Little Olive Bistro". Let me analyze the requirements carefully.
+
+Key requirements:
+1. Single HTML file, playable restaurant-management game
+2. Return ONLY the HTML (from `<!DOCTYPE html>` through `</html>`)
+3. Visual: cozy cartoon Mediterranean bistro, isometric cutaway, warm colors, SVG graphics
+4. Responsive: 1440x900 and 390x844
+5. Gameplay:
+   - Start paused on welcome screen
+   - Cash 100, day 1, zero served/lost
+   - At least 4 dining tables, 3 menu dishes (soup, pasta, salad) with different prices and cooking times (2-5 seconds)
+   - One waiting customer immediately on start
+   - More arrive over time
+   - Selecting free table seats next waiting customer, shows order
+   - Matching dish starts cooking
+   - Serve button serves selected table
+   - Customer eats, pays, leaves; cash increases, served count up, table frees
+   - Wrong dishes don't satisfy, invalid actions don't give free money
+   - Patience decreasing while waiting/seated
+   - Customers leaving when patience runs out: lost count up, reputation down
+   - Correct service improves reputation
+   - Day runs 90 seconds
+   - End-of-day summary
+   - Pause/Resume and Restart buttons
+   - Pause freezes all timers
+   - Restart resets state, returns to welcome
+   - Full service cycle under 15 real seconds
+   - All features connected to game state
+
+6. Accessible Test Contract:
+   - Keyboard-accessible buttons with IDs: start-day, pause-game, restart-game, serve-order
+   - Four+ table buttons with data-table="1", "2", "3", "4"
+   - Menu buttons with data-dish="soup", "pasta", "salad"
+   - Choosing table selects it AND seats waiting customer if free
+   - #game-status with data-phase, data-cash, data-day, data-served, data-lost, data-clock, data-reputation, data-waiting
+   - Every table button: data-state="free|ordered|cooking|ready|eating", data-order="soup|pasta|salad|", data-patience
+   - Live DOM mirrors actual game
+   - Don't detect automation
+
+Let me design this carefully.
+
+Game State:
+- cash: 100
+- day: 1
+- served: 0
+- lost: 0
+- clock: elapsed seconds in current day
+- reputation: number (0-100)
+- waiting: number of waiting customers
+- phase: welcome|running|paused|ended
+- tables: array of 4 table objects
+- dishes: soup, pasta, salad with prices and cooking times
+- customers: waiting queue
+
+Dishes:
+- soup: price 12, cook time 2s
+- pasta: price 18, cook time 4s
+- salad: price 10, cook time 3s
+
+Tables: 4 tables
+- Each table can be: free, ordered, cooking, ready, eating
+
+Flow:
+1. Welcome screen (paused)
+2. Start day → phase running, cash 100, day 1
+3. Waiting customer arrives immediately
+4. Select table (data-table) → seats next waiting customer, shows order
+5. Select dish (data-dish) matching order → starts cooking
+6. Cooking timer → ready
+7. Serve button → customer eats, pays, leaves
+8. Wrong dish → doesn't satisfy
+9. Patience decreases
+10. Patience runs out → customer leaves, lost++, reputation--
+11. Day runs 90 seconds
+12. End-of-day summary
+13. Pause/Resume, Restart
+
+Let me think about the timing. A full service cycle should be under 15 real seconds. So:
+- Seat customer (instant)
+- Cook (2-5 seconds)
+- Serve (instant)
+- Eat (1-2 seconds)
+
+So a full cycle is maybe 3-7 seconds. Good.
+
+Let me think about patience. Customer has patience that decreases. When seated, patience starts at some value (e.g., 15 seconds). Decreases over time. If reaches 0, customer leaves.
+
+Let me think about the game loop. I'll use requestAnimationFrame or setInterval. Since Pause freezes all timers, I need to be careful. Let me use a tick-based approach with a delta time that accumulates, and when paused, don't accumulate.
+
+Actually, let me use setInterval for the game loop at like 100ms or 200ms, and accumulate time. When paused, the interval still fires but doesn't advance game time. Or I can clear the interval when paused. But clearing/recreating is fine.
+
+Actually, let me use a single setInterval that runs every 100ms. It computes dt = elapsed since last tick. If not paused, it advances game state. This way pause just means dt = 0.
+
+Wait, but the requirement says "Pause freezes ALL game timers." So I need to make sure cooking timers, patience timers, customer arrival timers all freeze. Using a global dt that's 0 when paused handles this.
+
+Let me structure the code:
+
+```javascript
+const state = {
+  phase: 'welcome',
+  cash: 100,
+  day: 1,
+  served: 0,
+  lost: 0,
+  clock: 0,
+  reputation: 100,
+  waiting: 0,
+  tables: [],
+  selectedTable: null,
+  dayLength: 90,
+  nextCustomerArrival: 0,
+};
+```
+
+Tables:
+```javascript
+{
+  id: 1,
+  state: 'free', // free, ordered, cooking, ready, eating
+  order: '', // soup, pasta, salad, ''
+  patience: 0, // remaining seconds
+  cookProgress: 0, // 0 to 1
+  eatProgress: 0,
+}
+```
+
+Dishes:
+```javascript
+const DISHES = {
+  soup: { name: 'Soup', price: 12, cookTime: 2 },
+  pasta: { name: 'Pasta', price: 18, cookTime: 4 },
+  salad: { name: 'Salad', price: 10, cookTime: 3 },
+};
+```
+
+Let me think about the customer queue. Waiting customers are just a count, but I need to track their order. Actually, when a customer is seated, they get an order. So the waiting queue holds customers with orders.
+
+Let me make waiting a queue of orders:
+```javascript
+state.waitingQueue = []; // array of dish names
+```
+
+And waiting count = waitingQueue.length.
+
+When starting, add one waiting customer.
+
+Customer arrival: every N seconds, add a waiting customer with a random order.
+
+Let me think about seating. When a table is selected (and free), seat the next waiting customer. The customer's order is the next in queue. Set table state to 'ordered', order to that dish, patience to max (e.g., 15s).
+
+When a dish is selected (menu button), if a table is selected and its state is 'ordered' and matches the dish, start cooking. Set state to 'cooking', cookProgress to 0, cookTime to dish.cookTime.
+
+Wait, but the requirement says "Choosing the matching dish starts cooking." So the dish must match the order. If wrong dish, nothing happens (or maybe a visual feedback but no state change).
+
+Actually, let me re-read: "Choosing the matching dish starts cooking." and "Wrong dishes must not satisfy an order". So choosing a dish:
+- If table selected and state is 'ordered' and dish matches order → start cooking
+- If dish doesn't match → maybe just visual, no cooking
+- If no table selected → maybe select current table? No, menu buttons are separate.
+
+Hmm, let me think. Actually maybe selecting a dish when a table is selected and it matches starts cooking. Let me make it so the dish button checks the selected table.
+
+Actually, let me reconsider. Maybe the flow is:
+1. Select table → seats customer, shows order
+2. Select dish → if matches, cook
+3. Serve → serve
+
+But what if you select a dish that doesn't match? "Wrong dishes must not satisfy an order" - so it just doesn't cook, or it cooks but the customer is unsatisfied? Let me keep it simple: selecting a dish that matches the order starts cooking. Selecting a wrong dish does nothing (or shows a small "wrong" feedback).
+
+Actually, to make it more interesting, maybe selecting any dish while a table is 'ordered' starts cooking that dish, and then when served, if it matches, great; if not, customer is unhappy. But the requirement says "Choosing the matching dish starts cooking" which implies the matching is what triggers cooking.
+
+Let me go with: selecting a dish while a table is 'ordered' and the dish matches → start cooking. If it doesn't match, no cooking (maybe a subtle feedback). This is cleaner.
+
+Hmm, but then how do you serve a wrong dish? You'd cook the right one. Let me keep it simple and correct.
+
+Actually, let me reconsider the whole thing to make it playable and match the contract.
+
+The serve-order button serves the selected table. So:
+- Select table (seats customer if free)
+- Select matching dish (starts cooking)
+- Wait for cooking to finish (state becomes 'ready')
+- Click serve-order → serves, customer eats, pays, leaves
+
+Let me make sure the "eating" state exists. After serving, state becomes 'eating', eatProgress goes 0 to 1, then table frees.
+
+Let me now think about patience. While 'ordered' or 'cooking' or 'eating', patience decreases. If patience hits 0, customer leaves (state back to 'free', order cleared, lost++, reputation--).
+
+Actually, patience should probably start when seated. Let me set patience max to like 15 seconds.
+
+Let me think about reputation. Start at 100. Correct service +reputation (small, capped at 100). Customer leaves -reputation.
+
+Now let me design the visuals. I'll draw an isometric cutaway bistro with SVG. This is the big visual task.
+
+Let me plan the SVG scene:
+- Background: warm stucco wall
+- Floor: tiled
+- Windows with terracotta trim
+- Kitchen area with equipment (pots, stove, oven)
+- Counters
+- 4 dining tables with chairs
+- Plants
+- Chef character
+- Customers (little people) at tables
+- Order bubbles
+
+This is complex. Let me build a nice SVG scene that's readable and animated.
+
+Let me think about layout. At 1440x900, the scene dominates. HUD at top. Dashboard maybe at bottom or side.
+
+Let me plan:
+- Top bar: game-status info (cash, day, served, lost, reputation, clock, waiting)
+- Main area: SVG scene (large)
+- Bottom/side: controls (start, pause, restart, menu buttons, serve button)
+
+Actually, let me make the controls overlay or be in a panel. The menu buttons and serve button need to be accessible.
+
+Let me think about the layout more concretely. I'll have:
+- A header HUD bar with stats
+- The SVG scene in the middle
+- A control panel (maybe right side or bottom) with:
+  - Start/Pause/Restart buttons
+  - Menu dish buttons (soup, pasta, salad)
+  - Serve button
+  - Table selection (could be clicking tables in scene, but also need buttons with data-table)
+
+The contract says "Use four or more table buttons with data-table="1", "2", "3", "4"". So tables need buttons. These could be the tables in the scene themselves (SVG with button elements) or separate buttons. Let me make the tables in the scene clickable buttons, OR have a separate table selector. To be safe and accessible, I'll make the table buttons be actual buttons that are also positioned over the scene, OR have a control panel with table buttons.
+
+Hmm, let me make the tables in the SVG scene themselves be <button> elements (SVG buttons), positioned at the table locations. That way clicking a table seats a customer. And they have data-table attributes.
+
+Actually, SVG buttons can be tricky with accessibility but they work. Let me use foreignObject or just position HTML buttons over the SVG. Actually, simplest: use an SVG scene, and overlay HTML buttons for tables positioned absolutely. But then the buttons need to align with the tables visually.
+
+Alternatively, I can make the whole thing responsive with the SVG scene and put table buttons as HTML elements positioned over it. Let me think about responsiveness.
+
+Actually, let me reconsider. The cleanest approach for accessibility and responsiveness:
+- SVG scene as background/visual
+- HTML buttons for tables overlaid at table positions (using absolute positioning with percentages)
+- Or, make tables themselves SVG <g> wrapped in <button>
+
+Let me go with SVG buttons for tables since they're part of the scene. Each table is a <button> element in the SVG. When clicked, seat customer.
+
+Wait, but the contract says table buttons show state via data-state, data-order, data-patience. SVG elements can have data attributes. And they need to be keyboard accessible. SVG <button> or <a> or a <rect> with role="button" tabindex. Let me use actual <button> elements inside SVG. Actually, HTML <button> inside SVG via foreignObject is one way, but simpler is to use SVG's own button-like elements.
+
+Hmm, let me just use HTML buttons positioned over the SVG scene using a container with position relative and buttons with absolute positioning. This gives full HTML button semantics and accessibility. I'll position them with percentages so they're responsive.
+
+Actually, the challenge is that the tables are at specific spots in the isometric scene. If I overlay HTML buttons, they need to match. Let me define table positions as percentages of the scene.
+
+Let me reconsider: maybe simpler to have a control panel on the right with 4 table buttons (labeled Table 1-4) plus the scene on the left. But the brief says "The restaurant scene must dominate the page". So scene should be big. Let me have scene take most of the space, with a compact control panel.
+
+Let me go with: 
+- Left/main: big SVG scene (responsive, scales)
+- Tables are SVG buttons within the scene (so clicking a table on the scene seats a customer)
+- Bottom or right: control panel with menu buttons, serve button, start/pause/restart
+
+For the table buttons in SVG, I'll use <button> elements. SVG supports <button>? Actually, in SVG 1.1, there's no <button> element. But in HTML5, you can use foreignObject to embed HTML. Alternatively, use <a> with role, or just use rect + event handlers with tabindex and keydown.
+
+Let me use a hybrid: the scene is SVG, and I'll place HTML buttons via foreignObject OR overlay. Actually, the simplest robust approach: make the scene an SVG, and for tables, use SVG <g> elements that are focusable (tabindex) and clickable, with data attributes. But then they're not <button> elements. The contract says "real keyboard-accessible buttons". SVG elements with tabindex and role="button" and keydown handlers count as keyboard accessible. But to be safe, let me use actual HTML buttons.
+
+Decision: I'll build the scene as SVG for the decorative elements, and overlay HTML buttons for the 4 tables positioned absolutely over the scene. The buttons will be transparent (no border, no background) but clickable, positioned over each table. This way they're real HTML buttons, keyboard accessible, and align with the scene.
+
+Wait, but transparent buttons might be hard to click on touch. Let me give them a subtle style. Actually, for the tables, clicking anywhere on the table should work. Let me make the buttons cover the table area.
+
+Hmm, this is getting complex. Let me simplify the layout:
+
+Layout plan:
+- Full page flex layout
+- Top: HUD bar (stats)
+- Middle: scene area (SVG) with overlay table buttons
+- Bottom: control panel (menu dishes, serve, start/pause/restart)
+
+Actually, let me reconsider and make it cleaner. Let me have:
+- Header: title + stats (cash, day, served, lost, reputation, clock, waiting)
+- Main: SVG scene (dominant)
+- The 4 tables are drawn in SVG and are clickable (I'll make them SVG buttons or overlay HTML buttons)
+- A side/bottom panel: menu buttons (soup, pasta, salad), serve button, game controls
+
+Let me make the table buttons overlay the scene. I'll use a relative container for the scene, and position buttons absolutely.
+
+Let me define table positions in the scene. In an isometric view, tables would be at various positions. Let me place them at roughly:
+- Table 1: left-middle
+- Table 2: right-middle
+- Table 3: left-lower
+- Table 4: right-lower
+
+Actually, for a cozy bistro, let me place tables in the dining area (front) and kitchen at back.
+
+Let me just design the SVG with tables at specific coordinates, then overlay buttons at matching coordinates.
+
+This is getting complicated. Let me take a step back and design a clean, achievable layout.
+
+FINAL LAYOUT:
+- Container: 1440x900 (responsive scaling)
+- Scene: full-width SVG, isometric bistro
+- Tables drawn in SVG at 4 positions
+- Each table has an overlay HTML button (positioned absolutely) OR the table is clickable via JS
+- HUD at top
+- Control panel at bottom
+
+For maximum simplicity and reliability, let me make the table buttons be HTML buttons overlaid on the SVG. I'll compute positions.
+
+Actually, you know what, let me just make the tables SVG <button>-like using <g> with tabindex and make them accessible, and ALSO have separate table buttons in the control panel. Wait, the contract says "Use four or more table buttons with data-table="1", "2", "3", "4"". It doesn't say they must be in a specific place. So I can have table buttons in a control panel. But it'd be nicer to click tables in the scene.
+
+Let me do BOTH: tables in the scene are clickable (via overlay buttons or SVG buttons), and I'll ensure the data-table buttons exist. Actually, to keep it clean, let me make the scene tables
