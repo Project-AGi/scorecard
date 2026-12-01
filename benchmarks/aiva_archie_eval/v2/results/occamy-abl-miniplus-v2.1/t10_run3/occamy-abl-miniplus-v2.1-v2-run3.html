@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>How Grace Works — AIVA PC Companion Runtime</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#0f1219;--surface:#1a1f2e;--surface2:#232a3a;--border:#2d3548;
+  --text:#e2e8f0;--text-dim:#8b95a7;--accent:#4fc3f7;--accent2:#81c784;
+  --accent3:#ffb74d;--accent4:#e57373;--accent5:#ba68c8;--accent6:#4dd0e1;
+  --path:#3a4258;--glow:rgba(79,195,247,0.15);
+}
+html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Oxygen,Ubuntu,Cantarel,sans-serif;background:var(--bg);color:var(--text);overflow-x:hidden}
+app{display:flex;flex-direction:column;min-height:100vh}
+header{padding:18px 32px;display:flex;align-items:center;gap:14px;border-bottom:1px solid var(--border);background:var(--surface)}
+header h1{font-size:20px;font-weight:600;letter-spacing:-0.3px}
+header .badge{font-size:11px;background:var(--accent);color:#0f1219;padding:3px 10px;border-radius:999px;font-weight:600;letter-spacing:0.3px}
+header .sub{margin-left:auto;font-size:12px;color:var(--text-dim)}
+#stage-bar{display:flex;align-items:center;gap:8px;padding:10px 32px;background:var(--surface2);border-bottom:1px solid var(--border);flex-wrap:nowrap}
+#stage-text{font-size:13px;font-weight:600;color:var(--accent);white-space:nowrap;min-width:200px}
+#stage-desc{font-size:12px;color:var(--text-dim);flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#progress-track{width:180px;height:6px;background:var(--border);border-radius:999px;overflow:hidden;flex-shrink:0}
+#progress-fill{height:100%;width:0%;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:999px;transition:width .3s}
+#ctrl-bar{display:flex;align-items:center;gap:10px;padding:10px 32px;border-bottom:1px solid var(--border);background:var(--surface)}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:7px 16px;border:1px solid var(--border);background:var(--surface2);color:var(--text);border-radius:8px;cursor:pointer;font-size:12px;font-weight:600;transition:all .15s;user-select:none}
+.btn:hover{background:var(--border);border-color:var(--accent)}
+.btn.primary{background:var(--accent);color:#0f1219;border-color:var(--accent)}
+.btn.primary:hover{opacity:0.85}
+.btn:disabled{opacity:0.4;cursor:not-allowed}
+#speed{font-size:12px;color:var(--text-dim);margin-left:8px}
+#legend{display:flex;gap:14px;padding:10px 32px;border-bottom:1px solid var(--border);background:var(--surface);flex-wrap:wrap}
+.legend-item{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-dim)}
+.legend-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
+#canvas-wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:16px;position:relative;min-height:420px}
+#pipeline-svg{width:100%;max-width:1320px;height:460px;display:block}
+#node-tooltip{position:absolute;pointer-events:none;opacity:0;background:var(--surface2);border:1px solid var(--border);padding:8px 12px;border-radius:8px;font-size:12px;line-height:1.5;max-width:260px;z-index:50;box-shadow:0 8px 24px rgba(0,0,0,0.4);transition:opacity .15s}
+#node-tooltip .tt-title{font-weight:600;color:var(--text);margin-bottom:2px}
+#node-tooltip .tt-body{color:var(--text-dim)}
+footer{padding:14px 32px;border-top:1px solid var(--border);background:var(--surface);display:flex;align-items:center;gap:24px;font-size:11px;color:var(--text-dim);flex-wrap:wrap}
+footer strong{color:var(--text);font-weight:600}
+footer .foot-col{display:flex;align-items:center;gap:6px}
+
+/* node pulse */
+@keyframes pulse{0%,100%{opacity:0.5}50%{opacity:0.9}}
+@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+</style>
+</head>
+<body>
+<app>
+<header>
+  <h1>How Grace Works</h1>
+  <span class="badge">AIVA PC Runtime</span>
+  <span class="sub">An animated explainer of the Grace conversation pipeline</span>
+</header>
+<div id="stage-bar">
+  <span id="stage-text">Stage 0/9 — User</span>
+  <span id="stage-desc">You speak or type a message in the browser. Grace listens.</span>
+  <div id="progress-track"><div id="progress-fill"></div></div>
+</div>
+<div id="ctrl-bar">
+  <button class="btn primary" id="btn-play" onclick="play()">▶ Play</button>
+  <button class="btn" id="btn-pause" onclick="pause()">⏸ Pause</button>
+  <button class="btn" id="btn-restart" onclick="restart()">↺ Restart</button>
+  <button class="btn" id="btn-step" onclick="step()">⏭ Step</button>
+  <span id="speed">Speed 1×</span>
+</div>
+<div id="legend">
+  <div class="legend-item"><span class="legend-dot" style="background:#4fc3f7"></span>User Input</div>
+  <div class="legend-item"><span class="legend-dot" style="background:#81c784"></span>Core Pipeline</div>
+  <div class="legend-item"><span class="legend-dot" style="background:#ffb74d"></span>Router &amp; Model</div>
+  <div class="legend-item"><span class="legend-dot" style="background:#ba68c8"></span>Memory &amp; Sidecars</div>
+  <div class="legend-item"><span class="legend-dot" style="background:#e57373"></span>Response (return)</div>
+  <div class="legend-item"><span class="legend-dot" style="background:#4dd0e1"></span>AIVA Orchestration</div>
+</div>
+<div id="canvas-wrap">
+  <div id="node-tooltip"><div class="tt-title"></div><div class="tt-body"></div></div>
+  <svg id="pipeline-svg" viewBox="0 0 1320 460" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="grad-user" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2a6f9e"/><stop offset="100%" stop-color="#1d4a6f"/></linearGradient>
+      <linearGradient id="grad-webui" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#24785a"/><stop offset="100%" stop-color="#18523d"/></linearGradient>
+      <linearGradient id="grad-bridge" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#24785a"/><stop offset="100%" stop-color="#18523d"/></linearGradient>
+      <linearGradient id="grad-telepathy" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#3a7bd5"/><stop offset="100%" stop-color="#2554a8"/></linearGradient>
+      <linearGradient id="grad-engine" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#6a4fd1"/><stop offset="100%" stop-color="#4a3590"/></linearGradient>
+      <linearGradient id="grad-router" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#d4882b"/><stop offset="100%" stop-color="#a56615"/></linearGradient>
+      <linearGradient id="grad-ministral" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#d4882b"/><stop offset="100%" stop-color="#a56615"/></linearGradient>
+      <linearGradient id="grad-memory" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#9c5fd1"/><stop offset="100%" stop-color="#6d3fa0"/></linearGradient>
+      <linearGradient id="grad-canvas" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#c87929"/><stop offset="100%" stop-color="#94561c"/></linearGradient>
+      <linearGradient id="grad-imaging" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#c87929"/><stop offset="100%" stop-color="#94561c"/></linearGradient>
+      <linearGradient id="grad-orch" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#298faa"/><stop offset="100%" stop-color="#1b6577"/></linearGradient>
+      <marker id="arrow-end" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 Z" fill="#5a6379"/></marker>
+      <marker id="arrow-return" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 Z" fill="#c46565"/></marker>
+      <filter id="glow1"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    </defs>
+
+    <!-- ===== PATHS (connectors) ===== -->
+    <!-- Main forward flow -->
+    <path id="path-01" d="M 95 80 L 235 80" stroke="#3a4258" stroke-width="3" fill="none" marker-end="url(#arrow-end)"/>
+    <path id="path-12" d="M 345 80 L 485 80" stroke="#3a4258" stroke-width="3" fill="none" marker-end="url(#arrow-end)"/>
+    <path id="path-23" d="M 595 80 L 735 80" stroke="#3a4258" stroke-width="3" fill="none" marker-end="url(#arrow-end)"/>
+    <path id="path-34" d="M 845 80 L 985 80" stroke="#3a4258" stroke-width="3" fill="none" marker-end="url(#arrow-end)"/>
+    <path id="path-45" d="M 1095 80 L 1220 80" stroke="#3a4258" stroke-width="3" fill="none" marker-end="url(#arrow-end)"/>
+
+    <!-- Side branch down to Memory -->
+    <path id="path-5m" d="M 1200 175 C 1200 240, 1080 260, 1080 310" stroke="#5a4a7a" stroke-width="2.5" fill="none" marker-end="url(#arrow-end)"/>
+    <!-- Side branch down to Canvas/Imaging -->
+    <path id="path-5c" d="M 1140 175 C 1140 240, 880 260, 880 310" stroke="#5a4a7a" stroke-width="2.5" fill="none" marker-end="url(#arrow-end)"/>
+
+    <!-- Return path (bottom, right to left) -->
+    <path id="path-ret" d="M 1080 395 C 1080 420, 235 420, 235 160" stroke="#6a4040" stroke-width="3" fill="none" marker-end="url(#arrow-end)"/>
+    <!-- Mini return from router area toward right side of return -->
+    <path id="path-r2" d="M 1220 175 L 1220 395" stroke="#6a4040" stroke-width="2.5" fill="none" marker-end="url(#arrow-end)"/>
+
+    <!-- ===== NODE: User ===== -->
+    <g id="node-user" class="pipeline-node" data-stage="0" transform="translate(30, 40)">
+      <rect x="0" y="0" width="130" height="100" rx="14" fill="url(#grad-user)" stroke="#4fc3f7" stroke-width="1.5"/>
+      <!-- person icon -->
+      <circle cx="65" cy="30" r="18" fill="#e2e8f0" opacity="0.9"/>
+      <path d="M30,82 Q30,65 65,65 Q100,65 100,82 L100,100 L30,100 Z" fill="#e2e8f0" opacity="0.85"/>
+      <!-- text lines -->
+      <rect x="27" y="44" width="76" height="4" rx="2" fill="#1d4a6f" opacity="0.6"/>
+      <rect x="33" y="52" width="64" height="4" rx="2" fill="#1d4a6f" opacity="0.6"/>
+      <rect x="27" y="60" width="52" height="4" rx="2" fill="#1d4a6f" opacity="0.6"/>
+      <text x="65" y="124" text-anchor="middle" fill="#e2e8f0" font-size="13" font-weight="700">User</text>
+      <text x="65" y="138" text-anchor="middle" fill="#8b95a7" font-size="9">Speaks / types</text>
+    </g>
+
+    <!-- ===== NODE: Console WebUI ===== -->
+    <g id="node-webui" data-stage="1" transform="translate(250, 40)">
+      <rect x="0" y="0" width="130" height="100" rx="14" fill="url(#grad-webui)" stroke="#81c784" stroke-width="1.5"/>
+      <!-- browser window icon -->
+      <rect x="18" y="14" width="94" height="56" rx="6" fill="#0f1219" opacity="0.7"/>
+      <rect x="18" y="14" width="94" height="10" rx="6" fill="#1a1f2e"/>
+      <circle cx="30" cy="19" r="3" fill="#e57373"/><circle cx="39" cy="19" r="3" fill="#ffb74d"/><circle cx="48" cy="19" r="3" fill="#81c784"/>
+      <rect x="24" y="32" width="40" height="4" rx="1" fill="#8b95a7" opacity="0.5"/>
+      <rect x="24" y="40" width="55" height="4" rx="1" fill="#8b95a7" opacity="0.5"/>
+      <rect x="24" y="48" width="30" height="4" rx="1" fill="#8b95a7" opacity="0.5"/>
+      <rect x="24" y="56" width="45" height="4" rx="1" fill="#4fc3f7" opacity="0.4"/>
+      <text x="65" y="124" text-anchor="middle" fill="#e2e8f0" font-size="13" font-weight="700">Console WebUI</text>
+      <text x="65" y="138" text-anchor="middle" fill="#8b95a7" font-size="9">Appearance prefs</text>
+    </g>
+
+    <!-- ===== NODE: rosbridge ===== -->
+    <g id="node-bridge" data-stage="2" transform="translate(460, 40)">
+      <rect x="0" y="0" width="130" height="100" rx="14" fill="url(#grad-bridge)" stroke="#81c784" stroke-width="1.5"/>
+      <!-- bridge / conduit icon -->
+      <path d="M20,65 Q43,30 65,50 Q87,70 110,50 L110,75 L20,75 Z" fill="#e2e8f0" opacity="0.85"/>
+      <rect x="20" y="82" width="90" height="6" rx="2" fill="#18523d"/>
+      <rect x="30" y="92" width="70" height="4" rx="2" fill="#81c784" opacity="0.4"/>
+      <text x="65" y="124" text-anchor="middle" fill="#e2e8f0" font-size="13" font-weight="700">rosbridge</text>
+      <text x="65" y="138" text-anchor="middle" fill="#8b95a7" font-size="8.5">WS 127.0.0.1:9090</text>
+    </g>
+
+    <!-- ===== NODE: telepathy_receptor ===== -->
+    <g id="node-telepathy" data-stage="3" transform="translate(670, 40)">
+      <rect x="0" y="0" width="130" height="100" rx="14" fill="url(#grad-telepathy)" stroke="#81c784" stroke-width="1.5"/>
+      <!-- antenna / receiver icon -->
+      <rect x="55" y="18" width="6" height="44" rx="2" fill="#e2e8f0" opacity="0.85"/>
+      <path d="M40,35 Q55,20 75,35" stroke="#e2e8f0" stroke-width="3" fill="none" opacity="0.6"/>
+      <path d="M32,44 Q55,26 88,44" stroke="#e2e8f0" stroke-width="2.5" fill="none" opacity="0.4"/>
+      <path d="M50,62 L65,62" stroke="#e2e8f0" stroke-width="2" opacity="0.5"/>
+      <path d="M50,70 L70,70" stroke="#e2e8f0" stroke-width="2" opacity="0.5"/>
+      <text x="65" y="124" text-anchor="middle" fill="#e2e8f0" font-size="13" font-weight="700">telepathy_receptor</text>
+      <text x="65" y="138" text-anchor="middle" fill="#8b95a7" font-size="8.5">ROS 2 adapter node</text>
+    </g>
+
+    <!-- ===== NODE: Interactive conversation engine ===== -->
+    <g id="node-engine" data-stage="4" transform="translate(880, 40)">
+      <rect x="0" y="0" width="130" height="100" rx="14" fill="url(#grad-engine)" stroke="#ba68c8" stroke-width="1.5"/>
+      <!-- brain / gear icon -->
+      <path d="M35,60 Q35,40 65,40 Q95,40 95,60 Q95,78 65,78 Q45,78 35,60 Z" fill="none" stroke="#e2e8f0" stroke-width="2.5" opacity="0.85"/>
+      <path d="M55,50 Q65,45 75,50 M50,60 Q65,55 80,60 M55,70 Q65,65 75,70" stroke="#e2e8f0" stroke-width="1.5" fill="none" opacity="0.5"/>
+      <text x="65" y="124" text-anchor="middle" fill="#e2e8f0" font-size="13" font-weight="700">Interactive Engine</text>
+      <text x="65" y="138" text-anchor="middle" fill="#8b95a7" font-size="8">SOUL.md + USER.md</text>
+    </g>
+
+    <!-- ===== NODE: llama.cpp router ===== -->
+    <g id="node-router" data-stage="5" transform="translate(1090, 40)">
+      <rect x="0" y="0" width="130" height="100" rx="14" fill="url(#grad-router)" stroke="#ffb74d" stroke-width="1.5"/>
+      <!-- router / switch icon -->
+      <rect x="32" y="26" width="66" height="44" rx="6" fill="#0f1219" opacity="0.7"/>
+      <circle cx="45" cy="48" r="4" fill="#81c784"/>
+      <circle cx="65" cy="48" r="4" fill="#ffb74d"/>
+      <circle cx="85" cy="48" r="4" fill="#e57373"/>
+      <rect x="40" y="60" width="50" height="3" rx="1" fill="#8b95a7" opacity="0.4"/>
+      <text x="65" y="124" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="700">llama.cpp router</text>
+      <text x="65" y="138" text-anchor="middle" fill="#8b95a7" font-size="8">Port 8080 · llama-server</text>
+    </g>
+
+    <!-- ===== NODE: Ministral 3 8B chat ===== -->
+    <g id="node-ministral" data-stage="6" transform="translate(1240, 40)">
+      <rect x="0" y="0" width="120" height="100" rx="14" fill="url(#grad-ministral)" stroke="#ffb74d" stroke-width="1.5"/>
+      <!-- chat bubble icon -->
+      <path d="M20,22 Q20,16 40,16 L80,16 Q100,16 100,22 L100,56 Q100,62 80,62 L50,62 L35,72 L35,62 Q20,62 20,56 Z" fill="#e2e8f0" opacity="0.85"/>
+      <rect x="28" y="32" width="64" height="4" rx="2" fill="#a56615" opacity="0.5"/>
+      <rect x="28" y="40" width="50" height="4" rx="2" fill="#a56615" opacity="0.5"/>
+      <rect x="28" y="48" width="40" height="4" rx="2" fill="#a56615" opacity="0.5"/>
+      <text x="60" y="124" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="700">Ministral 3 8B</text>
+      <text x="60" y="138" text-anchor="middle" fill="#8b95a7" font-size="8.5">Chat model</text>
+    </g>
+
+    <!-- ===== NODE: Mind ConversationStore (Memory) ===== -->
+    <g id="node-memory" data-stage="7" transform="translate(980, 290)">
+      <rect x="0" y="0" width="160" height="100" rx="14" fill="url(#grad-memory)" stroke="#ba68c8" stroke-width="1.5"/>
+      <!-- database / cylinder icon -->
+      <ellipse cx="80" cy="30" rx="38" ry="10" fill="#e2e8f0" opacity="0.85"/>
+      <path d="M42,30 L42,62 Q42,72 80,72 Q118,72 118,62 L118,30" fill="#e2e8f0" opacity="0.7"/>
+      <ellipse cx="80" cy="62" rx="38" ry="10" fill="#6d3fa0" stroke="#ba68c8" stroke-width="1"/>
+      <rect x="58" y="40" width="44" height="3" rx="1" fill="#6d3fa0" opacity="0.6"/>
+      <rect x="58" y="48" width="44" height="3" rx="1" fill="#6d3fa0" opacity="0.6"/>
+      <rect x="58" y="56" width="44" height="3" rx="1" fill="#6d3fa0" opacity="0.6"/>
+      <text x="80" y="124" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="700">Mind ConversationStore</text>
+      <text x="80" y="138" text-anchor="middle" fill="#8b95a7" font-size="8.5">SQLite · 8-turn window</text>
+    </g>
+
+    <!-- ===== NODE: Canvas sidecar ===== -->
+    <g id="node-canvas" data-stage="8" transform="translate(780, 290)">
+      <rect x="0" y="0" width="150" height="100" rx="14" fill="url(#grad-canvas)" stroke="#ffb74d" stroke-width="1.5"/>
+      <!-- art / canvas icon -->
+      <rect x="22" y="18" width="106" height="54" rx="4" fill="#0f1219" opacity="0.7"/>
+      <rect x="22" y="18" width="106" height="8" rx="4" fill="#94561c"/>
+      <circle cx="38" cy="38" r="6" fill="#e57373" opacity="0.7"/>
+      <circle cx="58" cy="38" r="6" fill="#ffb74d" opacity="0.7"/>
+      <circle cx="78" cy="38" r="6" fill="#81c784" opacity="0.7"/>
+      <circle cx="98" cy="38" r="6" fill="#4fc3f7" opacity="0.7"/>
+      <rect x="32" y="52" width="30" height="6" rx="2" fill="#8b95a7" opacity="0.4"/>
+      <text x="75" y="124" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="700">Canvas Sidecar</text>
+      <text x="75" y="138" text-anchor="middle" fill="#8b95a7" font-size="8.5">Vector capabilities</text>
+    </g>
+
+    <!-- ===== NODE: Imaging sidecar ===== -->
+    <g id="node-imaging" data-stage="8" transform="translate(590, 290)">
+      <rect x="0" y="0" width="150" height="100" rx="14" fill="url(#grad-imaging)" stroke="#ffb74d" stroke-width="1.5"/>
+      <!-- camera / imaging icon -->
+      <rect x="24" y="22" width="102" height="50" rx="6" fill="#0f1219" opacity="0.7"/>
+      <rect x="24" y="22" width="102" height="8" rx="4" fill="#94561c"/>
+      <circle cx="75" cy="47" r="16" fill="none" stroke="#e2e8f0" stroke-width="2.5" opacity="0.8"/>
+      <circle cx="75" cy="47" r="8" fill="#e2e8f0" opacity="0.5"/>
+      <rect x="24" y="22" width="102" height="50" rx="6" fill="none" stroke="#e2e8f0" stroke-width="2" opacity="0.3"/>
+      <text x="75" y="124" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="700">Imaging Sidecar</text>
+      <text x="75" y="138" text-anchor="middle" fill="#8b95a7" font-size="8.5">Image capabilities</text>
+    </g>
+
+    <!-- ===== NODE: AIVA / launch.sh orchestration ===== -->
+    <g id="node-orch" data-stage="9" transform="translate(120, 380)">
+      <rect x="0" y="0" width="180" height="70" rx="12" fill="url(#grad-orch)" stroke="#4dd0e1" stroke-width="1.5"/>
+      <!-- gear + terminal icon -->
+      <path d="M30,35 Q30,20 45,20 L75,20 Q90,20 90,35 L90,50 Q90,65 75,65 L45,65 Q30,65 30,50 Z" fill="none" stroke="#e2e8f0" stroke-width="2" opacity="0.7"/>
+      <path d="M45,40 L60,32 L75,40 L75,55 L60,63 L45,55 Z" fill="#e2e8f0" opacity="0.5"/>
+      <text x="130" y="42" text-anchor="middle" fill="#e2e8f0" font-size="14" font-weight="700">AIVA / launch.sh</text>
+      <text x="130" y="58" text-anchor="middle" fill="#8b95a7" font-size="8.5">Builds workspace · starts router, rosbridge, chat, telepathy</text>
+    </g>
+
+    <!-- ===== ANIMATED PACKETS ===== -->
+    <circle id="pkt-forward" r="6" fill="#4fc3f7" filter="url(#glow1)" opacity="0"/>
+    <circle id="pkt-branch-m" r="5" fill="#ba68c8" opacity="0"/>
+    <circle id="pkt-branch-c" r="5" fill="#ffb74d" opacity="0"/>
+    <circle id="pkt-return" r="6" fill="#e57373" filter="url(#glow1)" opacity="0"/>
+  </svg>
+</div>
+<footer>
+  <div class="foot-col"><strong>Grace Pipeline</strong> — left → right, then return</div>
+  <div class="foot-col">Orchestrated by <strong>AIVA</strong> via <strong>launch.sh</strong></div>
+  <div class="foot-col">AuRoRA / CNC / TIC / HRM not shown</div>
+</footer>
+</app>
+<script>
+(function(){
+  // --- Stage data ---
+  var stages = [
+    {n:0, name:"User", desc:"You speak or type a message in the browser. Grace listens."},
+    {n:1, name:"Console WebUI", desc:"Browser-local appearance preferences; runtime config is read-only."},
+    {n:2, name:"rosbridge", desc="WebSocket bridge at 127.0.0.1:9090 connects the WebUI to ROS 2."},
+    {n:3, name:"telepathy_receptor", desc="ROS 2 adapter node relays messages into the Grace runtime."},
+    {n:4, name:"Interactive Engine", desc:"Persona (SOUL.md) + user profile (USER.md) shape the conversation."},
+    {n:5, name:"llama.cpp router", desc="Single llama-server process routes by model name on port 8080."},
+    {n:6, name:"Ministral 3 8B", desc:"Chat model generates the response token by token."},
+    {n:7, name:"Mind ConversationStore (memory)", desc:"SQLite memory stores each exchange in an 8-turn window."},
+    {n:8, name:"Sidecars: Canvas + Imaging", desc:"Vector Canvas and Imaging capabilities expand what Grace can do."},
+    {n:9, name:"Response path back to WebUI", desc:"The response flows back through the same chain to the Console WebUI."}
+  ];
+
+  // --- Path element mappings ---
+  var stagePaths = {
+    0: "path-01",
+    1: "path-12",
+    2: "path-23",
+    3: "path-34",
+    4: "path-45",
+    5: "path-5m",      // branch to memory
+    6: "path-5c",      // branch to canvas
+    7: "path-r2",      // router down to return
+    8: "path-ret",     // return along bottom
+    9: "path-ret"
+  };
+
+  // node group id per stage
+  var stageNodeIds = [
+    "node-user","node-webui","node-bridge","node-telepathy",
+    "node-engine","node-router","node-ministral","node-memory",
+    "node-canvas","node-orch"
+  ];
+
+  // --- State ---
+  var currentStage = -1;
+  var playing = false;
+  var animFrameId = null;
+  var speed = 1;
+  var tickInterval = null;
+
+  // packet elements
+  var pktForward  = document.getElementById("pkt-forward");
+  var pktBranchM  = document.getElementById("pkt-branch-m");
+  var pktBranchC  = document.getElementById("pkt-branch-c");
+  var pktReturn   = document.getElementById("pkt-return");
+  var svg = document.getElementById("pipeline-svg");
+  var tooltip  = document.getElementById("node-tooltip");
+  var ttTitle  = tooltip.querySelector(".tt-title");
+  var ttBody   = tooltip.querySelector(".tt-body");
+  var stageText    = document.getElementById("stage-text");
+  var stageDesc    = document.getElementById("stage-desc");
+  var progressFill = document.getElementById("progress-fill");
+  var btnPlay   = document.getElementById("btn-play");
+  var btnPause  = document.getElementById("btn-pause");
+  var btnRestart= document.getElementById("btn-restart");
+  var btnStep   = document.getElementById("btn-step");
+
+  // --- Tooltip ---
+  var nodeGroups = document.querySelectorAll(".pipeline-node");
+  nodeGroups.forEach(function(g){
+    g.style.cursor = "pointer";
+    g.addEventListener("mouseenter", function(e){
+      var st = g.getAttribute("data-stage");
+      var s  = stages[parseInt(st)];
+      ttTitle.textContent = "Stage " + s.n + " — " + s.name;
+      ttBody.textContent  = s.desc;
+      tooltip.style.opacity = "1";
+      positionTooltip(e);
+    });
+    g.addEventListener("mousemove", function(e){ positionTooltip(e); });
+    g.addEventListener("mouseleave", function(){ tooltip.style.opacity = "0"; });
+  });
+
+  function positionTooltip(e){
+    var rect = svg.getBoundingClientRect();
+    var x = e.clientX - rect.left + 14;
+    var y = e.clientY - rect.top - 10;
+    // keep in bounds
+    var tw = tooltip.offsetWidth;
+    var th = tooltip.offsetHeight;
+    if(x + tw > rect.width) x = e.clientX - rect.left - tw - 10;
+    if(y + th > rect.height) y = rect.height - th;
+    if(y < 0) y = 10;
+    tooltip.style.left = x + "px";
+    tooltip.style.top  = y + "px";
+  }
+
+  // --- Stage UI update ---
+  function updateStageUI(){
+    var s = stages[currentStage];
+    stageText.textContent = "Stage " + currentStage + "/9 — " + s.name;
+    stageDesc.textContent = s.desc;
+    progressFill.style.width = (currentStage / 9 * 100) + "%";
+  }
+  function setButtons(){
+    btnPlay.disabled   = playing;
+    btnPause.disabled  = !playing;
+    btnStep.disabled   = (currentStage >= 9) || playing;
+    btnRestart.disabled = (currentStage < 0);
+  }
+
+  // --- Animation helpers ---
+  function animatePacket(el, pathId, duration){
+    var path = document.getElementById(pathId);
+    var len = path.getTotalLength();
+    el.setAttribute("path", pathId);
+    el._len = len;
+    el._t = 0;
+    el._dur = duration;
+  }
+
+  function tickPacket(el){
+    if(el._t === undefined) return;
+    el._t += 1 / el._dur;
+    if(el._t >= 1){
+      el.setAttribute("opacity", "0");
+      el._t = undefined;
+      return false;
+    }
+    var path = document.getElementById(el.getAttribute("path"));
+    var pt = path.getPointAtLength(el._t * el._len);
+    el.setAttribute("cx", pt.x);
+    el.setAttribute("cy", pt.y);
+    el.setAttribute("opacity", "1");
+    return true;
+  }
+
+  // --- Stage transitioning ---
+  function showStage(n){
+    // reset all packets
+    [pktForward, pktBranchM, pktBranchC, pktReturn].forEach(function(p){
+      p.setAttribute("opacity", "0");
+      p._t = undefined;
+    });
+    // clear highlights
+    nodeGroups.forEach(function(g){
+      g.style.filter = "";
+    });
+
+    if(n < 0 || n >= stages.length) return;
+    currentStage = n;
+    updateStageUI();
+    setButtons();
+
+    // highlight current node
+    var nodeId = stageNodeIds[n];
+    if(nodeId){
+      var el = document.getElementById(nodeId);
+      if(el) el.style.filter = "brightness(1.2) drop-shadow(0 0 6px rgba(255,255,255,0.25))";
+    }
+
+    // trigger the appropriate packet animation
+    var pathId = stagePaths[n];
+    if(!pathId) return;
+
+    if(n === 0){
+      // user → webui
+      animatePacket(pktForward, pathId, 60);
+    } else if(n === 1){
+      animatePacket(pktForward, pathId, 60);
+    } else if(n === 2){
+      animatePacket(pktForward, pathId, 60);
+    } else if(n === 3){
+      animatePacket(pktForward, pathId, 60);
+    } else if(n === 4){
+      animatePacket(pktForward, pathId, 60);
+    } else if(n === 5){
+      // branch to memory
+      animatePacket(pktBranchM, pathId, 50);
+    } else if(n === 6){
+      // branch to canvas
+      animatePacket(pktBranchC, pathId, 50);
+    } else if(n === 7){
+      // router down to return path
+      animatePacket(pktReturn, pathId, 45);
+    } else if(n === 8){
+      // return along bottom
+      animatePacket(pktReturn, pathId, 80);
+    } else if(n === 9){
+      animatePacket(pktReturn, pathId, 70);
+    }
+  }
+
+  function advance(){
+    if(currentStage >= 9){
+      pause();
+      return;
+    }
+    showStage(currentStage + 1);
+  }
+
+  // --- Controls ---
+  window.play = function(){
+    if(currentStage >= 9) return;
+    playing = true;
+    setButtons();
+    // auto-advance every 1.6s
+    tickInterval = setInterval(function(){
+      advance();
+    }, 1600 / speed);
+    if(currentStage < 0){
+      // first press: show stage 0
+      showStage(0);
+    }
+    startLoop();
+  };
+
+  window.pause = function(){
+    playing = false;
+    setButtons();
+    if(tickInterval){ clearInterval(tickInterval); tickInterval = null; }
+  };
+
+  window.restart = function(){
+    pause();
+    currentStage = -1;
+    [pktForward, pktBranchM, pktBranchC, pktReturn].forEach(function(p){
+      p.setAttribute("opacity","0");
+      p._t = undefined;
+    });
+    nodeGroups.forEach(function(g){ g.style.filter=""; });
+    stageText.textContent = "Stage 0/9 — Ready";
+    stageDesc.textContent = "Press Play or Step to begin the Grace pipeline walkthrough.";
+    progressFill.style.width = "0%";
+    setButtons();
+  };
+
+  window.step = function(){
+    if(playing) return;
+    if(currentStage < 9){
+      showStage(currentStage + 1);
+    }
+  };
+
+  // --- Animation loop ---
+  function startLoop(){
+    if(animFrameId) return;
+    (function loop(){
+      // tick all packets that are active
+      tickPacket(pktForward);
+      tickPacket(pktBranchM);
+      tickPacket(pktBranchC);
+      tickPacket(pktReturn);
+      animFrameId = requestAnimationFrame(loop);
+    })();
+  }
+
+  // hook into the interval to also do frame-by-frame packet animation
+  var origAdvance = advance;
+  // We need the loop to keep running during play. Let's ensure startLoop
+  // is called. Also need to handle auto-advance syncing with packet arrival.
+
+  // Improve: when a packet finishes its path, if in play mode, wait a beat then advance stage.
+  // We'll detect completion inside the loop.
+
+  // Patch advance for play mode to also reset for next
+  var _origAdvance = advance;
+
+  // Instead, let's restructure: use rAF tick with interval tracking
+  function startPlayLoop(){
+    play._loop = function(){
+      if(!playing) { animFrameId = null; return; }
+      // tick packets
+      tickPacket(pktForward);
+      tickPacket(pktBranchM);
+      tickPacket(pktBranchC);
+      tickPacket(pktReturn);
+      animFrameId = requestAnimationFrame(play._loop);
+    };
+    animFrameId = requestAnimationFrame(play._loop);
+  }
+
+  // Override play to use rAF loop instead of interval for motion,
+  // and use a separate timer for stage advancement.
+  window.play = function(){
+    if(currentStage >= 9) return;
+    playing = true;
+    setButtons();
+    if(currentStage < 0){
+      showStage(0);
+    }
+    startPlayLoop();
+    // stage advancement timer
+    if(tickInterval) clearInterval(tickInterval);
+    tickInterval = setInterval(function(){
+      if(!playing) return;
+      if(currentStage < 9){
+        showStage(currentStage + 1);
+      } else {
+        pause();
+      }
+    }, 1600 / speed);
+  };
+
+  // Speed control via double-click on speed label (simple easter egg / quick test)
+  // Actually let's add a speed toggle
+  var speeds = [1,2,3];
+  var speedIdx = 0;
+  document.getElementById("speed").style.cursor = "pointer";
+  document.getElementById("speed").addEventListener("click", function(){
+    speedIdx = (speedIdx + 1) % speeds.length;
+    speed = speeds[speedIdx];
+    document.getElementById("speed").textContent = "Speed " + speed + "×";
+    if(playing){
+      clearInterval(tickInterval);
+      tickInterval = setInterval(function(){
+        if(!playing) return;
+        if(currentStage < 9){ showStage(currentStage + 1); }
+        else { pause(); }
+      }, 1600 / speed);
+    }
+  });
+
+  // Init
+  setButtons();
+})();
+</script>
+</body>
+</html>

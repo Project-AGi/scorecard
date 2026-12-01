@@ -264,8 +264,8 @@ headline score.
 
 ### 9. Archive what lost
 
-Move losing sweep labels into `results/inference_perf/reject/` and losing eval
-runs into each benchmark's `reject/` folder. Results are kept forever for
+Move losing sweep labels into `results/reject/` and losing eval
+runs into each benchmark's `reject/` folder (both siblings of `results/`, never nested). Results are kept forever for
 trace-back: never delete a result directory, even for a deleted model.
 
 ## Artifacts
@@ -294,4 +294,4 @@ RS also writes a per-model calibration cache to
 | `ministral-*` | Ministral 3 8B variants |
 | `minicpm5-2b-perf`, `neohorse-1-4b-perf` | small models |
 
-Rejected sweeps are retained under `results/inference_perf/reject/`.
+Rejected sweeps are retained under `results/reject/`.

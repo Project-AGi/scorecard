@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>How Grace Works — AIVA PC Companion Runtime</title>
+<style>
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --bg:#0f1123;--surface:#1a1d36;--surface2:#232748;--border:#2e3360;
+    --text:#e2e8f0;--text-dim:#94a3b8;--accent:#7c3aed;--accent-b:#a78bfa;
+    --cyan:#06b4d8;--green:#10b981;--amber:#f59e0b;--pink:#ec4899;
+    --route:#6366f1;--ret:#f472b6;
+  }
+  html,body{height:100%;overflow:hidden}
+  body{
+    background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
+    display:flex;flex-direction:column;align-items:center;
+  }
+  #app{width:100%;max-width:1400px;height:100vh;display:flex;flex-direction:column;padding:12px 20px;overflow:hidden}
+  header{flex-shrink:0;margin-bottom:8px}
+  header h1{font-size:28px;font-weight:800;letter-spacing:-.5px;background:linear-gradient(135deg,#e2e8f0,#a78bfa);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+  header .cap{font-size:13px;color:var(--text-dim);margin-top:2px;line-height:1.4}
+  header .cap b{color:var(--accent-b);font-weight:600}
+  #stage-wrap{
+    position:relative;flex:1;min-height:0;background:var(--surface);border:1px solid var(--border);
+    border-radius:14px;overflow:hidden;
+  }
+  #bg-canvas{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:1}
+  #nodes{position:absolute;top:0;left:0;width:100%;height:100%;z-index:2}
+  node{
+    position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    width:150px;background:var(--surface2);border:1.5px solid var(--border);border-radius:12px;
+    padding:8px 6px;text-align:center;cursor:default;transition:transform .2s,border-color .25s,box-shadow .25s;z-index:3;
+  }
+  node:hover{transform:translateY(-2px);border-color:var(--accent-b);box-shadow:0 4px 20px rgba(124,58,237,.25)}
+  node .ico{width:44px;height:44px;margin-bottom:4px;flex-shrink:0}
+  node .nm{font-size:12.5px;font-weight:700;line-height:1.2;color:var(--text)}
+  node .sub{font-size:10px;color:var(--text-dim);line-height:1.2;margin-top:2px}
+  node.active{border-color:var(--accent-b);box-shadow:0 0 0 2px rgba(167,139,250,.35),0 4px 18px rgba(124,58,237,.3);transform:translateY(-2px)}
+  node .ttl{
+    position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%) translateY(4px);
+    background:#1e224a;border:1px solid var(--border);border-radius:8px;padding:6px 10px;
+    font-size:11px;color:var(--text-dim);line-height:1.35;white-space:nowrap;
+    opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;z-index:20
+  }
+  node:hover .ttl{opacity:1;transform:translateX(-50%) translateY(0)}
+  .ttl::after{content:'';position:absolute;top:100%;left:50%;transform:translateX(-50%);border:5px solid transparent;border-top-color:var(--border)}
+  #packet-canvas{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:4}
+  #controls{
+    flex-shrink:0;display:flex;align-items:center;gap:10px;padding:10px 16px;margin-top:8px;
+    background:var(--surface);border:1px solid var(--border);border-radius:12px;
+  }
+  #controls button{
+    background:var(--surface2);border:1px solid var(--border);color:var(--text);
+    font-family:inherit;font-size:13px;font-weight:600;padding:6px 16px;border-radius:8px;
+    cursor:pointer;transition:background .15s,border-color .15s,transform .1s;
+  }
+  #controls button:hover{background:#2a2f5a;border-color:var(--accent-b);transform:translateY(-1px)}
+  #controls button:active{transform:translateY(0)}
+  #controls button.primary{background:var(--accent);border-color:var(--accent-b)}
+  #controls button.primary:hover{background:#6d28d9}
+  #stage-ind{margin-left:12px;font-size:13px;color:var(--accent-b);font-weight:600;white-space:nowrap}
+  #prog-wrap{flex:1;min-width:120px;height:8px;background:var(--surface2);border-radius:4px;overflow:hidden;margin-left:8px}
+  #prog{height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent-b));border-radius:4px;transition:width .12s}
+  #legend{
+    flex-shrink:0;display:flex;flex-wrap:wrap;gap:6px 18px;padding:8px 16px;margin-top:6px;
+    background:var(--surface);border:1px solid var(--border);border-radius:10px;font-size:11px;color:var(--text-dim);
+  }
+  #legend .item{display:flex;align-items:center;gap:6px}
+  #legend .dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
+  #legend .div{width:22px;height:3px;border-radius:2px;flex-shrink:0}
+  #legend b{color:var(--text);font-weight:600}
+  @media(max-width:900px){
+    node{width:120px;padding:6px 4px} node .ico{width:34px;height:34px} node .nm{font-size:11px} node .sub{font-size:9px}
+    header h1{font-size:22px} #stage-ind{font-size:12px}
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>⚡ How Grace Works</h1>
+    <div class="cap">The <b>AIVA</b> PC companion runtime — an orchestrated conversation pipeline. Built and launched by <b>launch.sh</b>, which assembles the shell workspace and boots the router, rosbridge, chat engine, and telepathy_receptor. (AuRoRA is a separate system and is not shown here.)</div>
+  </header>
+
+  <div id="stage-wrap">
+    <canvas id="bg-canvas"></canvas>
+    <div id="nodes"></div>
+    <canvas id="packet-canvas"></canvas>
+  </div>
+
+  <div id="controls">
+    <button class="primary" id="btnPlay">▶ Play</button>
+    <button id="btnPause">⏸ Pause</button>
+    <button id="btnRestart">↺ Restart</button>
+    <button id="btnStep">Step ⏭</button>
+    <div id="stage-ind">Stage 0/9 — ready</div>
+    <div id="prog-wrap"><div id="prog"></div></div>
+  </div>
+
+  <div id="legend">
+    <div class="item"><div class="dot" style="background:var(--green)"></div><b>User</b> — speaks or types</div>
+    <div class="item"><div class="dot" style="background:var(--cyan)"></div><b>Console WebUI</b> — browser-local prefs</div>
+    <div class="item"><div class="dot" style="background:var(--amber)"></div><b>rosbridge</b> — WebSocket bridge</div>
+    <div class="item"><div class="dot" style="background:var(--accent-b)"></div><b>telepathy_receptor</b> — ROS&nbsp;2 adapter</div>
+    <div class="item"><div class="dot" style="background:var(--pink)"></div><b>Interactive engine</b> — persona + profile</div>
+    <div class="item"><div class="dot" style="background:#f472b6"></div><b>llama.cpp router</b> — routes by model name</div>
+    <div class="item"><div class="dot" style="background:var(--green)"></div><b>Ministral / memory / Canvas</b> — models &amp; sidecars</div>
+    <div class="item"><div class="div" style="background:var(--ret)"></div><b>Response path</b> — returns through the chain</div>
+  </div>
+</div>
+
+<script>
+(function(){
+"use strict";
+
+// ---- Virtual coords (1300 x 620 stage area) ----
+const W=1300, H=620;
+const wrap=document.getElementById('stage-wrap');
+const bgCanvas=document.getElementById('bg-canvas');
+const pkCanvas=document.getElementById('packet-canvas');
+const ctx0=bgCanvas.getContext('2d');
+const ctx1=pkCanvas.getContext('2d');
+const nodesEl=document.getElementById('nodes');
+
+let scale=1, offX=0, offY=0;
+
+function resize(){
+  const r=wrap.getBoundingClientRect();
+  scale=Math.min(r.width/W, r.height/H);
+  offX=(r.width-W*scale)/2;
+  offY=(r.height-H*scale)/2;
+  bgCanvas.width=pkCanvas.width=Math.ceil(W*scale);
+  bgCanvas.height=pkCanvas.height=Math.ceil(H*scale);
+  ctx0.setTransform(scale,0,0,scale,0,0);
+  ctx1.setTransform(scale,0,0,scale,0,0);
+  // position nodes
+  posNodes();
+  drawBG();
+  drawPackets(tf.packets);
+}
+window.addEventListener('resize',resize);
+
+// ---- Node definitions ----
+const NODE_W=150, NODE_H=82;
+const stages=[
+  {id:1, name:"User", sub:"speaks / types", x:65, y:120, 
+   desc:"You — speaking or typing a prompt into the browser.",
+   color:"#10b981"},
+  {id:2, name:"Console WebUI", sub:"appearance prefs (read-only runtime config)", x:240, y:120,
+   desc:"Browser-local console. Appearance prefs are editable; runtime config is read-only.",
+   color:"#06b4d8"},
+  {id:3, name:"rosbridge", sub:"WebSocket 127.0.0.1:9090", x:420, y:120,
+   desc:"Local WebSocket bridge listening on 127.0.0.1:9090 relays messages between the WebUI and ROS&nbsp;2.",
+   color:"#f59e0b"},
+  {id:4, name:"telepathy_receptor", sub:"ROS 2 adapter node", x:600, y:120,
+   desc:"The telepathy_receptor adapts rosbridge topics into the ROS&nbsp;2 IPC the chat engine needs.",
+   color:"#a78bfa"},
+  {id:5, name:"Interactive Engine", sub:"SOUL.md persona + USER.md profile", x:780, y:120,
+   desc:"The interactive conversation engine merges the persona (SOUL.md) with the user profile (USER.md) to shape responses.",
+   color:"#ec4899"},
+  {id:6, name:"llama.cpp Router", sub:"one llama-server, models/llama-router.ini, port 8080", x:970, y:120,
+   desc:"Exactly one llama-server (llama.cpp). Config models/llama-router.ini routes by model name on port 8080.",
+   color:"#f472b6"},
+  {id:7, name:"Ministral 3 8B", sub:"chat model", x:1060, y:255,
+   desc:"Ministral 3 8B handles the chat generation, selected by the router.",
+   color:"#10b981"},
+  {id:8, name:"voyage-4-nano", sub:"embeddings model", x:1180, y:255,
+   desc:"voyage-4-nano produces embeddings for semantic memory and retrieval.",
+   color:"#06b4d8"},
+  {idd:9, name:"Memory + Canvas", sub:"SQLite memory · 8-turn window · Canvas & imaging sidecars", x:1060, y:380,
+   desc:"Mind ConversationStore (SQLite, recent/add_exchange, 8-turn window) plus vector Canvas + Imaging capabilities and health/agi_logging sidecars.",
+   color:"#34d399"},
+  {id:10, name:"Response Path", sub:"returns back through the chain", x:80, y:505,
+   desc:"The response travels back through the same chain, reply-first into the WebUI, then to you.",
+   color:"#f472b6"},
+];
+// fix id typo for stage 9
+stages[8].id=9;
+
+function v2px(vx,vy){
+  return {x: offX+vx*scale, y:offY+vy*scale};
+}
+
+function posNodes(){
+  nodesEl.innerHTML='';
+  stages.forEach((s,i)=>{
+    const d=document.createElement('div');
+    d.setAttribute('node-id',i);
+    d.className='node';
+    d.style.width=NODE_W+'px';
+    d.style.height=NODE_H+'px';
+    d.style.left=(offX + s.x*scale - NODE_W*scale/2)+'px';
+    d.style.top=(offY + s.y*scale - NODE_H*0.35*scale)+'px';
+    d.dataset.stage=(i+1);
+    d.innerHTML=`
+      <div class="ico"><svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">${s.icon}</svg></div>
+      <div class="nm">${s.name}</div>
+      <div class="sub">${s.sub}</div>
+      <div class="ttl">${s.desc}</div>
+    `;
+    nodesEl.appendChild(d);
+    s.el=d;
+  });
+}
+
+// ---- Inline SVG icons (cartoon vector) ----
+const icons={
+1:`<rect x="6" y="14" width="36" height="28" rx="4" fill="#10b981" fill-opacity=".18" stroke="#10b981" stroke-width="2"/>
+<circle cx="16" cy="22" r="2.5" fill="#10b981"/>
+<circle cx="32" cy="22" r="2.5" fill="#10b981"/>
+<path d="M17 28c1.5 2 6.5 2 8 0" stroke="#10b981" stroke-width="2" stroke-linecap="round"/>
+<rect x="14" y="34" width="20" height="3" rx="1.5" fill="#10b981" fill-opacity=".4"/>
+<rect x="20" y="8" width="8" height="6" rx="2" fill="#10b981" fill-opacity=".3" stroke="#10b981" stroke-width="1.5"/>
+<text x="24" y="13" font-size="4" font-weight="700" fill="#10b981" text-anchor="middle">Hi!</text>`,
+
+2:`<rect x="4" y="10" width="40" height="28" rx="4" fill="#06b4d8" fill-opacity=".12" stroke="#06b4d8" stroke-width="2"/>
+<rect x="4" y="14" width="40" height="5" rx="2" fill="#06b4d8" fill-opacity=".3"/>
+<circle cx="10" cy="16.5" r="1.5" fill="#06b4d8"/>
+<circle cx="15" cy="16.5" r="1.5" fill="#06b4d8" fill-opacity=".5"/>
+<rect x="8" y="23" width="14" height="2.5" rx="1.25" fill="#06b4d8" fill-opacity=".4"/>
+<rect x="8" y="28" width="10" height="2.5" rx="1.25" fill="#06b4d8" fill-opacity=".25"/>
+<rect x="8" y="33" width="16" height="2.5" rx="1.25" fill="#06b4d8" fill-opacity=".25"/>
+<rect x="30" y="23" width="9" height="10" rx="1.5" fill="#06b4d8" fill-opacity=".2" stroke="#06b4d8" stroke-width="1.5"/>`,
+
+3:`<path d="M6 24 Q12 18 18 24 Q24 30 30 24 Q36 18 42 24" stroke="#f59e0b" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+<circle cx="12" cy="24" r="3.5" fill="#f59e0b" fill-opacity=".2" stroke="#f59e0b" stroke-width="2"/>
+<circle cx="36" cy="24" r="3.5" fill="#f59e0b" fill-opacity=".2" stroke="#f59e0b" stroke-width="2"/>
+<path d="M12 30 v6 M36 30 v6" stroke="#f59e0b" stroke-width="2" stroke-linecap="round"/>
+<text x="30" y="44" font-size="3.5" font-weight="700" fill="#f59e0b" text-anchor="middle">:9090</text>`,
+
+4:`<rect x="10" y="8" width="28" height="32" rx="4" fill="#a78bfa" fill-opacity=".14" stroke="#a78bfa" stroke-width="2"/>
+<path d="M16 16 v8 M20 16 v8 M24 16 v8 M28 16 v8" stroke="#a78bfa" stroke-width="2" stroke-linecap="round"/>
+<path d="M14 26 Q24 22 34 26" stroke="#a78bfa" stroke-width="2" fill="none" stroke-linecap="round"/>
+<circle cx="24" cy="12" r="2.5" fill="#a78bfa"/>
+<path d="M24 9.5 v-3" stroke="#a78bfa" stroke-width="2" stroke-linecap="round"/>`,
+
+5:`<circle cx="16" cy="24" r="7" fill="#ec4899" fill-opacity=".16" stroke="#ec4899" stroke-width="2"/>
+<circle cx="32" cy="24" r="7" fill="#ec4899" fill-opacity=".16" stroke="#ec4899" stroke-width="2"/>
+<circle cx="16" cy="24" r="2.5" fill="#ec4899"/>
+<circle cx="32" cy="24" r="2.5" fill="#ec4899"/>
+<path d="M23 24 L26 24" stroke="#ec4899" stroke-width="2.5" stroke-linecap="round"/>
+<rect x="8" y="34" width="10" height="6" rx="1.5" fill="#ec4899" fill-opacity=".25" stroke="#ec4899" stroke-width="1.5"/>
+<text x="13" y="39" font-size="3" font-weight="700" fill="#ec4899" text-anchor="middle">SOUL</text>
+<rect x="30" y="34" width="10" height="6" rx="1.5" fill="#ec4899" fill-opacity=".25" stroke="#ec4899" stroke-width="1.5"/>
+<text x="35" y="39" font-size="3" font-weight="700" fill="#ec4899" text-anchor="middle">USER</text>`,
+
+6:`<rect x="8" y="10" width="32" height="20" rx="3" fill="#f472b6" fill-opacity=".14" stroke="#f472b6" stroke-width="2"/>
+<path d="M16 14 v4 M24 14 v4 M32 14 v4" stroke="#f472b6" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="16" cy="22" r="2" fill="#f472b6"/>
+<circle cx="24" cy="22" r="2" fill="#f472b6"/>
+<circle cx="32" cy="22" r="2" fill="#f472b6"/>
+<rect x="6" y="32" width="12" height="5" rx="1.5" fill="#f472b6" fill-opacity=".22" stroke="#f472b6" stroke-width="1.5"/>
+<text x="12" y="36" font-size="2.8" font-weight="700" fill="#f472b6" text-anchor="middle">Mini</text>
+<rect x="30" y="32" width="12" height="5" rx="1.5" fill="#f472b6" fill-opacity=".22" stroke="#f472b6" stroke-width="1.5"/>
+<text x="36" y="36" font-size="2.6" font-weight="700" fill="#f472b6" text-anchor="middle">nano</text>
+<text x="24" y="45" font-size="3.5" font-weight="700" fill="#f472b6" text-anchor="middle">:8080</text>`,
+
+7:`<polygon points="24,6 40,18 34,40 14,40 8,18" fill="#10b981" fill-opacity=".14" stroke="#10b981" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="24" cy="24" r="3" fill="#10b981"/>
+<path d="M18 32 L22 36 L30 28" stroke="#10b981" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`,
+
+8:`<circle cx="16" cy="24" r="8" fill="#06b4d8" fill-opacity=".14" stroke="#06b4d8" stroke-width="2"/>
+<circle cx="16" cy="24" r="3.5" fill="#06b4d8" fill-opacity=".3"/>
+<rect x="24" y="16" width="14" height="16" rx="2" fill="#06b4d8" fill-opacity=".2" stroke="#06b4d8" stroke-width="1.5"/>
+<rect x="27" y="19" width="8" height="2" fill="#06b4d8" fill-opacity=".4"/>
+<rect x="27" y="23" width="6" height="2" fill="#06b4d8" fill-opacity=".4"/>`,
+
+9:`<rect x="4" y="8" width="16" height="28" rx="3" fill="#34d399" fill-opacity=".14" stroke="#34d399" stroke-width="2"/>
+<rect x="8" y="12" width="8" height="3" rx="1" fill="#34d399" fill-opacity=".4"/>
+<rect x="8" y="17" width="8" height="3" rx="1" fill="#34d399" fill-opacity=".25"/>
+<rect x="8" y="22" width="8" height="3" rx="1" fill="#34d399" fill-opacity=".25"/>
+<rect x="24" y="14" width="18" height="22" rx="3" fill="#34d399" fill-opacity=".1" stroke="#34d399" stroke-width="2"/>
+<path d="M28 18 L38 18 L34 32 Z" fill="#34d399" fill-opacity=".25"/>
+<circle cx="36" cy="10" r="2.5" fill="#f59e0b" fill-opacity=".5" stroke="#f59e0b" stroke-width="1.5"/>
+<rect x="33" y="37" width="6" height="2" fill="#f59e0b" fill-opacity=".5"/>`,
+
+10:`<path d="M12 24 Q30 12 48 24 Q66 36 84 24" stroke="#f472b6" stroke-width="3" fill="none" stroke-linecap="round" stroke-dasharray="4,3"/>
+<circle cx="12" cy="24" r="3.5" fill="#f472b6" fill-opacity=".2" stroke="#f472b6" stroke-width="2"/>
+<circle cx="84" cy="24" r="3.5" fill="#f472b6" fill-opacity=".2" stroke="#f472b6" stroke-width="2"/>
+<path d="M20 24 L26 24 M76 24 L82 24" stroke="#f472b6" stroke-width="2.5" stroke-linecap="round"/>`,
+};
+stages.forEach(s=>{s.icon=icons[s.id]});
+
+// ---- Paths (waypoints) for forward and return ----
+// Forward: 1->2->3->4->5->6->7->8->9  then return 9->10(back)->...->1
+// We model packets: forward chain of 9 waypoints, plus a return chain from 9 back to 1.
+const fwdWps=[
+  {x:65,y:120},  // 1 User center
+  {x:240,y:120}, // 2 WebUI
+  {x:420,y:120}, // 3 rosbridge
+  {x:600,y:120}, // 4 telepathy
+  {x:780,y:120}, // 5 Interactive
+  {x:970,y:120}, // 6 llama.cpp router
+  {x:1060,y:255},// 7 Ministral
+  {x:1180,y:255},// 8 voyage-4-nano
+  {x:1140,y:380},// 9 Memory+Canvas (approx)
+];
+// return path goes from Memory+Canvas down & left across bottom back to User
+const retWps=[
+  {x:1140,y:380},
+  {x:1180,y:430},
+  {x:1000,y:505},
+  {x:700,y:505},
+  {x:400,y:505},
+  {x:160,y:505},
+  {x:80,y:450},
+  {x:65,y:120}, // back to User
+];
+
+// ---- Bezierhelper ----
+function catmullRomToBezier(pts){
+  // build smooth cubic through pts
+  const out=[];
+  const n=pts.length;
+  for(let i=0;i<n-1;i++){
+    const p0=pts[Math.max(0,i-1)], p1=pts[i], p2=pts[i+1], p3=pts[Math.min(n-1,i+2)];
+    const cp1x=p1.x+(p2.x-p0.x)/6, cp1y=p1.y+(p2.y-p0.y)/6;
+    const cp2x=p2.x-(p3.x-p1.x)/6, cp2y=p2.y-(p3.y-p1.y)/6;
+    out.push({pa:p1, pb:p2, cp1:{x:cp1x,y:cp1y}, cp2:{x:cp2x,y:cp2y}});
+  }
+  return out;
+}
+function bezierAt(seg,t){
+  const {pa,pb,cp1,cp2}=seg;
+  const u=1-t;
+  return {
+    x: u*u*u*pa.x+3*u*u*t*cp1.x+3*u*t*t*cp2.x+t*t*t*pb.x,
+    y: u*u*u*pa.y+3*u*u*t*cp1.y+3*u*t*t*cp2.y+t*t*t*pb.y,
+  };
+}
+
+const fwdSegs=catmullRomToBezier(fwdWps);
+const retSegs=catmullRomToBezier(retWps);
+
+// ---- Drawing background (connections) ----
+function drawBG(){
+  ctx0.clearRect(0,0,W,H);
+  // grid dots subtle
+  ctx0.fillStyle='#1e224a';
+  for(let gx=0;gx<W;gx+=40){for(let gy=0;gy<H;gy+=40){ctx0.beginPath();ctx0.arc(gx,gy,1.2,0,Math.PI*2);ctx0.fill();}}
+  // connectors
+  drawChain(ctx0,fwdSegs,'#2e3360','#6366f1',110);
+  drawChain(ctx0,retSegs,'#2e3360','#f472b6',110);
+  // node labels already in HTML
+  // stage area label
+}
+
+function drawChain(cxt,segs,color,dashColor,offset){
+  // offset: perpendicular offset for "lane" feel; for single lane just draw
+  const len=segLen(segs);
+  // draw filled faint
+  cxt.save();
+  cxt.strokeStyle=color;
+  cxt.lineWidth=8;
+  cxt.lineCap='round';cxt.lineJoin='round';
+  drawPath(cxt,segs,0);
+  cxt.stroke();
+  // dash overlay
+  cxt.setLineDash([6,8]);
+  cxt.strokeStyle=dashColor;
+  cxt.lineWidth=1.8;
+  cxt.globalAlpha=.45;
+  drawPath(cxt,segs,0);
+  cxt.stroke();
+  cxt.restore();
+  // arrowheads at each waypoint
+}
+
+function segLen(segs){
+  let n=0;
+  for(const s of segs){
+    const a=bezierAt(s,0),b=bezierAt(s,1);
+    n+=Math.hypot(b.x-a.x,b.y-a.y);
+  }
+  return n;
+}
+
+function drawPath(cxt,segs,offset){
+  // offset unused for single lane; keeps signature
+  cxt.beginPath();
+  for(let i=0;i<segs.length;i++){
+    const s=segs[i];
+    if(i===0){cxt.moveTo(s.pa.x,s.pa.y);}
+    cxt.bezierCurveTo(s.cp1.x,s.cp1.y,s.cp2.x,s.cp2.y,s.pb.x,s.pb.y);
+  }
+}
+
+// ---- Packet animation ----
+let tf={ // tick state
+  phase:'idle', // idle, playing, done
+  stage:1, // current reached stage 1..9
+  fwdT:0, // progress along forward chain [0..1]
+  fwdIdx:0, // current segment index
+  retT:0,
+  retIdx:0,
+  packets:[], // {type:'fwd'|'ret', t, segIdx, speed, x,y, color, r, trail}
+};
+const STAGE_DURATION=1500; // ms per stage when auto-playing
+let lastTime=0, acc=0;
+
+function spawnFwdPacket(){
+  // a packet starts at node stage-1 center and moves to node stage center
+  tf.packets.push({type:'fwd', segIdx:tf.fwdIdx, t:0, speed:1.0});
+}
+function spawnRetPacket(){
+  tf.packets.push({type:'ret', segIdx:tf.retIdx, t:0, speed:1.0});
+}
+
+function advanceStage(){
+  if(tf.phase==='playing'){
+    if(tf.stage<9){
+      // spawn packet, advance fwd
+      spawnFwdPacket();
+      tf.stage++;
+      // compute next fwdIdx
+      // find which segment contains the stage target
+      // simple: stage maps to waypoint index (stage-1) in fwdWps
+      // after moving from waypoint stage-1 to stage, set idx to the segment between them
+      tf.fwdIdx=tf.stage-1; // segment index = stage-1 (since seg 0: wps 0->1)
+      if(tf.fwdIdx>=fwdSegs.length) tf.fwdIdx=fwdSegs.length-1;
+      tf.fwdT=0;
+      // make packet
+    } else {
+      // start return
+      tf.phase='returning';
+      tf.retIdx=0;
+      tf.retT=0;
+      spawnRetPacket();
+    }
+  } else if(tf.phase==='returning'){
+    // advance along return
+    if(tf.retIdx<retSegs.length-1){
+      tf.retIdx++;
+      tf.retT=0;
+      spawnRetPacket();
+    } else {
+      tf.phase='done';
+    }
+  }
+  updateIndicator();
+}
+
+// Better approach: packets travel continuously; stage advances when a packet reaches its waypoint.
+// Let's refactor: when playing, a single OrderedDict state.
+// Actually simpler: maintain ONE active packet at a time for play mode.
+// But style wanted "animated packets flowing". Let's spawn a packet each stage advance,
+// and keep a few on screen trailing.
+
+function tickPlay(dt){
+  if(tf.phase==='playing'){
+    // move packet toward next waypoint
+    const p=tf.packets[tf.packets.length-1];
+    // speed: fraction per second of the whole remaining chain? 
+    // Let's move the最前沿 packet along its segment at speed such that it crosses in ~0.7s
+    const seg=fwdSegs[p.segIdx];
+    p.t+= dt*1.6; // adjust to ~0.6s per segment
+    if(p.t>=1){
+      p.done=true;
+      // advance stage to next waypoint
+      tf.stage=p.segIdx+2; // waypoint index segIdx+1 => stage segIdx+2
+      if(tf.stage>9){
+        tf.stage=9;
+        // start return
+        tf.phase='returning';
+        const rp={type:'ret', segIdx:0, t:0, speed:1};
+        tf.packets.push(rp);
+      } else {
+        tf.fwdIdx=p.segIdx+1;
+      }
+    }
+    // update packet x,y
+    if(!p.done){
+      const seg=fwdSegs[p.segIdx];
+      const pos=bezierAt(seg,p.t);
+      p.x=pos.x; p.y=pos.y;
+    }
+    // old packets fade out (trail)
+    tf.packets.forEach((pk,i)=>{
+      if(pk.done){ pk.life-=dt*2; }
+    });
+    tf.packets=tf.packets.filter(pk=>!(pk.done && pk.life<=0));
+  } else if(tf.phase==='returning'){
+    const p=tf.packets[tf.packets.length-1];
+    const seg=retSegs[p.segIdx];
+    p.t+= dt*1.6;
+    if(p.t>=1){
+      p.done=true;
+      tf.retIdx++;
+      if(tf.retIdx>=retSegs.length-1){
+        tf.phase='done';
+      } else {
+        // new packet on next segment
+        const rp={type:'ret', segIdx:tf.retIdx, t:0};
+        tf.packets.push(rp);
+      }
+    }
+    if(!p.done){
+      const pos=bezierAt(retSegs[p.segIdx],p.t);
+      p.x=pos.x; p.y=pos.y;
+    }
+    tf.packets.forEach(pk=>{if(pk.done)pk.life-=dt*2;});
+    tf.packets=tf.packets.filter(pk=>!(pk.done&&pk.life<=0));
+  }
+  // move active travelling packet's visual
+  updateIndicator();
+}
+
+function updateIndicator(){
+  let txt='';
+  if(tf.phase==='done'){
+    txt=`Stage 9/9 — complete`;
+  } else if(tf.phase==='idle'){
+    txt='Stage 0/9 — ready';
+  } else if(tf.phase==='returning'){
+    const n=tf.retIdx+1;
+    txt=`Stage ${9}/9 — ${stageName(9)}, returning`;
+  } else {
+    txt=`Stage ${tf.stage}/9 — ${stageName(tf.stage)}`;
+  }
+  document.getElementById('stage-ind').textContent=txt;
+  document.getElementById('prog').style.width=(tf.stage/9*100)+'%';
+  // highlight nodes
+  document.querySelectorAll('node').forEach((n,i)=>{
+    n.classList.toggle('active', i+1<=tf.stage && tf.phase!=='idle');
+  });
+}
+
+function stageName(s){
+  const map={1:'User',2:'Console WebUI',3:'rosbridge',4:'telepathy_receptor',5:'Interactive Engine',6:'llama.cpp Router',7:'Ministral 3 8B',8:'voyage-4-nano',9:'Memory + Canvas'};
+  return map[s]||'';
+}
+
+function drawPackets(pkts){
+  ctx1.clearRect(0,0,W,H);
+  // draw the traversing packet glow
+  for(const p of pkts){
+    const col=p.type==='fwd'?'#a78bfa':'#f472b6';
+    const glow=p.done?0.3:1;
+    // trail
+    ctx1.save();
+    ctx1.globalAlpha=glow*0.35;
+    ctx1.fillStyle=col;
+    for(let ti=1;ti<=6;ti++){
+      const tt=Math.max(0,p.t-ti*0.04);
+      const seg=p.type==='fwd'?fwdSegs[p.segIdx]:retSegs[p.segIdx];
+      // chance seg undefined if just finished
+      if(!seg)continue;
+      const pos=bezierAt(seg,tt);
+      const r=7-ti*0.8;
+      ctx1.globalAlpha=glow*(0.3-ti*0.05);
+      ctx1.beginPath();ctx1.arc(pos.x,pos.y,r,0,Math.PI*2);ctx1.fill();
+    }
+    ctx1.globalAlpha=glow*0.9;
+    ctx1.fillStyle=col;
+    ctx1.beginPath();ctx1.arc(p.x,p.y,6,0,Math.PI*2);ctx1.fill();
+    ctx1.globalAlpha=glow*0.3;
+    ctx1.beginPath();ctx1.arc(p.x,p.y,14,0,Math.PI*2);ctx1.fill();
+    ctx1.restore();
+  }
+  // draw small waypoint dots at stage nodes that are reached
+}
+
+// ---- Controls ----
+document.getElementById('btnPlay').addEventListener('click',()=>{
+  if(tf.phase==='idle'||tf.phase==='done'){
+    // reset then play
+    resetTF();
+    tf.phase='playing';
+    tf.stage=1;
+    tf.fwdIdx=0;
+    tf.fwdT=0;
+    // spawn initial packet at first waypoint
+    const p={type:'fwd',segIdx:0,t:0,done:false,life:1};
+    p.x=fwdWps[0].x; p.y=fwdWps[0].y;
+    tf.packets=[p];
+    updateIndicator();
+  } else if(tf.phase==='playing'){
+    // do nothing (already playing)
+  } else if(tf.phase==='returning'){
+    // continue
+  }
+  lastTime=performance.now();
+});
+document.getElementById('btnPause').addEventListener('click',()=>{
+  tf.phase='paused';
+});
+document.getElementById('btnRestart').addEventListener('click',()=>{
+  resetTF();
+});
+document.getElementById('btnStep').addEventListener('click',()=>{
+  // reset and advance one stage
+  resetTF();
+  tf.phase='playing';
+  tf.stage=1;
+  tf.fwdIdx=0;
+  tf.fwdT=0;
+  const p={type:'fwd',segIdx:0,t:0,done:false,life:1};
+  p.x=fwdWps[0].x; p.y=fwdWps[0].y;
+  tf.packets=[p];
+  // immediately step: teleport packet to halfway then complete to stage 1?
+  // Step = advance one stage at a time from current. Since we just reset to 0, step -> 1
+  // Move packet instantly to waypoint 1 and mark stage 1 reached
+  // Actually step should go from 0 -> 1. Let's teleport the packet to the destination of segment 0
+  // and also teleport subsequent travel per step... simpler: use same advance but at top speed.
+  // For instant step: jump packet to next waypoint and set stage accordingly
+});
+
+function resetTF(){
+  tf.phase='idle'; tf.stage=0; tf.fwdT=0; tf.fwdIdx=0; tf.retT=0; tf.retIdx=0; tf.packets=[];
+  updateIndicator();
+  drawPackets([]);
+  document.querySelectorAll('node').forEach(n=>n.classList.remove('active'));
+}
+
+// Step button: advance one stage instantly
+document.getElementById('btnStep').addEventListener('click',()=>{
+  if(tf.phase==='idle'||tf.phase==='paused'){
+    // step forward one stage
+    if(tf.stage<9){
+      tf.phase='playing';
+      tf.stage++;
+      tf.fwdIdx=tf.stage-1;
+      // spawn packet at current node and teleport to next node instantly
+      tf.packets=[{type:'fwd',segIdx:tf.fwdIdx-1<0?0:tf.fwdIdx-1, t:1, done:true, life:1,
+        x:fwdWps[tf.stage].x, y:fwdWps[tf.stage].y}];
+      updateIndicator();
+      // draw packet at stage node
+    } else if(tf.stage<18){
+      // return leg step
+      tf.retIdx++;
+      tf.packets=[{type:'ret',segIdx:tf.retIdx-1||0, t:1, done:true, life:1,
+        x:retWps[retWps.length-1].x, y:retWps[retWps.length-1].y}];
+      updateIndicator();
+    } else {
+      tf.phase='done';
+      updateIndicator();
+    }
+  } else if(tf.phase==='playing'||tf.phase==='returning'){
+    // skip to next stage boundary
+    // jump packet to next waypoint
+    if(tf.phase==='playing'&&tf.stage<9){
+      tf.stage++;
+      tf.fwdIdx=tf.stage-1;
+      tf.packets=[{type:'fwd',segIdx:tf.fwdIdx, t:0, done:false, life:1,
+        x:fwdWps[tf.stage].x, y:fwdWps[tf.stage].y}];
+      updateIndicator();
+    } else if(tf.phase==='returning'){
+      tf.retIdx++;
+      tf.packets=[{type:'ret',segIdx:tf.retIdx, t:0, done:false, life:1,
+        x:retWps[tf.retIdx+1?tf.retIdx+1:retWps.length-1].x,
+        y:retWps[tf.retIdx+1?tf.retIdx+1:retWps.length-1].y}];
+      updateIndicator();
+    } else if(tf.phase==='done'){
+      // nothing
+    }
+  }
+});
+
+// ---- Main loop ----
+function loop(now){
+  requestAnimationFrame(loop);
+  const dt=Math.min(0.05,(now-(lastTime||now))/1000);
+  lastTime=now;
+  if(tf.phase==='playing'){
+    tickPlay(dt);
+  } else if(tf.phase==='paused'||tf.phase==='idle'||tf.phase==='done'){
+    // keep last drawn
+  }
+  drawPackets(tf.packets);
+}
+requestAnimationFrame(loop);
+
+// ---- Keyboard shortcuts ----
+document.addEventListener('keydown',e=>{
+  if(e.code==='Space'){e.preventDefault();document.getElementById('btnPlay').click();}
+  if(e.code==='KeyP'){document.getElementById('btnPause').click();}
+  if(e.code==='KeyR'){document.getElementById('btnRestart').click();}
+  if(e.code==='ArrowRight'||e.code==='KeyS'){document.getElementById('btnStep').click();}
+});
+
+// initial
+setTimeout(resize,50);
+
+})();
+</script>
+</body>
+</html>

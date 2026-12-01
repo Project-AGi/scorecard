@@ -1,0 +1,222 @@
+Need to create a single HTML file with inline SVG animations, controls, stages, tooltips, etc. Let me think about the design.
+
+Layout: dark theme, header with title, main SVG canvas showing a left→right pipeline, legend at the bottom, controls at the top.
+
+Stages (9 stages):
+1. User speaks/types
+2. Console WebUI
+3. rosbridge WS 127.0.0.1:9090
+4. telepathy_receptor
+5. Interactive conversation engine (SOUL.md + USER.md)
+6. llama.cpp router (port 8080, models/llama-router.ini) — routes to Ministral 3 8B chat + voyage-4-nano embeddings
+7. Mind ConversationStore SQLite memory (8-turn window)
+8. Sidecars: Canvas + Imaging, health/agi_logging
+9. Response path back to WebUI
+
+Animation: packets move along the path. Implement a timeline of segments with durations; use requestAnimationFrame to move dots along polyline paths. Stage indicator updates based on the current segment.
+
+Simpler approach: define a global path (list of points) that goes User → WebUI → rosbridge → telepathy → engine → router → Ministral, then branches to memory, then to Canvas, then returns back. Actually, the requirement is: animation of side branches to memory and Canvas, then response packets flowing back.
+
+Design: make it a forward path, then a return path (different color). Packets: forward dots (cyan) go user→router→minstral, memory branch dots, canvas branch dots; return dots (green) go back router→webui→user.
+
+Build with an SVG with viewBox around 1280x640. Nodes drawn as rounded rectangles with cartoon-style icons (inline SVG drawings: user avatar, monitor, bridge, antenna, brain, chip, database, canvas palette, imaging eye).
+
+Timeline: define an array of stages, each with a duration and a description. A global clock t. Play advances t; pause stops it; restart sets t=0; step jumps to the next stage boundary (pauses). Stage indicator displays "Stage N/9: name".
+
+Packet positions: define paths as an array of {points, start, end} (time ranges). During playback, for each path compute the progress of t within the range, and place dots along the polyline. Response path uses a time range after the forward path.
+
+Total timeline: let's make it about 24 seconds total. Simpler: each stage has a duration, and packets move within the stage's time window.
+
+Let's define the geometry (SVG viewBox 0 0 1280 620):
+
+Main row y=260:
+- User x=70
+- WebUI x=250
+- rosbridge x=430
+- telepathy x=610
+- Engine x=790
+- Router x=970
+- Ministral x=1150 (in lower area, with voyage embeddings below it)
+
+Branches:
+- Memory (SQLite) below the engine at x=790, y=460
+- Canvas + Imaging sidecars below the router at x=970, y=460 (canvas at 900, imaging at 1050)
+- Health/agi_logging small node.
+
+Connectors: horizontal lines between nodes; vertical branch lines to memory/canvas. Return path: dashed line along the bottom? Return path: from the bottom of Ministral, curving down, back left below the nodes, up to the WebUI. Draw the return path as a path along the bottom at y=560.
+
+Timeline stages (9):
+1. User input (0–2s): dot user→webui
+2. WebUI (2–4): highlight; dot exits webui? Let's make the stages correspond to segments:
+   Stage 1: user→webui
+   Stage 2: webui→rosbridge
+   Stage 3: rosbridge→telepathy
+   Stage 4: telepathy→engine
+   Stage 5: engine→router (and engine↔memory read)
+   Stage 6: router→Ministral (and voyage embeddings)
+   Stage 7: memory write (add_exchange)
+   Stage 8: canvas/imaging sidecar
+   Stage 9: response return path to WebUI/user
+
+Each 2.5s, total 22.5s.
+
+Path definitions:
+- p1: [(95,260),(225,260)]
+- p2: [(275,260),(405,260)]
+- p3: [(455,260),(585,260)]
+- p4: [(635,260),(765,260)]
+- p5: [(815,260),(945,260)]
+- p6: [(995,260),(1125,260)]
+- p6b: router→voyage: [(970,290) down to (1150,340)]? voyage node small at x=1150 y=380. Router branch: from (970,290) to (1150,360).
+- p7 memory: engine→memory: [(790,290),(790,440)]
+- p8 canvas: router→canvas: [(970,290),(970,440)]; imaging: [(970,290),(1060,440)]? sidecar nodes: canvas at (900,460), imaging at (1060,460), health small at (780,540)?
+
+Return path: from (1150,290) down to (1150,560), left to (160,560), up to (160,290). Path points: [(1150,290),(1150,560),(160,560),(160,290)].
+
+Dots: during a stage, draw 3 dots with offsets.
+
+Stage highlight: node glows when its stage is active.
+
+Implementation details:
+- state: t (seconds), playing bool.
+- requestAnimationFrame loop: if playing, t += dt; if t >= TOTAL, loop back to 0 (or stop? loop). Let's loop.
+- Render: for each segment path, if t is within [start,end], compute progress p = (t-start)/dur, place dots at p, p-0.08, p-0.16 (clamped ≥0).
+- Node activation: node.data-stage == currentStage → add class 'active' (glow).
+- Stage indicator text.
+- Step: pause, set t to the next stage start (if at a stage boundary, advance to the next stage start; if we're mid-stage, complete it? Simple: t = next stage start; if at the end, wrap to 0).
+
+Tooltips: title element for each node + also a description text below the node. Requirement: "each stage node must show a one-line description tooltip/label". Add both <title> and a small caption text.
+
+Legend: forward packets, response packets, memory writes, sidecar calls; component colors.
+
+Header: title "How Grace Works" + subtitle "AIVA PC companion runtime".
+
+Caption at the bottom: "Orchestrated by AIVA/launch.sh — builds shell workspace, starts router + rosbridge + chat + telepathy. AuRoRA is a separate system (not shown)."
+
+Required words: WebUI, rosbridge, telepathy, interactive, llama.cpp, Ministral, memory, Canvas, launch.sh — all included.
+
+Cartoon style: nodes as rounded rectangles with soft gradients, icons drawn as simple vector shapes (user: circle head + body arc; webui: monitor; rosbridge: bridge arch; telepathy: antenna with waves; engine: brain-like blob with SOUL.md/USER.md chips; router: chip with pins; ministral: chat bubble; voyage: small compass; memory: database cylinder; canvas: palette; imaging: eye; health: heartbeat).
+
+Node size ~150x70. Text labels small.
+
+Let me write the code carefully.
+
+Colors: bg #0d1220, panels #151c2e, accent cyan #4dd0e1, green #66e0a3, amber #ffb74d, purple #b39ddb, red #ef5350.
+
+Node positions (center x, y=250, w=150, h=84):
+- user: cx=90 → x=15..165? Let's use w=150: user x=10, webui x=190, rosbridge x=370, telepathy x=550, engine x=730, router x=910, ministral x=1090. Each w=160? 160*7=1120 + gaps. Total width 1280. 7 nodes × 150 = 1050, 6 gaps × ~36 = 216 → 1266. OK: x positions: 12, 198, 384, 570, 756, 942, 1128. Node w=150.
+
+Centers: 87, 273, 459, 645, 831, 1017, 1203. y center 250, node y=208..292 (h=84).
+
+Ministral node at x=1128, plus voyage node below it: x=1128, y=350, h=48 (smaller). Router branch to voyage: from (1017, 292) to (1170, 350)? Let's just make it a simple line.
+
+Memory node: below engine, cx=831 → x=756, y=430, h=70.
+Canvas node: x=942-? Below router: canvas x=942, y=430; imaging x=1090, y=430 (w=140). Health small: x=1090? Place health/agi_logging as a small chip inside the sidecar group, or as a small node at (942, 520)?
+
+Return path along the bottom at y=575. ViewBox height 640.
+
+Connectors:
+- Main: horizontal at y=250, between node edges: (162,250)-(198,250) etc. Use center-to-center lines drawn behind nodes; simpler: draw a full line from 87 to 1203 at y=250 behind the nodes, with an arrow.
+- Branch engine→memory: (831,292)-(831,430).
+- Router→canvas: (1017,292)-(1017,430); router→imaging: (1017,292)-(1140,430)? Imaging center cx=1160? Let's set imaging x=1090 w=140 → cx=1160. Line (1017,292) to (1160,430) diagonal.
+- Router→voyage: (1140,250) to (1170,350)? Router right edge 1092, ministral left 1128. Voyage at x=1128 y=350 h=44, cx=1203, cy=372. Branch from router bottom (1017,292) to (1203,372)? Crosses ministral. Alternative: place voyage between router and ministral? Space is tight. Place voyage below the ministral row: line from router bottom (1017,292) diagonally to (1180,350) — passes below the ministral node (ministral bottom 292), so fine, y starts at 292. OK: (1017,292)→(1180,350).
+
+Return path: from ministral bottom (1203,292) down to (1203,575), left to (87,575), up to (87,292). Draw the polyline.
+
+Stage timing (each 2.4s, total 21.6):
+Stage 1: user→webui, path (87,250)→(273,250)
+2: webui→rosbridge (273→459)
+3: rosbridge→telepathy (459→645)
+4: telepathy→engine (645→831)
+5: engine→router (831→1017)
+6: router→ministral (1017→1203) + branch router→voyage
+7: engine→memory (831,292→831,430) — memory write
+8: router→canvas/imaging branch
+9: return path (1203,292)→(1203,575)→(87,575)→(87,292)
+
+Node activation mapping: stage i activates nodes: 1:user,webui; 2:webui,rosbridge; 3:rosbridge,telepathy; 4:telepathy,engine; 5:engine,router; 6:router,ministral,voyage; 7:engine,memory; 8:router,canvas,imaging; 9: return — highlight webui,user.
+
+Stage names:
+1 "User input"
+2 "Console WebUI"
+3 "rosbridge WebSocket"
+4 "telepathy_receptor"
+5 "Interactive engine"
+6 "llama.cpp router"
+7 "Memory store"
+8 "Canvas / Imaging sidecars"
+9 "Response path"
+
+Description (one line each) as tooltip + small static label below the node.
+
+Dots: for a segment, place 3 dots with spacing along the polyline; compute total length; position by fraction.
+
+Also, each stage idles a node's glow (pulse) — that's fine.
+
+Controls: buttons Play/Pause (toggle), Restart, Step. Stage indicator text "Stage 3/9: telepathy_receptor" plus a progress bar.
+
+Step behavior: pause; t = next stage start (if t is within epsilon of a stage start, next). If t >= TOTAL, restart to 0.
+
+Also on pause, dots freeze (positions computed from t, so they freeze). Good — render purely from t every frame (rAF always runs, cheap).
+
+Progress bar: width % = t/TOTAL.
+
+Let me write the HTML. Keep it clean.
+
+Node component: function to build node markup? Since inline SVG, I'll hand-write each node's group with icon.
+
+Icons (simple):
+- user: circle head + rounded body.
+- webui: monitor rectangle + stand, small gear.
+- rosbridge: bridge arch (arc + pillars).
+- telepathy: antenna: circle at node top + radiating arcs.
+- engine: brain: blob with lobes (path) + 2 chips "SOUL.md" "USER.md" as small rectangles.
+- router: chip rectangle with pins + "llama.cpp" text.
+- ministral: chat bubble.
+- voyage: compass: circle + needle.
+- memory: database cylinder.
+- canvas: palette (circle with thumb hole + dots).
+- imaging: eye.
+- health: heartbeat polyline.
+
+Node labels: name + one-line description below (small, muted). Node width 150 — description small at 9px, may need 2 lines; use <text> with tspan.
+
+Let me lay out the SVG: viewBox="0 0 1280 640".
+
+Connectors drawn as lines with arrow markers.
+
+Return path drawn as a path with green dashed animation? Dots handle the motion; the line is a static green with low opacity.
+
+Legend at the bottom of the SVG or in a separate HTML section. Place legend as HTML below the SVG, flex items: cyan dot "Request packet", green dot "Response packet", amber "Memory write", purple "Sidecar call", plus node colors.
+
+Stage indicator in the control bar.
+
+Code sketch:
+
+const STAGES = [
+ {name:'User input', nodes:['user','webui'], dur:2.4, desc:'User speaks/types in the browser'},
+ ...
+];
+
+Paths per stage: array of point arrays.
+
+function pathLength(pts), function pointAt(pts, f).
+
+Render loop:
+- Compute current stage index: find i where t < cumulative end.
+- Update indicator text.
+- Node classes.
+- Clear dots group; for each stage j, if t in [s,e]: f=(t-s)/dur; for k=0..2: fk=f-k*0.07; if fk>=0: place dot at pointAt(pts, fk).
+- Return stage dots green.
+
+Edge cases: t clamped to TOTAL-ε.
+
+Write final HTML. Ensure required words present verbatim: "WebUI", "rosbridge", "telepathy", "interactive" (in "interactive conversation engine" — case-insensitive anyway), "llama.cpp", "Ministral", "memory", "Canvas", "launch.sh".
+
+Also caption: "Orchestrated by AIVA/launch.sh … AuRoRA is a separate system — not shown."
+
+Let me write it.
+
+Node glow: CSS .node.active rect {stroke: accent; filter: drop-shadow}. Use CSS filter drop-shadow on group.
+
+Font: system
