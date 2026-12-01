@@ -10,7 +10,7 @@ reasoning budget 4096. Folders: `results/<model>/` (screening `t0/t07/t10`
 | `inkling-gsq-iq3s` 🔵 | 24 / 22 / 22 | t00 | 24, 24, 24 | 6.6m | 11.5 GB split | clean sweep |
 | `occamy-apex` 🔵 | 22 / 21 / 22 | t00 (tie) | 22, 21, 21 | 2.9m | ~10.8 GB | t00_run1 fully workable |
 | `agents-a1` 🔵 | 22 / 24 / 24 | t07 (tie) | 23, 23, 21 | 1.8m | 10.9 GB split | |
-| `swift` 🟡 | … | … | … | … | … | pending |
+| `swift` 🟡 | 24 / 24 / 22 | t00 (tie) | 24, 24, 24 | 6.0m locked | ~12.2 GB | 24 at two temps (independent draws); locked ×3 byte-identical — t00 replay, not triplicate variance |
 | `bonsai-2.5` 🟡 | … | … | … | … | … | pending (llama.cpp) |
 | ~~`agents-a1-abliterated` (+ `mmproj-BF16`)~~ 🔴 (rejected — fails standalone: locked 24/23/21 where the 24 is vacuous emptiness, run2 dead, run3 motion-without-function; official sibling dominates on speed 129 vs 91 and behavior) | 23 / 24 / 22 | t07 | 24, 23, 21 | 1.7m | 11.2 GB split | results in `reject/agents-a1-abl/` |
 | ~~`occamy-1.0-abliterated-safetensors.i1-Q4_K_M` (+ `mmproj-f16`)~~ 🔴 (rejected — fails standalone: locked 21/22/21, never reaches 24; best render unreadable text soup with dead controls) | 23 / 22 / 24 | t10 | 21, 22, 21 | 2.7m | ~11 GB | results in `reject/occamy-i1/` |
