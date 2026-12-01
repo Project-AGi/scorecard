@@ -4,6 +4,9 @@ Compare a running llama.cpp or RustingStrata server through its OpenAI-compatibl
 streaming API. The runner uses Python's standard library; local resource sampling
 uses Linux `/proc`, `ss` for PID discovery, and optional `nvidia-smi`.
 
+See [CALIBRATION.md](CALIBRATION.md) for the RustingStrata tuning-sweep
+methodology (chunk/short/mtp/spec_type/ngram/vram_margin/device selection).
+
 From the AGi root, with the local Ministral server running:
 
 ```bash
