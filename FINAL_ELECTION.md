@@ -309,7 +309,7 @@ Artifacts:  <paths to the JSON, charts, and run dirs>
 
 | Date | Role | Incumbent | Challenger(s) | Result | Deciding evidence |
 |---|---|---|---|---|---|
-| 2026-11-30 | `grace-front` | `ministral3-8b-abliterated-iq4xs` (65.8) | `ministral3-8b-nymphaea-rp-iq4xs` (49.3) | **Provisional: incumbent leads** (80% coverage) | Persona −12.0 pts (70/30 blind, n=5); Nymphaea +1.8 on instruction but −3.0 on stability. Not an election result until the 6th script is rated and the 20% unmeasured weight is filled. |
+| 2026-11-30 | `grace-front` | `nymphaea-rp` (51.8) | `ministral3-8b-abliterated-iq4xs` (65.8) | **Provisional: challenger leads +14.0** (80% coverage) | Persona +12.0 (70/30 blind, n=5). Incumbent +1.8 on instruction; challenger 0 vs 17 IFEval truncations. Not an election result until the 6th script is rated and the 20% unmeasured weight is filled. |
 
 Backfill prior decisions from `REPORT_CARD.md` as **provisional** entries when
 there is time; do not rewrite history as if the procedure existed then.
