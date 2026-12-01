@@ -7,13 +7,13 @@
 
 | Candidate | Weighted | Coverage | Gates | Vetoes | Status |
 |---|---:|---:|---|---|---|
-| Ministral 3 8B Instruct 2512 Abliterated IQ4_XS (current default) | 65.8 | 80% | 6/6 | — | ranked |
-| Ministral 3 8B Nymphaea RP i1-IQ4_XS | 49.3 | 80% | 6/6 | — | ranked |
+| Ministral 3 8B Instruct 2512 Abliterated IQ4_XS (challenger) | 65.8 | 80% | 6/6 | — | ranked |
+| Ministral 3 8B Nymphaea RP i1-IQ4_XS (deployed front-end) | 51.8 | 80% | 6/6 | — | ranked |
 
 **Partial scorecard:** the weighted totals are normalized over the weight that was measured. Unmeasured criteria are not guessed; treat the ranking as provisional until coverage reaches 100%.
 
-Incumbent **Ministral 3 8B Instruct 2512 Abliterated IQ4_XS (current default)** scores **65.8** (coverage 80%).
+Incumbent **Ministral 3 8B Nymphaea RP i1-IQ4_XS (deployed front-end)** scores **51.8** (coverage 80%).
 
-- Ministral 3 8B Nymphaea RP i1-IQ4_XS: **PROVISIONAL** — -16.5, incomplete coverage; not an election result.
+- Ministral 3 8B Instruct 2512 Abliterated IQ4_XS (challenger): **PROVISIONAL** — +14.0, incomplete coverage; not an election result.
 
 Vetoes and gates are binding; a high weighted score never overrides them.
