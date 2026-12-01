@@ -58,9 +58,8 @@ def validate(data):
     for c in candidates:
         if not c.get("gates"):
             sys.exit(f"error: {c.get('id', '?')} has no gate results")
-        missing = [i for i in ids if i not in (c.get("scores") or {})]
-        if missing:
-            sys.exit(f"error: {c.get('id', '?')} missing scores: {missing}")
+        if not measured(c, criteria):
+            sys.exit(f"error: {c.get('id', '?')} has no measured criteria")
 
 
 def excluded_reason(c):
@@ -73,8 +72,22 @@ def excluded_reason(c):
     return "; ".join(reasons)
 
 
+def measured(c, criteria):
+    return [x for x in criteria if (c.get("scores") or {}).get(x["id"]) is not None]
+
+
+def coverage(c, criteria):
+    """Percentage of total weight that has an actual score."""
+    return sum(x["weight"] for x in measured(c, criteria))
+
+
 def weighted(c, criteria):
-    return sum(c["scores"][x["id"]] / 10.0 * x["weight"] for x in criteria)
+    """Weighted score normalized over the weight that was actually measured."""
+    ms = measured(c, criteria)
+    tw = sum(x["weight"] for x in ms)
+    if not tw:
+        return 0.0
+    return sum(c["scores"][x["id"]] / 10.0 * x["weight"] for x in ms) / tw * 100
 
 
 def short(label, n=34):
@@ -100,8 +113,12 @@ def fig_dumbbell(data, outdir):
 
     for ax, cand in zip(axes.flat, challengers):
         for yy, crit in zip(y, ordered):
-            inc = incumbent["scores"][crit["id"]] if incumbent else None
-            new = cand["scores"][crit["id"]]
+            inc = (incumbent["scores"].get(crit["id"]) if incumbent else None)
+            new = cand["scores"].get(crit["id"])
+            if new is None:
+                ax.annotate("not measured", xy=(0.2, yy), va="center", fontsize=7.5,
+                            color="#9e9e9e", style="italic")
+                continue
             color = PALETTE[0] if not excluded_reason(cand) else EXCLUDED
             if inc is not None:
                 ax.plot([inc, new], [yy, yy], color=GREY, lw=2, zorder=1)
@@ -121,6 +138,7 @@ def fig_dumbbell(data, outdir):
         ax.set_yticks(y)
         ax.set_yticklabels([f'{c["label"]}  ({c["weight"]}%)' for c in ordered], fontsize=8)
         ax.set_xlim(0, 10.6)
+        ax.set_ylim(-0.7, len(ordered) - 0.3)
         ax.set_xticks(range(0, 11, 2))
         ax.set_xlabel("score (0–10)", fontsize=9)
         title = short(cand["label"], 46)
@@ -274,42 +292,57 @@ def save(fig, outdir, stem):
 
 def verdict(data, criteria):
     inc = next((c for c in data["candidates"] if c.get("incumbent")), None)
+    total_weight = sum(x["weight"] for x in criteria)
     lines = ["# Election summary", "",
              f"**Election:** `{data.get('election', '?')}`  ",
              f"**Role:** `{data.get('role', '?')}`  ",
              f"**Date:** {data.get('date', '?')}  ",
              f"**Protocol:** {data.get('protocol', {})}", "",
-             "| Candidate | Weighted | Gates | Vetoes | Status |",
-             "|---|---:|---|---|---|"]
+             "| Candidate | Weighted | Coverage | Gates | Vetoes | Status |",
+             "|---|---:|---:|---|---|---|"]
     ranked = []
+    partial = False
     for c in data["candidates"]:
         reason = excluded_reason(c)
         w = weighted(c, criteria)
+        cov = coverage(c, criteria)
+        if cov < total_weight:
+            partial = True
         passed = sum(1 for v in (c.get("gates") or {}).values() if v)
-        total_gates = len(c.get("gates") or {}) or 0
-        gates = f"{passed}/{total_gates}"
+        gates_total = len(c.get("gates") or {}) or 0
+        gates = f"{passed}/{gates_total}"
         vetoes = ", ".join(c.get("vetoes") or []) or "—"
         status = f"EXCLUDED ({reason})" if reason else "ranked"
-        lines.append(f"| {c['label']} | {w:.1f} | {gates} | {vetoes} | {status} |")
+        lines.append(f"| {c['label']} | {w:.1f} | {cov:.0f}% | {gates} | {vetoes} | {status} |")
         if not reason:
             ranked.append((w, c))
     lines.append("")
+    if partial:
+        lines.append("**Partial scorecard:** the weighted totals are normalized over "
+                     "the weight that was measured. Unmeasured criteria are not guessed; "
+                     "treat the ranking as provisional until coverage reaches 100%.")
+        lines.append("")
     ranked.sort(key=lambda t: -t[0])
     if inc and ranked:
         inc_w = weighted(inc, criteria)
-        lines.append(f"Incumbent **{inc['label']}** scores **{inc_w:.1f}**.")
+        inc_cov = coverage(inc, criteria)
+        lines.append(f"Incumbent **{inc['label']}** scores **{inc_w:.1f}** "
+                     f"(coverage {inc_cov:.0f}%).")
         lines.append("")
         for w, c in ranked:
             if c is inc:
                 continue
             margin = w - inc_w
-            if margin >= HYSTERESIS:
-                d = "**ELECT** — clears the 5-point hysteresis bar."
+            cov = coverage(c, criteria)
+            if cov < total_weight or inc_cov < total_weight:
+                d = f"**PROVISIONAL** — {margin:+.1f}, incomplete coverage; not an election result."
+            elif margin >= HYSTERESIS:
+                d = f"**ELECT** — {margin:+.1f}, clears the 5-point hysteresis bar."
             elif margin > 0:
-                d = "**HOLD** — ahead, but inside the hysteresis bar."
+                d = f"**HOLD** — {margin:+.1f}, ahead but inside the 5-point bar."
             else:
-                d = "**HOLD** — does not beat the incumbent."
-            lines.append(f"- {c['label']}: {margin:+.1f} → {d}")
+                d = f"**HOLD** — {margin:+.1f}, does not beat the incumbent."
+            lines.append(f"- {c['label']}: {d}")
     lines.append("")
     lines.append("Vetoes and gates are binding; a high weighted score never overrides them.")
     return "\n".join(lines) + "\n"
