@@ -79,6 +79,7 @@ weighted per-role scorecard, vetoes, and a decision record.
 | `swift1.5-qwen3.8-27B` | Swift 1.5 Qwen 3.8 27B GSQ-RCO IQ3_S MTP | 27B | Back-end agent for reasoning, tool calling, and vision | 🟡 Under consideration | Candidate for vision routing; comparable end-to-end Project AGi evaluation pending. |
 | `agents-a1-abliterated-35b` | Agents-A1-abliterated-Q4_K (35B, Huihui) + mmproj BF16 (RustingStrata 1.4.2, ctx 16384, kv q8, dev0,1) | 35B | Large uncensored agent candidate | 🟡 Under consideration | 91.0 tok/s decode @8K with ngram-simple d8 n12, vrm6144. |
 | `inkling-2-mini` | Inkling-2-Mini-Uncensored-AD-Q4_K + mmproj BF16 (RustingStrata 1.4.2, ctx 16384) | Mini (16GB Q4_K) | Small uncensored agent candidate | 🔴 Rejected | 37.3 tok/s decode @8K; too slow and inferior to Qwen3.8 27B. (pending — kept on disk, not yet removed) |
+| `inkling-ud-q4kxl` | Inkling-2-Mini-UD-Q4_K_XL + mmproj BF16 + DSpark (RustingStrata 1.4.5, ctx 16384/32768, dev0,1) | Mini (17.6GB UD-Q4_K_XL) | Bob's S-tier pick, Unsloth quant | 🟡 Under consideration | 48.2 tok/s decode @8K (chunk512, ngram-simple, dev0,1, f16). Archie 21/24 ×3; restaurant 7/11 (scenario incomplete). |
 | `ornith-1.5-35b-a3b-heretic` | **Ornith-1.5-35B-A3B-Heretic-MTP-APEX-GSQ-RCO-IQ3_S.gguf** + `mmproj-Ornith-1.5-35B-A3B-Heretic-MTP-BF16.gguf` (RustingStrata 1.4.2, ctx 16384) | 35B-A3B | Fast uncensored MoE agent | 🔴 Rejected | 114.4 tok/s decode @8K with MTP+ngram. Fast on benchmarks but benchmaxxed: Heretic abliteration breaks agentic instruction-following (prose instead of HTML, 17/21 Archie, 5/7 restaurant). Model removed 2026-11-30. |
 | `joyfox-qwen3.6-35b-a3b-rp` | JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 35B-A3B | RP/aggressive MoE agent candidate | 🔴 Rejected | 82.6 tok/s decode @8K with MTP+ngram. Consistently truncated (3/8 restaurant, 19/15/17 Archie); lowest performer. Model removed 2026-11-30. |
 
@@ -142,6 +143,7 @@ minicpm5-2b is ~2.7× faster to decode and prefill than the 4B models and uses t
 - **Occamy 1.0 Abliterated APEX I-Quality Q6_K**: `ngram, vrm512, chunk2048, mtp0, short32`
 - **JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K**: `MTP+ngram, vrm512, chunk4096, mtp2, short32` — `strata-JoyFox-Qwen3.6-35B-A3B-RP-Aggressive.i1-Q6_K.json`
 - **Inkling-2-Mini-Uncensored-AD-Q4_K**: `ngram-simple, vrm128, chunk256, mtp0, short32` — `strata-Inkling-2-Mini-Uncensored-AD-Q4_K.json`
+- **Inkling-2-Mini-UD-Q4_K_XL**: `ngram-simple, vrm128, chunk512, mtp0, short32, dev0,1, kv f16` — `inkling-ud-q4kxl` (48.2 tok/s @8K; ngram-mod/kvq8/DSpark-draft all rejected)
 - **Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP-UD-IQ3_S**: `ngram-mod d4 n12, vrm512, chunk256, mtp0, short32, kv q8, dev0,1` — `strata-Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP-UD-IQ3_S-dev0-1.json`
 - **Agents-A1-abliterated-Q4_K (35B, Huihui)**: `ngram-simple d8 n12, vrm6144, chunk4096, mtp0, short32, kv q8, dev0,1` — `strata-Agents-A1-abliterated-Q4_K-dev0-1.json`
 
