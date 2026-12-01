@@ -104,11 +104,8 @@ run_restau() { # $1=base_url $2=model $3=backend $4=label $5=budget
 # ---- model table: alias|preset-or-LLAMA|backend|archie_budget ##
 MODELS="
 inkling-gsq-iq3s|/home/oppa-ai/AGi/models/rustingstrata/inkling-gsq-rco-iq3s.toml|rustingstrata|4096
-occamy-i1|/home/oppa-ai/AGi/models/rustingstrata/occamy-1.0-i1.toml|rustingstrata|4096
 occamy-apex|/home/oppa-ai/AGi/models/rustingstrata/occamy-1.0-apex.toml|rustingstrata|4096
-occamy-abl-miniplus-v2.1|/home/oppa-ai/AGi/models/rustingstrata/occamy-abl-miniplus-v2.1.toml|rustingstrata|4096
 agents-a1|/home/oppa-ai/AGi/models/rustingstrata/agents-a1.toml|rustingstrata|4096
-agents-a1-abl|/home/oppa-ai/AGi/models/rustingstrata/agents-a1-abliterated.toml|rustingstrata|4096
 swift|/home/oppa-ai/AGi/models/rustingstrata/swift.toml|rustingstrata|4096
 "
 
