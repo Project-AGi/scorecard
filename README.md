@@ -23,6 +23,15 @@ arguments, outputs, protocol, and scoring.
 
 See the [agent and self-coding roadmap](benchmarks/README.md#agent-and-self-coding-roadmap) for capability-based recommendations and deferred evaluations.
 
+## Electing a model
+
+[`REPORT_CARD.md`](REPORT_CARD.md) records what has been tested, plus the
+informal screening policy. [`FINAL_ELECTION.md`](FINAL_ELECTION.md) is the
+formal procedure for deciding whether to replace the incumbent: eligibility
+gates, a weighted per-role scorecard, vetoes, and a decision record. Election
+figures are rendered from the election JSON with
+`final_election/render_charts.py`.
+
 ## Run and compare
 
 Most model runners use an OpenAI-compatible endpoint such as
@@ -32,6 +41,8 @@ while newer runners use named options. Do not assume their arguments are
 interchangeable. Keep each run's raw files in that suite's `results/` directory.
 Use a distinct label or output directory whenever the model, endpoint, prompt, or
 benchmark protocol changes.
+
+How models are kept or rejected is covered in "Electing a model" above.
 
 Prepare a smoke run with the suite's subset option before a full run. Smoke scores
 are diagnostic and should not be reported as full benchmark results. Record the
