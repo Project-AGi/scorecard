@@ -123,6 +123,10 @@ folder into `AGi/models/` so presets use a stable path:
 mkdir -p /opt/agi/models/<model>
 mv ~/Downloads/<model>.gguf ~/Downloads/*mmproj*.gguf /opt/agi/models/<model>/
 ln -sfn /opt/agi/models/<model> /home/oppa-ai/AGi/models/<model>
+
+# verify the move, then free the source copies:
+sha256sum /opt/agi/models/<model>/*gguf
+rm -f ~/Downloads/<model>.gguf ~/Downloads/*mmproj*.gguf
 ```
 
 Watch free space first: `/opt` lives on the smaller filesystem on this rig

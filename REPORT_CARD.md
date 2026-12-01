@@ -19,6 +19,45 @@ side. Per-benchmark raw data and the exact protocol live in each suite's
 
 ## Model candidates
 
+### Model selection policy
+
+This is deliberately informal: statuses are judgments, not the output of a fixed
+scoring rule, and gut instinct is allowed to break ties. A model stays when it
+fits AIVA's role in practice, not when it wins a benchmark table. Rejection is
+usually about fit rather than quality — revisit when the role, hardware, or
+serving stack changes.
+
+What gets weighed:
+
+1. **Inference performance** (`results/inference_perf/`). VRAM has to fit the
+   model *plus* enough context for the work it is being considered for, and
+   speed has to be reasonable for the mode it runs in. A fast model that cannot
+   hold the required context is out; a slow one has to earn its place with
+   quality.
+2. **Task evidence.** Archie, Canvas, and the restaurant game eval, plus
+   preliminary IFEval and EvalPlus scores. Behavioral results — did it finish
+   the actual multi-step task? — outweigh raw benchmark points.
+3. **Use-case fit for AIVA.** Does the model's strength match the role it would
+   actually play? A strong coding model is not automatically valuable in Active
+   Mode, because most coding (self-improvement, tool crafting, etc.) happens
+   during Idle Mode. A benchmark only matters to the extent the role exercises
+   it.
+4. **Peer reports from other AI folks.** Known reputations and failure reports
+   count. Ornith, for example, is known for benchmaxxing and failed to finish
+   Archie across three runs and the restaurant game eval, despite a
+   strong-looking scorecard.
+5. **Repeatability and failure mode.** Scores should reproduce across runs, and
+   the model should degrade gracefully (say it can't, keep structure) rather
+   than confidently emit broken tool calls or prose. Also worth weighing:
+   tool-call/JSON validity, long-context quality retention, quant-vs-original
+   quality loss, host RAM as well as VRAM, latency under concurrency, and
+   stability (crashes, OOM, refusals) on the exact serving stack.
+
+This section is the informal screening policy. When the field narrows to final
+candidates and you are deciding whether to replace the incumbent, use the formal
+procedure in [`FINAL_ELECTION.md`](FINAL_ELECTION.md): eligibility gates, a
+weighted per-role scorecard, vetoes, and a decision record.
+
 ### Front-end chat models
 
 | Label | Model / build | Size | Intended role | Status | Justification |
@@ -36,6 +75,7 @@ side. Per-benchmark raw data and the exact protocol live in each suite's
 |---|---|---:|---|---|---|
 | `occamy-i1` | Occamy 1.0 i1 Q4_K_M + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 30B MoE | Daily-driver MoE agent | 🟡 Under consideration | 103.5 tok/s decode at 8K. |
 | `occamy-apex` | Occamy 1.0 APEX Q6_K + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 30B MoE | Quality-focused MoE agent candidate | 🔵 Top contender | 95.0 tok/s decode at 8K. |
+| `occamy-miniplus-v2.1` | Occamy 1.0 APEX-I MiniPlus V2.1 (14.75 GB) + mmproj Q8_0 (RustingStrata 1.4.5, ctx 16384, dev0,1) | 256x2.6B MoE | Faster Occamy candidate (smaller quant) | 🟡 Under consideration | 147.5 tok/s decode @8K (chunk512, ngram-mod, vrm256, dev0,1, f16 KV, no MTP). Archie 21/24 ×3; restaurant 6/11 (scenario incomplete). Faster than occamy-i1 (103.5) but weaker agentic evals. |
 | `bonsai-2.5` | Ternary Bonsai 2.5 27B Q2_0-MTP + mmproj BF16 (llama.cpp b12826, `--reasoning-budget 2048`) | 27B | Reasoning agent (most consistent renderer) | 🟡 Under consideration | Long-context TTFT 14.5s at 8K. |
 | `swift1.5-qwen3.8-27B` | Swift 1.5 Qwen 3.8 27B GSQ-RCO IQ3_S MTP | 27B | Back-end agent for reasoning, tool calling, and vision | 🟡 Under consideration | Candidate for vision routing; comparable end-to-end Project AGi evaluation pending. |
 | `agents-a1-abliterated-35b` | Agents-A1-abliterated-Q4_K (35B, Huihui) + mmproj BF16 (RustingStrata 1.4.2, ctx 16384, kv q8, dev0,1) | 35B | Large uncensored agent candidate | 🟡 Under consideration | 91.0 tok/s decode @8K with ngram-simple d8 n12, vrm6144. |
@@ -101,6 +141,7 @@ minicpm5-2b is ~2.7× faster to decode and prefill than the 4B models and uses t
 - **Ornith 1.5 35B A3B Heretic MTP APEX GSQ-RCO IQ3_S**: `MTP+ngram, vrm512, chunk4096, mtp1, short32` — `strata-Ornith-1.5-35B-A3B-Heretic-MTP-APEX-GSQ-RCO-IQ3_S.json`
 - **Occamy 1.0 Abliterated Safetensors i1 Q4_K_M**: `ngram, vrm256, chunk2048, mtp0, short32`
 - **Occamy 1.0 Abliterated APEX I-Quality Q6_K**: `ngram, vrm512, chunk2048, mtp0, short32`
+- **Occamy 1.0 APEX-I MiniPlus V2.1**: `ngram-mod, vrm256, chunk512, mtp0, short32, dev0,1, kv f16` — `occamy-miniplus-v2.1` (147.5 tok/s @8K; MTP draft head gives no gain)
 - **JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K**: `MTP+ngram, vrm512, chunk4096, mtp2, short32` — `strata-JoyFox-Qwen3.6-35B-A3B-RP-Aggressive.i1-Q6_K.json`
 - **Inkling-2-Mini-Uncensored-AD-Q4_K**: `ngram-simple, vrm128, chunk256, mtp0, short32` — `strata-Inkling-2-Mini-Uncensored-AD-Q4_K.json`
 - **Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP-UD-IQ3_S**: `ngram-mod d4 n12, vrm512, chunk256, mtp0, short32, kv q8, dev0,1` — `strata-Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP-UD-IQ3_S-dev0-1.json`
