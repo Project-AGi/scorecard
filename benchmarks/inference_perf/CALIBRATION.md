@@ -4,68 +4,83 @@ How the per-model RustingStrata (RS) launch settings were tuned. The runner and
 its metrics are documented in [README.md](README.md); this file covers the
 tuning workflow that feeds the RS TOML presets in `AGi/models/rustingstrata/`.
 
+The per-model winner strings are also recorded in `REPORT_CARD.md`
+("Calibrated settings"). This document reconstructs the *process*; where a step
+was not explicitly recorded at the time it is marked **(recommended)** rather
+than stated as history.
+
 ## Scope
 
-One model per TOML preset (RS has no multi-model router). Each preset holds a
-single calibrated configuration. Calibration is per-model: a setting that wins
-for Inkling (hybrid DeltaNet + ngram-simple) does not necessarily transfer to
-a dense model or a MoE.
+One model per TOML preset (RS has no multi-model router). Calibration is
+per-model: a setting that wins for Inkling (hybrid DeltaNet + ngram-simple) does
+not necessarily transfer to a dense model or a MoE.
 
 ## Sweep variables
 
-Vary one at a time, holding the others fixed at the current best:
+Sweep in this order, one at a time, holding the others at the current best
+(this is the order used for Inkling). RS flags override preset values
+("flags given here win"), so a candidate needs no file edit:
 
-| Variable | What it controls | Observed winners |
-|---|---|---|
-| `chunk` | Prefill chunk size | 256 (Inkling), 2048 (Occamy), 4096 (Ornith/JoyFox) |
-| `short` | Short-prompt chunk size | 32 (all so far) |
-| `mtp` | MTP speculative depth | 0 (Inkling/Swift), 1 (Ornith), 2 (JoyFox) |
-| `spec_type` | Speculation strategy | `ngram-simple`, `ngram-mod`, `draft-mtp` |
-| `n` (ngram) | N-gram order | 6 (Inkling), 12 (Swift `ngram-mod d4`) |
-| `thinking_budget` | Reasoning cap (RS) | 2048 (Archie protocol), 4096 (restaurant protocol) |
-| `vram_margin` | VRAM headroom (MiB) | 128 (Inkling), 256 (Occamy), 512 (Ornith/JoyFox) |
-| `device` | GPU selection | single GPU 0 for 27B-class; multi-GPU only where it measurably helps |
-| `ctx` | Context window | 16384 (Archie), 32768 (restaurant) |
-| KV cache type | `cache-type-k/v` | default f16; q8 only where tested and beneficial |
+| # | Variable | Flag | What it controls | Observed winners |
+|---|---|---|---|---|
+| 1 | `chunk` | `--chunk` | Prefill chunk size | 256 (Inkling), 2048 (Occamy), 4096 (Ornith/JoyFox) |
+| 2 | `short` | `--short` | Prompts below this skip batched prefill | 32 (all so far) |
+| 3 | `spec_type` | `--spec-type` | Speculation strategy | `ngram-simple`, `ngram-mod`, `draft-mtp` |
+| 4 | `n` (ngram) | `--spec-ngram-size-n` | N-gram lookup key length | 6 (Inkling), 12 (Swift `ngram-mod d4`) |
+| 5 | `mtp` | `--mtp` | MTP speculative depth (needs an MTP head) | 0 (Inkling/Swift), 1 (Ornith), 2 (JoyFox) |
+| 6 | `vram_margin` | `--vram-margin` | VRAM headroom (MB) | 128 (Inkling), 256 (Occamy), 512 (Ornith/JoyFox/Swift) |
+| 7 | `device` | `--device` / `--split` | GPU selection | 0 (Inkling); 0,1 (Occamy/Swift/Agents-A1) |
+| 8 | `kv` | `--kv` | KV cache format | f16 default; q8 only where tested and beneficial |
+| 9 | `ctx` | `--ctx` | Context window | 16384 (Archie), 32768 (restaurant) |
 
-## Protocol
+`thinking_budget` is set per model in the preset (`--thinking-budget`); the eval
+protocols use 4096 on RS. It is a generation cap, not a speed knob, so it is not
+part of the sweep.
 
-- Prompt targets: **512 / 2048 / 8192** user-content tokens
-- 2 measured repetitions, 1 warmup per length
-- temp 0, max_tokens 256, `cache_prompt=false`, fresh request ID each time
-- No system/persona prompt; tokenizer endpoint sizes the input
-- Machine otherwise idle; same GPU placement, context, KV type, output length, and
+## Eval protocols vs calibration
+
+The eval protocols and the calibration sweep are different contexts. The
+**eval** protocols (current) are:
+
+- **Archie x3 (RS)**: ctx 16384, temp 0, reasoning/`thinking_budget` 4096.
+  llama.cpp uses `--reasoning-budget 2048`.
+- **Restaurant (RS)**: 32K ctx/output allowance, reasoning cap 4096, temp 0,
+  medium effort.
+- Older Archie runs used a 2048 reasoning cap; don't mix them with the 4096
+  runs when comparing.
+
+The per-model `thinking_budget` in a preset (e.g. Inkling = 2048) is the
+calibration value, not the eval protocol.
+
+## Protocol for the perf sweep
+
+- Prompt targets: **512 / 2048 / 8192** user-content tokens (all sweeps)
+- `max_tokens` 256, temp 0, `cache_prompt=false`, fresh request ID each time
+- `warmup_per_length` 1 (one sweep used 0)
+- Repeats vary in the archive: **1, 2, or 3** (runner default 3). Most
+  comparisons used 2; quick sweeps used 1. Use `--repeats 3` or more for
+  stable numbers.
+- No system/persona prompt; the tokenizer endpoint sizes the input
+- Machine otherwise idle; same GPU placement, ctx, KV type, output length and
   reasoning config across compared runs
 
-## Winner-picking rule
-
-1. **VRAM fit first** — candidate must fit the target ctx on the available GPUs
-   with the configured margin. Reject any that OOM or spill unexpectedly.
-2. **Highest decode tok/s at 8K** among survivors.
-3. **Verify correctness** on the agentic evals (Archie x3, restaurant sim) — a
-   fast config that produces prose instead of HTML or truncates is not a winner.
-4. Record the winning values in the model's TOML preset and in `REPORT_CARD.md`.
-
-## Artifacts
-
-Each sweep writes to `diagnostic/scorecard/results/inference_perf/<label>/`:
-
-- `manifest.json` — endpoint, model, generation options, server command lines,
-  model files/checksums, machine, pre-run resources
-- `requests.jsonl`, `response-*.json`, `resources-*.jsonl` — raw per-request data
-- `summary.json`, `summary.csv`, `summary.md` — per-length comparison (warmups and
-  failures excluded from speed summaries)
-
-RS also auto-writes its own calibration cache to
-`~/.cache/rusting_strata/strata-<model>.json`.
-
-Compare saved runs with:
+Run each candidate from the AGi root (the runner uses an existing server, it
+does **not** start/stop/reconfigure one, so restart RS with the candidate TOML
+first):
 
 ```bash
-./AIVA/scorecard.sh perf compare \
-  diagnostic/scorecard/results/inference_perf/<label-a> \
-  diagnostic/scorecard/results/inference_perf/<label-b>
+./AIVA/scorecard.sh perf \
+  --base-url http://127.0.0.1:8081/v1 \
+  --model <alias from /v1/models> \
+  --backend RustingStrata-1.4.5 \
+  --model-file /opt/agi/models/<model>.gguf \
+  --repeats 3 --warmup 1 \
+  --label <new-label>
 ```
+
+Each label must be new — the runner raises `Output already exists` rather than
+overwrite `results/inference_perf/<label>/`. The `--backend` value is a free-form
+recorded string (e.g. `RustingStrata-1.4.2`, `llama.cpp-b12766`).
 
 ## Worked example: Inkling 2 Mini
 
@@ -77,32 +92,202 @@ spec_type="ngram-simple" (n=6), thinking_budget=2048, vram_margin=128,
 default f16 KV
 ```
 
+The recorded server command for that sweep (`manifest.json` →
+`server_processes_before`, RS 1.4.2):
+
+```
+rustingstrata serve \
+  --model /opt/agi/models/inkling-2-mini/Inkling-2-Mini-Uncensored-AD-Q4_K.gguf \
+  --mmproj /opt/agi/models/inkling-2-mini/mmproj-Inkling-2-Mini-Uncensored-BF16.gguf \
+  --gpu --addr 127.0.0.1:8081 --ctx 16384 --thinking-budget 2048 \
+  --vram-margin 128 --alias inkling-spec --spec-type ngram-simple
+```
+
 - Sweep label: `inkling-spec-ngram-simple`
+- Manifest: `repeats=1, warmup=1, targets=[512,2048,8192], max_tokens=256`
 - RS cache: `~/.cache/rusting_strata/strata-Inkling-2-Mini-Uncensored-AD-Q4_K.json`
 - Decode: 42.7 / 36.1 / 37.3 tok/s at 512 / 2048 / 8192
+- Prefill: 234.0 / 275.6 / 237.6 tok/s; TTFT 2.3 s / 7.6 s / 34.6 s
+
+## Calibrating a new model — step by step
+
+Run from the AGi root unless a step says otherwise. Every sweep step uses a
+**new label**; the runner refuses to reuse one.
+
+### 1. Stage the weights
+
+Put the GGUF and its mmproj under `/opt/agi/models/<model>/` and symlink the
+folder into `AGi/models/` so presets use a stable path:
+
+```bash
+mkdir -p /opt/agi/models/<model>
+mv ~/Downloads/<model>.gguf ~/Downloads/*mmproj*.gguf /opt/agi/models/<model>/
+ln -sfn /opt/agi/models/<model> /home/oppa-ai/AGi/models/<model>
+```
+
+Watch free space first: `/opt` lives on the smaller filesystem on this rig
+(`df -h /`). If the weights will not fit, stage them under
+`~/Downloads/models/<model>` and point the symlink there instead.
+
+Inspect the header before choosing a spec strategy — a separate MTP head means
+`--mtp-model`, not built-in `--mtp`:
+
+```bash
+dd if=/opt/agi/models/<model>/<model>.gguf bs=1M count=2 2>/dev/null \
+  | strings | grep -iE 'general\.(name|architecture)|nextn_predict|nextn\.'
+```
+
+### 2. Create the starting preset
+
+Copy the template and change five fields (`inkling-2-mini.toml` is the
+reference):
+
+```bash
+cp models/rustingstrata/inkling-2-mini.toml models/rustingstrata/<model>.toml
+```
+
+Then set `model`, `mmproj`, `alias`, `addr = "127.0.0.1:8081"`, and keep
+`device = 0` until step 7 tests a split. Start from `chunk 256 / short 32 /
+mtp 0 / spec_type "ngram-simple" / vram_margin 128`.
+
+### 3. Start the server and confirm it loaded
+
+RS holds the GPU, so stop any previous instance first. `--preset` is read, and
+any flag given here overrides it:
+
+```bash
+/home/oppa-ai/RustingStrata/target/release/rustingstrata serve \
+  --preset models/rustingstrata/<model>.toml --addr 127.0.0.1:8081 &
+
+curl -s http://127.0.0.1:8081/v1/models | grep '"id"'   # alias must appear
+nvidia-smi --query-gpu=index,memory.used --format=csv    # confirm placement
+```
+
+If the alias is missing or the process died, read its stderr before sweeping —
+usually a bad `model`/`mmproj` path or an OOM at the chosen `ctx`.
+
+### 4. Take a baseline measurement
+
+```bash
+./AIVA/scorecard.sh perf \
+  --base-url http://127.0.0.1:8081/v1 \
+  --model <alias> \
+  --backend RustingStrata-1.4.5 \
+  --model-file /opt/agi/models/<model>/<model>.gguf \
+  --repeats 3 --warmup 1 \
+  --label <model>-baseline
+```
+
+Read `diagnostic/scorecard/results/inference_perf/<model>-baseline/summary.md`.
+Record decode tok/s at 512/2048/8192 and peak VRAM — that is the line every
+candidate must beat.
+
+### 5. Sweep one knob at a time
+
+Restart the server with exactly one flag changed, take a new label, and move to
+the next knob only after the winner is known. Follow the order in the
+[Sweep variables](#sweep-variables) table. Example for `chunk`:
+
+```bash
+pkill -f 'rustingstrata serve --preset models/rustingstrata/<model>.toml'
+/home/oppa-ai/RustingStrata/target/release/rustingstrata serve \
+  --preset models/rustingstrata/<model>.toml --chunk 2048 \
+  --addr 127.0.0.1:8081 &
+
+./AIVA/scorecard.sh perf --base-url http://127.0.0.1:8081/v1 \
+  --model <alias> --backend RustingStrata-1.4.5 \
+  --model-file /opt/agi/models/<model>/<model>.gguf \
+  --repeats 3 --warmup 1 --label <model>-chunk2048
+```
+
+Name labels `<model>-<knob><value>` (`-chunk2048`, `-sp-n12`, `-mtp1`,
+`-vrm512`, `-dev01`, `-kvq8`). Never change two knobs in one label, and never
+compare labels taken at different `ctx`, `device`, `kv`, or `thinking_budget`.
+
+### 6. Pick the winner (procedure recommended)
+
+The archive records the winning *values*, not the decision procedure; the rule
+below reproduces those choices.
+
+1. **VRAM fit first** — the candidate must load at the target `ctx` with the
+   configured margin; reject OOM or unexpected spill.
+2. **Highest decode tok/s at 8192** among survivors (the longest target is where
+   prefill/speculation differences show).
+3. **Correctness gate** — the step 7 evals must still pass; a fast config that
+   emits prose instead of HTML or truncates is not a winner.
+
+```bash
+./AIVA/scorecard.sh perf compare \
+  diagnostic/scorecard/results/inference_perf/<model>-baseline \
+  diagnostic/scorecard/results/inference_perf/<model>-chunk2048
+```
+
+### 7. Gate the winner on the agentic evals
+
+A fast config that emits prose instead of HTML or truncates is not a winner.
+Restart RS at the eval protocol first: **Archie x3** = `ctx 16384`,
+`thinking_budget 4096`, temp 0; **restaurant** = `ctx 32768`,
+`thinking_budget 4096`.
+
+```bash
+cd diagnostic/scorecard
+for i in 1 2 3; do
+  ../../AIVA/.venv/bin/python benchmarks/aiva_archie_eval/archie_eval.py \
+    --base-url http://127.0.0.1:8081/v1 --model <alias> \
+    --backend rustingstrata --no-reasoning-effort \
+    --output benchmarks/aiva_archie_eval/results/<model>-archie-run$i \
+    --label <model>-archie-run$i
+done
+
+../../AIVA/.venv/bin/python benchmarks/restaurant_sim_eval/restaurant_eval.py \
+  --base-url http://127.0.0.1:8081/v1 --model <alias> \
+  --backend rustingstrata --max-tokens 32768 --reasoning-budget 4096 \
+  --label <model>-restaurant-32k \
+  --output benchmarks/restaurant_sim_eval/results/<model>-restaurant-32k
+```
+
+Both runners connect to an existing server; neither starts or stops one.
+Compare check counts and failures against the model's previous run, not just the
+headline score.
+
+### 8. Persist the result
+
+1. Write the winning values into `models/rustingstrata/<model>.toml` (the file
+   used in step 2 now becomes the finished preset).
+2. Add the model row and the calibrated-settings line to
+   `diagnostic/scorecard/REPORT_CARD.md`.
+3. Add the eval results to the per-benchmark `RESULTS.md` roster table.
+
+### 9. Archive what lost
+
+Move losing sweep labels into `results/inference_perf/reject/` and losing eval
+runs into each benchmark's `reject/` folder. Results are kept forever for
+trace-back: never delete a result directory, even for a deleted model.
+
+## Artifacts
+
+Each sweep writes to `diagnostic/scorecard/results/inference_perf/<label>/`:
+
+- `manifest.json` — endpoint, model, generation options, server command lines,
+  model files/checksums, machine, pre-run resources
+- `requests.jsonl`, `response-*.json`, `resources-*.jsonl` — raw per-request data
+- `summary.json`, `summary.csv`, `summary.md` — per-length comparison (warmups
+  and failures excluded from speed summaries)
+
+RS also writes a per-model calibration cache to
+`~/.cache/rusting_strata/strata-<model>.json`.
 
 ## Existing sweeps
 
 | Label | Model |
 |---|---|
 | `inkling-spec-ngram-simple` | Inkling 2 Mini (winner) |
-| `swift-mmproj-spec-winner` | Swift 1.5 Qwen3.8 (UD-IQ3_S) |
+| `swift-mmproj-spec-winner`, `swift-mmproj-llamacpp` | Swift 1.5 Qwen3.8 |
 | `agents-a1-abl-spec-winner` | Agents-A1 abliterated (35B) |
-| `occamy-i1-sweep-vrm256` | Occamy 1.0 i1 |
-| `occamy-apex-sweep-baseline` | Occamy 1.0 APEX |
+| `agents-a1-4b-perf`, `agents-a1-4b-mmproj-perf` | Agents-A1 4B |
+| `occamy-i1-sweep-vrm256`, `occamy-apex-sweep-baseline` | Occamy 1.0 variants |
 | `bonsai-perf` | Ternary Bonsai 2.5 |
 | `ministral-*` | Ministral 3 8B variants |
 | `minicpm5-2b-perf`, `neohorse-1-4b-perf` | small models |
 
 Rejected sweeps are retained under `results/inference_perf/reject/`.
-
-## Calibrating a new model
-
-1. Start an RS server with a candidate TOML (copy `inkling-2-mini.toml`, adjust
-   `model`/`mmproj`/`addr`).
-2. Run the perf sweep across the variables above, one at a time, with a fresh
-   label per candidate.
-3. Pick the winner by the rule above.
-4. Write the winning values into a new TOML preset; add a `REPORT_CARD.md` row
-   and (if applicable) an eval run.
-5. Keep rejected sweeps in `results/inference_perf/reject/` for trace-back.
