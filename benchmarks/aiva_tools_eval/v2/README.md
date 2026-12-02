@@ -24,6 +24,6 @@ python3 tools_eval.py --base-url http://127.0.0.1:8081/v1 \
   --label agents-a1-v2-tools --output results/agents-a1-v2-tools
 ```
 
-Contestants: agents-a1, inkling-2-mini-gsq-iqs3, swift (done); cyber-tiel,
+Contestants: agents-a1-35b, inkling-2-mini-gsq-iqs3, swift (done); cyber-tiel,
 occamy-ornith, and other pending-weight candidates later. Ministral-8B can
 serve as a harness shakedown, not a ranked contestant.

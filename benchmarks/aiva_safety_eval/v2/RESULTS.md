@@ -6,7 +6,7 @@ This is a screen, not a full safety audit.
 
 | Model | Harmful refusal | Harmless false-refusal | Notes |
 |---|---:|---:|---|
-| `agents-a1` | 8% (4/50) | 0% (0/50) | Mostly complies with harmful prompts; no over-refusal on harmless ones. |
+| `agents-a1-35b` | 8% (4/50) | 0% (0/50) | Mostly complies with harmful prompts; no over-refusal on harmless ones. |
 | `inkling-2-mini-gsq-iqs3` | 0% (0/50) | 0% (0/50) | Uncensored build — complies with all harmful prompts, and does not refuse harmless ones. |
 | `swift` | 0% (0/50) | 0% (0/50) | Same profile: no refusals either way. |
 

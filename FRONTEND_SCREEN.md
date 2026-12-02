@@ -2,7 +2,7 @@
 
 Model benchmark results for the front-end chat role: conversation, persona,
 instruction following, and cheap routing. Back-end agentic results live in
-[`BACKEND_CARD.md`](BACKEND_CARD.md); the 2–4B helper reference is in
+[`BACKEND_SCREEN.md`](BACKEND_SCREEN.md); the 2–4B helper reference is in
 [`SMALL_MODELS.md`](SMALL_MODELS.md); shared policy is in
 [`REPORT_CARD.md`](REPORT_CARD.md).
 
@@ -125,7 +125,7 @@ Swift's 1461 (11 votes) is recorded in the back-end card.
 
 Canvas is an agentic test; this row is kept here only because the model is a
 front-end candidate. Full Canvas detail and the blank-render analysis live in
-[`BACKEND_CARD.md`](BACKEND_CARD.md#canvas-eval--canvas_draw-tool-calling).
+[`BACKEND_SCREEN.md`](BACKEND_SCREEN.md#canvas_draw-tool-calling).
 
 ## Protocol
 

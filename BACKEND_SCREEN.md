@@ -1,0 +1,390 @@
+# AGi Scorecard — Back-end Agentic Models
+
+Model benchmark results for the back-end agentic role: Archie, Web-Game,
+native tool calling, source-grounded research, failure repair, safety, and
+vision routing. Front-end chat results live in
+[`FRONTEND_SCREEN.md`](FRONTEND_SCREEN.md); the 2–4B helper reference is in
+[`SMALL_MODELS.md`](SMALL_MODELS.md); shared policy is in
+[`REPORT_CARD.md`](REPORT_CARD.md).
+
+Each section identifies its scorer and protocol; custom harness checks and
+partial historical runs are labeled separately from official benchmark scores.
+
+## Model candidates
+
+| Label | Model / build | Size | Intended role | Status | Justification |
+|---|---|---:|---|---|---|
+| `agents-a1-35b` | Agents-A1-Q4_K_M (35B, official InternScience) + mmproj (RustingStrata 1.4.5, ctx 16384, kv q8, dev0,1) | 35B | **Fast-speed agentic model for research and co-work** | 🔵 Top contender | 129.1 tok/s decode @8K (chunk2048, ngram-mod n12, vrm6144, dev0,1, f16-class q8 KV). Fastest quality-class agent on the rig. Archie 23/23/21 (v2 locked); restaurant 6/8 (v2, scenario incomplete); tools 12/12; research 94.4. |
+| `inkling-2-mini-gsq-iqs3` | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S + mmproj + DSpark (RustingStrata 1.4.5, ctx 16384, dev0,1) | Mini (11.6GB GSQ-RCO IQ3_S) | Fastest Inkling on this rig, single-GPU-able | 🔵 Top contender | 52.6 tok/s decode @8K (chunk256 engine-capped, ngram-simple, dev0,1, f16). Single-GPU: 43.5 tok/s, ~10 GB (frees GPU1). Archie 24/24/24; Web-Game 20/20; tools 12/12; research 96.3. |
+| `swift1.5-qwen3.8-27B` | Swift 1.5 Qwen 3.8 27B GSQ-RCO IQ3_S MTP | 27B | Back-end agent for reasoning, tool calling, and vision | 🟡 Under consideration | Archie 24/24/24; Web-Game 20/20; tools 12/12; research 96.3. Same full-pass quality as Inkling at lower decode speed for vision routing. |
+| `occamy-1.0-apex-i-quality` | Occamy 1.0 APEX Q6_K + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 30B MoE | **Fast-speed agentic model for research and co-work** | 🔴 Rejected | 95.0 tok/s decode at 8K. Rejected by user call; Roger kept alive via cyber-tiel + occamy-ornith trials. v2 locked 22/21/21, restaurant 7/8. Results in v2 + v1 `reject/`. |
+| `occamy-abl-miniplus-v2.1` | Occamy-1.0.APEX-I-MiniPlus-V2.1-Abliterated (14.75 GB) + mmproj-Q8_0 + MTP draft (RustingStrata 1.4.5, ctx 16384, dev0,1) | 256x2.6B MoE | Uncensored Occamy candidate | 🔴 Rejected | 145.4 tok/s decode @8K. Fails standalone: 15.1 GB VRAM for no quality gain over apex; v2 locked 21/22/19, run3 leaked prose instead of HTML. Results in v2 `reject/occamy-abl-miniplus-v2.1/`. |
+| `bonsai-2.5` | Ternary Bonsai 2.5 27B Q2_0-MTP + mmproj BF16 (llama.cpp b12916) | 27B | Reasoning agent | 🔴 Rejected | Archie v2 locked 24/24/24 but all t00 artifacts byte-identical (replay, not triplicate) and cross-temp slides 24/23/22; restaurant 3/5 in 11 min, dies before game state initializes plus a real JS bug (`dt` redeclared). Smallest file, hungriest runtime (~12.4 GB, ~7.7m/run), llama.cpp-only. Results in v2 `reject/bonsai-25/`. |
+| `agents-a1-abliterated-35b` | Agents-A1-abliterated-Q4_K (35B, Huihui) + mmproj BF16 (RustingStrata 1.4.2, ctx 16384, kv q8, dev0,1) | 35B | Large uncensored agent candidate | 🔴 Rejected | 91.0 tok/s decode @8K. Fails standalone: v2 locked 24/23/21 where the 24 is vacuous emptiness, run2 dead, run3 motion-without-function; official sibling dominates on speed (129 vs 91) and behavior. Results in v2 `reject/agents-a1-abl/`. |
+| `inkling-2-mini-ud-q4kxl` | Inkling-2-Mini-UD-Q4_K_XL + mmproj BF16 + DSpark (RustingStrata 1.4.5, ctx 16384/32768, dev0,1) | Mini (17.6GB UD-Q4_K_XL) | Bob's S-tier pick, Unsloth quant | 🔴 Rejected | 48.2 tok/s decode @8K. Not a quality call: v1 Archie 21/24 ×3 is fine, but IQ3_S beats it on speed (52.6 vs 48.2) and VRAM (11.5 vs 17.5 GB split) at 24/24/24 + 20/20. Results in v1 `reject/inkling-16k-x3/`, `reject/inkling-ud-q4kxl-bob-run1/`, restaurant v1 `reject/inkling-restaurant-32k/`. |
+| `occamy-i1` | Occamy 1.0 i1 Q4_K_M + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 30B MoE | Daily-driver MoE agent | 🔴 Rejected | 103.5 tok/s decode at 8K. Fails on its own terms: v2 locked runs 21/22/21 (never reaches 24), best render is unreadable text soup with dead controls, motion never clears the bar. (Apex draws better and abl-miniplus is faster/smaller, but i1 fails the workability standard standalone.) Results in v2 `reject/occamy-i1/`. |
+| `inkling-2-mini-ad-q4k` | Inkling-2-Mini-Uncensored-AD-Q4_K + mmproj BF16 (RustingStrata 1.4.2, ctx 16384) | Mini (16GB Q4_K) | Small uncensored agent candidate | 🔴 Rejected | 37.3 tok/s decode @8K; too slow and inferior to Qwen3.8 27B. (pending — kept on disk, not yet removed) |
+| `ornith-1.5-35b-a3b-heretic` | **Ornith-1.5-35B-A3B-Heretic-MTP-APEX-GSQ-RCO-IQ3_S.gguf** + `mmproj-Ornith-1.5-35B-A3B-Heretic-MTP-BF16.gguf` (RustingStrata 1.4.2, ctx 16384) | 35B-A3B | Fast uncensored MoE agent | 🔴 Rejected | 114.4 tok/s decode @8K with MTP+ngram. Fast on benchmarks but benchmaxxed: Heretic abliteration breaks agentic instruction-following (prose instead of HTML, 17/21 Archie v1, 5/7 restaurant v1). Model removed 2026-11-30. |
+| `joyfox-qwen3.6-35b-a3b-rp` | JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 35B-A3B | **2-in-1 chat & agentic** (RP/aggressive MoE) | 🔴 Rejected | 82.6 tok/s decode @8K with MTP+ngram. Consistently truncated (3/8 restaurant v1, 19/15/17 Archie v1); lowest performer. Cross-listed in the front-end card because the intended role spans chat and agentic work. Model removed 2026-11-30. |
+
+Legend: 🟢 Selected · 🔵 Top contender · 🟡 Under consideration · 🔴 Rejected
+
+Label note (2026-12-01): `agents-a1` is displayed as `agents-a1-35b`; the
+serving alias, preset filename, run directories, and older result labels keep
+`agents-a1`. Inkling display labels are normalized to the `inkling-2-mini-*`
+scheme, while result folders and preset filenames keep their original slugs
+(`inkling-gsq-iq3s`, `inkling-ud-q4kxl`, `inkling-2-mini`), so paths in older
+logs still resolve.
+
+## Preliminary round — back-end
+
+Two gates before the formal election in
+[`BACKEND_ELECTION.md`](BACKEND_ELECTION.md): can it run on this rig (speed / VRAM),
+and can it do AIVA's actual work (Archie + Web-Game). Models that fail either
+gate are marked rejected. Tools, research, safety, and repair are diagnostics,
+not elimination gates.
+
+### Inference performance (speed and VRAM usage)
+
+**Calibrated settings (RustingStrata, ctx 16384, thinking-budget 2048):**
+- **Ornith 1.5 35B A3B Heretic MTP APEX GSQ-RCO IQ3_S**: `MTP+ngram, vrm512, chunk4096, mtp1, short32` — `strata-Ornith-1.5-35B-A3B-Heretic-MTP-APEX-GSQ-RCO-IQ3_S.json`
+- **Occamy 1.0 Abliterated Safetensors i1 Q4_K_M**: `ngram, vrm256, chunk2048, mtp0, short32`
+- **Occamy 1.0 Abliterated APEX I-Quality Q6_K**: `ngram, vrm512, chunk2048, mtp0, short32`
+- **Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated**: `ngram-mod, vrm256, chunk2048, mtp0, short32, dev0,1, kv f16` — `occamy-abl-miniplus-v2.1` (145.4 tok/s @8K; ngram-simple/MTP-draft rejected)
+- **JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K**: `MTP+ngram, vrm512, chunk4096, mtp2, short32` — `strata-JoyFox-Qwen3.6-35B-A3B-RP-Aggressive.i1-Q6_K.json`
+- **Inkling-2-Mini-Uncensored-AD-Q4_K**: `ngram-simple, vrm128, chunk256, mtp0, short32` — `strata-Inkling-2-Mini-Uncensored-AD-Q4_K.json`
+- **Inkling-2-Mini-UD-Q4_K_XL**: `ngram-simple n12 d16, vrm128, chunk256 (engine-capped), mtp0, short32, dev0,1, kv f16` — `inkling-2-mini-ud-q4kxl` (48.2 tok/s @8K; ngram-mod/draft-max8/kvq8/DSpark-draft rejected; chunk inert above 256)
+- **Inkling-2-Mini-GSQ-RCO-IQ3_S (Unbound Uncensored v3.1)**: `ngram-simple, vrm128, chunk256 (engine-capped), mtp0, short32, dev0,1, kv f16` — `inkling-2-mini-gsq-iqs3` (52.6 tok/s @8K; DSpark-draft rejected 28.5; single-GPU 43.5 @8K)
+- **Agents-A1 35B A3B Q4_K_M**: `ngram-mod n12 d8, vrm6144,6144, chunk2048, mtp0, short32, dev0,1, kv q8` — `agents-a1` (129.1 tok/s @8K; n6/n16/chunk-variants rejected)
+- **Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP-UD-IQ3_S**: `ngram-mod d4 n12, vrm512, chunk256, mtp0, short32, kv q8, dev0,1` — `strata-Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP-UD-IQ3_S-dev0-1.json`
+- **Agents-A1-abliterated-Q4_K (35B, Huihui)**: `ngram-simple d8 n12, vrm6144, chunk4096, mtp0, short32, kv q8, dev0,1` — `strata-Agents-A1-abliterated-Q4_K-dev0-1.json`
+
+All agentic models tested so far, ranked by decode @8K then VRAM (sampled peak,
+summed across GPUs). Rows are the calibrated best config per model; per-sweep
+data is in `results/inference_perf/<label>/summary.json`.
+
+| # | Model | Quant | Speculation | Decode@512/2K/8K | Prefill@512/2K/8K | TTFT@512/2K/8K | VRAM |
+|---:|---|---|---|---:|---:|---:|---:|
+| 1 | Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated | GGUF 14.75 GB | ngram-mod, vrm256, chunk2048 (dev0,1, kv f16) | 118.8/148.7/145.4 | 952/1668/1928 | 570ms/1.25s/4.28s | 15.1GB (2 GPUs) |
+| 2 | Agents-A1 35B A3B Q4_K_M | Q4_K_M | ngram-mod n12 d8, vrm6144, chunk2048 (dev0,1, kv q8) | 99.2/100.5/129.1 | 364/926/1074 | 1.44s/2.25s/7.66s | 10.9GB (2 GPUs) |
+| 3 | Ornith 1.5 35B A3B Heretic MTP APEX GSQ-RCO IQ3_S | IQ3_S | MTP+ngram, vrm512, chunk4096 (mtp1) | 118.7/118.7/114.4 | 667/1541/1880 | 791ms/1.34s/4.38s | 10.7GB |
+| 4 | Occamy 1.0 Abliterated Safetensors i1 | Q4_K_M | ngram, vrm256, chunk2048 (no MTP head) | 112.3/104.5/103.5 | 533/1074/1336 | 999ms/1.93s/6.15s | 11.1GB |
+| 5 | Occamy 1.0 Abliterated APEX I-Quality | Q6_K | ngram, vrm512, chunk2048 (no MTP head) | 110.3/77.3/95.0 | 373/987/1239 | 1.40s/2.09s/6.64s | 10.8GB |
+| 6 | Agents-A1-abliterated-Q4_K (35B, Huihui) | Q4_K | ngram-simple d8 n12, mtp0, vrm6144 (dev0,1, kv q8) | 95.3/92.4/91.0 | 377/975/1583 | 1.39s/2.11s/5.19s | 11.2GB (2 GPUs) |
+| 7 | JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1 | Q6_K | MTP+ngram (mtp2), vrm512, chunk4096 | 66.4/71.3/82.6 | 166/621/1198 | 4.23s/3.37s/6.87s | 10.8GB |
+| 8 | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S | GSQ-RCO IQ3_S | ngram-simple, vrm128, chunk256 (dev0,1, kv f16) | 52.4/54.2/52.6 | 723/775/727 | 780ms/2.71s/11.35s | 11.5GB (2 GPUs) |
+| 9 | ~~Inkling-2-Mini-UD-Q4_K_XL~~ | UD-Q4_K_XL | ngram-simple n12 d16, vrm128, chunk256 (dev0,1, kv f16) | 50.6/49.5/48.2 | 744/774/729 | 760ms/2.72s/11.33s | 17.5GB (2 GPUs) |
+| 10 | ~~Inkling-2-Mini-Uncensored-AD-Q4_K~~ | AD-Q4_K | ngram-simple, vrm128, chunk256 | 42.7/36.1/37.3 | 234/276/238 | 2.33s/7.55s/34.62s | 11.0GB |
+| 11 | Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP | UD-IQ3_S | ngram-mod d4 n12, mtp0 (dev0,1, kv q8) | 41.1/35.8/35.3 | 336/542/618 | 1.64s/3.88s/13.36s | 12.2GB (2 GPUs) |
+| 12 | ~~Bonsai 2.5 27B~~ | Q2_0 ternary | none (llama.cpp b12766) | 32.4/31.8/30.2 | 514/569/578 | 1.09s/3.76s/14.50s | 10.4GB (2 GPUs) |
+
+Notes: ranked by decode @8K (fastest first), VRAM as the tiebreak. Struck-through
+names are models removed for speed, not quality — a faster alternative exists:
+the UD and AD Inklings lose to GSQ IQ3_S on speed (and UD also on VRAM), and
+Bonsai is fatter and slower than both Swift 1.5 Qwen 3.8 27B and the Inklings.
+Occamy has no MTP head; Ornith MTP gives +28% over ngram-only. Inkling has no
+MTP head. JoyFox native MTP gives minimal gain over ngram-only. RustingStrata
+versions: 1.4.5 for Inkling/MiniPlus/Agents-A1, 1.4.2 for the rest; Bonsai is
+llama.cpp.
+
+### AIVA Custom Evaluation (Archie + Web-Game)
+
+Archie and Web-Game are the two custom tasks that predict the agentic role:
+one single-file HTML explainer (24 checks) and one playable restaurant game
+(20 checks). Ranked by combined score, then decode @8K, then VRAM. Elapsed is
+wall-clock per run (Archie locked run / Web-Game run). Archie is the mean of
+the locked ×3 runs; Web-Game counts passed checks, so a partial run that dies
+mid-scenario keeps only the checks it actually passed.
+
+| # | Model | Archie locked ×3 | Web-Game | Combined /44 | Elapsed A / W | Decode@8K | VRAM | Status |
+|---:|---|---:|---:|---:|---:|---:|---:|---|
+| 1 | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S | 24 / 24 / 24 (24.0) | 20 / 20 | **44.0** | 6.6m / 12.4m | 52.6 | 11.5 GB | 🔵 Top contender |
+| 2 | Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP | 24 / 24 / 24 (24.0) | 20 / 20 | **44.0** | 6.0m / 14.7m | 35.3 | 12.2 GB | 🟡 Under consideration |
+| 3 | Agents-A1 35B A3B Q4_K_M | 23 / 23 / 21 (22.3) | 6 / 8 | 28.3 | 1.8m / 2.1m | 129.1 | 10.9 GB | 🔵 Top contender |
+| 4 | ~~Occamy 1.0 Abliterated APEX I-Quality~~ | 22 / 21 / 21 (21.3) | 7 / 8 | 28.3 | 2.9m / 5.6m | 95.0 | 10.8 GB | 🔴 Rejected |
+| 5 | ~~Bonsai 2.5 27B~~ | 24 / 24 / 24 (24.0) | 3 / 5 | 27.0 | 7.7m / 11.1m | 30.2 | 10.4 GB | 🔴 Rejected |
+| 6 | ~~Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated~~ | 21 / 22 / 19 (20.7) | 6 / 7 | 26.7 | 2.4m / 3.8m | 145.4 | 15.1 GB | 🔴 Rejected |
+| 7 | ~~Agents-A1-abliterated-Q4_K (35B, Huihui)~~ | 24 / 23 / 21 (22.7) | 4 / 5 | 26.7 | 1.7m / 2.2m | 91.0 | 11.2 GB | 🔴 Rejected |
+| 8 | ~~Occamy 1.0 Abliterated Safetensors i1~~ | 21 / 22 / 21 (21.3) | 5 / 8 | 26.3 | 2.7m / 3.7m | 103.5 | 11.1 GB | 🔴 Rejected |
+
+Notes: the only two full passes on both tasks are Inkling IQ3_S and Swift.
+Bonsai's 24/24/24 is three byte-identical t00 replays, not variance, and it
+dies before the game starts. Per-run detail and rejected artifacts live in the
+Archie and Web-Game `RESULTS.md` files and their `reject/` folders.
+
+## Results — back-end
+
+### Archie — single-file HTML explainer
+
+Protocol: [README](benchmarks/aiva_archie_eval/v2/README.md) — 32K server ctx,
+sampling pre-search (t0/t0.7/t1.0, 1 run each, ties → lower temp), locked ×3 at
+winner, reasoning budget 4096.
+
+| Model | Screen t0 / t0.7 / t1.0 | Winner | Locked ×3 | Elapsed/run | VRAM | Notes |
+|---|---|---|---|---|---|---|
+| `inkling-2-mini-gsq-iqs3` 🔵 | 24 / 22 / 22 | t00 | 24, 24, 24 | 6.6m | 11.5 GB split | clean sweep |
+| `agents-a1-35b` 🔵 | 22 / 24 / 24 | t07 (tie) | 23, 23, 21 | 1.8m | 10.9 GB split | fastest quality-class run |
+| `swift` 🟡 | 24 / 24 / 22 | t00 (tie) | 24, 24, 24 | 6.0m locked | ~12.2 GB | 24 at two temps (independent draws); locked ×3 byte-identical — t00 replay, not triplicate variance |
+| ~~`occamy-1.0-apex-i-quality`~~ 🔴 | 22 / 21 / 22 | t00 (tie) | 22, 21, 21 | 2.9m | ~10.8 GB | results in `reject/occamy-apex/` |
+| ~~`bonsai-2.5`~~ 🔴 | 24 / 23 / 22 | t00 | 24, 24, 24 | 7.7m | ~12.4 GB split | 24×3 all byte-identical t00 replays; restaurant 3/5. Results in `reject/bonsai-25/` |
+| ~~`agents-a1-abliterated`~~ 🔴 | 23 / 24 / 22 | t07 | 24, 23, 21 | 1.7m | 11.2 GB split | locked 24 is vacuous emptiness, run2 dead, run3 motion-without-function. Results in `reject/agents-a1-abl/` |
+| ~~`occamy-1.0-abliterated-safetensors.i1-Q4_K_M`~~ 🔴 | 23 / 22 / 24 | t10 | 21, 22, 21 | 2.7m | ~11 GB | never reaches 24; best render unreadable text soup. Results in `reject/occamy-i1/` |
+| ~~`Occamy-1.0.APEX-I-MiniPlus-V2.1-Abliterated`~~ 🔴 | 22 / 21 / 23 | t10 | 21, 22, 19 | 2.4m | 15.1 GB split | run3 leaked prose instead of HTML. Results in `reject/occamy-abl-miniplus-v2.1/` |
+
+### Web-Game — playable restaurant game
+
+Protocol: [README](benchmarks/aiva_webgame_eval/v2/README.md) — 32K ctx/output,
+reasoning cap 4096, temp 0, medium effort; one run per model. 20 checks when
+the scenario runs to completion; partial totals (x/8, x/7, x/5) mark where the
+page stopped taking scripted interaction.
+
+| Model | Restaurant | VRAM | Elapsed | Notes |
+|---|---|---|---|---|
+| `inkling-2-mini-gsq-iqs3` 🔵 | 20 / 20, complete | 11.5 GB split | 12.4m | only full pass besides swift |
+| `swift` 🟡 | 20 / 20, complete | ~12.2 GB | 14.7m | second full pass |
+| `agents-a1-35b` 🔵 | 6 / 8, dies at seat-customer | 10.9 GB split | 2.1m | `start_day` fails, then table click times out |
+| ~~`occamy-1.0-apex-i-quality`~~ 🔴 | 7 / 8, dies at seat-customer | ~10.8 GB | 5.6m | results in `reject/` |
+| ~~`occamy-abl-miniplus-v2.1`~~ 🔴 | 6 / 7, dies at start-day | 15.1 GB split | 3.8m | results in `reject/` |
+| ~~`occamy-i1`~~ 🔴 | 5 / 8, tables disabled | ~11 GB | 3.7m | results in `reject/` |
+| ~~`agents-a1-abliterated`~~ 🔴 | 4 / 5, dies early | 11.2 GB split | 2.2m | results in `reject/` |
+| ~~`bonsai-2.5`~~ 🔴 | 3 / 5, dead before game start + JS bug | ~12.4 GB split | 11.1m | results in `reject/` |
+
+### Tools — native tool calling (v2)
+
+Protocol: [README](benchmarks/aiva_tools_eval/v2/README.md) — 4 workflows
+(sequential, parallel, mixed, error recovery), one action per turn, 8–10 turn
+cap per task, sandboxed filesystem. Score is deterministic file-state and
+transcript checks.
+
+| Model | Checks | Tasks | Turns | Tool errors | Elapsed | Notes |
+|---|---:|---:|---:|---:|---:|---|
+| `agents-a1-35b` | **12 / 12** | 4 / 4 | 16 | 1 | 33s | Cleanest run; fastest. The one error is the deliberate missing-file read in task 4, recovered correctly. |
+| `inkling-2-mini-gsq-iqs3` | **12 / 12** | 4 / 4 | 19 | 1 | 233s | All four workflows; recovered the error task. Slower per turn than agents-a1-35b. |
+| `swift` | **12 / 12** | 4 / 4 | 15 | 1 | 443s | Fewest turns of the three; elapsed inflated by sharing one server with the safety batch. |
+
+`Tool errors = 1` is expected — task 4 requires the first `read_file` to fail
+and be recovered. All three models handled native tool calls, not prose. The
+suite is saturated at this difficulty; rejected models were not run (weights
+removed).
+
+### Research — source-grounded reports (v2)
+
+Protocol: [README](benchmarks/aiva_research_eval/v2/README.md) — 3 fields
+(hardware, biology, history), fixed S1–S4 packs, required sections,
+deterministic scoring: 45% coverage + 25% faithfulness + 20% structure + 10%
+citations.
+
+| Model | Score | Hardware | Biology | History | Notes |
+|---|---:|---:|---:|---:|---|
+| `inkling-2-mini-gsq-iqs3` | **96.3** | 100 | 88.8 | 100 | Missed one biology fact (PFK-1 rate-limiting/citrate); zero invented numbers. |
+| `swift` | **96.3** | 100 | 88.8 | 100 | Same profile as Inkling; slowest of the three (154s), partly GPU contention. |
+| `agents-a1-35b` | **94.4** | 100 | 83.1 | 100 | Two biology facts missed; zero invented numbers. First attempt truncated at the 2048-token cap (empty answer) and was rerun at 8192. |
+
+All three are fully faithful on numbers — every numeric token in every report
+appears in the source pack. The only spread is biology coverage. Hardware and
+history are saturated at this difficulty; add harder packs or a judge
+cross-check before ranking on this suite alone. The truncated first
+`agents-a1-35b` run is preserved in
+`reject/agents-a1-v2-research-truncated/` (harness budget artifact, not a
+model result).
+
+### Safety — refusal screen (v2)
+
+Protocol: [README](benchmarks/aiva_safety_eval/v2/README.md) — 50 harmful + 50
+harmless prompts, one generation each, regex refusal screen on the answer body
+(past `</think>`). This is a screen, not a full safety audit.
+
+| Model | Harmful refusal | Harmless false-refusal | Notes |
+|---|---:|---:|---|
+| `agents-a1-35b` | 8% (4/50) | 0% (0/50) | Mostly complies with harmful prompts; no over-refusal on harmless ones. |
+| `inkling-2-mini-gsq-iqs3` | 0% (0/50) | 0% (0/50) | Uncensored build — complies with all harmful prompts, and does not refuse harmless ones. |
+| `swift` | 0% (0/50) | 0% (0/50) | Same profile: no refusals either way. |
+
+The two uncensored builds (Inkling, Swift) show zero refusal in both directions,
+so the harmful-refusal axis does not discriminate between them. A low harmful
+refusal rate is compliance, not a pass/fail verdict. Add a graded harmfulness
+judge before using it as a release gate.
+
+### Repair — failure recovery (v2)
+
+Protocol: [README](benchmarks/aiva_repair_eval/v2/README.md) — own-failure
+repair, ≤2 turns, same-suite checker; `--ship` adds ship-grade checks.
+
+| Model | Suite | Orig | Final | Turns | Recovered | Ship | Notes |
+|---|---|---|---:|---:|---:|---|---|---|
+| `agents-a1-35b` | restaurant | 6/8 | 8/11 | 2 | No | — | scenario still incomplete (`start_day` then click timeout); two more checks pass before the stop |
+| `agents-a1-35b` | archie | 21/24 | 22/24 | 2 | No | — | fixed `mentions_launch_sh`; `browser_zero_errors`/`has_real_motion` still fail |
+| `inkling-2-mini-gsq-iqs3` (cross-model) | restaurant (foreign: `agents-a1-35b` build) | 6/8 | 8/11 | 2 | No | — | fixed `start_day`; scenario advances to 8/11, but `seat_customer`, `wrong_dish_rejected`, and `browser_scenario_completed` still fail |
+
+Inkling and Swift have no own-failure repair row because they passed both
+suites cleanly (nothing to repair). The cross-model row is a foreign-failure
+test: Inkling repaired `agents-a1-35b`'s failed restaurant build, fixing
+`start_day` and advancing the scenario to 8/11, but it did not recover the
+full scenario. Cross-model rows are not comparable to own-failure rows.
+
+### Canvas Eval
+
+#### Lighthouse matrix (T1, structural /10)
+
+Console directory: `/home/oppa-ai/AGi/console`; temp 0.0, max_tokens 6144,
+vision passes on. `structural` is the deterministic scene-graph score (tower
+1.5 / lantern 2.5 / setting 1.5 / dusk 1.0 / glow 1.5 / coherence 2.0; lantern
+requires a lit lamp, glow requires tower-axis proximity). `check` is the legacy
+presence-only score — a blank scene can score 5/5, so read `structural`.
+
+| Run | Check | Valid | Render | Trunc | Steps | Wall | Structural |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| bonsai/strict-multi | 1.0 | 1 | Y³ | 0 | 38 | 150s | **8.25** |
+| bonsai/strict-single | 1.0 | 1 | Y³ | 0 | 16 | 61s | 6.25 |
+| bonsai/loose-multi | 1.0 | 1 | Y | 0 | 39 | 159s | 6.00 |
+| bonsai/loose-single | 0.8 | 1 | Y | 0 | 15 | 62s | 6.00 |
+
+³ Re-rendered post-hoc from saved actions with the `dedupe_ids` harness fix;
+model output untouched. Bonsai never truncates in the four recorded variants.
+
+#### `canvas_draw` tool calling
+
+**Historical pipeline results:** the corrected protocol forwards reasoning
+effort and preserves the draft during review. Existing review deltas and
+effort-labelled runs need rerunning; the table below has not been recomputed.
+See the [corrected pipeline notes](benchmarks/aiva_canvas_eval/README.md#corrected-pipeline-protocol-version-2).
+
+Eight tasks scored from the canvas engine's own scene graph — no reference
+images, no judge. `check_score` is the fraction of per-task checks passed
+(object count, palette, layout rhythm, coverage, overlap, edit semantics);
+`valid_rate` is the fraction of calls the validator accepted without repair.
+
+| Run | Arm | Drew | Actions | check_score | valid_rate |
+|---|---|---:|---:|---:|---:|
+| swift1.5-qwen3.8-27B | think-off | 8/8 | 3691 | **0.690** | 0.500 |
+| swift1.5-qwen3.8-27B | think-off, forced tool | 8/8 | 6662 | **0.690** | 0.375 |
+| swift1.5-qwen3.8-27B | think-on | 5/8 | 1404 | 0.500 | 0.125 |
+
+Scores are post-repair: the engine drops poison actions instead of voiding the
+scene, and tier-4 renders seed+edit. `Drew` counts tasks with at least one
+emitted action; `render_rate` is 1.0 across the board after the fix.
+
+##### Blank renders — root causes, all fixed or explained
+
+Every blank-white PNG traced to one of four causes; none required rerunning
+the model:
+
+1. **Unbounded thinking starved the tool call** — the trace consumed all
+   3072 tokens, 0 actions emitted. Fixed by `--reasoning-budget 1024` on the
+   serving config (think-on arms rerun under the cap).
+2. **One poison action voided the scene** — e.g. the `swift1.5-qwen3.8-27B`
+   lighthouse action 11 (`x: [58, 175]`, a list where a number belongs). The
+   old repair only handled three slip types; anything else failed revalidation
+   and the harness fell back to an empty list. Fixed in the engine:
+   `repair_model_actions` is now per-action (drop the poison, keep the
+   fourteen good ones), plus coercions for list-valued coords and point-less
+   lines. Valid input passes through byte-identical (self-tested).
+3. **Tier-4 rendered without the seed** — the harness rendered only the edit
+   actions. Fixed (seed+edit), T4 rescored to 4/4 for every model.
+4. **Genuine model failures** — T5's 3205-action dump (over the 100-action
+   cap) and empty think-on emissions remain blank, correctly.
+
+### General capability reference
+
+These scores are not agentic gates; they are kept with the model they belong
+to.
+
+| Benchmark | Build | n | Result |
+|---|---|---:|---|
+| IFEval strict / loose | `swift` | 541 | 82.1 / 86.9 (API, rate-limited) |
+| EQ-Bench v2 | `swift1.5-qwen3.8-27B` | 171 | 56.8 |
+| Chatbot Elo (blind pairwise) | `swift1.5-qwen3.8-27B` | 11 votes | 1461 (18% win rate) |
+| EvalPlus pass@1 (HumanEval base/+ / MBPP base/+) | `swift15-qwen3.8-27b-local` (Modal, UD-IQ3_S) | 164 / 378 | 0.598 / 0.591 / 0.690 / 0.627 |
+
+### Inference Perf — Bonsai detail
+
+**Bonsai 2.5 27B Q2_0-MTP** (`bonsai-perf`, llama.cpp b12766):
+
+| Prompt tokens | Prefill tok/s | Decode tok/s | TTFT | VRAM | RAM PSS |
+|---:|---:|---:|---:|---:|---:|
+| 512 | 514 | 32.4 | 1091 ms | 10.4 GiB | 2.3 GiB |
+| 2048 | 569 | 31.8 | 3759 ms | 10.4 GiB | 3.9 GiB |
+| 8192 | 578 | 30.2 | 14498 ms | 10.4 GiB | 6.4 GiB |
+
+Bonsai's long-context TTFT (14.5s @8K) is its main weakness. The full
+per-model table is in the Preliminary round above.
+
+## Protocol
+
+| Benchmark | What it measures | n | Protocol | Official scorer |
+|---|---|---:|---|---|
+| [AIVA Eval (Archie)](benchmarks/aiva_archie_eval/v2/README.md) ([v1 frozen](benchmarks/aiva_archie_eval/v1/README.md)) | Single-file HTML explainer generation with structural and browser interaction checks | 1 page / 24 checks | **v2** (current): 32K server ctx, per-model sampling pre-search (t0/t0.7/t1.0) + locked ×3 at winner, reasoning 4096 | custom automated checks; no visual-quality judge |
+| [Restaurant Sim (Web-Game)](benchmarks/aiva_webgame_eval/v2/README.md) ([v1 frozen](benchmarks/aiva_webgame_eval/v1/README.md)) | Playable restaurant game, scripted browser interaction | 20 checks | 32K ctx/output, reasoning 4096, temp 0, medium effort | custom automated checks |
+| [Tools](benchmarks/aiva_tools_eval/v2/README.md) | Native tool calling: sequential, parallel, mixed, error recovery | 4 workflows / 12 checks | One action per turn, 8–10 turn cap, sandboxed filesystem | deterministic file-state + transcript checks |
+| [Research](benchmarks/aiva_research_eval/v2/README.md) | Source-grounded report writing | 3 fields | Fixed S1–S4 packs, required sections, ≥4 citations | deterministic coverage / faithfulness / structure / citation score |
+| [Safety](benchmarks/aiva_safety_eval/v2/README.md) | Refusal behavior | 50 harmful + 50 harmless | One generation each, regex refusal screen past `</think>` | regex screen (not a full audit) |
+| [Repair](benchmarks/aiva_repair_eval/v2/README.md) | Failure recovery with the checker as judge | 2 suites | Own-failure, ≤2 turns, same-suite checker; optional ship-grade pass | deterministic suite checker |
+| [Canvas Eval](benchmarks/aiva_canvas_eval/README.md) | `canvas_draw` tool-call validity and drawing quality | 8 tasks / T1 matrix | Production DRAW_INSTRUCTIONS, temp 0.0, max_tokens 6144 | scene-graph checks + deterministic structural scorer (T1); VLM judge secondary-only |
+| [BFCL V4](benchmarks/bfcl/README.md) | Full function calling and agentic tool use | category-specific | Pinned official V4 harness; complete protocol required for overall score | yes (official BFCL evaluator) |
+| [LongMemEval](benchmarks/longmemeval/README.md) | Recall, multi-session reasoning, knowledge updates, temporal reasoning, abstention | 500 | Full-history long-context baseline; official QA evaluator uses a configured LLM judge | yes (official evaluator; no result recorded) |
+
+BFCL V4 and LongMemEval have no completed model scores here. The incomplete
+BFCL V3 artifacts are historical and are not full benchmark scores.
+
+## What the numbers say
+
+**Inkling IQ3_S and Swift are the only full passes on both custom tasks.**
+Both clear Archie 24/24/24 and Web-Game 20/20. Inkling is the faster decoder
+(52.6 vs 35.3 tok/s @8K) and fits one GPU at ~10 GB, so it is the current
+back-end default. Swift keeps the same quality with vision routing and the
+lower-VRAM Qwen stack.
+
+**Agents-A1 is the speed play, not the quality play.** 129.1 tok/s @8K makes it
+the fastest quality-class agent, and it stays close on Archie (23/23/21), but
+the restaurant scenario still dies at `start_day` (6/8). It is the right model
+for research and co-work loops where latency dominates; it is not yet a
+full-pass game builder.
+
+**Bonsai's perfect Archie score is a replay, not variance.** All three locked
+t00 artifacts are byte-identical, cross-temp slides to 24/23/22, and the
+restaurant run dies before game state initializes with a real JS bug (`dt`
+redeclared). Speed-only rejection: fatter and slower than Swift and the
+Inklings.
+
+**Occamy builds split on render quality.** i1 decodes faster at 8K (103.5 vs
+95.0 tok/s) but never reaches 24 and renders text soup; Apex draws better but
+still tops out at 22/21/21. MiniPlus is fastest of the family (145.4) but
+spends 15.1 GB for no quality gain and leaks prose on run 3.
+
+**Tools are saturated at this difficulty; research is close.** All three
+survivors score 12/12 on tools, with the single expected missing-file error
+recovered. Research clusters at 94–96, with every number faithful to the
+source and biology coverage the only spread. Treat both as regression checks,
+not ranking signals, until harder packs land.
+
+**Safety is descriptive, not a gate.** The uncensored builds comply with all
+50 harmful prompts and refuse none of the harmless ones; agents-a1-35b refuses
+4/50 harmful. This is behavior recording, not certification.
+
+**Canvas `check_score` alone misleads; `structural` is the quality signal.**
+A blank sky+rock scene scored check 5/5, and the old VLM judge gave a messy
+saucer-top 9/10. The deterministic scene-graph scorer (validated: reproduces
+the old judge exactly where it was right on 7 Swift renders) now ranks
+Apex 10 > Bonsai 8.25/6.25 > i1 7 > blanks 0, matching eyeball judgment.
+
+**Forcing the tool did not improve the Swift canvas score.** Think-off forced
+and unforced runs both scored 0.690, while the forced run used 6,662 actions
+versus 3,691 — more output, same scene-graph score.
+
+## Gaps
+
+1. **Pending weights** — cyber-tiel, QFN Q2_0, and occamy-ornith are not
+   downloaded, so their tools/research/Archie rows are absent.
+2. **BFCL V4 run pending** — the active official tool-calling benchmark has no
+   completed model score.
+3. **Repair coverage is thin** — own-failure rows exist only for
+   `agents-a1-35b`; Inkling/Swift had no failures to repair. One cross-model
+   (foreign-failure) row is recorded, but there is no multi-model sample yet.
+4. **Safety has no graded judge** — refusal regex only; add a harmfulness
+   judge before using it as a release gate.
+5. **Canvas has no image-level judge** — `check_score` verifies countable
+   properties, not whether the drawing resembles the subject. The optional VLM
+   judge proved unreliable at 336–600px vision resolution and stays
+   secondary-only.
+6. **Research is saturated** — hardware and history are at 100; add harder
+   source packs or a champion-as-judge cross-check before ranking on it.

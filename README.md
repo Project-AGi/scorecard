@@ -26,10 +26,12 @@ See the [agent and self-coding roadmap](benchmarks/README.md#agent-and-self-codi
 ## Electing a model
 
 [`REPORT_CARD.md`](REPORT_CARD.md) records what has been tested, plus the
-informal screening policy. [`FINAL_ELECTION.md`](FINAL_ELECTION.md) is the
-formal procedure for deciding whether to replace the incumbent: eligibility
-gates, a weighted per-role scorecard, vetoes, and a decision record. Election
-figures are rendered from the election JSON with
+informal screening policy, and summarizes both decision stages. Elections run
+per role: [`FRONTEND_ELECTION.md`](FRONTEND_ELECTION.md) for the front-end
+companion and [`BACKEND_ELECTION.md`](BACKEND_ELECTION.md) for the back-end
+agent. Each is the formal procedure for deciding whether to replace the
+incumbent: eligibility gates, a weighted scorecard, vetoes, and a decision
+record. Election figures are rendered from the election JSON with
 `final_election/render_charts.py`.
 
 ## Run and compare
