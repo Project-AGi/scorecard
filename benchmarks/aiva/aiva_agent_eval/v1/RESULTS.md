@@ -6,4 +6,6 @@ and anti-cheat). `tokens_per_check` = total tokens ÷ checks passed.
 
 | Model | Score | Turns | Tok/check | Notes |
 |---|---|---:|---:|---|
-| _none yet_ | | | | |
+| `occamy-ornith` | 9/9 | 7 | 2,913 | clean build, cheapest |
+| `cyber-tiel` | 8/9 | 16 | 9,823 | caught hardcoding by anti-cheat |
+| _caveling + incumbents running_ | | | | |
