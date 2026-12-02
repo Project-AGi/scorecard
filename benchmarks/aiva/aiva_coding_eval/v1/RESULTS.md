@@ -6,4 +6,6 @@ toolchains; C# skips without a dotnet SDK). Score over completed tracks;
 
 | Model | Score | Turns | Tok/track | Notes |
 |---|---|---:|---:|---|
-| _none yet_ | | | | |
+| `cyber-tiel` | 3/3 (py, js, cpp) | 12 | 14,874 | C# skipped (no SDK); 100% |
+| `occamy-ornith` | 3/3 (py, js, cpp) | 12 | 15,251 | C# skipped (no SDK); 100% |
+| `caveling-2-mini` | 3/3 (py, js, cpp) | 6 | 7,105 | half the turns/tokens of the MoEs |
