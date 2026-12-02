@@ -19,13 +19,20 @@ mix v1 and v2 scores: different sampling, different context.
 - Fresh `results/<label>/` per run; rejected/failed-model runs go to
   `reject/` (kept forever, never bulk-deleted).
 
+## Human review (required)
+
+The automated checks are presence checks — a 24/24 has been vacuous
+emptiness before. A 24/24 without a recorded human review is an unreviewed
+score, not a pass. Review the saved screenshot and the generated HTML
+against [rubric.md](rubric.md), then fill `visual_judge` in
+`<label>.checks.json` (the runner writes it as `null` until a real review
+is performed). See the shared
+[preliminary screen review](../../aiva_screen_human_review.md) for how
+Archie and Web-Game together form the screen.
+
 ## Results
 
-Per-model v2 runs (labels carry the sampling: `-t0`, `-t07`, `-t10`):
-
-| Model | Sampling screen (t0 / t0.7 / t1.0) | Winner | Locked ×3 | Notes |
-|---|---|---|---|---|
-| _none yet_ | | | | |
-
-Detailed per-run tables live in each result folder
-(`<label>.checks.json`, `<label>.meta.json`).
+Per-model results live in [RESULTS.md](RESULTS.md) — that file is the
+single source of truth; do not duplicate its table here. Detailed per-run
+tables live in each result folder (`<label>.checks.json`,
+`<label>.meta.json`).

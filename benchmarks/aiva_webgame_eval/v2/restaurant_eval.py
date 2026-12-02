@@ -115,8 +115,11 @@ def main():
     ap.add_argument('--label', required=True)
     ap.add_argument('--output', type=Path, required=True)
     ap.add_argument('--html', type=Path, help='Check an existing HTML file without generation')
-    ap.add_argument('--max-tokens', type=int, default=16384)
-    ap.add_argument('--reasoning-budget', type=int, default=2048)
+    # v2 protocol defaults (see README.md): 32K ctx/output, reasoning 4096.
+    # These must match the recorded v2 runs; the old 16384/2048 defaults
+    # contradicted the protocol and the runs already on record.
+    ap.add_argument('--max-tokens', type=int, default=32768)
+    ap.add_argument('--reasoning-budget', type=int, default=4096)
     ap.add_argument('--reasoning-effort', default='medium')
     ap.add_argument('--backend', choices=['llamacpp','rustingstrata'], default='llamacpp')
     ap.add_argument('--request-timeout', type=int, default=1800)

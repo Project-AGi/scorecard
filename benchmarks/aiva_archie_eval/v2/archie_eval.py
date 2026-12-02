@@ -422,7 +422,10 @@ def main() -> None:
               "bytes": len(html), "passed": passed, "total": len(checks),
               "failed": failed, "checks": checks,
               "elapsed_s": time.perf_counter() - started,
-              "dom_metrics": dom_metrics}
+              "dom_metrics": dom_metrics,
+              # Human review goes here; see rubric.md. Stays None until a
+              # real review is performed — a 24/24 without one is not a pass.
+              "visual_judge": None}
     (a.output / f"{a.label}.checks.json").write_text(json.dumps(report, indent=2))
     (a.output / f"{a.label}.meta.json").write_text(json.dumps(
         {"model": a.model, "max_tokens": a.max_tokens,
