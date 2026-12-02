@@ -33,10 +33,10 @@ def rows():
 
     # Pinned official baselines stay separate; smoke subsets are never ranked.
     # IFBench also keeps per-label result dirs (results_<label>/summary.json).
-    ifbench_summaries = sorted((HERE / "ifbench" / "results").glob("*/summary.json"))
-    ifbench_summaries += sorted(HERE.glob("ifbench/results_*/summary.json"))
+    ifbench_summaries = sorted((HERE / "official" / "ifbench" / "results").glob("*/summary.json"))
+    ifbench_summaries += sorted(HERE.glob("official/ifbench/results_*/summary.json"))
     for directory, summaries in (("ifbench", ifbench_summaries),
-                                 ("livecodebench", sorted((HERE / "livecodebench" / "results").glob("*/summary.json")))):
+                                 ("livecodebench", sorted((HERE / "official" / "livecodebench" / "results").glob("*/summary.json")))):
         for p in summaries:
             d = load_json(p)
             if not d or not d.get("full_run"):
@@ -54,7 +54,7 @@ def rows():
             })
 
     # --- IFEval: strict/loose accuracy -------------------------------
-    for p in sorted(glob.glob(str(HERE / "ifeval" / "results" / "ifeval_*.json"))):
+    for p in sorted(glob.glob(str(HERE / "official" / "ifeval" / "results" / "ifeval_*.json"))):
         d = load_json(p)
         if not d or d.get("smoke") or Path(p).name.startswith("ifeval_smoke_"):
             continue
@@ -68,7 +68,7 @@ def rows():
         })
 
     # --- Historical EQ-Bench v2: final score ------------------------------------
-    for p in sorted(glob.glob(str(HERE / "eqbench" / "results" / "eqbench_v2_*.json"))):
+    for p in sorted(glob.glob(str(HERE / "official" / "eqbench" / "results" / "eqbench_v2_*.json"))):
         d = load_json(p)
         if not d:
             continue
@@ -92,7 +92,7 @@ def rows():
 
     # --- Grace Chatbot Eval: Elo + win rates -------------------------
     votes = []
-    for p in sorted(glob.glob(str(HERE / "aiva_chat_eval" / "results" / "*votes*.jsonl"))):
+    for p in sorted(glob.glob(str(HERE / "aiva" / "aiva_chat_eval" / "results" / "*votes*.jsonl"))):
         for line in open(p):
             line = line.strip()
             if not line:
@@ -146,7 +146,7 @@ def rows():
     # --- Grace Canvas Eval: check_score / valid_rate ------------------
     # New lighthouse-matrix files nest metrics under "summary" and add a
     # deterministic "structural" scene-graph score alongside the checks.
-    for p in sorted(glob.glob(str(HERE / "aiva_canvas_eval" / "results" / "*.json"))):
+    for p in sorted(glob.glob(str(HERE / "aiva" / "aiva_canvas_eval" / "results" / "*.json"))):
         if Path(p).name == "structural-rescore.json":
             continue
         d = load_json(p)
@@ -168,7 +168,7 @@ def rows():
         })
 
     # --- Lighthouse structural rescore (deterministic scene-graph judge) ---
-    struct_path = HERE / "aiva_canvas_eval" / "results" / "structural-rescore.json"
+    struct_path = HERE / "aiva" / "aiva_canvas_eval" / "results" / "structural-rescore.json"
     struct_data = load_json(struct_path)
     if struct_data:
         for row in struct_data.get("rows", []):
@@ -184,7 +184,7 @@ def rows():
     # --- EvalPlus: HumanEval+ / MBPP+ (official scorer output files) ------
     # pass@1 is recomputed per task then averaged, matching the official
     # unbiased estimator for greedy single-sample runs.
-    for p in sorted(glob.glob(str(HERE / "evalplus" / "results" / "*" / "*" / "*eval_results.json"))):
+    for p in sorted(glob.glob(str(HERE / "official" / "evalplus" / "results" / "*" / "*" / "*eval_results.json"))):
         d = load_json(p)
         if not d or not isinstance(d.get("eval"), dict):
             continue

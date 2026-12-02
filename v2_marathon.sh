@@ -11,10 +11,10 @@ echo $$ > "$LOCK"
 trap 'rm -f "$LOCK"' EXIT
 SCORECARD=/home/oppa-ai/AGi/diagnostic/scorecard
 VENV=/home/oppa-ai/AGi/AIVA/.venv/bin/python
-ARCHIE=$SCORECARD/benchmarks/aiva_archie_eval/v2/archie_eval.py
-RESTAU=$SCORECARD/benchmarks/aiva_webgame_eval/v2/restaurant_eval.py
-ARCHIE_OUT=$SCORECARD/benchmarks/aiva_archie_eval/v2/results
-RESTAU_OUT=$SCORECARD/benchmarks/aiva_webgame_eval/v2/results
+ARCHIE=$SCORECARD/benchmarks/aiva/aiva_archie_eval/v2/archie_eval.py
+RESTAU=$SCORECARD/benchmarks/aiva/aiva_webgame_eval/v2/restaurant_eval.py
+ARCHIE_OUT=$SCORECARD/benchmarks/aiva/aiva_archie_eval/v2/results
+RESTAU_OUT=$SCORECARD/benchmarks/aiva/aiva_webgame_eval/v2/results
 RUST=/home/oppa-ai/RustingStrata/target/release/rustingstrata
 LLAMA=/home/oppa-ai/llama.cpp/build/bin/llama-server
 LOG=/home/oppa-ai/AGi/diagnostic/scorecard/v2_marathon.log
@@ -50,6 +50,8 @@ start_rs() { # $1=preset $2=alias
   wait_for_rs 8081 "$2"
 }
 
+# Bonsai 2.5 was rejected; its weights were removed. This block is kept for
+# provenance and will time out to "llama bonsai FAILED to load, skipping".
 start_llama_bonsai() {
   pkill -x rustingstrata 2>/dev/null; pkill -f "llama-server.*8090" 2>/dev/null; sleep 3
   for _ in $(seq 1 30); do

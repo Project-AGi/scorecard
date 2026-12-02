@@ -48,7 +48,7 @@ pool with confidence intervals; trait scores do not enter that rating.
 # Copy the pinned reference pool into a writable run directory.
 # Keep the official checkout clean so validation also works on resume.
 cp -a "$EQ_WORK/eqbench4/results" "$EQ_WORK/eq4-results-grace"
-python benchmarks/eqbench/eqbench_run.py \
+python benchmarks/official/eqbench/eqbench_run.py \
   --suite eqbench-v4 --checkout "$EQ_WORK/eqbench4" \
   --python "$EQ_WORK/eqbench4/.venv/bin/python" -- \
   --evaluated-model YOUR_MODEL_ID \
@@ -75,7 +75,7 @@ unzip both in the upstream checkout before the first run. Preserve their
 hashes, the starting reference pool, and the judge identity with each run.
 
 ```bash
-python benchmarks/eqbench/eqbench_run.py \
+python benchmarks/official/eqbench/eqbench_run.py \
   --suite creative-writing-v3 --checkout "$EQ_WORK/creative-writing-bench" \
   --python "$EQ_WORK/creative-writing-bench/.venv/bin/python" -- \
   --test-model YOUR_MODEL_ID --judge-model claude-sonnet-4-6 \
@@ -113,7 +113,7 @@ available; they must not be normalized to percentages or appended to v2 rows.
 `eqbench_v2_legacy.py` retains the previous runner and deterministic scorer:
 
 ```bash
-python benchmarks/eqbench/eqbench_v2_legacy.py http://127.0.0.1:8080/v1 MODEL LABEL
+python benchmarks/official/eqbench/eqbench_v2_legacy.py http://127.0.0.1:8080/v1 MODEL LABEL
 ```
 
 Its 171 emotion-intensity questions measure a different ability and use a

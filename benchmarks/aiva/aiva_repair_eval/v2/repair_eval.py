@@ -10,7 +10,7 @@ Stops early when everything passes.
 Usage:
   repair_eval.py --base-url http://127.0.0.1:8081/v1 --model agents-a1 \\
     --backend rustingstrata --suite restaurant \\
-    --input benchmarks/aiva_webgame_eval/v2/results/agents-a1-v2-restaurant-32k \\
+    --input benchmarks/aiva/aiva_webgame_eval/v2/results/agents-a1-v2-restaurant-32k \\
     --turns 2 --label agents-a1-v2-repair --output <outdir>
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SCOREBOARD = HERE.parent.parent
+SCOREBOARD = HERE.parent.parent.parent
 REPAIR_TEMPLATE = (HERE / 'prompt.md').read_text()
 
 
@@ -182,11 +182,11 @@ def main():
 
     if args.suite == 'archie':
         suite_mod = load_module('archie_transport',
-                                SCOREBOARD / 'aiva_archie_eval/v2/archie_eval.py')
+                                SCOREBOARD / 'aiva/aiva_archie_eval/v2/archie_eval.py')
         run_checks = check_archie
     else:
         suite_mod = load_module('restaurant_transport',
-                                SCOREBOARD / 'aiva_webgame_eval/v2/restaurant_eval.py')
+                                SCOREBOARD / 'aiva/aiva_webgame_eval/v2/restaurant_eval.py')
         run_checks = check_restaurant
 
     orig_htmls = list(args.input.glob('*.html'))
@@ -202,7 +202,7 @@ def main():
         ap.error('input already passes everything; nothing to repair')
 
     transport = load_module('gen_transport',
-                            SCOREBOARD / 'aiva_archie_eval/v2/archie_eval.py')
+                            SCOREBOARD / 'aiva/aiva_archie_eval/v2/archie_eval.py')
     started = time.perf_counter()
     html, turns_used = orig_html, 0
     history = []

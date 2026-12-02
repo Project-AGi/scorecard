@@ -21,7 +21,7 @@ retrieval track or a dedicated memory adapter to measure a memory system.
 Run the baseline with the S split; it downloads the file if it is missing:
 
 ```bash
-python benchmarks/longmemeval/full_history_run.py \
+python benchmarks/official/longmemeval/full_history_run.py \
   --input data/longmemeval_s_cleaned.json \
   --output results/longmemeval/ministral3-8b-abliterated.jsonl \
   --base-url http://127.0.0.1:8080/v1 \

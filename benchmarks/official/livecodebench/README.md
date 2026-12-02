@@ -17,17 +17,17 @@ execution checks, and pass@k estimation all use official Python functions.
 Install [shared CPU dependencies](../ifbench/README.md), then prepare:
 
 ```bash
-.venv/bin/python benchmarks/livecodebench/livecodebench_run.py --stage prepare \
-  --output benchmarks/livecodebench/results/preflight
+.venv/bin/python benchmarks/official/livecodebench/livecodebench_run.py --stage prepare \
+  --output benchmarks/official/livecodebench/results/preflight
 ```
 
 Generate through an OpenAI-compatible model endpoint:
 
 ```bash
 export OPENAI_API_KEY=EMPTY
-.venv/bin/python benchmarks/livecodebench/livecodebench_run.py --stage generate \
+.venv/bin/python benchmarks/official/livecodebench/livecodebench_run.py --stage generate \
   --base-url http://127.0.0.1:8080/v1 --model MODEL \
-  --output benchmarks/livecodebench/results/MODEL
+  --output benchmarks/official/livecodebench/results/MODEL
 ```
 
 Run the **score stage in an isolated disposable container or VM**, with no
@@ -37,9 +37,9 @@ the pinned official checkout, Python dependencies, cached dataset, and copied ru
 directory, then run with the same flags and paths:
 
 ```bash
-.venv/bin/python benchmarks/livecodebench/livecodebench_run.py --stage score \
+.venv/bin/python benchmarks/official/livecodebench/livecodebench_run.py --stage score \
   --base-url http://127.0.0.1:8080/v1 --model MODEL \
-  --output benchmarks/livecodebench/results/MODEL
+  --output benchmarks/official/livecodebench/results/MODEL
 ```
 
 The score stage makes no model calls. Endpoint metadata identifies the generating

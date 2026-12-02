@@ -222,12 +222,12 @@ partial election is a screening run and must be labeled as such.
 | Suite | Directory | Metric recorded | Notes |
 |---|---|---|---|
 | Inference perf | `benchmarks/inference_perf/` | decode tok/s, TTFT, VRAM, RAM, file size | 3 reps, at target ctx |
-| IFEval | `benchmarks/ifeval/` | strict, loose | 541 prompts |
-| IFBench single-turn | `benchmarks/ifbench/` | prompt-strict/loose, instruction-strict/loose | 300 prompts |
-| IFBench multi-turn | `benchmarks/ifbench/` | same, instruction-level | 1,387; long, resumable |
-| Chat | `benchmarks/aiva_chat_eval/` | Elo + per-dimension win rate | blind pairwise |
-| EQ-Bench v4 / Writing v3 | `benchmarks/eqbench/` | final score | front-end primary |
-| EvalPlus | `benchmarks/evalplus/` | HumanEval+ pass@1, MBPP+ pass@1 | greedy, official scorer; low weight |
+| IFEval | `benchmarks/official/ifeval/` | strict, loose | 541 prompts |
+| IFBench single-turn | `benchmarks/official/ifbench/` | prompt-strict/loose, instruction-strict/loose | 300 prompts |
+| IFBench multi-turn | `benchmarks/official/ifbench/` | same, instruction-level | 1,387; long, resumable |
+| Chat | `benchmarks/aiva/aiva_chat_eval/` | Elo + per-dimension win rate | blind pairwise |
+| EQ-Bench v4 / Writing v3 | `benchmarks/official/eqbench/` | final score | front-end primary |
+| EvalPlus | `benchmarks/official/evalplus/` | HumanEval+ pass@1, MBPP+ pass@1 | greedy, official scorer; low weight |
 
 Protocol rules that have bitten us before:
 

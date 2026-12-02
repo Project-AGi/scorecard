@@ -3,9 +3,9 @@
 "How Grace Works" diagram; automated checks verify structure + behaviour.
 
 Usage (from diagnostic/scorecard):
-  ../../AIVA/.venv/bin/python benchmarks/aiva_archie_eval/archie_eval.py \
+  ../../AIVA/.venv/bin/python benchmarks/aiva/aiva_archie_eval/v1/archie_eval.py \
     --base-url <openai-compatible /v1> --model <alias> \
-    --output benchmarks/aiva_archie_eval/results/<label> --label <label>
+    --output benchmarks/aiva/aiva_archie_eval/v1/results/<label> --label <label>
 """
 from __future__ import annotations
 

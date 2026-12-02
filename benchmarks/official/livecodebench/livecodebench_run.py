@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from baseline_common import HERE, checkout, digest, download, initialize, parser, responses, write_json
 
 REVISION = "28fef95ea8c9f7a547c8329f2cd3d32b92c1fa24"

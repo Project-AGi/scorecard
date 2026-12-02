@@ -69,7 +69,7 @@ against one another or compared with BFCL V4 leaderboard scores.
 
 Scores are post-repair (the engine drops poison actions instead of voiding the
 scene, and tier-4 renders seed+edit). See the blank-render analysis in
-[`BACKEND_SCREEN.md`](BACKEND_SCREEN.md#blank-renders--root-causes-all-fixed-or-explained).
+[`benchmarks/aiva/aiva_canvas_eval/README.md`](../benchmarks/aiva/aiva_canvas_eval/README.md#corrected-pipeline-protocol-version-2).
 
 ## Notes
 

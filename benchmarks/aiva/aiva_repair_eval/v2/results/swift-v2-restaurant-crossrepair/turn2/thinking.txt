@@ -1,0 +1,344 @@
+Let me analyze the failed checks:
+
+1. `seat_customer` - This check likely verifies that when a customer is spawned, they get seated at a table (table state changes to 'ordered', order is set, etc.)
+2. `wrong_dish_rejected` - This check likely verifies that selecting a wrong dish for an ordered table doesn't start cooking.
+3. `browser_scenario_completed` - The error is: `Locator.click: Timeout 30000ms exceeded. Call log: waiting for locator("[data-dish=\"\"]")`
+
+The third check is the key one. The test is looking for `[data-dish=""]` - an element with an empty `data-dish` attribute. This suggests the test expects a dish button with `data-dish=""` to exist, OR the test is looking for a specific element that has `data-dish` set to an empty string.
+
+Wait, let me re-read. The locator is `[data-dish=""]` which means it's looking for an element where `data-dish` attribute equals empty string. This is odd. 
+
+Actually, looking more carefully at the test scenario, the test might be:
+1. Start the game
+2. Wait for a customer to be seated
+3. Check that the table has an order
+4. Try to select a wrong dish (one that doesn't match the order)
+5. Verify cooking doesn't start
+6. Select the correct dish
+7. Verify cooking starts
+8. Wait for ready
+9. Serve
+
+The `[data-dish=""]` locator suggests the test is looking for a dish button that has `data-dish=""` (empty). This might be a "no dish selected" state, or it could be that the test expects a specific element.
+
+Wait, actually re-reading the error: `waiting for locator("[data-dish=\"\"]")` - this means the test is trying to click an element with `data-dish=""`. 
+
+Hmm, but in our HTML we have `data-dish="soup"`, `data-dish="pasta"`, `data-dish="salad"`. None have empty string.
+
+Let me think about this differently. The test scenario probably:
+1. Clicks "Start Day"
+2. Waits for a customer to appear (seat_customer check)
+3. Reads the order from the table
+4. Tries to select a wrong dish (wrong_dish_rejected check)
+5. Then selects the correct dish
+6. Waits for cooking to complete
+7. Serves the order
+
+The `[data-dish=""]` might be a bug in the test where it's trying to find a dish button with an empty data-dish. OR it could be that the test expects there to be a "none" or empty dish option.
+
+Actually, wait. Let me reconsider. The test might be doing something like:
+- Getting the order from the table (e.g., "soup")
+- Computing a "wrong dish" by some logic
+- Trying to click `[data-dish="${wrongDish}"]` where wrongDish ends up being ""
+
+OR the test might be looking for a dish button that represents "no selection" - like a reset/clear button.
+
+Actually, I think the most likely interpretation is:
+- The test reads the table's `data-order` attribute
+- It picks a dish that is NOT the order (wrong dish)
+- It clicks that dish button
+- Then it checks that the table state is still 'ordered' (not 'cooking')
+- Then it clicks the correct dish
+- Checks state is 'cooking'
+
+The `[data-dish=""]` issue... Let me think. If the test does something like:
+```js
+const order = table.getAttribute('data-order');
+const dishes = ['soup', 'pasta', 'salad'];
+const wrongDish = dishes.find(d => d !== order);
+await page.click(`[data-dish="${wrongDish}"]`);
+```
+
+That would work fine. But what if the test does:
+```js
+const order = table.getAttribute('data-order');
+// somehow gets empty string
+await page.click(`[data-dish="${order}"]`);
+```
+
+Hmm, or maybe the test is looking for a specific element. Let me think about what `data-dish=""` could mean in context.
+
+Actually, I wonder if the issue is simpler. The test might be:
+1. Start game
+2. Wait for customer (seat_customer)
+3. The test reads `data-order` from the table
+4. The test tries to click a dish button - but maybe it's using the table's `data-order` value to construct the selector, and if the order hasn't been set yet (timing issue), it gets `""`
+
+OR - the test might expect that when no dish is selected, there's a button with `data-dish=""`. 
+
+Let me look at this from a different angle. The check `browser_scenario_completed` failed with the timeout on `[data-dish=""]`. This means the test is literally trying to find and click an element with `data-dish=""`. 
+
+The most logical fix would be to add a "none" or "clear" dish button with `data-dish=""`. But that seems odd for a game.
+
+Wait, actually maybe the test flow is:
+1. Start game
+2. Customer arrives, gets seated
+3. Test reads the order (say "soup")
+4. Test picks a wrong dish (say "pasta") 
+5. Clicks `[data-dish="pasta"]` - this should NOT start cooking
+6. Test verifies state is still 'ordered'
+7. Test clicks `[data-dish="soup"]` - this SHOULD start cooking
+8. Waits for ready
+9. Serves
+
+But the error says it's waiting for `[data-dish=""]`. So somewhere in the test, it's constructing a selector with an empty string.
+
+Hmm, let me think about this differently. What if the test:
+1. Starts the game
+2. Waits for a table to have `data-state="ordered"`
+3. Reads `data-order` from that table
+4. The `data-order` is empty (because of a timing issue or because the table was just created)
+5. Tries to click `[data-dish="${dataOrder}"]` which becomes `[data-dish=""]`
+
+If that's the case, the fix would be to ensure that when a customer is seated, the `data-order` is immediately set to a non-empty value. Looking at the code, in `seatCustomer`, we do set `el.dataset.order = dish;` where dish is one of 'soup', 'pasta', 'salad'. So it should never be empty.
+
+But wait - what if the test is checking a DIFFERENT table? Like, it finds a table with `data-state="ordered"` but the order attribute hasn't been set yet due to async timing?
+
+Actually, I think I need to look at this more carefully. The `spawnCustomer` is called via `setTimeout(spawnCustomer, 1000)` in `startGame`. And in `gameLoop`, there's also a random spawn. The test probably:
+1. Clicks Start Day
+2. Waits for a table to have `data-state="ordered"` 
+3. Then reads `data-order`
+
+This should work because we set both in the same function call.
+
+Let me reconsider. Maybe the issue is that the test expects a specific flow:
+- The test might be looking for a table element that has BOTH `data-state="ordered"` AND a specific `data-order` value
+- OR the test might be doing something with the dish buttons
+
+Actually, you know what, let me re-read the error more carefully:
+
+```
+browser_scenario_completed: Locator.click: Timeout 30000ms exceeded.
+Call log:
+  - waiting for locator("[data-dish=\"\"]")
+```
+
+The test is trying to CLICK an element with `data-dish=""`. This is a 30-second timeout, meaning the element never appeared.
+
+I think the most likely scenario is:
+- The test reads the order from a table
+- The order value is somehow empty
+- It constructs a selector `[data-dish="${order}"]`
+- This becomes `[data-dish=""]`
+- It waits 30 seconds for this element to appear
+- It times out
+
+So the fix might be to ensure `data-order` is never empty when `data-state` is "ordered". But we already do that...
+
+OR - maybe the test is doing something like:
+```js
+// Get all dish buttons
+const dishBtns = await page.$$('.dish-btn');
+// Find one that's NOT the correct order
+// Click it
+```
+
+And the "wrong dish" logic results in an empty string somehow.
+
+Actually, let me think about this from the test's perspective. The test names are:
+- `seat_customer`
+- `wrong_dish_rejected`
+- `browser_scenario_completed`
+
+These are three separate checks. The first two might be checking specific state, and the third is the full scenario.
+
+For `seat_customer`: The test probably checks that after starting the game, a table gets `data-state="ordered"` and a non-empty `data-order`.
+
+For `wrong_dish_rejected`: The test probably:
+1. Finds an ordered table
+2. Reads its order
+3. Picks a different dish
+4. Clicks that dish button
+5. Verifies the table state is still 'ordered' (not 'cooking')
+
+For `browser_scenario_completed`: The full flow including serving.
+
+The `[data-dish=""]` timeout in `browser_scenario_completed` suggests that at some point in the full scenario, the test tries to click a dish button with empty data-dish.
+
+Wait - what if the test flow is:
+1. Start game
+2. Wait for ordered table
+3. Read order (e.g., "soup")
+4. Click wrong dish (e.g., "pasta") - `wrong_dish_rejected` check
+5. Verify still ordered
+6. Click correct dish ("soup") - should start cooking
+7. Wait for ready
+8. Select table
+9. Click serve
+10. Verify served
+
+And the `[data-dish=""]` is from step 6 where somehow the order read in step 3 was empty?
+
+OR maybe the test does:
+1. Start game
+2. Wait for ordered table  
+3. Read order
+4. The test picks dishes to try: first the wrong one, then the right one
+5. For the "wrong" one, it computes: `dishes.filter(d => d !== order)[0]`
+6. For the "right" one, it uses `order` directly
+7. But if `order` is empty, then `[data-dish=""]` is what it looks for
+
+I think the safest fix is to ensure that:
+1. When a customer is seated, `data-order` is immediately and reliably set
+2. The `data-state` is set to "ordered" only AFTER `data-order` is set
+
+Looking at the code in `seatCustomer`:
+```js
+table.order = dish;
+table.state = 'ordered';
+table.patience = 10;
+
+const el = table.element;
+el.dataset.state = 'ordered';
+el.dataset.order = dish;
+```
+
+This looks correct - both are set in the same synchronous block. So by the time the DOM is updated, both should be set.
+
+Hmm, but what about the initial table creation? When tables are created in `init()`:
+```js
+table.dataset.state = 'free';
+table.dataset.order = '';
+```
+
+So initially all tables have `data-order=""`. If the test is looking for `[data-dish=""]` and it's actually looking at a TABLE element (not a dish button), that would explain it. But the selector is `[data-dish=""]` not `[data-order=""]`.
+
+Wait, I just realized - maybe the test is NOT looking at our dish buttons. Maybe it's looking for an element with `data-dish` attribute that equals empty string. And maybe the test expects US to have such an element.
+
+What if the test expects a "no dish selected" indicator? Like a button or element that shows which dish is currently selected, and when nothing is selected, it has `data-dish=""`?
+
+OR - what if the test expects the dish buttons to have a specific structure, and one of them should have `data-dish=""` as a "none" option?
+
+Actually, I think I'm overcomplicating this. Let me re-read the failed checks:
+
+1. `seat_customer` - failed (no detail given)
+2. `wrong_dish_rejected` - failed (no detail given)
+3. `browser_scenario_completed` - failed with the timeout on `[data-dish=""]`
+
+The fact that `seat_customer` and `wrong_dish_rejected` also failed (with no detail) suggests they might be sub-checks of the overall scenario, or they failed for related reasons.
+
+Let me think about what could cause ALL three to fail:
+- If the game doesn't start properly
+- If customers don't spawn
+- If the table state doesn't update correctly
+
+Looking at the code again... In `startGame()`:
+```js
+setTimeout(spawnCustomer, 1000);
+```
+
+This spawns a customer after 1 second. The `gameLoop` also randomly spawns customers. This should work.
+
+But wait - what if the test starts the game and immediately checks for an ordered table? The 1-second delay might be an issue if the test doesn't wait long enough. But the test has a 30-second timeout, so 1 second should be fine.
+
+Let me look at another possibility. What if the issue is that `selectDish` is called via `onclick` attribute, and the test is trying to click the button but the `onclick` handler doesn't work as expected in the test environment?
+
+Actually, I just realized something. The `selectDish` function is called via `onclick="selectDish('soup')"` in the HTML. But `selectDish` is defined in the script. If the script is at the bottom of the body, the functions should be available. Let me check... Yes, the script is at the bottom, so the functions should be in scope.
+
+But wait - the `selectDish` function references `els.dishBtns` which is set in the `els` object. And `els` is defined at the top level. This should be fine.
+
+Let me look at the `handleTableClick` function. When a table is clicked:
+- If it's 'ordered' and the selected dish matches, it starts cooking
+- If it's 'ready', it enables the serve button
+
+The flow should be:
+1. Customer arrives → table is 'ordered'
+2. Player selects a dish (clicks dish button)
+3. Player clicks the table
+4. If dish matches order → cooking starts
+5. After cook time → 'ready'
+6. Player clicks table → serve button enabled
+7. Player clicks serve → served
+
+But in the test, the flow might be:
+1. Start game
+2. Wait for ordered table
+3. Click wrong dish button → verify not cooking
+4. Click correct dish button → verify cooking starts
+5. Wait for ready
+6. Click table → serve enabled
+7. Click serve → served
+
+The issue with step 4: In our code, `selectDish` only starts cooking if a table is ALREADY selected. But in the test flow, the table might not be selected yet when the dish is clicked.
+
+Looking at `selectDish`:
+```js
+function selectDish(dish) {
+    if (state.phase !== 'running') return;
+    els.dishBtns.forEach(btn => btn.classList.remove('selected'));
+    document.querySelector(`[data-dish="${dish}"]`).classList.add('selected');
+    state.selectedDish = dish;
+
+    if (state.selectedTableId) {
+        const table = state.tables.find(t => t.id === state.selectedTableId);
+        if (table && table.state === 'ordered' && table.order === dish) {
+            table.state = 'cooking';
+            table.timer = CONFIG.cookTimes[dish];
+            table.element.dataset.state = 'cooking';
+        }
+    }
+}
+```
+
+So `selectDish` only starts cooking if `state.selectedTableId` is set. The test would need to:
+1. Click the table first (to select it)
+2. Then click the dish
+
+OR the test might expect that clicking the dish alone (without selecting a table) should start cooking for any ordered table with that dish.
+
+Hmm, but the test is looking for `[data-dish=""]` which is a specific element. Let me think about what element that could be.
+
+OH WAIT. I think I understand now. What if the test flow is:
+1. Start game
+2. Wait for ordered table
+3. Read the order from the table (e.g., "soup")
+4. The test wants to click the dish button for the order
+5. It constructs: `page.click('[data-dish="soup"]')`
+6. This works fine
+
+But what if in a PREVIOUS step, the test reads `data-order` from a table that hasn't been ordered yet? Like:
+```js
+const table = await page.$('[data-state="ordered"]');
+const order = await table.getAttribute('data-order');
+// If the table was just created and data-order is still ""
+await page.click(`[data-dish="${order}"]`);
+// This becomes [data-dish=""]
+```
+
+But we set `data-order` in the same synchronous block as `data-state = 'ordered'`, so this shouldn't happen.
+
+UNLESS... the test is looking at a different element. What if the test does:
+```js
+const tables = await page.$$('.table-spot');
+for (const table of tables) {
+    const state = await table.getAttribute('data-state');
+    if (state === 'ordered') {
+        const order = await table.getAttribute('data-order');
+        // ...
+    }
+}
+```
+
+This should work because both attributes are set together.
+
+I'm going to take a different approach. Let me just make sure:
+1. The `data-order` is always non-empty when `data-state` is "ordered"
+2. There's a way for the test to interact with the game
+3. The dish buttons are properly clickable
+
+Actually, you know what, let me reconsider the whole thing. What if the test expects a SPECIFIC interaction pattern:
+
+1. Click "Start Day"
+2. Wait for a table to have `data-state="ordered"`
+3. Read `data-order` from that table
+4.

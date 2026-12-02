@@ -226,15 +226,15 @@ partial election is a screening run and must be labeled as such.
 | Suite | Directory | Metric recorded | Notes |
 |---|---|---|---|
 | Inference perf | `benchmarks/inference_perf/` | decode tok/s, TTFT, VRAM, RAM, file size | 3 reps, at target ctx |
-| Archie | `benchmarks/aiva_archie_eval/` | checks passed / 24, elapsed | **×3 runs**, 32K |
-| Restaurant game | `benchmarks/aiva_webgame_eval/` | runs completed, truncation | **×3 runs** |
-| Canvas | `benchmarks/aiva_canvas_eval/` | `check_score`, `valid_rate`, `structural` | read structural, not check alone |
-| BFCL V4 | `benchmarks/bfcl/` | category rates | required for tool validity |
-| IFEval | `benchmarks/ifeval/` | strict, loose | 541 prompts |
-| IFBench single-turn | `benchmarks/ifbench/` | prompt-strict/loose, instruction-strict/loose | 300 prompts |
-| IFBench multi-turn | `benchmarks/ifbench/` | same, instruction-level | 1,387; long, resumable |
-| EvalPlus | `benchmarks/evalplus/` | HumanEval+ pass@1, MBPP+ pass@1 | greedy, official scorer |
-| LongMemEval | `benchmarks/longmemeval/` | full-history baseline | does not measure persistent-memory retrieval |
+| Archie | `benchmarks/aiva/aiva_archie_eval/` | checks passed / 24, elapsed | **×3 runs**, 32K |
+| Restaurant game | `benchmarks/aiva/aiva_webgame_eval/` | runs completed, truncation | **×3 runs** |
+| Canvas | `benchmarks/aiva/aiva_canvas_eval/` | `check_score`, `valid_rate`, `structural` | read structural, not check alone |
+| BFCL V4 | `benchmarks/official/bfcl/` | category rates | required for tool validity |
+| IFEval | `benchmarks/official/ifeval/` | strict, loose | 541 prompts |
+| IFBench single-turn | `benchmarks/official/ifbench/` | prompt-strict/loose, instruction-strict/loose | 300 prompts |
+| IFBench multi-turn | `benchmarks/official/ifbench/` | same, instruction-level | 1,387; long, resumable |
+| EvalPlus | `benchmarks/official/evalplus/` | HumanEval+ pass@1, MBPP+ pass@1 | greedy, official scorer |
+| LongMemEval | `benchmarks/official/longmemeval/` | full-history baseline | does not measure persistent-memory retrieval |
 
 Protocol rules that have bitten us before:
 
@@ -244,6 +244,18 @@ Protocol rules that have bitten us before:
 - Raise context only when the old context genuinely blocks, and never re-score
   prompts that already passed — scoring is deterministic.
 - Truncated or corrupted JSONL must be trimmed, not resumed past.
+
+### Recorded final-candidate reference
+
+General-capability scores are reference only, not election gates. Currently
+recorded for Swift (`swift` / `swift1.5-qwen3.8-27B`):
+
+| Benchmark | Build | n | Result |
+|---|---|---:|---|
+| IFEval strict / loose | `swift` | 541 | 82.1 / 86.9 (API, rate-limited) |
+| EQ-Bench v2 | `swift1.5-qwen3.8-27B` | 171 | 56.8 |
+| Chatbot Elo (blind pairwise) | `swift1.5-qwen3.8-27B` | 11 votes | 1461 (18% win rate) |
+| EvalPlus pass@1 (HumanEval base/+ / MBPP base/+) | `swift15-qwen3.8-27b-local` (Modal, UD-IQ3_S) | 164 / 378 | 0.598 / 0.591 / 0.690 / 0.627 |
 
 ## 7. Charts
 

@@ -15,10 +15,10 @@ rules and accessible DOM interface shared with every contestant.
 From `diagnostic/scorecard`, using the existing AIVA environment with Playwright:
 
 ```bash
-../../AIVA/.venv/bin/python benchmarks/aiva_webgame_eval/restaurant_eval.py \
+../../AIVA/.venv/bin/python benchmarks/aiva/aiva_webgame_eval/v1/restaurant_eval.py \
   --base-url http://127.0.0.1:18081/v1 --model MODEL_ALIAS \
   --backend rustingstrata --label MODEL_LABEL \
-  --output benchmarks/aiva_webgame_eval/results/MODEL_LABEL
+  --output benchmarks/aiva/aiva_webgame_eval/v1/results/MODEL_LABEL
 ```
 
 For llama.cpp, use `--backend llamacpp`; medium reasoning effort is the default.
@@ -30,7 +30,7 @@ Use fresh output folders for reruns. No models are launched automatically.
 Check a saved page independently (does not call a model):
 
 ```bash
-../../AIVA/.venv/bin/python benchmarks/aiva_webgame_eval/restaurant_eval.py \
+../../AIVA/.venv/bin/python benchmarks/aiva/aiva_webgame_eval/v1/restaurant_eval.py \
   --html /absolute/path/game.html --label manual-check \
   --output /tmp/restaurant-manual-check
 ```

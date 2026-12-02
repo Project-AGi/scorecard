@@ -1,6 +1,6 @@
 import base64, importlib.util, json, sys
 from pathlib import Path
-root=Path('/home/oppa-ai/AGi/diagnostic/scorecard/benchmarks/aiva_canvas_eval')
+root=Path('/home/oppa-ai/AGi/diagnostic/scorecard/benchmarks/aiva/aiva_canvas_eval')
 spec=importlib.util.spec_from_file_location('canvas_eval', root/'aiva_canvas_eval.py')
 e=importlib.util.module_from_spec(spec); spec.loader.exec_module(e)
 e.MAX_TOKENS=6144

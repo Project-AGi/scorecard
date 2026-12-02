@@ -54,9 +54,9 @@ search and page fetching are network-bound.
 Start the service from the repository root:
 
 ```bash
-cp benchmarks/bfcl/.env.example benchmarks/bfcl/.env
+cp benchmarks/official/bfcl/.env.example benchmarks/official/bfcl/.env
 # Edit .env: choose a pinned image tag/digest and set a random SEARXNG_SECRET.
-docker compose --env-file benchmarks/bfcl/.env -f benchmarks/bfcl/docker-compose-v4.yml up -d
+docker compose --env-file benchmarks/official/bfcl/.env -f benchmarks/official/bfcl/docker-compose-v4.yml up -d
 ```
 
 The JSON API format is enabled in `settings-v4.yml` for BFCL. Confirm it responds
@@ -91,8 +91,8 @@ git checkout 6ea57973c7a6097fd7c5915698c54c17c5b1b6c8
 cd berkeley-function-call-leaderboard
 python -m pip install -e .
 cd ..
-git apply /path/to/AGi-scorecard/benchmarks/bfcl/searxng-v4.patch
-git apply /path/to/AGi-scorecard/benchmarks/bfcl/aiva-model-v4.patch
+git apply /path/to/AGi-scorecard/benchmarks/official/bfcl/searxng-v4.patch
+git apply /path/to/AGi-scorecard/benchmarks/official/bfcl/aiva-model-v4.patch
 ```
 
 The patch reads `SEARXNG_BASE_URL` (default `http://127.0.0.1:8888`) and
@@ -159,7 +159,7 @@ The pinned Gorilla and Mind checkouts are required. Start the model endpoint,
 then from the scorecard root run:
 
 ```bash
-python benchmarks/bfcl/mind_memory_run.py \
+python benchmarks/official/bfcl/mind_memory_run.py \
   --mind-root /path/to/AGi-Robot/mind \
   --bfcl-root /tmp/gorilla-bfcl/berkeley-function-call-leaderboard \
   --base-url http://127.0.0.1:8080/v1 \
@@ -170,7 +170,7 @@ python benchmarks/bfcl/mind_memory_run.py \
 ```
 
 The runner writes per-question results and a summary under
-`benchmarks/bfcl/results/v4/`. A limited question run still replays the full
+`benchmarks/official/bfcl/results/v4/`. A limited question run still replays the full
 prerequisite history for the selected scenario so it measures the configured
 memory window. The summary records source/data/configuration hashes, and the
 runner rejects incompatible resumes. It reports BFCL-answer-checker accuracy for this

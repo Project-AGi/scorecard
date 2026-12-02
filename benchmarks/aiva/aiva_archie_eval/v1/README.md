@@ -48,10 +48,10 @@ hash to distinguish them from earlier runs.
 
 ```bash
 # from diagnostic/scorecard, with the consolidated venv:
-../../AIVA/.venv/bin/python benchmarks/aiva_archie_eval/archie_eval.py \
+../../AIVA/.venv/bin/python benchmarks/aiva/aiva_archie_eval/v1/archie_eval.py \
   --base-url https://oppa-ai-org--grace-llm-serve-serve-ministral.us-east.modal.run/v1 \
   --model ministral-3-8b-instruct-2512-abliterated \
-  --output benchmarks/aiva_archie_eval/results/<label> \
+  --output benchmarks/aiva/aiva_archie_eval/v1/results/<label> \
   --label ministral-modal-explainer
 ```
 

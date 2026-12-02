@@ -236,18 +236,18 @@ Restart RS at the eval protocol first: **Archie x3** = `ctx 16384`,
 ```bash
 cd diagnostic/scorecard
 for i in 1 2 3; do
-  ../../AIVA/.venv/bin/python benchmarks/aiva_archie_eval/archie_eval.py \
+  ../../AIVA/.venv/bin/python benchmarks/aiva/aiva_archie_eval/archie_eval.py \
     --base-url http://127.0.0.1:8081/v1 --model <alias> \
     --backend rustingstrata --no-reasoning-effort \
-    --output benchmarks/aiva_archie_eval/results/<model>-archie-run$i \
+    --output benchmarks/aiva/aiva_archie_eval/results/<model>-archie-run$i \
     --label <model>-archie-run$i
 done
 
-../../AIVA/.venv/bin/python benchmarks/aiva_webgame_eval/restaurant_eval.py \
+../../AIVA/.venv/bin/python benchmarks/aiva/aiva_webgame_eval/restaurant_eval.py \
   --base-url http://127.0.0.1:8081/v1 --model <alias> \
   --backend rustingstrata --max-tokens 32768 --reasoning-budget 4096 \
   --label <model>-restaurant-32k \
-  --output benchmarks/aiva_webgame_eval/results/<model>-restaurant-32k
+  --output benchmarks/aiva/aiva_webgame_eval/results/<model>-restaurant-32k
 ```
 
 Both runners connect to an existing server; neither starts or stops one.
@@ -259,7 +259,7 @@ headline score.
 1. Write the winning values into `models/rustingstrata/<model>.toml` (the file
    used in step 2 now becomes the finished preset).
 2. Add the model row and the calibrated-settings line to
-   `diagnostic/scorecard/REPORT_CARD.md`.
+   `diagnostic/scorecard/docs/REPORT_CARD.md`.
 3. Add the eval results to the per-benchmark `RESULTS.md` roster table.
 
 ### 9. Archive what lost
@@ -290,7 +290,7 @@ RS also writes a per-model calibration cache to
 | `agents-a1-abl-spec-winner` | Agents-A1 abliterated (35B) |
 | `agents-a1-4b-perf`, `agents-a1-4b-mmproj-perf` | Agents-A1 4B |
 | `occamy-i1-sweep-vrm256`, `occamy-apex-sweep-baseline` | Occamy 1.0 variants |
-| `bonsai-perf` | Ternary Bonsai 2.5 |
+| `reject/bonsai-perf` | Ternary Bonsai 2.5 (rejected; retained under `results/reject/`) |
 | `ministral-*` | Ministral 3 8B variants |
 | `minicpm5-2b-perf`, `neohorse-1-4b-perf` | small models |
 

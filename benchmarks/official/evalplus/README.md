@@ -27,7 +27,7 @@ evalplus.codegen \
   --backend openai \
   --base-url http://127.0.0.1:8080/v1 \
   --greedy \
-  --root benchmarks/evalplus/results
+  --root benchmarks/official/evalplus/results
 ```
 
 Run MBPP+ separately by changing `--dataset humaneval` to `--dataset mbpp`.
@@ -44,7 +44,7 @@ for a reproducible run:
 
 ```bash
 docker run --rm \
-  -v "$PWD/benchmarks/evalplus/results:/app/results" \
+  -v "$PWD/benchmarks/official/evalplus/results:/app/results" \
   ganler/evalplus:latest \
   evalplus.evaluate \
     --dataset humaneval \
