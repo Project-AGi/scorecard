@@ -19,6 +19,16 @@ def static_checks(html):
         {'name': 'inline_style_script', 'ok': '<style' in html.lower() and '<script' in html.lower()},
     ]
 
+def patience_timeout_ms(patience_s, margin_s=15, floor_ms=30000, cap_ms=75000):
+    """Wait budget for a customer to abandon: the seated table's own
+    remaining patience plus a margin, floored at the pinned 30s and capped
+    so a runaway wait cannot eat the 90s day."""
+    try:
+        patience_ms = float(patience_s) * 1000
+    except (TypeError, ValueError):
+        patience_ms = 0
+    return int(min(max(patience_ms + margin_s * 1000, floor_ms), cap_ms))
+
 def browser_checks(path):
     from playwright.sync_api import sync_playwright
     checks, errors, network = [], [], []
@@ -87,8 +97,22 @@ def browser_checks(path):
             wait_state('Number(document.querySelector("#game-status").dataset.waiting) > 0', 20000)
             record('new_customers_arrive', True)
             table.click()
-            wait_state('Number(document.querySelector("#game-status").dataset.lost) > 0', 60000)
-            record('patience_and_reputation', number(state(),'reputation') < reputation)
+            # Patience is pinned to 30s in the prompt, but a game may use
+            # more: wait the seated table's own remaining patience plus a
+            # margin (capped), and a timeout fails only this check — the
+            # scenario continues to day end, restart, and mobile.
+            try:
+                patience_s = float(table.get_attribute('data-patience') or 0)
+            except (TypeError, ValueError):
+                patience_s = 0
+            patience_wait = patience_timeout_ms(patience_s)
+            try:
+                wait_state('Number(document.querySelector("#game-status").dataset.lost) > 0', patience_wait)
+                record('patience_and_reputation', number(state(),'reputation') < reputation)
+            except Exception as exc:
+                record('patience_and_reputation', False,
+                       f'no abandonment within {patience_wait // 1000}s '
+                       f'(seated patience {patience_s:g}s, lost={number(state(), "lost")}): {str(exc)[:200]}')
             wait_state('document.querySelector("#game-status").dataset.phase === "ended"', 100000)
             record('day_ends', True)
             page.screenshot(path=str(path.with_suffix('.ended.png')))

@@ -17,6 +17,10 @@ mix v1 and v2 scores.
   `settings.temperature` in `<label>.checks.json`; quote it with the
   score. The temp-0 run stays on record as the v2 baseline. This is a
   single run at a chosen temp, not a sampling search, so it stays v2.
+- **Patience pinned to 30s** in the prompt (since 2026-12-02; earlier v2
+  runs used the unpinned prompt — their `prompt_sha256` differs). The
+  runner waits the seated table's patience + 15s (floor 30s, cap 75s) for
+  an abandonment; a timeout fails only the patience check, not the scenario.
 - Fresh `results/<label>/` per run; incomplete/failed runs go to `reject/`
   (kept forever, never bulk-deleted).
 
