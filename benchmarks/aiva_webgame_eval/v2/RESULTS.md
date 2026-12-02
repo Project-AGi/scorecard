@@ -10,9 +10,9 @@ taking scripted interaction. Folders: `results/<model>/`, rejects in
 |---|---|---|---|---|
 | `inkling-2-mini-gsq-iqs3` 🔵 | 20 / 20, complete | 11.5 GB split | 12.4m | only full pass besides swift |
 | `swift` 🟡 | 20 / 20, complete | ~12.2 GB | 14.7m | second full pass; verdict pending |
-| ~~`occamy-1.0-apex-i-quality`~~ 🔴 (rejected) | 7 / 8, dies at seat-customer | ~10.8 GB | 5.6m | results in `reject/` |
+| ~~`occamy-1.0-35b-apex-i-quality`~~ 🔴 (rejected) | 7 / 8, dies at seat-customer | ~10.8 GB | 5.6m | results in `reject/` |
 | `agents-a1-35b` 🔵 | 6 / 8, dies at seat-customer | 10.9 GB split | 2.1m | `start_day` fails, then table click times out |
-| ~~`occamy-abl-miniplus-v2.1`~~ 🔴 | 6 / 7, dies at start-day | 15.1 GB split | 3.8m | results in `reject/` |
-| ~~`occamy-i1`~~ 🔴 | 5 / 8, tables disabled | ~11 GB | 3.7m | results in `reject/` |
+| ~~`occamy-1.0-35b-apex-i-miniplus-v2.1`~~ 🔴 | 6 / 7, dies at start-day | 15.1 GB split | 3.8m | results in `reject/` |
+| ~~`occamy-1.0-35b-i1`~~ 🔴 | 5 / 8, tables disabled | ~11 GB | 3.7m | results in `reject/` |
 | ~~`agents-a1-abliterated`~~ 🔴 | 4 / 5, dies early | 11.2 GB split | 2.2m | results in `reject/` |
 | ~~`bonsai-2.5`~~ 🔴 | 3 / 5, dead before game start + JS bug | ~12.4 GB split | 11.1m | results in `reject/` |
