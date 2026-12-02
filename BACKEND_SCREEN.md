@@ -92,8 +92,8 @@ llama.cpp.
 ### AIVA Custom Evaluation (Archie + Web-Game)
 
 Archie and Web-Game are the two custom tasks that predict the agentic role:
-one single-file HTML explainer (24 checks) and one playable restaurant game
-(20 checks). Ranked by combined score, then decode @8K, then VRAM. Elapsed is
+one single-file HTML explainer (25 checks) and one playable restaurant game
+(23 checks). Ranked by combined score, then decode @8K, then VRAM. Elapsed is
 wall-clock per run (Archie locked run / Web-Game run). Archie is the mean of
 the locked ×3 runs; Web-Game counts passed checks, so a partial run that dies
 mid-scenario keeps only the checks it actually passed.
@@ -136,9 +136,9 @@ winner, reasoning budget 4096.
 ### Web-Game — playable restaurant game
 
 Protocol: [README](benchmarks/aiva_webgame_eval/v2/README.md) — 32K ctx/output,
-reasoning cap 4096, temp 0, medium effort; one run per model. 20 checks when
-the scenario runs to completion; partial totals (x/8, x/7, x/5) mark where the
-page stopped taking scripted interaction.
+reasoning cap 4096, temp 0, medium effort; one run per model. 23 checks when
+the scenario runs to completion; partial totals mark where the page stopped
+taking scripted interaction (recorded partials read x/8, x/7, x/5).
 
 | Model | Restaurant | VRAM | Elapsed | Notes |
 |---|---|---|---|---|
@@ -315,8 +315,8 @@ per-model table is in the Preliminary round above.
 
 | Benchmark | What it measures | n | Protocol | Official scorer |
 |---|---|---:|---|---|
-| [AIVA Eval (Archie)](benchmarks/aiva_archie_eval/v2/README.md) ([v1 frozen](benchmarks/aiva_archie_eval/v1/README.md)) | Single-file HTML explainer generation with structural and browser interaction checks | 1 page / 24 checks | **v2** (current): 32K server ctx, per-model sampling pre-search (t0/t0.7/t1.0) + locked ×3 at winner, reasoning 4096 | custom automated checks; no visual-quality judge |
-| [Restaurant Sim (Web-Game)](benchmarks/aiva_webgame_eval/v2/README.md) ([v1 frozen](benchmarks/aiva_webgame_eval/v1/README.md)) | Playable restaurant game, scripted browser interaction | 20 checks | 32K ctx/output, reasoning 4096, temp 0, medium effort | custom automated checks |
+| [AIVA Eval (Archie)](benchmarks/aiva_archie_eval/v2/README.md) ([v1 frozen](benchmarks/aiva_archie_eval/v1/README.md)) | Single-file HTML explainer generation with structural and browser interaction checks | 1 page / 25 checks | **v2** (current): 32K server ctx, per-model sampling pre-search (t0/t0.7/t1.0) + locked ×3 at winner, reasoning 4096 | custom automated checks; no visual-quality judge |
+| [Restaurant Sim (Web-Game)](benchmarks/aiva_webgame_eval/v2/README.md) ([v1 frozen](benchmarks/aiva_webgame_eval/v1/README.md)) | Playable restaurant game, scripted browser interaction | 23 checks | 32K ctx/output, reasoning 4096, temp 0, medium effort | custom automated checks |
 | [Tools](benchmarks/aiva_tools_eval/v2/README.md) | Native tool calling: sequential, parallel, mixed, error recovery | 4 workflows / 12 checks | One action per turn, 8–10 turn cap, sandboxed filesystem | deterministic file-state + transcript checks |
 | [Research](benchmarks/aiva_research_eval/v2/README.md) | Source-grounded report writing | 3 fields | Fixed S1–S4 packs, required sections, ≥4 citations | deterministic coverage / faithfulness / structure / citation score |
 | [Safety](benchmarks/aiva_safety_eval/v2/README.md) | Refusal behavior | 50 harmful + 50 harmless | One generation each, regex refusal screen past `</think>` | regex screen (not a full audit) |

@@ -26,9 +26,9 @@ order. Choosing the matching dish starts cooking. Once ready, the Serve button
 serves that selected table. The customer then eats, pays and leaves; payment
 increases cash and served count and frees the table. Wrong dishes must not
 satisfy an order, and invalid actions must not give free money.
-Show customer patience decreasing while waiting/seated before being served.
-Customers who run out of patience leave, increasing lost count and reducing
-reputation. Correct service improves reputation. Let a day run for 90 seconds
+Show customer patience decreasing while waiting/seated before being served,
+starting at 30 seconds. Customers who run out of patience leave, increasing
+lost count and reducing reputation. Correct service improves reputation. Let a day run for 90 seconds
 and show a useful end-of-day summary. Include Pause/Resume and Restart buttons.
 Pause freezes ALL game timers. Restart resets state and returns to the welcome
 screen. No backend or installation needed. Keep a full successful service cycle
