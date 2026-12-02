@@ -28,4 +28,4 @@ python3 research_eval.py --base-url http://127.0.0.1:8081/v1 \
 ```
 
 Use `--max-tokens 8192` for thinking models whose reasoning can consume the
-whole budget; at 2048 an agents-a1 run returned empty answers (`finish=length`).
+whole budget; at 2048 an agents-a1-35b run returned empty answers (`finish=length`).

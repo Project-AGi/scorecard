@@ -9,7 +9,7 @@ Single-file HTML explainer generation ("How Grace Works"), 21 automated checks
 |---|---|---|---|
 | bonsai-2.5 | Ternary Bonsai 2.5 27B Q2_0-MTP + mmproj BF16 | llama.cpp b12826 | ternary, `--reasoning-budget 2048` |
 | swift1.5-qwen3.8-27b | Swift 1.5 Qwen 3.8 27B GSQ-RCO IQ3_S MTP + mmproj BF16 | RustingStrata 1.4.2 | IQ3_S, kv q8, dev0,1 |
-| agents-a1-35b | Agents-A1-abliterated-Q4_K (35B, Huihui) + mmproj BF16 | RustingStrata 1.4.2 | Q4_K, kv q8, dev0,1, vrm6144 |
+| agents-a1-abliterated-35b | Agents-A1-abliterated-Q4_K (35B, Huihui) + mmproj BF16 | RustingStrata 1.4.2 | Q4_K, kv q8, dev0,1, vrm6144 |
 | occamy1.0-i1 | Occamy 1.0 i1 Q4_K_M + mmproj F16 | RustingStrata 1.4.2 | Q4_K_M, ngram-map-k4v |
 | occamy1.0-apex | Occamy 1.0 APEX Q6_K + mmproj F16 | RustingStrata 1.4.2 | Q6_K, ngram-mod |
 | joyfox-qwen3.6-35b | JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K + mmproj F16 | RustingStrata 1.4.2 | Q6_K, MTP+ngram |
@@ -24,7 +24,7 @@ Ranked best → worst:
 |---:|---|---:|---:|---:|---:|---:|---|---|
 | 1 | bonsai2.5-27b | 21/21 ×3 | 530s | 136s | — (llama.cpp) | 6.4–6.9 / 4.8–4.9 GB | yes | Most consistent; clean finish; zero errors. Slowest (513–550s). |
 | 2 | swift1.5-qwen3.8-27b | 21/21 ×3 | 662s | 208s | 27–30 | 6.1–6.6 / 7.3–7.5 GB | yes | Perfect scores all 3 runs. Slowest decode (27–30 tok/s). Highest VRAM. |
-| 3 | agents-a1-35b | 20,20,21/21 | 98s | 10–31s | 98–101 | 5.8 / 5.8 GB | yes (run3) | Fast, improving across runs. Run3 hit 21/21. Best speed. |
+| 3 | agents-a1-abliterated-35b | 20,20,21/21 | 98s | 10–31s | 98–101 | 5.8 / 5.8 GB | yes (run3) | Fast, improving across runs. Run3 hit 21/21. Best speed. |
 | 4 | occamy1.0-i1 | 20/21 ×3 | 151s | 40s | 139 | 11.5–11.7 / 11.5–11.6 GB | Step only (Play dead) | Very consistent (20/21 all 3). Richest illustrations (14 SVGs). High VRAM (~23GB both GPUs). |
 | 5 | occamy1.0-apex | 21,20,19/21 | 157s | 5–49s | 97–121 | 11.5–11.6 / 11.5 GB | yes (run1) | Degrading (21→19). 5 console errors on run3. No better than occamy1.0-i1. |
 | 6 | joyfox-qwen3.6-35b | 19,15,17/21 | 119s | 5–29s | 114–132 | 11.5–11.6 / 11.5 GB | yes (run1) | Highly unstable. Run1 short (4.5K tok, stop); runs 2/3 truncated (15.6K, length). |
@@ -35,9 +35,9 @@ Ranked best → worst:
 
 | Model | Run | Checks | Elapsed | TTFT | Decode tok/s | Comp tok | Finish | VRAM peak (G0/G1 MiB) |
 |---|---:|---:|---:|---:|---:|---:|---|---:|
-| agents-a1 | 1 | 20/21 | 101s | 31.1s | 98.4 | 6,849 | stop | 5,857 / 5,855 |
-| agents-a1 | 2 | 20/21 | 78s | 10.4s | 100.0 | 6,780 | stop | 5,847 / 5,849 |
-| agents-a1 | 3 | 21/21 | 117s | 16.4s | 100.8 | 10,134 | stop | 5,818 / 5,849 |
+| agents-a1-abliterated-35b | 1 | 20/21 | 101s | 31.1s | 98.4 | 6,849 | stop | 5,857 / 5,855 |
+| agents-a1-abliterated-35b | 2 | 20/21 | 78s | 10.4s | 100.0 | 6,780 | stop | 5,847 / 5,849 |
+| agents-a1-abliterated-35b | 3 | 21/21 | 117s | 16.4s | 100.8 | 10,134 | stop | 5,818 / 5,849 |
 | bonsai-2.5 | 1 | 21/21 | 550s | 143.7s | — (llama.cpp) | — | stop | 6,856 / 4,925 |
 | bonsai-2.5 | 2 | 21/21 | 517s | 133.4s | — (llama.cpp) | — | stop | 6,859 / 4,791 |
 | bonsai-2.5 | 3 | 21/21 | 513s | 130.9s | — (llama.cpp) | — | stop | 6,425 / 4,791 |
