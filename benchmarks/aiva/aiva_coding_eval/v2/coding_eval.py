@@ -171,8 +171,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const v = await retry(async () => { calls++; if (calls < 3) throw new Error("x"); return "ok"; }, 3);
   assert.equal(v, "ok");
   assert.equal(eur(2.5), "EUR 2.50");
-  assert.deepEqual(await mapOrdered([], async (x) => x), []);
-  console.log("PASS js (5/5)");
+  calls = 0;
+  await assert.rejects(retry(async () => { calls++; throw new Error("x"); }, 1));
+  assert.equal(calls, 1);
+  assert.deepStrictEqual(await mapOrdered([], async (x) => x), []);
+  console.log("PASS js (8/8)");
 })().catch((e) => { console.error("FAIL", e.message); process.exit(1); });
 ''',
     # --- C++: pool with UAF + overflow ------------------------------------
@@ -220,6 +223,7 @@ int main() {
   Pool q(1);
   int hq = q.put(1);
   assert(q.full());
+  assert(q.size() == 1);
   (void)hq;
   std::puts("PASS cpp (7/7)");
   return 0;
