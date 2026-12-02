@@ -182,11 +182,11 @@ def main():
 
     if args.suite == 'archie':
         suite_mod = load_module('archie_transport',
-                                SCOREBOARD / 'benchmarks/aiva_archie_eval/v2/archie_eval.py')
+                                SCOREBOARD / 'aiva_archie_eval/v2/archie_eval.py')
         run_checks = check_archie
     else:
         suite_mod = load_module('restaurant_transport',
-                                SCOREBOARD / 'benchmarks/aiva_webgame_eval/v2/restaurant_eval.py')
+                                SCOREBOARD / 'aiva_webgame_eval/v2/restaurant_eval.py')
         run_checks = check_restaurant
 
     orig_htmls = list(args.input.glob('*.html'))
@@ -202,7 +202,7 @@ def main():
         ap.error('input already passes everything; nothing to repair')
 
     transport = load_module('gen_transport',
-                            SCOREBOARD / 'benchmarks/aiva_archie_eval/v2/archie_eval.py')
+                            SCOREBOARD / 'aiva_archie_eval/v2/archie_eval.py')
     started = time.perf_counter()
     html, turns_used = orig_html, 0
     history = []
