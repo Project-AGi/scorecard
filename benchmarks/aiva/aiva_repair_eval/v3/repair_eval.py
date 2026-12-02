@@ -320,7 +320,7 @@ def browser_checks(site: Path, out_png: Path | None = None):
                     and num(st.get("open")) == 2, f"status={st}")
 
                 try:
-                    page.locator('[data-filter="open"]').click(timeout=5000)
+                    page.locator('button[data-filter="open"]').click(timeout=5000)
                     page.wait_for_timeout(250)
                     vis = vis_count()
                     classes = page.locator(
@@ -329,7 +329,7 @@ def browser_checks(site: Path, out_png: Path | None = None):
                     all_open = all("done" not in c.split() for c in classes)
                     rec("filter_open", vis == 2 and all_open,
                         f"visible={vis} classes={classes}")
-                    page.locator('[data-filter="all"]').click(timeout=5000)
+                    page.locator('button[data-filter="all"]').click(timeout=5000)
                     page.wait_for_timeout(250)
                 except Exception as exc:
                     rec("filter_open", False, exc)
