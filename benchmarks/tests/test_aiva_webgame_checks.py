@@ -2,9 +2,10 @@
 
 Run with python -m unittest discover -s benchmarks/tests -v.
 
-No model endpoint, browser, or network: only static_checks() is exercised
-here. The browser checks (start day, seat, order, cook, serve, pay,
-patience, end-of-day) are covered by live runs, not by this file.
+No model endpoint, browser, or network: only static_checks(), seat_check(),
+and patience_timeout_ms() are exercised here. The browser checks (start day,
+seat, order, cook, serve, pay, patience, end-of-day) are covered by live
+runs, not by this file.
 """
 import importlib.util
 from pathlib import Path
@@ -74,6 +75,26 @@ class CliTests(unittest.TestCase):
                              capture_output=True, text=True, timeout=60)
         self.assertEqual(out.returncode, 0)
         self.assertIn("--temperature", out.stdout)
+
+
+class SeatCheckTests(unittest.TestCase):
+    """seat_check: a table seats a customer only when state is 'ordered'
+    with a valid dish. Shared by table 1 and the tables 2-4 coverage."""
+
+    def test_valid_seating_passes(self):
+        for dish in ('soup', 'pasta', 'salad'):
+            with self.subTest(dish=dish):
+                self.assertTrue(WEBGAME.seat_check('ordered', dish))
+
+    def test_wrong_state_fails(self):
+        for state in ('free', 'cooking', 'served', ''):
+            with self.subTest(state=state):
+                self.assertFalse(WEBGAME.seat_check(state, 'soup'))
+
+    def test_invalid_or_missing_order_fails(self):
+        for order in ('pizza', '', None):
+            with self.subTest(order=order):
+                self.assertFalse(WEBGAME.seat_check('ordered', order))
 
 
 class PatienceTimeoutTests(unittest.TestCase):
