@@ -1,9 +1,9 @@
 # Restaurant sim eval — v2 result roster
 
 Protocol: see [README.md](README.md) (v2: 32K ctx/output, reasoning cap 4096,
-temp 0, medium effort; one run per model). 20 checks when the scenario runs
-to completion; partial totals (x/8, x/7, x/5) mark where the page stopped
-taking scripted interaction. Folders: `results/<model>/`, rejects in
+temp 0, medium effort; one run per model). 23 checks when the scenario runs
+to completion; partial totals mark where the page stopped taking scripted
+interaction (recorded partials read x/8, x/7, x/5). Folders: `results/<model>/`, rejects in
 `reject/`.
 
 | Model | Restaurant | VRAM | Elapsed | Notes |

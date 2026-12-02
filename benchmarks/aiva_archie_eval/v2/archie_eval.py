@@ -25,18 +25,22 @@ PROMPT = (HERE / "prompt.md").read_text()
 
 REQUIRED_WORDS = ["webui", "rosbridge", "telepathy", "interactive",
                   "llama.cpp", "ministral", "memory", "canvas", "launch.sh"]
-FORBIDDEN_WORDS = ["aurora", "cnc", "hrm"]  # separate system, must not appear
+FORBIDDEN_WORDS = ["aurora", "cnc", "hrm", "tic"]  # separate system, must not appear
+# NOTE: "tic" is interim — AuRoRA's modules will be restructured later,
+# and the forbidden list should be revisited then.
 EXCLUSION_RE = r"separate|not part|not in|exclud|isn't|is not|outside|never|don't|do not|no .*pipeline"
 
 
 def _forbidden_check(html_low: str, word: str) -> tuple[bool, str]:
     """Fail only on non-exclusion mentions: a note saying X 'is a separate
     system and is not part of this pipeline' is compliance, not a leak.
-    Uses a character window around each mention (markup may split words
-    like <b>AuRoRA</b> away from their sentence)."""
+    Matches whole words only (\\b...\\b) so short names like 'tic' do not
+    trip on ordinary words ('authentic', 'statistics'). Uses a character
+    window around each mention (markup may split words like <b>AuRoRA</b>
+    away from their sentence)."""
     import re
     bad = []
-    for m in re.finditer(re.escape(word), html_low):
+    for m in re.finditer(r"\b" + re.escape(word) + r"\b", html_low):
         window = html_low[max(0, m.start() - 200):m.end() + 200]
         if not re.search(EXCLUSION_RE, window):
             bad.append(window.strip().replace("\n", " ")[:120])
@@ -45,18 +49,27 @@ def _forbidden_check(html_low: str, word: str) -> tuple[bool, str]:
     return False, f"{len(bad)} non-exclusion mention(s): {bad[0][:100]}"
 
 
+def _resolve_temperature(temperature: float | None = None) -> float:
+    """Effective sampling temperature: an explicit value wins, else the
+    AIVA_ARCHIE_TEMP env override, else greedy 0."""
+    if temperature is not None:
+        return float(temperature)
+    return float(os.environ.get("AIVA_ARCHIE_TEMP", "0"))
+
+
 def complete(base_url: str, model: str, api_key: str, max_tokens: int,
              timeout: int, out_dir, think_off: bool = False,
              reasoning_effort: str = "medium",
              no_reasoning_effort: bool = False,
              reasoning_budget: int | None = 4096,
-             backend: str = "llamacpp") -> str:
+             backend: str = "llamacpp",
+             temperature: float | None = None) -> str:
     url = base_url.rstrip("/") + "/chat/completions"
     # Sampling defaults are the scorecard protocol (greedy, temp 0).
     # Override via env for explicitly-labelled variants (e.g. Bob-like temp 1.0):
     # AIVA_ARCHIE_TEMP, AIVA_ARCHIE_TOP_P, AIVA_ARCHIE_TOP_K, AIVA_ARCHIE_MIN_P.
     body = {"model": model,
-            "temperature": float(os.environ.get("AIVA_ARCHIE_TEMP", "0")),
+            "temperature": _resolve_temperature(temperature),
             "top_p": float(os.environ.get("AIVA_ARCHIE_TOP_P", "1")),
             "max_tokens": max_tokens, "stream": True,
             "messages": [{"role": "user", "content": PROMPT}]}
@@ -422,7 +435,10 @@ def main() -> None:
               "bytes": len(html), "passed": passed, "total": len(checks),
               "failed": failed, "checks": checks,
               "elapsed_s": time.perf_counter() - started,
-              "dom_metrics": dom_metrics}
+              "dom_metrics": dom_metrics,
+              # Human review goes here; see rubric.md. Stays None until a
+              # real review is performed — a 25/25 without one is not a pass.
+              "visual_judge": None}
     (a.output / f"{a.label}.checks.json").write_text(json.dumps(report, indent=2))
     (a.output / f"{a.label}.meta.json").write_text(json.dumps(
         {"model": a.model, "max_tokens": a.max_tokens,
