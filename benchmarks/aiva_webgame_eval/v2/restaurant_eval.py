@@ -19,6 +19,11 @@ def static_checks(html):
         {'name': 'inline_style_script', 'ok': '<style' in html.lower() and '<script' in html.lower()},
     ]
 
+def seat_check(state, order):
+    """A table seats a customer: state 'ordered' with a valid dish."""
+    return state == 'ordered' and order in ('soup', 'pasta', 'salad')
+
+
 def patience_timeout_ms(patience_s, margin_s=15, floor_ms=30000, cap_ms=75000):
     """Wait budget for a customer to abandon: the seated table's own
     remaining patience plus a margin, floored at the pinned 30s and capped
@@ -66,7 +71,7 @@ def browser_checks(path):
             table = page.locator('[data-table="1"]')
             table.click()
             order = table.get_attribute('data-order')
-            record('seat_customer', table.get_attribute('data-state') == 'ordered' and order in ('soup','pasta','salad'))
+            record('seat_customer', seat_check(table.get_attribute('data-state'), order))
             cash_before = number(state(), 'cash')
             if page.locator('#serve-order').is_enabled():
                 page.locator('#serve-order').click()
@@ -93,6 +98,23 @@ def browser_checks(path):
             wait_state('Number(document.querySelector("#game-status").dataset.served) >= 1')
             record('payment_and_table_freed', number(state(),'cash') > cash_before and
                    table.get_attribute('data-state') == 'free')
+            # Tables 2-4 must seat customers too, not just exist: click each
+            # once a customer is waiting and check it takes an order. A
+            # failure here fails only that table's check, never the scenario.
+            for n in ("2", "3", "4"):
+                other = page.locator(f'[data-table="{n}"]')
+                try:
+                    wait_state('Number(document.querySelector("#game-status").dataset.waiting) > 0', 20000)
+                    if not other.is_enabled():
+                        record(f'table_{n}_seats_customer', False, 'table button disabled')
+                        continue
+                    other.click()
+                    state_n = other.get_attribute('data-state')
+                    order_n = other.get_attribute('data-order')
+                    record(f'table_{n}_seats_customer', seat_check(state_n, order_n),
+                           f'state={state_n} order={order_n}')
+                except Exception as exc:
+                    record(f'table_{n}_seats_customer', False, str(exc)[:200])
             reputation = number(state(),'reputation')
             wait_state('Number(document.querySelector("#game-status").dataset.waiting) > 0', 20000)
             record('new_customers_arrive', True)

@@ -21,6 +21,11 @@ mix v1 and v2 scores.
   runs used the unpinned prompt — their `prompt_sha256` differs). The
   runner waits the seated table's patience + 15s (floor 30s, cap 75s) for
   an abandonment; a timeout fails only the patience check, not the scenario.
+- **Tables 2–4 are exercised** (since 2026-12-02): after table 1's serve
+  cycle, each other table is clicked once a customer is waiting and must
+  seat them (state `ordered`, valid dish). Three new checks
+  (`table_2/3/4_seats_customer`); the total is now 23 (was 20). A failure
+  fails only that table's check, never the scenario.
 - Fresh `results/<label>/` per run; incomplete/failed runs go to `reject/`
   (kept forever, never bulk-deleted).
 
@@ -28,7 +33,7 @@ mix v1 and v2 scores.
 
 The automated checks exercise the DOM contract and selected interactions.
 They cannot prove the artwork matches state, every rule is implemented,
-or the game looks professional. A 20/20 without a recorded human review
+or the game looks professional. A 23/23 without a recorded human review
 is an unreviewed score, not a pass. Review the screenshots, play the game,
 and score it against [rubric.md](rubric.md); report visual/judge scores
 separately. `visual_judge` in `<label>.checks.json` stays `null` until a
