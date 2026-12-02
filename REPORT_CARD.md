@@ -143,7 +143,17 @@ Full JSON in `results/inference_perf/<label>/summary.json`.
 
 minicpm5-2b is ~2.7× faster to decode and prefill than the 4B models and uses the least VRAM/RAM despite Q8_0. neohorse and agents-a1 are within ~3% of each other. Adding the Agents A1 mmproj costs ~0.9 GB VRAM with no measurable speed change (text throughput unaffected).
 
-### Agentic models — inference perf (RustingStrata 1.4.2/1.4.5, ctx 16384, temp 0, 256 output, 2 reps)
+## Preliminary elimination
+
+Two gates before the formal election in [`FINAL_ELECTION.md`](FINAL_ELECTION.md):
+can it run on this rig (speed / VRAM), and can it do AIVA's actual work
+(Archie and the Web-Game). Models that fail either gate are marked rejected.
+
+### Inference Performance (speed and VRAM usage)
+
+#### Agentic models — ranked by speed
+
+Front-end small-model throughput is in the Small chat models table under Model candidates; this table is the agentic elimination signal.
 
 **Calibrated settings (RustingStrata, ctx 16384, thinking-budget 2048):**
 - **Ornith 1.5 35B A3B Heretic MTP APEX GSQ-RCO IQ3_S**: `MTP+ngram, vrm512, chunk4096, mtp1, short32` — `strata-Ornith-1.5-35B-A3B-Heretic-MTP-APEX-GSQ-RCO-IQ3_S.json`
@@ -185,6 +195,30 @@ Occamy has
 no MTP head; Ornith MTP gives +28% over ngram-only. Inkling has no MTP head.
 JoyFox native MTP gives minimal gain over ngram-only. RustingStrata versions:
 1.4.5 for Inkling/MiniPlus/Agents-A1, 1.4.2 for the rest; Bonsai is llama.cpp.
+
+### AIVA Custom Evaluation (Archie + Web-Game)
+
+Archie and Web-Game are the two custom tasks that predict the agentic role:
+one single-file HTML explainer (24 checks) and one playable restaurant game
+(20 checks). Ranked by combined score, then decode @8K, then VRAM. Archie is
+the mean of the locked x3 runs; Web-Game counts passed checks, so a partial
+run that dies mid-scenario keeps only the checks it actually passed.
+
+| # | Model | Archie locked x3 | Web-Game | Combined /44 | Decode@8K | VRAM | Status |
+|---:|---|---:|---:|---:|---:|---:|---|
+| 1 | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S | 24 / 24 / 24 (24.0) | 20 / 20 | **44.0** | 52.6 | 11.5 GB | 🔵 Top contender |
+| 2 | Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP | 24 / 24 / 24 (24.0) | 20 / 20 | **44.0** | 35.3 | 12.2 GB | 🟡 Under consideration |
+| 3 | Agents-A1 35B A3B Q4_K_M | 23 / 23 / 21 (22.3) | 6 / 8 | 28.3 | 129.1 | 10.9 GB | 🔵 Top contender |
+| 4 | ~~Occamy 1.0 Abliterated APEX I-Quality~~ | 22 / 21 / 21 (21.3) | 7 / 8 | 28.3 | 95.0 | 10.8 GB | 🔴 Rejected |
+| 5 | ~~Bonsai 2.5 27B~~ | 24 / 24 / 24 (24.0) | 3 / 5 | 27.0 | 30.2 | 10.4 GB | 🔴 Rejected |
+| 6 | ~~Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated~~ | 21 / 22 / 19 (20.7) | 6 / 7 | 26.7 | 145.4 | 15.1 GB | 🔴 Rejected |
+| 7 | ~~Agents-A1-abliterated-Q4_K (35B, Huihui)~~ | 24 / 23 / 21 (22.7) | 4 / 5 | 26.7 | 91.0 | 11.2 GB | 🔴 Rejected |
+| 8 | ~~Occamy 1.0 Abliterated Safetensors i1~~ | 21 / 22 / 21 (21.3) | 5 / 8 | 26.3 | 103.5 | 11.1 GB | 🔴 Rejected |
+
+Notes: the only two full passes on both tasks are Inkling IQ3_S and Swift.
+Bonsai's 24/24/24 is three byte-identical t00 replays, not variance, and it
+dies before the game starts. Per-run detail and rejected artifacts live in the
+Archie and Web-Game `RESULTS.md` files and their `reject/` folders.
 
 ## Benchmarks and protocol
 
