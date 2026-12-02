@@ -1,0 +1,69 @@
+"""Unit tests for the Web-Game v2 runner's pure functions.
+
+Run with python -m unittest discover -s benchmarks/tests -v.
+
+No model endpoint, browser, or network: only static_checks() is exercised
+here. The browser checks (start day, seat, order, cook, serve, pay,
+patience, end-of-day) are covered by live runs, not by this file.
+"""
+import importlib.util
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1] / "aiva_webgame_eval" / "v2"
+SPEC = importlib.util.spec_from_file_location("aiva_webgame_eval_v2", ROOT / "restaurant_eval.py")
+WEBGAME = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(WEBGAME)
+
+
+def check_map(html):
+    """static_checks() returns a list of {name, ok} dicts."""
+    return {c["name"]: c["ok"] for c in WEBGAME.static_checks(html)}
+
+
+def valid_html():
+    """A minimal page that passes both static checks."""
+    return """<!DOCTYPE html>
+<html><head><style>body { margin: 0; }</style></head>
+<body><div id="game"></div><script>startGame();</script></body></html>"""
+
+
+class StaticChecksTests(unittest.TestCase):
+    def test_valid_page_passes_all_static_checks(self):
+        checks = check_map(valid_html())
+        self.assertEqual(set(checks), {"html_only", "inline_style_script"})
+        self.assertTrue(all(checks.values()), checks)
+
+    def test_prose_prefix_fails_html_only(self):
+        html = "Here is your restaurant game:\n" + valid_html()
+        checks = check_map(html)
+        self.assertFalse(checks["html_only"])
+        self.assertTrue(checks["inline_style_script"])
+
+    def test_missing_closing_html_fails_html_only(self):
+        html = valid_html().replace("</html>", "")
+        self.assertFalse(check_map(html)["html_only"])
+
+    def test_missing_style_fails_inline_style_script(self):
+        html = valid_html().replace("<style>body { margin: 0; }</style>", "")
+        checks = check_map(html)
+        self.assertFalse(checks["inline_style_script"])
+        self.assertTrue(checks["html_only"])
+
+    def test_missing_script_fails_inline_style_script(self):
+        html = valid_html().replace("<script>startGame();</script>", "")
+        checks = check_map(html)
+        self.assertFalse(checks["inline_style_script"])
+        self.assertTrue(checks["html_only"])
+
+    def test_empty_response_fails_both(self):
+        checks = check_map("")
+        self.assertEqual(checks, {"html_only": False, "inline_style_script": False})
+
+    def test_surrounding_whitespace_is_allowed(self):
+        html = "\n  " + valid_html() + "\n\n"
+        self.assertTrue(all(check_map(html).values()))
+
+
+if __name__ == "__main__":
+    unittest.main()
