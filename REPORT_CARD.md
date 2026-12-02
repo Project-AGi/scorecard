@@ -64,9 +64,6 @@ weighted per-role scorecard, vetoes, and a decision record.
 |---|---|---:|---|---|---|
 | `ministral3-8b-nymphaea-rp-iq4xs` | Ministral 3 8B Nymphaea RP i1-IQ4_XS (run label: `nymphaea-rp`) | 8B | RP/creative Ministral variant (same speed as IQ4_XS) | 🔵 Top contender  | Better MBPP+ than the Abliterated build; RP-specific chat evaluation still matters. |
 | `ministral3-8b-abliterated-iq4xs` | Ministral 3 8B Instruct 2512 Abliterated i1-IQ4_XS (run label: `ministral-iq4xs`; local `/opt/agi/models/ministral3-8b/`) | 8B | Daily-driver router model: fastest, lowest VRAM | 🟡 Under consideration | Active default; fastest prefill, 5.9 GiB VRAM, no IFEval truncations. |
-| `minicpm5-2b` | MiniCPM 5 | 2B | Cheap helper or robot-side model | N/A  | Reference for model comparison on interactive and agentic scorings. |
-| `agents-a1-4b` | Agents A1 | 4B | Cheap helper or robot-side model | N/A | Reference for model comparison on interactive and agentic scorings. |
-| `neohorse-1-4b` | NeoHorse | 4B | Cheap helper or robot-side model | N/A | Reference for model comparison on interactive and agentic scorings. |
 | `ministral3-14b` | Ministral 3 14B Instruct 2512 UD-Q4KXL | 14B | Front-end chatbot for conversation and persona | 🔴 Rejected | Not enough VRAM to load if running together with an agentic model. |
 
 ### Back-end agentic models
@@ -143,11 +140,13 @@ Full JSON in `results/inference_perf/<label>/summary.json`.
 
 minicpm5-2b is ~2.7× faster to decode and prefill than the 4B models and uses the least VRAM/RAM despite Q8_0. neohorse and agents-a1 are within ~3% of each other. Adding the Agents A1 mmproj costs ~0.9 GB VRAM with no measurable speed change (text throughput unaffected).
 
-## Preliminary elimination
+## Preliminary round
 
 Two gates before the formal election in [`FINAL_ELECTION.md`](FINAL_ELECTION.md):
-can it run on this rig (speed / VRAM), and can it do AIVA's actual work
-(Archie and the Web-Game). Models that fail either gate are marked rejected.
+can it run on this rig (speed / VRAM), and can it do AIVA's actual work.
+Models that fail either gate are marked rejected. Separated by role:
+front-end chat and back-end agentic; the three 2B/4B reference models are
+excluded from both.
 
 ### Inference Performance (speed and VRAM usage)
 
