@@ -200,20 +200,21 @@ JoyFox native MTP gives minimal gain over ngram-only. RustingStrata versions:
 
 Archie and Web-Game are the two custom tasks that predict the agentic role:
 one single-file HTML explainer (24 checks) and one playable restaurant game
-(20 checks). Ranked by combined score, then decode @8K, then VRAM. Archie is
+(20 checks). Ranked by combined score, then decode @8K, then VRAM. Elapsed is
+wall-clock per run (Archie locked run / Web-Game run). Archie is
 the mean of the locked x3 runs; Web-Game counts passed checks, so a partial
 run that dies mid-scenario keeps only the checks it actually passed.
 
-| # | Model | Archie locked x3 | Web-Game | Combined /44 | Decode@8K | VRAM | Status |
-|---:|---|---:|---:|---:|---:|---:|---|
-| 1 | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S | 24 / 24 / 24 (24.0) | 20 / 20 | **44.0** | 52.6 | 11.5 GB | 🔵 Top contender |
-| 2 | Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP | 24 / 24 / 24 (24.0) | 20 / 20 | **44.0** | 35.3 | 12.2 GB | 🟡 Under consideration |
-| 3 | Agents-A1 35B A3B Q4_K_M | 23 / 23 / 21 (22.3) | 6 / 8 | 28.3 | 129.1 | 10.9 GB | 🔵 Top contender |
-| 4 | ~~Occamy 1.0 Abliterated APEX I-Quality~~ | 22 / 21 / 21 (21.3) | 7 / 8 | 28.3 | 95.0 | 10.8 GB | 🔴 Rejected |
-| 5 | ~~Bonsai 2.5 27B~~ | 24 / 24 / 24 (24.0) | 3 / 5 | 27.0 | 30.2 | 10.4 GB | 🔴 Rejected |
-| 6 | ~~Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated~~ | 21 / 22 / 19 (20.7) | 6 / 7 | 26.7 | 145.4 | 15.1 GB | 🔴 Rejected |
-| 7 | ~~Agents-A1-abliterated-Q4_K (35B, Huihui)~~ | 24 / 23 / 21 (22.7) | 4 / 5 | 26.7 | 91.0 | 11.2 GB | 🔴 Rejected |
-| 8 | ~~Occamy 1.0 Abliterated Safetensors i1~~ | 21 / 22 / 21 (21.3) | 5 / 8 | 26.3 | 103.5 | 11.1 GB | 🔴 Rejected |
+| # | Model | Archie locked x3 | Web-Game | Combined /44 | Elapsed A / W | Decode@8K | VRAM | Status |
+|---:|---|---:|---:|---:|---:|---:|---:|---|
+| 1 | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S | 24 / 24 / 24 (24.0) | 20 / 20 | **44.0** | 6.6m / 12.4m | 52.6 | 11.5 GB | 🔵 Top contender |
+| 2 | Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP | 24 / 24 / 24 (24.0) | 20 / 20 | **44.0** | 6.0m / 14.7m | 35.3 | 12.2 GB | 🟡 Under consideration |
+| 3 | Agents-A1 35B A3B Q4_K_M | 23 / 23 / 21 (22.3) | 6 / 8 | 28.3 | 1.8m / 2.1m | 129.1 | 10.9 GB | 🔵 Top contender |
+| 4 | ~~Occamy 1.0 Abliterated APEX I-Quality~~ | 22 / 21 / 21 (21.3) | 7 / 8 | 28.3 | 2.9m / 5.6m | 95.0 | 10.8 GB | 🔴 Rejected |
+| 5 | ~~Bonsai 2.5 27B~~ | 24 / 24 / 24 (24.0) | 3 / 5 | 27.0 | 7.7m / 11.1m | 30.2 | 10.4 GB | 🔴 Rejected |
+| 6 | ~~Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated~~ | 21 / 22 / 19 (20.7) | 6 / 7 | 26.7 | 2.4m / 3.8m | 145.4 | 15.1 GB | 🔴 Rejected |
+| 7 | ~~Agents-A1-abliterated-Q4_K (35B, Huihui)~~ | 24 / 23 / 21 (22.7) | 4 / 5 | 26.7 | 1.7m / 2.2m | 91.0 | 11.2 GB | 🔴 Rejected |
+| 8 | ~~Occamy 1.0 Abliterated Safetensors i1~~ | 21 / 22 / 21 (21.3) | 5 / 8 | 26.3 | 2.7m / 3.7m | 103.5 | 11.1 GB | 🔴 Rejected |
 
 Notes: the only two full passes on both tasks are Inkling IQ3_S and Swift.
 Bonsai's 24/24/24 is three byte-identical t00 replays, not variance, and it
