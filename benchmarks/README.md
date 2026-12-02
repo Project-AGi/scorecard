@@ -16,7 +16,7 @@ Choose benchmarks that exercise capabilities Grace has or is preparing to add. K
 - [LiveCodeBench](livecodebench/README.md): pinned release_v6 code-generation baseline and official pass@k scoring.
 - [LongMemEval](longmemeval/README.md): full-history conversational-memory baseline; this does not test persistent-memory retrieval.
 
-- [Restaurant simulation game](restaurant_sim_eval/README.md): cartoon restaurant game generation with a browser-tested service loop and separate visual rubric.
+- [Restaurant simulation game](aiva_webgame_eval/README.md): cartoon restaurant game generation with a browser-tested service loop and separate visual rubric.
 - [AIVA HTML cartoon coding comparison](aiva_html_eval/README.md): local one-shot HTML generation with browser checks, screenshots, and a comparison gallery.
 
 ## Shared benchmark tooling

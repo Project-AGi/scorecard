@@ -12,9 +12,9 @@ trap 'rm -f "$LOCK"' EXIT
 SCORECARD=/home/oppa-ai/AGi/diagnostic/scorecard
 VENV=/home/oppa-ai/AGi/AIVA/.venv/bin/python
 ARCHIE=$SCORECARD/benchmarks/aiva_archie_eval/v2/archie_eval.py
-RESTAU=$SCORECARD/benchmarks/restaurant_sim_eval/v2/restaurant_eval.py
+RESTAU=$SCORECARD/benchmarks/aiva_webgame_eval/v2/restaurant_eval.py
 ARCHIE_OUT=$SCORECARD/benchmarks/aiva_archie_eval/v2/results
-RESTAU_OUT=$SCORECARD/benchmarks/restaurant_sim_eval/v2/results
+RESTAU_OUT=$SCORECARD/benchmarks/aiva_webgame_eval/v2/results
 RUST=/home/oppa-ai/RustingStrata/target/release/rustingstrata
 LLAMA=/home/oppa-ai/llama.cpp/build/bin/llama-server
 LOG=/home/oppa-ai/AGi/diagnostic/scorecard/v2_marathon.log
@@ -104,7 +104,6 @@ run_restau() { # $1=base_url $2=model $3=backend $4=label $5=budget
 # ---- model table: alias|preset-or-LLAMA|backend|archie_budget ##
 MODELS="
 inkling-gsq-iq3s|/home/oppa-ai/AGi/models/rustingstrata/inkling-gsq-rco-iq3s.toml|rustingstrata|4096
-occamy-apex|/home/oppa-ai/AGi/models/rustingstrata/occamy-1.0-apex.toml|rustingstrata|4096
 agents-a1|/home/oppa-ai/AGi/models/rustingstrata/agents-a1.toml|rustingstrata|4096
 swift|/home/oppa-ai/AGi/models/rustingstrata/swift.toml|rustingstrata|4096
 "

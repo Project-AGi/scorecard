@@ -243,7 +243,7 @@ partial election is a screening run and must be labeled as such.
 | EvalPlus | `benchmarks/evalplus/` | HumanEval+ pass@1, MBPP+ pass@1 | greedy, official scorer |
 | Canvas | `benchmarks/aiva_canvas_eval/` | `check_score`, `valid_rate`, `structural` | read structural, not check alone |
 | Archie | `benchmarks/aiva_archie_eval/` | checks passed / 21, elapsed | **×3 runs**, 32K |
-| Restaurant game | `benchmarks/restaurant_sim_eval/` | runs completed, truncation | **×3 runs** |
+| Restaurant game | `benchmarks/aiva_webgame_eval/` | runs completed, truncation | **×3 runs** |
 | Chat (front-end only) | `benchmarks/aiva_chat_eval/` | Elo + per-dimension win rate | blind pairwise |
 | BFCL V4 | `benchmarks/bfcl/` | category rates | required for tool validity |
 | EQ-Bench v4 / Writing v3 | `benchmarks/eqbench/` | final score | front-end only |
