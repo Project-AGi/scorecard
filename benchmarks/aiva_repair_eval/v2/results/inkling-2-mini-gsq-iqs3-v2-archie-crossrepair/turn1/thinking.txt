@@ -1,0 +1,148 @@
+Let me analyze the failures:
+
+1. `mentions_launch_sh`: MISSING: launch.sh — the HTML must mention "launch.sh" somewhere. I should add a mention of launch.sh, e.g., in a footer/panel or in the tooltip/legend. Probably a small text in the header or a "How Grace Works" panel mentioning launch.sh. I'll add a small line in the legend or a footer: "Launch: ./launch.sh".
+
+2. `browser_zero_errors`: zero console errors; controls advance stage; non_blank=True; motion=False (0.89% pixels changed); has_content=True. So motion is too low — the animation isn't visibly moving. The packets use SMIL animateMotion with path "M 0 0 L 200 0" which is static-ish (they move along a 200px path but the circle has no cx/cy set... actually animateMotion moves the circle along the path, so it should move). But the harness measured 0.89% pixels changed — maybe because the SMIL animation isn't running or the packets are display:none. In updateUI, packets are hidden (display:none) initially, and only shown when stage > 0. Also the animateDot function sets cx/cy in screen coordinates but the circle is inside SVG with viewBox — setting cx/cy to screen coordinates would place it way off. Also the animateDot is never called! It's defined but never invoked. So packets never move.
+
+Fix: make motion real. Simplest robust approach: use SMIL animateMotion with proper paths, or JS-driven animation with requestAnimationFrame that moves a packet along the active path. Also add continuous animated elements (e.g., dash animation on connectors — that exists via CSS animation `dash` on .connector with stroke-dasharray 10 and animation dash 30s linear infinite — that should cause motion... but 0.89% pixels changed suggests it's not enough or the harness measures over a short window).
+
+Better: implement a JS packet animation that runs continuously, moving along the currently highlighted path (or along a default path). Also animate the dash offset. Let me restructure:
+
+- Keep SMIL? SMIL animateMotion with `path` attribute works in browsers. But the packets are display:none initially. I could make packets always visible and animate along a path. But the stage-based logic hides them.
+
+Simplest reliable: JS rAF loop that moves a packet dot along the active path (or a default path when idle). Also keep CSS dash animation. That gives motion.
+
+Also the harness checks "controls advance stage" — step and play work (they do). Motion=False means pixels changed < threshold. Need more motion.
+
+Let me rewrite the script:
+
+```js
+let activePath = null; // path element to animate packet along
+function animatePacket() {
+  // rAF loop
+}
+```
+
+Implementation:
+- One packet circle (request) and one response circle.
+- rAF loop: for each visible packet, compute progress along its path, set cx/cy via getPointAtLength.
+- When stage changes, set activePath to the relevant path; packet visible.
+- When idle (stage -1), animate packet along path-1 or a default path so there's motion even before play.
+
+Also fix the animateDot screen-coordinate bug: just use SVG coordinates directly (getPointAtLength returns SVG coords), set cx/cy to those.
+
+Also the response path mapping: stages 10-15 (index 9-14). currentStageIndex 9 → path-r1? Stage 10 is "Router Return" — response from router to engine? Actually stage 10 = Router Return, nodeId 6. The response path from Ministral→Router is path-r1 (stage 7→8?). Let's map:
+
+Forward stages (index 0-8): stage 1 User Input (node 1), stage 2 WebUI (node 2), ... stage 9 Canvas Sidecar (node 9). Paths: path-1 (User→WebUI), path-2 (WebUI→rosbridge), path-3 (rosbridge→telepathy), path-4 (telepathy→Engine), path-5 (Engine→Router), path-6 (Router→Ministral), path-6b (Router→Memory), path-6c (Router→Sidecars).
+
+For stage index i (0-based), the path leading into the current stage:
+- index 1 (WebUI): path-1
+- index 2 (rosbridge): path-2
+- index 3 (telepathy): path-3
+- index 4 (Engine): path-4
+- index 5 (Router): path-5
+- index 6 (Ministral): path-6
+- index 7 (Memory): path-6b
+- index 8 (Sidecars): path-6c
+
+Current code uses `path-${currentStageIndex}` which gives path-1..path-8 — path-7 and path-8 don't exist! So Memory and Sidecars stages show no path. Fix with a mapping array.
+
+Backward stages (index 9-14): stage 10 Router Return (node 6): path-r1 (Ministral→Router). Stage 11 Engine Return (node 5): path-r2 (Router→Engine). Stage 12 telepathy Return (node 4): path-r3 (Engine→telepathy). Stage 13 rosbridge Return (node 3): path-r4 (telepathy→rosbridge). Stage 14 WebUI Response (node 2): path-r5 (rosbridge→WebUI). Stage 15 Final Output (node 1): path-r6 (WebUI→User).
+
+Current code: `path-r${currentStageIndex - 9}` → index 9 → path-r0 (doesn't exist). Fix with mapping.
+
+Also response paths have style opacity:0 inline; updateUI sets opacity 1 for the active one. Fine.
+
+Packet animation: I'll create a JS rAF loop that moves the active packet along the active path continuously (looping). Also keep the CSS dash animation. That should give plenty of pixel change.
+
+Also the harness "motion=False (0.89% pixels changed)" — with a moving packet along a path, pixels changed should be much higher.
+
+Also "mentions_launch_sh" — add text "launch.sh" somewhere visible, e.g., in the legend or a footer bar: "Start with ./launch.sh". I'll add a small footer strip or add to legend: "Launch: ./launch.sh".
+
+Also check console errors: the current code has `activePacket.setAttribute('href', ...)` — harmless. The animateDot function references `activePacket` etc. — fine. But `responsePaths` selector `.connector[style*="opacity:0"]` — fine.
+
+One issue: `packets` includes both .packet and .packet-back; updateUI hides both. Then shows activePacket (the .packet) for forward stages and activeResponsePacket for backward. Good.
+
+Let me also make sure the packet circles have cx/cy initial values (0,0) and r=6.
+
+New script plan:
+
+```js
+const forwardPaths = [null, 'path-1','path-2','path-3','path-4','path-5','path-6','path-6b','path-6c'];
+const backwardPaths = ['path-r1','path-r2','path-r3','path-r4','path-r5','path-r6'];
+
+let activePathEl = null;
+let packetMode = 'forward'; // or 'response'
+
+function updateUI() {
+  // reset
+  ...
+  if (currentStageIndex === -1) {
+    stageDisplay.textContent = "Ready to Start";
+    activePathEl = document.getElementById('path-1'); // idle motion
+    packetMode = 'forward';
+    showPacket('forward');
+    return;
+  }
+  const stage = stages[currentStageIndex];
+  ...
+  if (currentStageIndex < 9) {
+    const pid = forwardPaths[currentStageIndex];
+    ...
+    packetMode = 'forward';
+  } else {
+    const pid = backwardPaths[currentStageIndex - 9];
+    packetMode = 'response';
+  }
+}
+```
+
+rAF loop:
+
+```js
+let progress = 0;
+function tick() {
+  if (activePathEl) {
+    const len = activePathEl.getTotalLength();
+    progress = (progress + len / 120) % len; // speed
+    const pt = activePathEl.getPointAtLength(progress);
+    const p = packetMode === 'forward' ? packetFwd : packetBack;
+    p.setAttribute('cx', pt.x);
+    p.setAttribute('cy', pt.y);
+  }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+```
+
+Speed: len/120 per frame at 60fps → full path in 120 frames = 2s. Good.
+
+Packet visibility: show only the active one. In updateUI, hide both, then show the one matching mode.
+
+Also keep CSS dash animation on connectors (30s) — fine.
+
+Also add a footer/legend mention of launch.sh. I'll add to legend: `<div class="legend-item">Launch: ./launch.sh</div>` or a small bar. Let's add a footer strip at bottom: "Runtime entry: ./launch.sh". Keep it subtle.
+
+Also the harness checks "controls advance stage" — step/play already work. Play uses setInterval 2500ms; harness may click play and check stage advances — fine.
+
+One more: the tooltip mousemove uses e.target.closest — fine.
+
+Also remove the unused animateDot function or keep it harmless. I'll remove it to avoid confusion.
+
+Also the SMIL animateMotion elements inside the circles: remove them since JS drives position (SMIL would conflict). Remove `<animateMotion>` children.
+
+Also initial packet position: set cx/cy to path start.
+
+Let me also double check the response path highlight: response paths have inline style opacity:0; updateUI sets opacity 1 for active. Also should reset all response paths to 0 each updateUI — yes, `responsePaths.forEach(p => p.style.opacity = 0)`.
+
+Forward paths: highlight class added; reset all connectors' highlight. Good.
+
+Also for stage 1 (index 0, User Input), no path — packet hidden? Show packet along path-1 anyway for idle motion? For stage 0, hide packet (no path). Actually for motion, idle state (index -1) shows packet along path-1. Stage 0: hide packet. Fine.
+
+Let me write the corrected HTML.
+
+Also ensure no console errors: `document.querySelector('.packet')` etc. fine.
+
+Edge: `activePacket.setAttribute('href', ...)` — remove.
+
+Write the full file now.
