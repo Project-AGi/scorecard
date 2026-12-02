@@ -19,7 +19,6 @@ Choose benchmarks that exercise capabilities Grace has or is preparing to add. K
 - [AIVA Archie explainer](aiva_archie_eval/v2/README.md): single-file animated HTML explainer of how Grace works, with browser checks and a human-review rubric.
 - [Restaurant simulation game](aiva_webgame_eval/v2/README.md): cartoon restaurant game generation with a browser-tested service loop and separate visual rubric.
 - [Preliminary screen: Archie + Web-Game human review](aiva_screen_human_review.md): the two gates together — what each eliminates, the review procedure, and how verdicts are recorded.
-- [AIVA HTML cartoon coding comparison](aiva_html_eval/README.md): local one-shot HTML generation with browser checks, screenshots, and a comparison gallery.
 
 ## Shared benchmark tooling
 

@@ -7,8 +7,16 @@ mix v1 and v2 scores.
 
 - **Server ctx 32768**, max_tokens 32768, reasoning budget 4096, temp 0,
   medium effort (unchanged from v1 — 32K already had 2× headroom).
-- Sampling is not varied in v2 restaurant (single greedy run per model).
-  If a future revision adds sampling search, it becomes v3, not an edit here.
+- Sampling is not varied in v2 restaurant (single greedy run per model,
+  temp 0 by default). If a future revision adds a sampling search, it
+  becomes v3, not an edit here.
+- **Retest at the Archie optimum temp**: a model may be retested once at
+  its Archie-determined optimum temp — the winning sampling of Archie's
+  t0/t0.7/t1.0 pre-search (best score, ties to the lower temp) — with
+  `--temperature <t>`. The temp used is recorded in
+  `settings.temperature` in `<label>.checks.json`; quote it with the
+  score. The temp-0 run stays on record as the v2 baseline. This is a
+  single run at a chosen temp, not a sampling search, so it stays v2.
 - Fresh `results/<label>/` per run; incomplete/failed runs go to `reject/`
   (kept forever, never bulk-deleted).
 

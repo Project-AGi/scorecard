@@ -120,6 +120,11 @@ def main():
     # contradicted the protocol and the runs already on record.
     ap.add_argument('--max-tokens', type=int, default=32768)
     ap.add_argument('--reasoning-budget', type=int, default=4096)
+    # Retest temperature: the model's Archie-determined optimum temp (the
+    # winning sampling of the t0/t0.7/t1.0 pre-search). Default None keeps
+    # the v2 baseline: env AIVA_ARCHIE_TEMP, else greedy 0.
+    ap.add_argument('--temperature', type=float, default=None,
+                    help="sampling temperature for a retest at the model's Archie optimum temp")
     ap.add_argument('--reasoning-effort', default='medium')
     ap.add_argument('--backend', choices=['llamacpp','rustingstrata'], default='llamacpp')
     ap.add_argument('--request-timeout', type=int, default=1800)
@@ -133,6 +138,7 @@ def main():
     if path.exists():
         ap.error('use a fresh output/label; existing artifacts are preserved')
     started = time.perf_counter()
+    temp_used = None
     if args.html:
         html = args.html.read_text()
     else:
@@ -141,11 +147,13 @@ def main():
         transport = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(transport)
         transport.PROMPT = PROMPT
+        temp_used = transport._resolve_temperature(args.temperature)
         transport.complete(args.base_url,args.model,os.environ.get('OPENAI_API_KEY','EMPTY'),
                            args.max_tokens,args.request_timeout,args.output,
                            reasoning_effort=args.reasoning_effort,
                            no_reasoning_effort=args.backend == 'rustingstrata',
-                           reasoning_budget=args.reasoning_budget,backend=args.backend)
+                           reasoning_budget=args.reasoning_budget,backend=args.backend,
+                           temperature=args.temperature)
         raw = json.loads((args.output / 'generation.json').read_text())
         html = raw['response']['choices'][0]['message'].get('content') or ''
     # Preserve the raw visible response, including any unwanted prose/fences.
@@ -158,7 +166,7 @@ def main():
     report = {'label':args.label,'model':args.model,'prompt_sha256':hashlib.sha256(PROMPT.encode()).hexdigest(),
               'settings':{'max_tokens':args.max_tokens,'reasoning_budget':args.reasoning_budget,
                           'reasoning_effort':args.reasoning_effort if args.backend == 'llamacpp' else None,
-                          'backend':args.backend},
+                          'backend':args.backend,'temperature':temp_used},
               'elapsed_s':time.perf_counter()-started,'bytes':len(html.encode()),
               'passed':sum(c['ok'] is True for c in checks),'total':len(checks),'checks':checks,
               'scenario_complete':not any(c['name'] in ('browser_scenario_completed','browser_available') for c in checks),

@@ -9,7 +9,9 @@ mix v1 and v2 scores: different sampling, different context.
   long generations: `forward.rs: context is limited to 16384 tokens`).
 - **Sampling pre-search per model**: one run each at temp {0, 0.7, 1.0}
   (top_p 1.0, top_k 0, min_p 0), reasoning budget 4096. Pick the best score;
-  ties go to the lower temp (deterministic > sampled).
+  ties go to the lower temp (deterministic > sampled). The winning sampling
+  is the model's optimum temp; the Web-Game retest for that model runs at
+  it (see the [Web-Game v2 protocol](../../aiva_webgame_eval/v2/README.md)).
 - **Locked ×3**: three runs at the winning sampling, temp fixed. Recorded
   score = the three results (no cherry-picking; report all three).
 - **Reasoning budget 4096**, `thinking_budget` on RustingStrata.
@@ -22,7 +24,7 @@ mix v1 and v2 scores: different sampling, different context.
 ## Human review (required)
 
 The automated checks are presence checks — a 24/24 has been vacuous
-emptiness before. A 24/24 without a recorded human review is an unreviewed
+emptiness before. A 25/25 without a recorded human review is an unreviewed
 score, not a pass. Review the saved screenshot and the generated HTML
 against [rubric.md](rubric.md), then fill `visual_judge` in
 `<label>.checks.json` (the runner writes it as `null` until a real review

@@ -27,7 +27,7 @@ separate.
 A high automated score establishes only the checks actually tested, not
 visual quality, architectural correctness, or general coding ability.
 
-## Hard fails — a 24/24 still fails on any of these
+## Hard fails — a 25/25 still fails on any of these
 
 - Blank or near-blank render, or vacuous emptiness: the words are present
   but there is no real diagram (this has happened at 24/24).

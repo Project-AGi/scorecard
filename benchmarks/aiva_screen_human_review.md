@@ -10,7 +10,7 @@ recorded in [`BACKEND_SCREEN.md`](../BACKEND_SCREEN.md).
 
 | Gate | Task | Automated checks | Human review |
 |---|---|---|---|
-| [Archie](aiva_archie_eval/v2/README.md) | One single-file animated HTML explainer of how Grace works | 24: required/forbidden words, no external URLs, working Play/Step controls, zero console errors, non-blank, drawn content, real motion | [rubric.md](aiva_archie_eval/v2/rubric.md) |
+| [Archie](aiva_archie_eval/v2/README.md) | One single-file animated HTML explainer of how Grace works | 25: required/forbidden words, no external URLs, working Play/Step controls, zero console errors, non-blank, drawn content, real motion | [rubric.md](aiva_archie_eval/v2/rubric.md) |
 | [Web-Game](aiva_webgame_eval/v2/README.md) | One playable single-file restaurant-sim game | 20 when the scenario completes: welcome → start day → seat → order → cook → serve → pay, wrong-dish rejection, pause/resume, patience/reputation, day end, restart, mobile overflow | [rubric.md](aiva_webgame_eval/v2/rubric.md) |
 
 The two gates test different failures, so a model must face both. Bonsai
@@ -23,7 +23,7 @@ Either gate alone would have let one of them through.
 The checks are presence checks. A model can stuff a required word into a
 hidden div, put a button on the page that changes a label without doing
 anything, or ship `@keyframes` that move nothing meaningful — and still
-score 24/24. This has happened: a locked 24 was vacuous emptiness, another
+score 25/25. This has happened: a locked 24 was vacuous emptiness, another
 run was motion without function. The human review is what catches that,
 and it is what the reviewer (OppaAI) does for every run that matters.
 
@@ -37,7 +37,7 @@ and it is what the reviewer (OppaAI) does for every run that matters.
    serve, pay) and try a wrong dish.
 4. Score it against the suite rubric (Archie: 7 categories; Web-Game: 7
    categories), 1–5 each, with specific evidence.
-5. Record the verdict — see below. A 24/24 or 20/20 without a recorded
+5. Record the verdict — see below. A 25/25 or 20/20 without a recorded
    human review is not a pass, it is an unreviewed score.
 
 ## Recording a verdict
@@ -54,6 +54,13 @@ A run that dies mid-scenario keeps only the checks it actually passed
 (Web-Game partials read x/8, x/7, x/5 — the denominator is the checks
 reached, not 20). Never rank a partial total against a complete score.
 Check `scenario_complete` in the checks file before quoting a number.
+
+## Web-Game retest at the Archie optimum temp
+
+Archie's pre-search picks each model's optimum temp (best score, ties to
+the lower temp). A model is retested on Web-Game at that temp with
+`--temperature`; the temp is recorded in `settings.temperature` in the
+checks file. The temp-0 run stays on record as the v2 baseline.
 
 ## What the screen does not test
 
