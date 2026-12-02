@@ -172,12 +172,16 @@ data is in `results/inference_perf/<label>/summary.json`.
 | 6 | Agents-A1-abliterated-Q4_K (35B, Huihui) | Q4_K | ngram-simple d8 n12, mtp0, vrm6144 (dev0,1, kv q8) | 95.3/92.4/91.0 | 377/975/1583 | 1.39s/2.11s/5.19s | 11.2GB (2 GPUs) |
 | 7 | JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1 | Q6_K | MTP+ngram (mtp2), vrm512, chunk4096 | 66.4/71.3/82.6 | 166/621/1198 | 4.23s/3.37s/6.87s | 10.8GB |
 | 8 | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S | GSQ-RCO IQ3_S | ngram-simple, vrm128, chunk256 (dev0,1, kv f16) | 52.4/54.2/52.6 | 723/775/727 | 780ms/2.71s/11.35s | 11.5GB (2 GPUs) |
-| 9 | Inkling-2-Mini-UD-Q4_K_XL | UD-Q4_K_XL | ngram-simple n12 d16, vrm128, chunk256 (dev0,1, kv f16) | 50.6/49.5/48.2 | 744/774/729 | 760ms/2.72s/11.33s | 17.5GB (2 GPUs) |
-| 10 | Inkling-2-Mini-Uncensored-AD-Q4_K | AD-Q4_K | ngram-simple, vrm128, chunk256 | 42.7/36.1/37.3 | 234/276/238 | 2.33s/7.55s/34.62s | 11.0GB |
+| 9 | ~~Inkling-2-Mini-UD-Q4_K_XL~~ | UD-Q4_K_XL | ngram-simple n12 d16, vrm128, chunk256 (dev0,1, kv f16) | 50.6/49.5/48.2 | 744/774/729 | 760ms/2.72s/11.33s | 17.5GB (2 GPUs) |
+| 10 | ~~Inkling-2-Mini-Uncensored-AD-Q4_K~~ | AD-Q4_K | ngram-simple, vrm128, chunk256 | 42.7/36.1/37.3 | 234/276/238 | 2.33s/7.55s/34.62s | 11.0GB |
 | 11 | Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP | UD-IQ3_S | ngram-mod d4 n12, mtp0 (dev0,1, kv q8) | 41.1/35.8/35.3 | 336/542/618 | 1.64s/3.88s/13.36s | 12.2GB (2 GPUs) |
-| 12 | Bonsai 2.5 27B | Q2_0 ternary | none (llama.cpp b12766) | 32.4/31.8/30.2 | 514/569/578 | 1.09s/3.76s/14.50s | 10.4GB (2 GPUs) |
+| 12 | ~~Bonsai 2.5 27B~~ | Q2_0 ternary | none (llama.cpp b12766) | 32.4/31.8/30.2 | 514/569/578 | 1.09s/3.76s/14.50s | 10.4GB (2 GPUs) |
 
-Notes: ranked by decode @8K (fastest first), VRAM as the tiebreak. Occamy has
+Notes: ranked by decode @8K (fastest first), VRAM as the tiebreak. Struck-through
+names are models removed for speed, not quality — a faster alternative exists:
+the UD and AD Inklings lose to GSQ IQ3_S on speed (and UD also on VRAM), and
+Bonsai is fatter and slower than both Swift 1.5 Qwen 3.8 27B and the Inklings.
+Occamy has
 no MTP head; Ornith MTP gives +28% over ngram-only. Inkling has no MTP head.
 JoyFox native MTP gives minimal gain over ngram-only. RustingStrata versions:
 1.4.5 for Inkling/MiniPlus/Agents-A1, 1.4.2 for the rest; Bonsai is llama.cpp.
