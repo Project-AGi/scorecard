@@ -17,6 +17,7 @@ int main() {
   Pool q(1);
   int hq = q.put(1);
   assert(q.full());
+  assert(q.size() == 1);
   (void)hq;
   std::puts("PASS cpp (7/7)");
   return 0;
