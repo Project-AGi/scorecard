@@ -1,0 +1,353 @@
+Let me build this complete restaurant management game. This is a substantial project. Let me plan carefully.
+
+Key requirements:
+1. Single HTML file, no external dependencies
+2. Illustrated Mediterranean bistro scene (SVG-based, isometric cutaway)
+3. Gameplay: tables, dishes, cooking, serving, customers, patience, reputation, cash, days
+4. 90-second days, pause/resume/restart
+5. Accessible keyboard buttons with specific IDs
+6. Live DOM state mirroring
+
+Let me design the architecture:
+
+**Game State:**
+- cash: 100
+- day: 1
+- served: 0
+- lost: 0
+- reputation: 50 (0-100)
+- clock: elapsed seconds in current day
+- phase: welcome|running|paused|ended
+- waiting: queue of waiting customers
+- tables: 4 tables with states
+- dishes: soup (3s, $8), pasta (4s, $12), salad (2s, $6)
+
+**Customer flow:**
+1. Waiting in queue
+2. Seated at a free table (select table → seats next waiting customer)
+3. Order shown
+4. Choose matching dish → starts cooking
+5. Cooking → ready
+6. Serve → eating
+7. Eats → pays → leaves (frees table)
+8. If patience runs out → leaves (lost++, reputation--)
+
+**Patience:**
+- Waiting patience: decreases while waiting
+- Seated patience: decreases while waiting to be served / cooking
+- Let's say patience starts at ~15 seconds when waiting, decreases. When seated, maybe a separate patience or same. Let me think.
+
+Actually let me make patience a per-table value. When customer is seated, patience starts at some value (e.g., 20s). It decreases while waiting for service (cooking time). If it hits 0 before served, they leave angry.
+
+Let me design the patience: 
+- Customer waits in queue (patience ~12s, decreases)
+- When seated, patience resets to ~20s (or continues). Let me have seated patience be the main one.
+- Actually, let me have a single patience that decreases from the moment they're seated. It represents waiting for food. Cooking takes 2-5s. So if patience is ~15s and cooking is 2-5s, there's room. But they also wait between being seated and choosing a dish. Let me make patience generous enough.
+
+Let me set seated patience to 18 seconds. Cooking times 2-5s. So as long as you serve within ~13s of seating (accounting for choosing), they're happy. That's reasonable.
+
+Actually, let me reconsider. The customer should have patience that decreases while waiting in queue AND while seated. Let me combine: patience starts at 15 when entering queue. Decreases. When seated, continues decreasing. If reaches 0, leave. This creates pressure.
+
+Hmm, but then if queue is long, customers leave before even being seated. That's fine - it's a challenge.
+
+Let me make patience 18s for waiting, and when seated it continues. Actually let me just have one patience counter per customer that ticks down from 18 from the moment they appear. When seated, they show their order. You need to cook and serve before patience hits 0.
+
+Let me also add: reputation affects how much customers tip or how much they're worth? Let me keep it simple: reputation starts at 50. Correct service +5, lost customer -5. Reputation could also affect arrival rate (higher rep → more customers). Let me add that.
+
+**Dishes:**
+- soup: cook 3s, price $8
+- pasta: cook 4s, price $12
+- salad: cook 2s, price $6
+
+**Tables:** 4 tables. Each can be: free, ordered (seated, waiting for dish choice), cooking, ready, eating.
+
+Wait, the data-state values are: free|ordered|cooking|ready|eating. So:
+- free: no customer
+- ordered: customer seated, order shown, waiting for chef to start cooking
+- cooking: dish being cooked
+- ready: dish ready, serve button available
+- eating: customer eating
+
+**Flow:**
+1. Select free table → seats next waiting customer → state becomes "ordered", order bubble shows
+2. Click matching menu dish → starts cooking → state "cooking"
+3. After cook time → state "ready", Serve button appears
+4. Click Serve → customer eats → state "eating" (brief animation)
+5. After eating → pays, frees table → back to free, cash += price, served++
+
+**Arrivals:**
+- One waiting customer immediately on start
+- More arrive over time (every ~8-12 seconds, modified by reputation)
+
+Let me now think about the visual design. I'll use SVG for the bistro scene and HTML/CSS for the HUD and controls.
+
+Let me design the layout:
+- Top: HUD bar (cash, day, served, lost, reputation, clock, waiting)
+- Center: The bistro scene (SVG) with tables, kitchen, customers
+- Bottom: Controls (menu dishes, pause/resume, restart, start day)
+
+Actually, let me think about the layout more carefully. The scene should dominate. Let me put:
+- The bistro scene as a large SVG in the center
+- HUD as a thin bar at top
+- Controls at the bottom
+
+For the bistro scene, I'll draw an isometric cutaway view showing:
+- Warm stucco walls, terracotta trim
+- Tiled floor
+- Wooden counters
+- Kitchen area with equipment
+- Dining area with tables (4), chairs
+- Plants
+- Chef and server characters
+- Customers with order bubbles
+
+Let me make the tables interactive - each table is a clickable element in the SVG that corresponds to the table button.
+
+Let me think about how to make this work with the accessible buttons. The table buttons (data-table="1" etc.) can be the actual interactive elements, and the SVG table graphics can be styled to highlight when selected. I'll sync them.
+
+Let me design the SVG scene. I'll build it with an isometric-ish perspective. Actually, a full isometric projection is complex. Let me do a "cutaway" view - like we're looking through a cross-section of the restaurant. A front-facing view with some depth.
+
+Let me plan the SVG canvas: 1440x900 viewBox.
+
+Scene layout (left to right):
+- Left: Kitchen area with stove, counter, chef
+- Center: Dining area with tables
+- Right: Bar/counter area, plants
+
+Actually let me do:
+- Background: warm stucco wall with a window showing sunset
+- Floor: terracotta tiles
+- Left side: kitchen with counter and chef character
+- Center: 4 dining tables arranged in the room
+- Right side: plants and a server
+- Ceiling: terracotta roof beams
+
+Let me make it cozy and detailed.
+
+Let me think about the tables placement in the scene:
+- Table 1: front-left
+- Table 2: front-center
+- Table 3: back-left
+- Table 4: back-right
+
+I'll draw them as isometric tables (hexagonal or rectangular tops with legs).
+
+Let me code this up. This is going to be a long file. Let me be systematic.
+
+First, the game logic (JavaScript), then the HTML structure, then the SVG scene, then CSS.
+
+Let me write the JavaScript game engine:
+
+```javascript
+const DISHES = {
+  soup: { name: 'Soup', price: 8, cookTime: 3, icon: '🍲' },
+  pasta: { name: 'Pasta', price: 12, cookTime: 4, icon: '🍝' },
+  salad: { name: 'Salad', price: 6, cookTime: 2, icon: '🥗' }
+};
+```
+
+Wait, I shouldn't use emoji for the dishes in the menu? The brief says "emoji-only scene" is insufficient, but using emoji icons for dishes in the HUD is probably fine. Actually, let me draw the dish icons as small SVGs to be safe and more polished. Hmm, but that's more work. Let me use small inline SVG icons for dishes. Actually, let me just draw nice little food icons in the SVG scene and use text labels + small SVG icons in the menu buttons.
+
+Let me think about the overall structure and write it.
+
+Game state object:
+```javascript
+let state = {
+  phase: 'welcome',
+  cash: 100,
+  day: 1,
+  served: 0,
+  lost: 0,
+  reputation: 50,
+  clock: 0,
+  waiting: [], // queue of customers
+  tables: [
+    { id: 1, state: 'free', customer: null, order: null, patience: 0, cookTimer: 0, eatTimer: 0 },
+    ...
+  ],
+  lastArrival: 0,
+  nextCustomerId: 1,
+  paused: false
+};
+```
+
+Customer object:
+```javascript
+{
+  id: 1,
+  order: 'soup', // the dish they want
+  patience: 18, // seconds remaining
+  color: ... // visual variety
+}
+```
+
+Game loop using requestAnimationFrame with delta time.
+
+Let me think about the timing:
+- Day runs for 90 seconds (clock 0→90)
+- Customer arrivals: every ~10 seconds, scaled by reputation
+- Patience decreases every second
+- Cooking timers decrease
+
+Let me write the update loop:
+```javascript
+function update(dt) {
+  if (state.phase !== 'running') return;
+  state.clock += dt;
+  
+  // Arrival logic
+  let arrivalInterval = 10 - (state.reputation - 50) * 0.1; // higher rep = faster arrivals
+  arrivalInterval = Math.max(5, Math.min(15, arrivalInterval));
+  if (state.clock - state.lastArrival > arrivalInterval && state.waiting.length < 8) {
+    spawnCustomer();
+    state.lastArrival = state.clock;
+  }
+  
+  // Patience tick
+  for (let t of state.tables) {
+    if (t.customer && t.state !== 'free' && t.state !== 'eating') {
+      t.customer.patience -= dt;
+    }
+  }
+  // Also waiting queue patience
+  for (let i = state.waiting.length - 1; i >= 0; i--) {
+    state.waiting[i].patience -= dt;
+    if (state.waiting[i].patience <= 0) {
+      state.waiting.splice(i, 1);
+      state.lost++;
+      state.reputation = Math.max(0, state.reputation - 3);
+    }
+  }
+  
+  // Cooking timers
+  for (let t of state.tables) {
+    if (t.state === 'cooking') {
+      t.cookTimer -= dt;
+      if (t.cookTimer <= 0) {
+        t.state = 'ready';
+      }
+    } else if (t.state === 'eating') {
+      t.eatTimer -= dt;
+      if (t.eatTimer <= 0) {
+        finishTable(t);
+      }
+    }
+  }
+  
+  // Day end
+  if (state.clock >= 90) {
+    endDay();
+  }
+}
+```
+
+Hmm wait, patience for waiting customers - should they lose patience in queue? Yes. Let me have them lose patience in queue too. But then the queue could empty out. That's fine.
+
+Actually, let me reconsider patience. Let me give each customer a patience that starts at 20 when they enter the queue. It decreases while in queue and while seated (waiting for food). When seated and food is being cooked, patience continues. If it hits 0, they leave.
+
+Let me also make the seated patience a separate, longer timer so that being seated gives them more time. Actually, let me keep it simple: one patience value, starts at 20, decreases continuously from spawn. When seated, they still decrease. This means if the queue is long, you lose customers, and if you're slow at cooking, you lose seated customers. Good challenge.
+
+Hmm, but 20 seconds might be too short if the queue is long. Let me make patience 25 seconds. And cooking is 2-5s. So you have ~20s after seating to cook and serve. That's plenty for a relaxed game but the pressure comes from multiple customers.
+
+Let me set patience to 24.
+
+Now, the "ordered" state: when a customer is seated, the table becomes "ordered" and shows the order. The player must click the matching dish to start cooking. If they click the wrong dish, nothing happens (or a shake animation). Good - "Wrong dishes must not satisfy an order."
+
+Let me handle dish selection:
+```javascript
+function selectDish(dish) {
+  // Find the selected table (or the first ordered table?)
+  // Actually, the player selects a table first, then selects a dish.
+  // Or: select a dish for the selected table.
+}
+```
+
+Let me think about the interaction model:
+1. Player clicks a free table button → seats next waiting customer → table shows "ordered" with order
+2. Player clicks a menu dish button → if the selected table is "ordered" and matches, start cooking
+3. After cooking, "ready" → Serve button appears
+4. Click Serve → eating → pay → free
+
+So I need a "selected table" concept. When you click a table button, that table becomes selected (highlighted). If it's free, it seats the next waiting customer. If it's already selected and you click a dish, that dish is for that table.
+
+Actually, let me make it so:
+- Clicking a free table seats the next waiting customer there (auto-select it)
+- The selected table is highlighted
+- Clicking a menu dish applies to the selected table (if it's "ordered")
+- The Serve button applies to the selected table (if it's "ready")
+
+Let me track `selectedTableId`.
+
+Let me also allow clicking the SVG table in the scene to select it.
+
+Now let me think about the visual representation of customers and their states. I'll draw little customer characters at each table. The order bubble shows the dish. When eating, an animation. When patience low, a red tint or sad expression.
+
+Let me design the SVG characters. Little cozy cartoon style - think simple shapes, big heads, expressive faces.
+
+OK here's my plan for the SVG scene. Let me define a viewBox of 1440 900.
+
+Background:
+- Wall: warm stucco #E8DCC4 rectangle covering upper portion
+- Floor: terracotta tiles #C8795A lower portion
+- Roof/ceiling: wooden beams
+- Window: showing a sunset sky with stars
+
+Kitchen (left side):
+- Counter: wooden #8B5E3C
+- Stove with pots
+- Shelf with bottles
+- Chef character (white hat, uniform)
+
+Dining area (center):
+- 4 tables with chairs
+- Tables have tablecloths
+- Customers seated (when occupied)
+- Order bubbles above tables
+
+Right side:
+- Bar counter
+- Plants (leafy)
+- Server character
+
+Let me write the SVG. I'll build it piece by piece.
+
+Actually, this is going to be a very large SVG. Let me be efficient but still detailed. Let me use groups and define reusable elements.
+
+Let me think about the isometric approach. Rather than true isometric, I'll do a "3/4 view" or a straight-on cutaway. A cutaway where we see the interior through the front wall (which is transparent/gone) - like a dollhouse. This is the classic "restaurant game" view.
+
+So: front-facing view, we look into the restaurant. Back wall visible, floor visible, left and right walls visible (or just suggested). Tables and characters placed on the floor with perspective.
+
+Let me do a 3/4 perspective for the room:
+- Back wall: full width, upper area
+- Left wall: narrowing to the left
+- Right wall: narrowing to the right
+- Floor: trapezoid narrowing toward back
+- Ceiling beams visible
+
+This gives a cozy enclosed feel. Let me place tables on the floor at various depths.
+
+Let me define the room geometry:
+- Back wall: x from 200 to 1240, y from 120 to 520 (the far wall)
+- Left wall: x from 100 to 200, y from 80 to 560
+- Right wall: x from 1240 to 1340, y from 80 to 560
+- Floor: x from 100 to 1340 (bottom) to 200 to 1240 (top/back), y from 520 to 820
+
+Hmm, let me simplify. Let me make the room a simple perspective box.
+
+Actually, let me reconsider. To keep it manageable and still beautiful, I'll do a straight-on cutaway (no side walls, just back wall + floor + ceiling). This is clean and readable.
+
+Room:
+- Back wall: rectangle x[150, 1290] y[100, 550], color #E8DCC4 with texture
+- Floor: trapezoid x[120, 1320] at bottom (y=820) to x[200, 1240] at top (y=550), color #C8795A
+- Ceiling: x[150, 1290] y[60, 100], wooden beams
+- Left/right edges: subtle wall hints
+
+Tables placed at different y positions to suggest depth (higher = farther).
+
+Let me place 4 tables:
+- Table 1 (front-left): center ~ (350, 680)
+- Table 2 (front-right): center ~ (900, 690)
+- Table 3 (back-left): center ~ (280, 590)
+- Table 4 (back-right): center ~ (850, 600)
+
+Each
