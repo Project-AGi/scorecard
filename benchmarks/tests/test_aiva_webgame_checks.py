@@ -8,6 +8,8 @@ patience, end-of-day) are covered by live runs, not by this file.
 """
 import importlib.util
 from pathlib import Path
+import subprocess
+import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1] / "aiva_webgame_eval" / "v2"
@@ -63,6 +65,15 @@ class StaticChecksTests(unittest.TestCase):
     def test_surrounding_whitespace_is_allowed(self):
         html = "\n  " + valid_html() + "\n\n"
         self.assertTrue(all(check_map(html).values()))
+
+
+class CliTests(unittest.TestCase):
+    def test_temperature_flag_exists(self):
+        # The retest runs at the model's Archie optimum temp via --temperature.
+        out = subprocess.run([sys.executable, str(ROOT / "restaurant_eval.py"), "--help"],
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0)
+        self.assertIn("--temperature", out.stdout)
 
 
 if __name__ == "__main__":
