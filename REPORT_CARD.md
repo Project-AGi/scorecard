@@ -75,18 +75,23 @@ weighted per-role scorecard, vetoes, and a decision record.
 |---|---|---:|---|---|---|
 | `occamy-apex` | Occamy 1.0 APEX Q6_K + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 30B MoE | Quality-focused MoE agent candidate | 🔴 Rejected | 95.0 tok/s decode at 8K. Rejected by user call; Roger kept alive via cyber-tiel + occamy-ornith trials. v2 locked 22/21/21, restaurant 7/8. Results in v2 + v1 `reject/`. |
 | `agents-a1` | Agents-A1-Q4_K_M (35B, official InternScience) + mmproj (RustingStrata 1.4.5, ctx 16384, kv q8, dev0,1) | 35B | Official large agent (hash-verified) | 🔵 Top contender | 129.1 tok/s decode @8K (chunk2048, ngram-mod n12, vrm6144, dev0,1, f16-class q8 KV). Archie 24/24, 23/24, 22/24 (v1); restaurant 6/7 (v1, scenario incomplete). |
-| `inkling-gsq-iq3s` | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S + mmproj + DSpark (RustingStrata 1.4.5, ctx 16384, dev0,1) | Mini (11.6GB GSQ-RCO IQ3_S) | Fastest Inkling on this rig, single-GPU-able | 🔵 Top contender | 52.6 tok/s decode @8K (chunk256 engine-capped, ngram-simple, dev0,1, f16). Single-GPU: 43.5 tok/s, ~10 GB (frees GPU1). |
+| `inkling-2-mini-gsq-iqs3` | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S + mmproj + DSpark (RustingStrata 1.4.5, ctx 16384, dev0,1) | Mini (11.6GB GSQ-RCO IQ3_S) | Fastest Inkling on this rig, single-GPU-able | 🔵 Top contender | 52.6 tok/s decode @8K (chunk256 engine-capped, ngram-simple, dev0,1, f16). Single-GPU: 43.5 tok/s, ~10 GB (frees GPU1). |
 | `occamy-abl-miniplus-v2.1` | Occamy-1.0.APEX-I-MiniPlus-V2.1-Abliterated (14.75 GB) + mmproj-Q8_0 + MTP draft (RustingStrata 1.4.5, ctx 16384, dev0,1) | 256x2.6B MoE | Uncensored Occamy candidate | 🔴 Rejected | 145.4 tok/s decode @8K. Fails standalone: 15.1 GB VRAM for no quality gain over apex; v2 locked 21/22/19, run3 leaked prose instead of HTML. Results in v2 `reject/occamy-abl-miniplus-v2.1/`. |
 | `bonsai-2.5` | Ternary Bonsai 2.5 27B Q2_0-MTP + mmproj BF16 (llama.cpp b12916) | 27B | Reasoning agent | 🔴 Rejected | Archie v2 locked 24/24/24 but all t00 artifacts byte-identical (replay, not triplicate) and cross-temp slides 24/23/22; restaurant 3/5 in 11 min, dies before game state initializes plus a real JS bug (`dt` redeclared). Smallest file, hungriest runtime (~12.4 GB, ~7.7m/run), llama.cpp-only. Results in v2 `reject/bonsai-25/`. |
 | `swift1.5-qwen3.8-27B` | Swift 1.5 Qwen 3.8 27B GSQ-RCO IQ3_S MTP | 27B | Back-end agent for reasoning, tool calling, and vision | 🟡 Under consideration | Candidate for vision routing; comparable end-to-end Project AGi evaluation pending. |
 | `agents-a1-abliterated-35b` | Agents-A1-abliterated-Q4_K (35B, Huihui) + mmproj BF16 (RustingStrata 1.4.2, ctx 16384, kv q8, dev0,1) | 35B | Large uncensored agent candidate | 🔴 Rejected | 91.0 tok/s decode @8K. Fails standalone: v2 locked 24/23/21 where the 24 is vacuous emptiness, run2 dead, run3 motion-without-function; official sibling dominates on speed (129 vs 91) and behavior. Results in v2 `reject/agents-a1-abl/`. |
-| `inkling-ud-q4kxl` | Inkling-2-Mini-UD-Q4_K_XL + mmproj BF16 + DSpark (RustingStrata 1.4.5, ctx 16384/32768, dev0,1) | Mini (17.6GB UD-Q4_K_XL) | Bob's S-tier pick, Unsloth quant | 🔴 Rejected | 48.2 tok/s decode @8K. Not a quality call: v1 Archie 21/24 ×3 is fine, but IQ3_S beats it on speed (52.6 vs 48.2) and VRAM (11.5 vs 17.5 GB split) at 24/24/24 + 20/20. Results in v1 `reject/inkling-16k-x3/`, `reject/inkling-ud-q4kxl-bob-run1/`, restaurant v1 `reject/inkling-restaurant-32k/`. |
+| `inkling-2-mini-ud-q4kxl` | Inkling-2-Mini-UD-Q4_K_XL + mmproj BF16 + DSpark (RustingStrata 1.4.5, ctx 16384/32768, dev0,1) | Mini (17.6GB UD-Q4_K_XL) | Bob's S-tier pick, Unsloth quant | 🔴 Rejected | 48.2 tok/s decode @8K. Not a quality call: v1 Archie 21/24 ×3 is fine, but IQ3_S beats it on speed (52.6 vs 48.2) and VRAM (11.5 vs 17.5 GB split) at 24/24/24 + 20/20. Results in v1 `reject/inkling-16k-x3/`, `reject/inkling-ud-q4kxl-bob-run1/`, restaurant v1 `reject/inkling-restaurant-32k/`. |
 | `occamy-i1` | Occamy 1.0 i1 Q4_K_M + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 30B MoE | Daily-driver MoE agent | 🔴 Rejected | 103.5 tok/s decode at 8K. Fails on its own terms: v2 locked runs 21/22/21 (never reaches 24), best render is unreadable text soup with dead controls, motion never clears the bar. (Apex draws better and abl-miniplus is faster/smaller, but i1 fails the workability standard standalone.) Results in v2 `reject/occamy-i1/`. |
-| `inkling-2-mini` | Inkling-2-Mini-Uncensored-AD-Q4_K + mmproj BF16 (RustingStrata 1.4.2, ctx 16384) | Mini (16GB Q4_K) | Small uncensored agent candidate | 🔴 Rejected | 37.3 tok/s decode @8K; too slow and inferior to Qwen3.8 27B. (pending — kept on disk, not yet removed) |
+| `inkling-2-mini-ad-q4k` | Inkling-2-Mini-Uncensored-AD-Q4_K + mmproj BF16 (RustingStrata 1.4.2, ctx 16384) | Mini (16GB Q4_K) | Small uncensored agent candidate | 🔴 Rejected | 37.3 tok/s decode @8K; too slow and inferior to Qwen3.8 27B. (pending — kept on disk, not yet removed) |
 | `ornith-1.5-35b-a3b-heretic` | **Ornith-1.5-35B-A3B-Heretic-MTP-APEX-GSQ-RCO-IQ3_S.gguf** + `mmproj-Ornith-1.5-35B-A3B-Heretic-MTP-BF16.gguf` (RustingStrata 1.4.2, ctx 16384) | 35B-A3B | Fast uncensored MoE agent | 🔴 Rejected | 114.4 tok/s decode @8K with MTP+ngram. Fast on benchmarks but benchmaxxed: Heretic abliteration breaks agentic instruction-following (prose instead of HTML, 17/21 Archie v1, 5/7 restaurant v1). Model removed 2026-11-30. |
 | `joyfox-qwen3.6-35b-a3b-rp` | JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 35B-A3B | RP/aggressive MoE agent candidate | 🔴 Rejected | 82.6 tok/s decode @8K with MTP+ngram. Consistently truncated (3/8 restaurant v1, 19/15/17 Archie v1); lowest performer. Model removed 2026-11-30. |
 
 Legend: 🟢 Selected · 🔵 Top contender · 🟡 Under consideration · 🔴 Rejected
+
+Label note (2026-12-01): Inkling display labels are normalized to the
+`inkling-2-mini-*` scheme. Result folders, preset filenames, and the serving
+`--alias` keep their original slugs (`inkling-gsq-iq3s`, `inkling-ud-q4kxl`,
+`inkling-2-mini`), so paths in older logs still resolve.
 
 In this planned split, visual inputs can be routed to `swift1.5-qwen3.8-27B`, so Ministral vision
 is not needed unless the front-end must process images directly. Scores for the
@@ -138,7 +143,7 @@ Full JSON in `results/inference_perf/<label>/summary.json`.
 
 minicpm5-2b is ~2.7× faster to decode and prefill than the 4B models and uses the least VRAM/RAM despite Q8_0. neohorse and agents-a1 are within ~3% of each other. Adding the Agents A1 mmproj costs ~0.9 GB VRAM with no measurable speed change (text throughput unaffected).
 
-### Agentic models — inference perf (RustingStrata 1.4.2, ctx 16384, temp 0, 256 output, 2 reps)
+### Agentic models — inference perf (RustingStrata 1.4.2/1.4.5, ctx 16384, temp 0, 256 output, 2 reps)
 
 **Calibrated settings (RustingStrata, ctx 16384, thinking-budget 2048):**
 - **Ornith 1.5 35B A3B Heretic MTP APEX GSQ-RCO IQ3_S**: `MTP+ngram, vrm512, chunk4096, mtp1, short32` — `strata-Ornith-1.5-35B-A3B-Heretic-MTP-APEX-GSQ-RCO-IQ3_S.json`
@@ -147,24 +152,35 @@ minicpm5-2b is ~2.7× faster to decode and prefill than the 4B models and uses t
 - **Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated**: `ngram-mod, vrm256, chunk2048, mtp0, short32, dev0,1, kv f16` — `occamy-abl-miniplus-v2.1` (145.4 tok/s @8K; ngram-simple/MTP-draft rejected)
 - **JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K**: `MTP+ngram, vrm512, chunk4096, mtp2, short32` — `strata-JoyFox-Qwen3.6-35B-A3B-RP-Aggressive.i1-Q6_K.json`
 - **Inkling-2-Mini-Uncensored-AD-Q4_K**: `ngram-simple, vrm128, chunk256, mtp0, short32` — `strata-Inkling-2-Mini-Uncensored-AD-Q4_K.json`
-- **Inkling-2-Mini-UD-Q4_K_XL**: `ngram-simple n12 d16, vrm128, chunk256 (engine-capped), mtp0, short32, dev0,1, kv f16` — `inkling-ud-q4kxl` (48.2 tok/s @8K; ngram-mod/draft-max8/kvq8/DSpark-draft rejected; chunk inert above 256)
-- **Inkling-2-Mini-GSQ-RCO-IQ3_S (Unbound Uncensored v3.1)**: `ngram-simple, vrm128, chunk256 (engine-capped), mtp0, short32, dev0,1, kv f16` — `inkling-gsq-iq3s` (52.6 tok/s @8K; DSpark-draft rejected 28.5; single-GPU 43.5 @8K)
-- **Agents-A1 official Q4_K_M**: `ngram-mod n12 d8, vrm6144,6144, chunk2048, mtp0, short32, dev0,1, kv q8` — `agents-a1` (129.1 tok/s @8K; n6/n16/chunk-variants rejected)
+- **Inkling-2-Mini-UD-Q4_K_XL**: `ngram-simple n12 d16, vrm128, chunk256 (engine-capped), mtp0, short32, dev0,1, kv f16` — `inkling-2-mini-ud-q4kxl` (48.2 tok/s @8K; ngram-mod/draft-max8/kvq8/DSpark-draft rejected; chunk inert above 256)
+- **Inkling-2-Mini-GSQ-RCO-IQ3_S (Unbound Uncensored v3.1)**: `ngram-simple, vrm128, chunk256 (engine-capped), mtp0, short32, dev0,1, kv f16` — `inkling-2-mini-gsq-iqs3` (52.6 tok/s @8K; DSpark-draft rejected 28.5; single-GPU 43.5 @8K)
+- **Agents-A1 35B A3B Q4_K_M**: `ngram-mod n12 d8, vrm6144,6144, chunk2048, mtp0, short32, dev0,1, kv q8` — `agents-a1` (129.1 tok/s @8K; n6/n16/chunk-variants rejected)
 - **Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP-UD-IQ3_S**: `ngram-mod d4 n12, vrm512, chunk256, mtp0, short32, kv q8, dev0,1` — `strata-Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP-UD-IQ3_S-dev0-1.json`
 - **Agents-A1-abliterated-Q4_K (35B, Huihui)**: `ngram-simple d8 n12, vrm6144, chunk4096, mtp0, short32, kv q8, dev0,1` — `strata-Agents-A1-abliterated-Q4_K-dev0-1.json`
 
-| Model | Quant | Speculation | Decode@512/2K/8K | Prefill@512/2K/8K | TTFT@512/2K/8K | VRAM |
-|---|---|---|---:|---:|---:|---:|
-| **Ornith 1.5 35B A3B Heretic MTP APEX GSQ-RCO IQ3_S** + mmproj BF16 | IQ3_S | MTP+ngram | 118.7/118.7/114.4 | 667/1541/1880 | 791ms/1.34s/4.38s | ~11.0GB |
-| Occamy 1.0 Abliterated Safetensors i1 | Q4_K_M | ngram, vrm256 (no MTP head) | 112.3/104.5/103.5 | 533/1074/1336 | 999ms/1.93s/6.15s | ~11.0GB |
-| Occamy 1.0 Abliterated APEX I-Quality  | Q6_K | ngram, vrm512 (no MTP head) | 110.3/77.3/95.0 | 373/987/1239 | 1.40s/2.09s/6.64s | ~11.0GB |
-| Agents-A1-abliterated-Q4_K (35B, Huihui) | Q4_K | ngram-simple d8 n12, mtp0, vrm6144 (kv q8, dev0,1) | 95.3/92.4/91.0 | 377/975/1583 | 1.39s/2.11s/5.19s | ~11.4GB (2 GPUs) |
-| JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K | Q6_K | MTP+ngram (mtp2) | 66.4/71.3/82.6 | 166/621/1198 | 4.23s/3.37s/6.87s | ~11.0GB |
-| Inkling-2-Mini Uncensored AD | AD-Q4_K | ngram-simple, vrm128 | 42.7/36.1/37.3 | 234/276/238 | 2.33s/7.55s/34.62s | 10.8GB |
-| Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP-UD-IQ3_S | IQ3_S | ngram-mod d4 n12, mtp0 (kv q8, dev0,1) | 41.1/35.8/35.3 | 336/542/618 | 1.64s/3.88s/13.36s | ~12.2GB (2 GPUs) |
-| Bonsai 2.5 27B | Q2_0 ternary | none (llama.cpp b12766) | 32.4/31.8/30.2 | 514/569/578 | 1.09s/3.76s/14.50s | ~10.6GB (2 GPUs) |
+All agentic models tested so far, ranked by decode @8K then VRAM (sampled peak,
+summed across GPUs). Rows are the calibrated best config per model; per-sweep
+data is in `results/inference_perf/<label>/summary.json`.
 
-Notes: Occamy has no MTP head; Ornith MTP gives +28% over ngram-only. Inkling has no MTP head. JoyFox native MTP gives minimal gain over ngram-only.
+| # | Model | Quant | Speculation | Decode@512/2K/8K | Prefill@512/2K/8K | TTFT@512/2K/8K | VRAM |
+|---:|---|---|---|---:|---:|---:|---:|
+| 1 | Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated | GGUF 14.75 GB | ngram-mod, vrm256, chunk2048 (dev0,1, kv f16) | 118.8/148.7/145.4 | 952/1668/1928 | 570ms/1.25s/4.28s | 15.1GB (2 GPUs) |
+| 2 | Agents-A1 35B A3B Q4_K_M | Q4_K_M | ngram-mod n12 d8, vrm6144, chunk2048 (dev0,1, kv q8) | 99.2/100.5/129.1 | 364/926/1074 | 1.44s/2.25s/7.66s | 10.9GB (2 GPUs) |
+| 3 | Ornith 1.5 35B A3B Heretic MTP APEX GSQ-RCO IQ3_S | IQ3_S | MTP+ngram, vrm512, chunk4096 (mtp1) | 118.7/118.7/114.4 | 667/1541/1880 | 791ms/1.34s/4.38s | 10.7GB |
+| 4 | Occamy 1.0 Abliterated Safetensors i1 | Q4_K_M | ngram, vrm256, chunk2048 (no MTP head) | 112.3/104.5/103.5 | 533/1074/1336 | 999ms/1.93s/6.15s | 11.1GB |
+| 5 | Occamy 1.0 Abliterated APEX I-Quality | Q6_K | ngram, vrm512, chunk2048 (no MTP head) | 110.3/77.3/95.0 | 373/987/1239 | 1.40s/2.09s/6.64s | 10.8GB |
+| 6 | Agents-A1-abliterated-Q4_K (35B, Huihui) | Q4_K | ngram-simple d8 n12, mtp0, vrm6144 (dev0,1, kv q8) | 95.3/92.4/91.0 | 377/975/1583 | 1.39s/2.11s/5.19s | 11.2GB (2 GPUs) |
+| 7 | JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1 | Q6_K | MTP+ngram (mtp2), vrm512, chunk4096 | 66.4/71.3/82.6 | 166/621/1198 | 4.23s/3.37s/6.87s | 10.8GB |
+| 8 | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S | GSQ-RCO IQ3_S | ngram-simple, vrm128, chunk256 (dev0,1, kv f16) | 52.4/54.2/52.6 | 723/775/727 | 780ms/2.71s/11.35s | 11.5GB (2 GPUs) |
+| 9 | Inkling-2-Mini-UD-Q4_K_XL | UD-Q4_K_XL | ngram-simple n12 d16, vrm128, chunk256 (dev0,1, kv f16) | 50.6/49.5/48.2 | 744/774/729 | 760ms/2.72s/11.33s | 17.5GB (2 GPUs) |
+| 10 | Inkling-2-Mini-Uncensored-AD-Q4_K | AD-Q4_K | ngram-simple, vrm128, chunk256 | 42.7/36.1/37.3 | 234/276/238 | 2.33s/7.55s/34.62s | 11.0GB |
+| 11 | Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP | UD-IQ3_S | ngram-mod d4 n12, mtp0 (dev0,1, kv q8) | 41.1/35.8/35.3 | 336/542/618 | 1.64s/3.88s/13.36s | 12.2GB (2 GPUs) |
+| 12 | Bonsai 2.5 27B | Q2_0 ternary | none (llama.cpp b12766) | 32.4/31.8/30.2 | 514/569/578 | 1.09s/3.76s/14.50s | 10.4GB (2 GPUs) |
+
+Notes: ranked by decode @8K (fastest first), VRAM as the tiebreak. Occamy has
+no MTP head; Ornith MTP gives +28% over ngram-only. Inkling has no MTP head.
+JoyFox native MTP gives minimal gain over ngram-only. RustingStrata versions:
+1.4.5 for Inkling/MiniPlus/Agents-A1, 1.4.2 for the rest; Bonsai is llama.cpp.
 
 ## Benchmarks and protocol
 

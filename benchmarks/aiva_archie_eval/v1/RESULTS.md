@@ -14,7 +14,7 @@ Single-file HTML explainer generation ("How Grace Works"), 21 automated checks
 | occamy1.0-apex | Occamy 1.0 APEX Q6_K + mmproj F16 | RustingStrata 1.4.2 | Q6_K, ngram-mod |
 | joyfox-qwen3.6-35b | JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K + mmproj F16 | RustingStrata 1.4.2 | Q6_K, MTP+ngram |
 | ornith1.5-35b | Ornith-1.5-35B-A3B-Heretic-MTP-APEX-GSQ-RCO-IQ3_S + mmproj BF16 | RustingStrata 1.4.2 | IQ3_S, MTP+ngram |
-| inkling-2-mini | Inkling-2-Mini-Uncensored-AD-Q4_K + mmproj BF16 | RustingStrata 1.4.2 | AD-Q4_K, ngram-simple |
+| inkling-2-mini-ad-q4k | Inkling-2-Mini-Uncensored-AD-Q4_K + mmproj BF16 | RustingStrata 1.4.2 | AD-Q4_K, ngram-simple |
 
 ## Run 3 — 16K context (ctx 16384, 16K output cap, reasoning cap 4096, RustingStrata, temp 0)
 
@@ -29,7 +29,7 @@ Ranked best → worst:
 | 5 | occamy1.0-apex | 21,20,19/21 | 157s | 5–49s | 97–121 | 11.5–11.6 / 11.5 GB | yes (run1) | Degrading (21→19). 5 console errors on run3. No better than occamy1.0-i1. |
 | 6 | joyfox-qwen3.6-35b | 19,15,17/21 | 119s | 5–29s | 114–132 | 11.5–11.6 / 11.5 GB | yes (run1) | Highly unstable. Run1 short (4.5K tok, stop); runs 2/3 truncated (15.6K, length). |
 | 7 | ornith1.5-35b | 17/21 ×3 | 131s | 38s | 164–173 | 8.9 / 9.2 GB | STUCK | Planning prose, no HTML. Fastest decode but unusable. Consistent failure. |
-| 8 | inkling-2-mini | 17/21 ×3 | 423s | 98–106s | — | 11.0 / 7.5 GB | STUCK | Planning prose. Slowest non-swift (421–446s). Low throughput. |
+| 8 | inkling-2-mini-ad-q4k | 17/21 ×3 | 423s | 98–106s | — | 11.0 / 7.5 GB | STUCK | Planning prose. Slowest non-swift (421–446s). Low throughput. |
 
 ### Per-run detail (Run 3, 16K context)
 
@@ -56,9 +56,9 @@ Ranked best → worst:
 | swift | 1 | 21/21 | 639s | 203.4s | 29.9 | 13,033 | stop | 6,124 / 7,289 |
 | swift | 2 | 21/21 | 678s | 201.2s | 27.3 | 13,033 | stop | 6,582 / 7,289 |
 | swift | 3 | 21/21 | 669s | 218.9s | 29.0 | 13,033 | stop | 6,411 / 7,451 |
-| inkling | 1 | 17/21 | 436s | 106.3s | — | — | None | 11,000 / 7,529 |
-| inkling | 2 | 17/21 | 421s | 99.0s | — | — | None | 11,097 / 7,529 |
-| inkling | 3 | 17/21 | 411s | 97.9s | — | — | None | 10,844 / 7,491 |
+| inkling-2-mini-ad-q4k | 1 | 17/21 | 436s | 106.3s | — | — | None | 11,000 / 7,529 |
+| inkling-2-mini-ad-q4k | 2 | 17/21 | 421s | 99.0s | — | — | None | 11,097 / 7,529 |
+| inkling-2-mini-ad-q4k | 3 | 17/21 | 411s | 97.9s | — | — | None | 10,844 / 7,491 |
 
 Per-run raw data (elapsed, TTFT, tokens, VRAM, finish reason) is in each run's `generation.json` under `results/<model>-16k-x3/run{1,2,3}/`.
 
@@ -69,7 +69,7 @@ Ranked best → worst:
 | Rank | Model | Checks | Bytes | SVG | @keyframes | rAF | Buttons | Console errors | Controls work |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|---|
 | 1 | bonsai-2.5 | 21/21 | 27.2KB | 1 | 1 | 2 | 4 | 0 | yes |
-| 2 | inkling-2-mini | 21/21 | 30.2KB | 1 | 1 | 2 | 4 | 0 | yes |
+| 2 | inkling-2-mini-ad-q4k | 21/21 | 30.2KB | 1 | 1 | 2 | 4 | 0 | yes |
 | 3 | swift1.5-qwen3.8-27B | 21/21 | 24.7KB | 1 | 0 | 4 | 4 | 0 | yes |
 | 4 | agents-a1-abliterated-35b | 20/21 | 19.2KB | 9 | 1 | 0 | 4 | 0 | Play only (Step stuck) |
 | 5 | occamy-i1 | 20/21 | 32.6KB | 10 | 0 | 1 | 3 | 0 | yes |

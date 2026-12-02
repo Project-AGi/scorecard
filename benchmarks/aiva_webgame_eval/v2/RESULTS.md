@@ -8,7 +8,7 @@ taking scripted interaction. Folders: `results/<model>/`, rejects in
 
 | Model | Restaurant | VRAM | Elapsed | Notes |
 |---|---|---|---|---|
-| `inkling-gsq-iq3s` 🔵 | 20 / 20, complete | 11.5 GB split | 12.4m | only full pass besides swift |
+| `inkling-2-mini-gsq-iqs3` 🔵 | 20 / 20, complete | 11.5 GB split | 12.4m | only full pass besides swift |
 | `swift` 🟡 | 20 / 20, complete | ~12.2 GB | 14.7m | second full pass; verdict pending |
 | ~~`occamy-apex`~~ 🔴 (rejected) | 7 / 8, dies at seat-customer | ~10.8 GB | 5.6m | results in `reject/` |
 | `agents-a1` 🔵 | 6 / 8, dies at seat-customer | 10.9 GB split | 2.1m | `start_day` fails, then table click times out |

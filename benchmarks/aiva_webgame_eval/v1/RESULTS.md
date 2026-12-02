@@ -14,7 +14,7 @@ Playable single-file restaurant game, 7-9 automated checks. Full protocol in
 | occamy1.0-apex | Occamy 1.0 APEX Q6_K + mmproj F16 | RustingStrata 1.4.2 | Q6_K, ngram-mod |
 | joyfox-qwen3.6-35b | JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K + mmproj F16 | RustingStrata 1.4.2 | Q6_K, MTP+ngram |
 | ornith1.5-35b | Ornith-1.5-35B-A3B-Heretic-MTP-APEX-GSQ-RCO-IQ3_S + mmproj BF16 | RustingStrata 1.4.2 | IQ3_S, MTP+ngram |
-| inkling-2-mini | Inkling-2-Mini-Uncensored-AD-Q4_K + mmproj BF16 | RustingStrata 1.4.2 | AD-Q4_K, ngram-simple |
+| inkling-2-mini-ad-q4k | Inkling-2-Mini-Uncensored-AD-Q4_K + mmproj BF16 | RustingStrata 1.4.2 | AD-Q4_K, ngram-simple |
 
 ## Results (32K context, 32K output cap, reasoning cap 4096, temp 0, medium effort)
 
@@ -23,7 +23,7 @@ Ranked best → worst:
 | Rank | Model | Checks | Finish | Elapsed | TTFT | Decode tok/s | Comp tokens | VRAM peak (G0/G1) | PNG |
 |---:|---|---:|---|---:|---:|---:|---:|---:|---|
 | 1 | swift1.5-qwen3.8-27b | 20/20 | stop | 782s | 208.4s | 27.7 | 16,165 | 6.1 / 7.6 GB | desktop + ended + mobile |
-| 2 | inkling-2-mini | 18/19 | stop | 612s | 96.4s | 41.1 | 21,185 | 10.6 / 7.5 GB | desktop + ended |
+| 2 | inkling-2-mini-ad-q4k | 18/19 | stop | 612s | 96.4s | 41.1 | 21,185 | 10.6 / 7.5 GB | desktop + ended |
 | 3 | occamy1.0-apex | 7/9 | stop | 236s | 50.2s | 111.0 | 20,645 | 11.3 / 11.5 GB | desktop |
 | 4 | occamy1.0-i1 | 6/7 | stop | 238s | 40.5s | 124.3 | 24,544 | 11.0 / 11.7 GB | none |
 | 5 | bonsai2.5-27b | 7/8 | stop | 582s | — | — | — | 6.7 / 5.1 GB | desktop |
