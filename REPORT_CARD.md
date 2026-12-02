@@ -73,11 +73,11 @@ weighted per-role scorecard, vetoes, and a decision record.
 
 | Label | Model / build | Size | Intended role | Status | Justification |
 |---|---|---:|---|---|---|
-| `occamy-apex` | Occamy 1.0 APEX Q6_K + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 30B MoE | Quality-focused MoE agent candidate | 🔵 Top contender | 95.0 tok/s decode at 8K. |
+| `occamy-apex` | Occamy 1.0 APEX Q6_K + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 30B MoE | Quality-focused MoE agent candidate | 🔴 Retired | 95.0 tok/s decode at 8K. Retired twice by user call; Roger kept alive via cyber-tiel + occamy-ornith trials. v2 locked 22/21/21, restaurant 7/8. Results in v2 + v1 `reject/`. |
 | `agents-a1` | Agents-A1-Q4_K_M (35B, official InternScience) + mmproj (RustingStrata 1.4.5, ctx 16384, kv q8, dev0,1) | 35B | Official large agent (hash-verified) | 🔵 Top contender | 129.1 tok/s decode @8K (chunk2048, ngram-mod n12, vrm6144, dev0,1, f16-class q8 KV). Archie 24/24, 23/24, 22/24 (v1); restaurant 6/7 (v1, scenario incomplete). |
 | `inkling-gsq-iq3s` | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S + mmproj + DSpark (RustingStrata 1.4.5, ctx 16384, dev0,1) | Mini (11.6GB GSQ-RCO IQ3_S) | Fastest Inkling on this rig, single-GPU-able | 🔵 Top contender | 52.6 tok/s decode @8K (chunk256 engine-capped, ngram-simple, dev0,1, f16). Single-GPU: 43.5 tok/s, ~10 GB (frees GPU1). |
 | `occamy-abl-miniplus-v2.1` | Occamy-1.0.APEX-I-MiniPlus-V2.1-Abliterated (14.75 GB) + mmproj-Q8_0 + MTP draft (RustingStrata 1.4.5, ctx 16384, dev0,1) | 256x2.6B MoE | Uncensored Occamy candidate | 🔴 Rejected | 145.4 tok/s decode @8K. Fails standalone: 15.1 GB VRAM for no quality gain over apex; v2 locked 21/22/19, run3 leaked prose instead of HTML. Results in v2 `reject/occamy-abl-miniplus-v2.1/`. |
-| `bonsai-2.5` | Ternary Bonsai 2.5 27B Q2_0-MTP + mmproj BF16 (llama.cpp b12826, `--reasoning-budget 2048`) | 27B | Reasoning agent (most consistent renderer) | 🟡 Under consideration | Long-context TTFT 14.5s at 8K. |
+| `bonsai-2.5` | Ternary Bonsai 2.5 27B Q2_0-MTP + mmproj BF16 (llama.cpp b12916) | 27B | Reasoning agent | 🔴 Rejected | Archie v2 locked 24/24/24 but all t00 artifacts byte-identical (replay, not triplicate) and cross-temp slides 24/23/22; restaurant 3/5 in 11 min, dies before game state initializes plus a real JS bug (`dt` redeclared). Smallest file, hungriest runtime (~12.4 GB, ~7.7m/run), llama.cpp-only. Results in v2 `reject/bonsai-25/`. |
 | `swift1.5-qwen3.8-27B` | Swift 1.5 Qwen 3.8 27B GSQ-RCO IQ3_S MTP | 27B | Back-end agent for reasoning, tool calling, and vision | 🟡 Under consideration | Candidate for vision routing; comparable end-to-end Project AGi evaluation pending. |
 | `agents-a1-abliterated-35b` | Agents-A1-abliterated-Q4_K (35B, Huihui) + mmproj BF16 (RustingStrata 1.4.2, ctx 16384, kv q8, dev0,1) | 35B | Large uncensored agent candidate | 🔴 Rejected | 91.0 tok/s decode @8K. Fails standalone: v2 locked 24/23/21 where the 24 is vacuous emptiness, run2 dead, run3 motion-without-function; official sibling dominates on speed (129 vs 91) and behavior. Results in v2 `reject/agents-a1-abl/`. |
 | `inkling-ud-q4kxl` | Inkling-2-Mini-UD-Q4_K_XL + mmproj BF16 + DSpark (RustingStrata 1.4.5, ctx 16384/32768, dev0,1) | Mini (17.6GB UD-Q4_K_XL) | Bob's S-tier pick, Unsloth quant | 🔴 Rejected | 48.2 tok/s decode @8K. Not a quality call: v1 Archie 21/24 ×3 is fine, but IQ3_S beats it on speed (52.6 vs 48.2) and VRAM (11.5 vs 17.5 GB split) at 24/24/24 + 20/20. Results in v1 `reject/inkling-16k-x3/`, `reject/inkling-ud-q4kxl-bob-run1/`, restaurant v1 `reject/inkling-restaurant-32k/`. |
@@ -263,7 +263,7 @@ Detailed per-eval results (run tables, metrics, notes) are in each
 benchmark's own file:
 
 - [Archie Eval v2](benchmarks/aiva_archie_eval/v2/RESULTS.md) ([v1 frozen](benchmarks/aiva_archie_eval/v1/RESULTS.md)) — HTML explainer generation, 24 automated checks (v2: 32K ctx, sampling pre-search + locked ×3)
-- [Restaurant Sim Eval v2](benchmarks/restaurant_sim_eval/v2/RESULTS.md) ([v1 frozen](benchmarks/restaurant_sim_eval/v1/RESULTS.md)) — playable restaurant game (v2: 32K ctx/output, reasoning 4096, temp 0)
+- [Restaurant Sim Eval v2](benchmarks/aiva_webgame_eval/v2/RESULTS.md) ([v1 frozen](benchmarks/aiva_webgame_eval/v1/RESULTS.md)) — playable restaurant game (v2: 32K ctx/output, reasoning 4096, temp 0)
 - [Canvas Eval](benchmarks/aiva_canvas_eval/) — lighthouse matrix, structural + VLM judge
 - [IFEval](benchmarks/ifeval/) — instruction following, 541 prompts
 - [Inference Perf](results/inference_perf/) — speed / VRAM / RAM

@@ -243,11 +243,11 @@ for i in 1 2 3; do
     --label <model>-archie-run$i
 done
 
-../../AIVA/.venv/bin/python benchmarks/restaurant_sim_eval/restaurant_eval.py \
+../../AIVA/.venv/bin/python benchmarks/aiva_webgame_eval/restaurant_eval.py \
   --base-url http://127.0.0.1:8081/v1 --model <alias> \
   --backend rustingstrata --max-tokens 32768 --reasoning-budget 4096 \
   --label <model>-restaurant-32k \
-  --output benchmarks/restaurant_sim_eval/results/<model>-restaurant-32k
+  --output benchmarks/aiva_webgame_eval/results/<model>-restaurant-32k
 ```
 
 Both runners connect to an existing server; neither starts or stops one.
