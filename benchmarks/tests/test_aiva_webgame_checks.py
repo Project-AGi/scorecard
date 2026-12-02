@@ -76,5 +76,22 @@ class CliTests(unittest.TestCase):
         self.assertIn("--temperature", out.stdout)
 
 
+class PatienceTimeoutTests(unittest.TestCase):
+    def test_pinned_thirty_seconds(self):
+        self.assertEqual(WEBGAME.patience_timeout_ms(30), 45000)
+
+    def test_short_patience_gets_margin(self):
+        self.assertEqual(WEBGAME.patience_timeout_ms(18), 33000)
+
+    def test_unreadable_patience_falls_back_to_floor(self):
+        for value in (0, None, "abc"):
+            with self.subTest(value=value):
+                self.assertEqual(WEBGAME.patience_timeout_ms(value), 30000)
+
+    def test_long_patience_is_capped(self):
+        self.assertEqual(WEBGAME.patience_timeout_ms(60), 75000)
+        self.assertEqual(WEBGAME.patience_timeout_ms(120), 75000)
+
+
 if __name__ == "__main__":
     unittest.main()
