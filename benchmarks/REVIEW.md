@@ -1,6 +1,6 @@
 # Repository review
 
-This follow-up reviews the merged PR #4 tree on `dev` (`28ff632`).
+This follow-up reviews the merged PR #4 tree on `dev` (`5ccb0351`).
 
 ## Fixed findings
 
