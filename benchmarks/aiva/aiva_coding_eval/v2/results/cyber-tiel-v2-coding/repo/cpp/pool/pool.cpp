@@ -9,6 +9,6 @@ int& Pool::get(int h) {
   if (!slots_[h]) throw std::runtime_error("dead handle");
   return *slots_[h];
 }
-// Contract: full when slots_ reaches cap_.
+// full() when slots are filled to capacity.
 bool Pool::full() const { return (int)slots_.size() >= cap_; }
 int Pool::size() const { return (int)slots_.size(); }

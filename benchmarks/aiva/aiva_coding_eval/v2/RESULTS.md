@@ -6,4 +6,4 @@ pinned decoys, 25 turns). Score over completed tracks; `tokens_per_track`
 
 | Model | Score | Turns | Tok/track | Notes |
 |---|---|---:|---:|---|
-| _none yet_ | | | | |
+| _none yet (20-question suite; re-running)_ | | | | |
