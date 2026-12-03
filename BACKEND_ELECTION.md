@@ -227,7 +227,7 @@ partial election is a screening run and must be labeled as such.
 |---|---|---|---|
 | Inference perf | `benchmarks/inference_perf/` | decode tok/s, TTFT, VRAM, RAM, file size | 3 reps, at target ctx |
 | Archie | `benchmarks/aiva_archie_eval/` | checks passed / 24, elapsed | **×3 runs**, 32K |
-| Restaurant game | `benchmarks/aiva_webgame_eval/` | runs completed, truncation | **×3 runs** |
+| Restaurant game | `benchmarks/aiva/aiva_webgame_eval/` | runs completed, truncation | **×3 runs** |
 | Canvas | `benchmarks/aiva_canvas_eval/` | `check_score`, `valid_rate`, `structural` | read structural, not check alone |
 | BFCL V4 | `benchmarks/official/bfcl/` | category rates | required for tool validity |
 | IFEval | `benchmarks/official/ifeval/` | strict, loose | 541 prompts |
