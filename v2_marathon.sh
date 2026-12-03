@@ -11,9 +11,9 @@ echo $$ > "$LOCK"
 trap 'rm -f "$LOCK"' EXIT
 SCORECARD=/home/oppa-ai/AGi/diagnostic/scorecard
 VENV=/home/oppa-ai/AGi/AIVA/.venv/bin/python
-ARCHIE=$SCORECARD/benchmarks/aiva_archie_eval/v2/archie_eval.py
+ARCHIE=$SCORECARD/benchmarks/aiva/aiva_archie_eval/v2/archie_eval.py
 RESTAU=$SCORECARD/benchmarks/aiva/aiva_webgame_eval/v2/restaurant_eval.py
-ARCHIE_OUT=$SCORECARD/benchmarks/aiva_archie_eval/v2/results
+ARCHIE_OUT=$SCORECARD/benchmarks/aiva/aiva_archie_eval/v2/results
 RESTAU_OUT=$SCORECARD/benchmarks/aiva/aiva_webgame_eval/v2/results
 RUST=/home/oppa-ai/RustingStrata/target/release/rustingstrata
 LLAMA=/home/oppa-ai/llama.cpp/build/bin/llama-server

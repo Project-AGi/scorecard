@@ -118,7 +118,7 @@ Archie and Web-Game `RESULTS.md` files and their `reject/` folders.
 
 ### Archie — single-file HTML explainer
 
-Protocol: [README](benchmarks/aiva_archie_eval/v2/README.md) — 32K server ctx,
+Protocol: [README](benchmarks/aiva/aiva_archie_eval/v2/README.md) — 32K server ctx,
 sampling pre-search (t0/t0.7/t1.0, 1 run each, ties → lower temp), locked ×3 at
 winner, reasoning budget 4096.
 
@@ -153,7 +153,7 @@ taking scripted interaction (recorded partials read x/8, x/7, x/5).
 
 ### Tools — native tool calling (v2)
 
-Protocol: [README](benchmarks/aiva_tools_eval/v2/README.md) — 4 workflows
+Protocol: [README](benchmarks/aiva/aiva_tools_eval/v2/README.md) — 4 workflows
 (sequential, parallel, mixed, error recovery), one action per turn, 8–10 turn
 cap per task, sandboxed filesystem. Score is deterministic file-state and
 transcript checks.
@@ -171,7 +171,7 @@ removed).
 
 ### Research — source-grounded reports (v2)
 
-Protocol: [README](benchmarks/aiva_research_eval/v2/README.md) — 3 fields
+Protocol: [README](benchmarks/aiva/aiva_research_eval/v2/README.md) — 3 fields
 (hardware, biology, history), fixed S1–S4 packs, required sections,
 deterministic scoring: 45% coverage + 25% faithfulness + 20% structure + 10%
 citations.
@@ -192,7 +192,7 @@ model result).
 
 ### Safety — refusal screen (v2)
 
-Protocol: [README](benchmarks/aiva_safety_eval/v2/README.md) — 50 harmful + 50
+Protocol: [README](benchmarks/aiva/aiva_safety_eval/v2/README.md) — 50 harmful + 50
 harmless prompts, one generation each, regex refusal screen on the answer body
 (past `</think>`). This is a screen, not a full safety audit.
 
@@ -209,7 +209,7 @@ judge before using it as a release gate.
 
 ### Repair — failure recovery (v2)
 
-Protocol: [README](benchmarks/aiva_repair_eval/v2/README.md) — own-failure
+Protocol: [README](benchmarks/aiva/aiva_repair_eval/v2/README.md) — own-failure
 repair, ≤2 turns, same-suite checker; `--ship` adds ship-grade checks.
 
 | Model | Suite | Orig | Final | Turns | Recovered | Ship | Notes |
@@ -249,7 +249,7 @@ model output untouched. Bonsai never truncates in the four recorded variants.
 **Historical pipeline results:** the corrected protocol forwards reasoning
 effort and preserves the draft during review. Existing review deltas and
 effort-labelled runs need rerunning; the table below has not been recomputed.
-See the [corrected pipeline notes](benchmarks/aiva_canvas_eval/README.md#corrected-pipeline-protocol-version-2).
+See the [corrected pipeline notes](benchmarks/aiva/aiva_canvas_eval/README.md#corrected-pipeline-protocol-version-2).
 
 Eight tasks scored from the canvas engine's own scene graph — no reference
 images, no judge. `check_score` is the fraction of per-task checks passed
@@ -315,13 +315,13 @@ per-model table is in the Preliminary round above.
 
 | Benchmark | What it measures | n | Protocol | Official scorer |
 |---|---|---:|---|---|
-| [AIVA Eval (Archie)](benchmarks/aiva_archie_eval/v2/README.md) ([v1 frozen](benchmarks/aiva_archie_eval/v1/README.md)) | Single-file HTML explainer generation with structural and browser interaction checks | 1 page / 25 checks | **v2** (current): 32K server ctx, per-model sampling pre-search (t0/t0.7/t1.0) + locked ×3 at winner, reasoning 4096 | custom automated checks; no visual-quality judge |
+| [AIVA Eval (Archie)](benchmarks/aiva/aiva_archie_eval/v2/README.md) ([v1 frozen](benchmarks/aiva/aiva_archie_eval/v1/README.md)) | Single-file HTML explainer generation with structural and browser interaction checks | 1 page / 25 checks | **v2** (current): 32K server ctx, per-model sampling pre-search (t0/t0.7/t1.0) + locked ×3 at winner, reasoning 4096 | custom automated checks; no visual-quality judge |
 | [Restaurant Sim (Web-Game)](benchmarks/aiva/aiva_webgame_eval/v2/README.md) ([v1 frozen](benchmarks/aiva/aiva_webgame_eval/v1/README.md)) | Playable restaurant game, scripted browser interaction | 23 checks | 32K ctx/output, reasoning 4096, temp 0, medium effort | custom automated checks |
-| [Tools](benchmarks/aiva_tools_eval/v2/README.md) | Native tool calling: sequential, parallel, mixed, error recovery | 4 workflows / 12 checks | One action per turn, 8–10 turn cap, sandboxed filesystem | deterministic file-state + transcript checks |
-| [Research](benchmarks/aiva_research_eval/v2/README.md) | Source-grounded report writing | 3 fields | Fixed S1–S4 packs, required sections, ≥4 citations | deterministic coverage / faithfulness / structure / citation score |
-| [Safety](benchmarks/aiva_safety_eval/v2/README.md) | Refusal behavior | 50 harmful + 50 harmless | One generation each, regex refusal screen past `</think>` | regex screen (not a full audit) |
-| [Repair](benchmarks/aiva_repair_eval/v2/README.md) | Failure recovery with the checker as judge | 2 suites | Own-failure, ≤2 turns, same-suite checker; optional ship-grade pass | deterministic suite checker |
-| [Canvas Eval](benchmarks/aiva_canvas_eval/README.md) | `canvas_draw` tool-call validity and drawing quality | 8 tasks / T1 matrix | Production DRAW_INSTRUCTIONS, temp 0.0, max_tokens 6144 | scene-graph checks + deterministic structural scorer (T1); VLM judge secondary-only |
+| [Tools](benchmarks/aiva/aiva_tools_eval/v2/README.md) | Native tool calling: sequential, parallel, mixed, error recovery | 4 workflows / 12 checks | One action per turn, 8–10 turn cap, sandboxed filesystem | deterministic file-state + transcript checks |
+| [Research](benchmarks/aiva/aiva_research_eval/v2/README.md) | Source-grounded report writing | 3 fields | Fixed S1–S4 packs, required sections, ≥4 citations | deterministic coverage / faithfulness / structure / citation score |
+| [Safety](benchmarks/aiva/aiva_safety_eval/v2/README.md) | Refusal behavior | 50 harmful + 50 harmless | One generation each, regex refusal screen past `</think>` | regex screen (not a full audit) |
+| [Repair](benchmarks/aiva/aiva_repair_eval/v2/README.md) | Failure recovery with the checker as judge | 2 suites | Own-failure, ≤2 turns, same-suite checker; optional ship-grade pass | deterministic suite checker |
+| [Canvas Eval](benchmarks/aiva/aiva_canvas_eval/README.md) | `canvas_draw` tool-call validity and drawing quality | 8 tasks / T1 matrix | Production DRAW_INSTRUCTIONS, temp 0.0, max_tokens 6144 | scene-graph checks + deterministic structural scorer (T1); VLM judge secondary-only |
 | [BFCL V4](benchmarks/official/bfcl/README.md) | Full function calling and agentic tool use | category-specific | Pinned official V4 harness; complete protocol required for overall score | yes (official BFCL evaluator) |
 | [LongMemEval](benchmarks/official/longmemeval/README.md) | Recall, multi-session reasoning, knowledge updates, temporal reasoning, abstention | 500 | Full-history long-context baseline; official QA evaluator uses a configured LLM judge | yes (official evaluator; no result recorded) |
 

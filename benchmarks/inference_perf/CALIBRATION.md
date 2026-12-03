@@ -236,10 +236,10 @@ Restart RS at the eval protocol first: **Archie x3** = `ctx 16384`,
 ```bash
 cd diagnostic/scorecard
 for i in 1 2 3; do
-  ../../AIVA/.venv/bin/python benchmarks/aiva_archie_eval/archie_eval.py \
+  ../../AIVA/.venv/bin/python benchmarks/aiva/aiva_archie_eval/archie_eval.py \
     --base-url http://127.0.0.1:8081/v1 --model <alias> \
     --backend rustingstrata --no-reasoning-effort \
-    --output benchmarks/aiva_archie_eval/results/<model>-archie-run$i \
+    --output benchmarks/aiva/aiva_archie_eval/results/<model>-archie-run$i \
     --label <model>-archie-run$i
 done
 
