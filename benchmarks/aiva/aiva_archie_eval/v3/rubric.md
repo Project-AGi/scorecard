@@ -7,9 +7,10 @@ giving specific evidence. Report all category scores and their mean; do
 not invent judge scores from static checks. Keep the automated pass
 fraction separate.
 
-- Diagram correctness: the flow matches the prompt's 14 steps in order
-  (goal → GoalRunner → mode → research → DAG → sandbox → verify →
-  repair loop → ApprovalGate → live → verify/rollback → learn → done).
+- Diagram correctness: the flow matches Aidon's actual architecture as
+  in the snapshot (goal → GoalRunner → mode → research/recall → DAG →
+  sandbox → verify → repair loop → ApprovalGate → live →
+  verify/rollback → learn → done).
 - Diagram completeness: every component that matters is a node; nothing
   structural is missing (mode branch, repair cycle, gate-before-live).
 - Mermaid validity: renders cleanly, labels readable, no broken edges or
