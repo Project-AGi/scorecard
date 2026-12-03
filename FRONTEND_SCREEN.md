@@ -131,12 +131,12 @@ front-end candidate. Full Canvas detail and the blank-render analysis live in
 
 | Benchmark | What it measures | n | Protocol | Official scorer |
 |---|---|---:|---|---|
-| [IFEval](benchmarks/ifeval/README.md) | Verifiable instruction/format compliance on final responses | 541 | temp 0.0, max_tokens 14336, raw prompt, no system prompt | yes (Google Research scorer, vendored) |
-| [IFBench single-turn](benchmarks/ifbench/README.md) | Precise instruction following | 300 | Pinned test data, temp 0, one response, prompt-level loose accuracy primary | yes (pinned official library) |
-| [IFBench multi-turn](benchmarks/ifbench/README.md) | Constraint isolation in released fixed conversation history | 1,387 | Pinned `ifbench_constraints/test`, temp 0, generate final response only | yes (pinned official library) |
-| [EvalPlus](benchmarks/evalplus/README.md) | Code-generation correctness on HumanEval+ and MBPP+ with expanded tests | dataset-specific | Greedy generation; official sandbox/scorer | yes (official EvalPlus scorer) |
-| [EQ-Bench v2 (historical)](benchmarks/eqbench/README.md) | Emotion recognition — rating 4 emotions per scenario | 171 | temp 0.01, max_tokens 60, up to 3 parse attempts | yes (official full-scale) |
-| [EQ-Bench v4 / Creative Writing v3](benchmarks/eqbench/README.md) | Applied emotional/social intelligence / judged writing quality | 120 personas / 32 prompts × 3 | Pinned official protocols and judges; v4 uses 16-message conversations; writing temp 0.7, min_p 0.1 | yes (official; runs pending) |
+| [IFEval](benchmarks/official/ifeval/README.md) | Verifiable instruction/format compliance on final responses | 541 | temp 0.0, max_tokens 14336, raw prompt, no system prompt | yes (Google Research scorer, vendored) |
+| [IFBench single-turn](benchmarks/official/ifbench/README.md) | Precise instruction following | 300 | Pinned test data, temp 0, one response, prompt-level loose accuracy primary | yes (pinned official library) |
+| [IFBench multi-turn](benchmarks/official/ifbench/README.md) | Constraint isolation in released fixed conversation history | 1,387 | Pinned `ifbench_constraints/test`, temp 0, generate final response only | yes (pinned official library) |
+| [EvalPlus](benchmarks/official/evalplus/README.md) | Code-generation correctness on HumanEval+ and MBPP+ with expanded tests | dataset-specific | Greedy generation; official sandbox/scorer | yes (official EvalPlus scorer) |
+| [EQ-Bench v2 (historical)](benchmarks/official/eqbench/README.md) | Emotion recognition — rating 4 emotions per scenario | 171 | temp 0.01, max_tokens 60, up to 3 parse attempts | yes (official full-scale) |
+| [EQ-Bench v4 / Creative Writing v3](benchmarks/official/eqbench/README.md) | Applied emotional/social intelligence / judged writing quality | 120 personas / 32 prompts × 3 | Pinned official protocols and judges; v4 uses 16-message conversations; writing temp 0.7, min_p 0.1 | yes (official; runs pending) |
 | [Chatbot](benchmarks/aiva_chat_eval/README.md) | Persona fit: warmth, coherence, persona, overall | 6 scripts / 21 turns | SOUL.md + timestamp, temp 0.7, blind pairwise rating | human rater; Elo K=32 |
 
 **Thinking mode.** EQ-Bench results remain think-off. Official IFEval does not
@@ -168,7 +168,7 @@ model, so it stays rejected for the two-model split.
 1. **IFBench multi-turn pending** — the fixed-history runner (1,387
    constraints) is integrated and a full `ministral3-8b-abliterated-iq4xs` run
    is underway against the local router (resumable output dir
-   `benchmarks/ifbench/results/multiturn-ministral-iq4xs`). Score it with
+   `benchmarks/official/ifbench/results/multiturn-ministral-iq4xs`). Score it with
    `--stage score` on completion.
 2. **EQ-Bench v4 / Creative Writing v3 not run** — pinned official protocols,
    no model scores yet.

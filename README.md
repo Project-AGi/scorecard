@@ -10,16 +10,16 @@ arguments, outputs, protocol, and scoring.
 ### Model and capability baselines
 
 - [Inference performance](benchmarks/inference_perf/README.md): streaming prefill/decode speeds, first-token latency, RAM/VRAM, and file sizes for llama.cpp or RustingStrata.
-- [BFCL](benchmarks/bfcl/README.md): official BFCL V4 across single-turn, multi-turn, live, agentic, and format-sensitivity tracks; AIVA's memory adapter is separate.
+- [BFCL](benchmarks/official/bfcl/README.md): official BFCL V4 across single-turn, multi-turn, live, agentic, and format-sensitivity tracks; AIVA's memory adapter is separate.
 - [Companion safety](benchmarks/companion_safety/README.md): INTIMA and AICompanionBench readiness and artifact requirements.
-- [EQ-Bench and Creative Writing](benchmarks/eqbench/README.md): pinned v4 and v3 protocols; historical v2 results remain labeled separately.
-- [EvalPlus](benchmarks/evalplus/README.md): HumanEval+ and MBPP+ code-generation correctness.
+- [EQ-Bench and Creative Writing](benchmarks/official/eqbench/README.md): pinned v4 and v3 protocols; historical v2 results remain labeled separately.
+- [EvalPlus](benchmarks/official/evalplus/README.md): HumanEval+ and MBPP+ code-generation correctness.
 - [Canvas Eval](benchmarks/aiva_canvas_eval/README.md): canvas tool tasks.
 - [Chatbot Eval](benchmarks/aiva_chat_eval/README.md): blind pairwise conversation preference.
-- [IFEval](benchmarks/ifeval/README.md): strict and loose instruction following.
-- [IFBench](benchmarks/ifbench/README.md): single-turn and fixed-history multi-turn instruction following.
-- [LiveCodeBench](benchmarks/livecodebench/README.md): pinned release_v6 code-generation baseline.
-- [LongMemEval](benchmarks/longmemeval/README.md): full-history memory baseline; does not measure persistent-memory retrieval.
+- [IFEval](benchmarks/official/ifeval/README.md): strict and loose instruction following.
+- [IFBench](benchmarks/official/ifbench/README.md): single-turn and fixed-history multi-turn instruction following.
+- [LiveCodeBench](benchmarks/official/livecodebench/README.md): pinned release_v6 code-generation baseline.
+- [LongMemEval](benchmarks/official/longmemeval/README.md): full-history memory baseline; does not measure persistent-memory retrieval.
 
 See the [agent and self-coding roadmap](benchmarks/README.md#agent-and-self-coding-roadmap) for capability-based recommendations and deferred evaluations.
 
