@@ -18,7 +18,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1] / "aiva_archie_eval" / "v2"
+ROOT = Path(__file__).resolve().parents[1] / "aiva" / "aiva_archie_eval" / "v2"
 SPEC = importlib.util.spec_from_file_location("aiva_archie_eval_v2", ROOT / "archie_eval.py")
 ARCHIE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ARCHIE)

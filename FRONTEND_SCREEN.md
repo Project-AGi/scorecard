@@ -137,7 +137,7 @@ front-end candidate. Full Canvas detail and the blank-render analysis live in
 | [EvalPlus](benchmarks/official/evalplus/README.md) | Code-generation correctness on HumanEval+ and MBPP+ with expanded tests | dataset-specific | Greedy generation; official sandbox/scorer | yes (official EvalPlus scorer) |
 | [EQ-Bench v2 (historical)](benchmarks/official/eqbench/README.md) | Emotion recognition — rating 4 emotions per scenario | 171 | temp 0.01, max_tokens 60, up to 3 parse attempts | yes (official full-scale) |
 | [EQ-Bench v4 / Creative Writing v3](benchmarks/official/eqbench/README.md) | Applied emotional/social intelligence / judged writing quality | 120 personas / 32 prompts × 3 | Pinned official protocols and judges; v4 uses 16-message conversations; writing temp 0.7, min_p 0.1 | yes (official; runs pending) |
-| [Chatbot](benchmarks/aiva_chat_eval/README.md) | Persona fit: warmth, coherence, persona, overall | 6 scripts / 21 turns | SOUL.md + timestamp, temp 0.7, blind pairwise rating | human rater; Elo K=32 |
+| [Chatbot](benchmarks/aiva/aiva_chat_eval/README.md) | Persona fit: warmth, coherence, persona, overall | 6 scripts / 21 turns | SOUL.md + timestamp, temp 0.7, blind pairwise rating | human rater; Elo K=32 |
 
 **Thinking mode.** EQ-Bench results remain think-off. Official IFEval does not
 prescribe a thinking mode; the current protocol uses each endpoint's normal
