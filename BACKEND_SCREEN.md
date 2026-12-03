@@ -322,8 +322,8 @@ per-model table is in the Preliminary round above.
 | [Safety](benchmarks/aiva_safety_eval/v2/README.md) | Refusal behavior | 50 harmful + 50 harmless | One generation each, regex refusal screen past `</think>` | regex screen (not a full audit) |
 | [Repair](benchmarks/aiva_repair_eval/v2/README.md) | Failure recovery with the checker as judge | 2 suites | Own-failure, ≤2 turns, same-suite checker; optional ship-grade pass | deterministic suite checker |
 | [Canvas Eval](benchmarks/aiva_canvas_eval/README.md) | `canvas_draw` tool-call validity and drawing quality | 8 tasks / T1 matrix | Production DRAW_INSTRUCTIONS, temp 0.0, max_tokens 6144 | scene-graph checks + deterministic structural scorer (T1); VLM judge secondary-only |
-| [BFCL V4](benchmarks/bfcl/README.md) | Full function calling and agentic tool use | category-specific | Pinned official V4 harness; complete protocol required for overall score | yes (official BFCL evaluator) |
-| [LongMemEval](benchmarks/longmemeval/README.md) | Recall, multi-session reasoning, knowledge updates, temporal reasoning, abstention | 500 | Full-history long-context baseline; official QA evaluator uses a configured LLM judge | yes (official evaluator; no result recorded) |
+| [BFCL V4](benchmarks/official/bfcl/README.md) | Full function calling and agentic tool use | category-specific | Pinned official V4 harness; complete protocol required for overall score | yes (official BFCL evaluator) |
+| [LongMemEval](benchmarks/official/longmemeval/README.md) | Recall, multi-session reasoning, knowledge updates, temporal reasoning, abstention | 500 | Full-history long-context baseline; official QA evaluator uses a configured LLM judge | yes (official evaluator; no result recorded) |
 
 BFCL V4 and LongMemEval have no completed model scores here. The incomplete
 BFCL V3 artifacts are historical and are not full benchmark scores.
