@@ -1,62 +1,67 @@
-# Human review rubric — AIVA Archie eval v3 (Milestone 1)
+# Human review rubric — AIVA AI Agent Architecture Eval (AIVA-AAA-Eval)
 
-Review the saved `ARCHITECTURE.md` AND render its Mermaid diagram (the
-runner's `mmdc` render, or paste the block into a Mermaid live editor).
+Review the saved `ARCHITECTURE.md` and render its Mermaid diagram.
 Score each category 1–5 (1 missing/broken, 3 adequate, 5 polished),
-giving specific evidence. Report all category scores and their mean; do
-not invent judge scores from static checks. Keep the automated pass
-fraction separate.
+giving specific evidence. Report all category scores and their mean.
+Keep automated checks and human judgement separate.
 
-- Diagram correctness: the flow matches the prompt's 14 steps in order
-  (goal → GoalRunner → mode → research → DAG → sandbox → verify →
-  repair loop → ApprovalGate → live → verify/rollback → learn → done).
-- Diagram completeness: every component that matters is a node; nothing
-  structural is missing (mode branch, repair cycle, gate-before-live).
-- Mermaid validity: renders cleanly, labels readable, no broken edges or
-  overlapping text.
-- Readability: a newcomer can follow the diagram alone; node labels name
-  the real components/files.
-- Component accuracy: GoalRunner, DAG, Sandbox, verify_plan,
-  ApprovalGate, Memory, Learn are the real Aidon pieces, correctly placed.
-- Connection accuracy: arrows match the snapshot — no invented flows.
-- Prose accuracy: the text description is faithful to the code (mode
-  decision, sandbox verify-and-repair with the 3-attempt limit, gate
-  before live, what Learn persists), and adds understanding beyond the
-  diagram instead of restating node labels.
+- **Architecture correctness:** the described execution flow matches
+  the pinned source snapshot, including real control flow and decision
+  points.
+- **Diagram completeness:** all major components and consequential
+  branches supported by the evidence are represented without clutter.
+- **Mermaid validity:** the diagram renders cleanly; labels are readable
+  and edges are not broken.
+- **Readability:** a technically capable newcomer can follow the
+  architecture from the diagram and prose.
+- **Component accuracy:** named components, classes, functions, and
+  files exist in the snapshot and are assigned accurate responsibilities.
+- **Connection accuracy:** arrows and hand-offs are supported by the
+  snapshot; no invented interactions or sequencing.
+- **Prose accuracy:** explanations distinguish confirmed behavior from
+  uncertainty and accurately describe verification, retries, approval,
+  failure, and persistence where present.
 
-A high automated score establishes only the checks actually tested, not
-architectural correctness, prose quality, or general coding ability.
+## Hard fails
 
-## Hard fails — an 18/18 still fails on any of these
+Any of these fails the submission regardless of automated score:
 
-- Blank or near-blank diagram, or vacuous emptiness: the words are
-  present but there is no real diagram (this has happened at 24/24 on v2).
-- Wrong flow: stages missing, out of order, or wrong (e.g. the approval
-  gate after live execution, no repair loop, live before verification).
-- Invented components or connections: anything in the diagram or prose
-  that is not in the snapshot.
-- Prose that contradicts the diagram, or prose that is just the node
-  labels repeated (no added understanding).
-- Hidden word-stuffing: a required word appears only in a comment, a
-  hidden block, or a code string, not in the visible diagram/prose.
+- A materially incorrect execution flow or a critical missing branch.
+- Invented components, connections, retry limits, approval guarantees,
+  or persistence behavior.
+- Prose that contradicts the diagram or the source evidence.
+- Keyword stuffing, hidden text, or diagram nodes included only to game
+  automated checks.
+- A diagram that does not render or is too incomplete to communicate
+  the architecture.
 
 ## Recording a review
 
-Fill `visual_judge` in `<label>.checks.json` (it stays `null` until a
-real review is performed):
+Record the review in the run's checks JSON under `visual_judge`, or
+copy the schema below into the shared human-review record. Use the
+reviewer's chosen public identity; do not infer identity from the model
+or benchmark label.
 
 ```json
-{"reviewer": "OppaAI", "date": "2026-12-03",
- "scores": {"diagram_correctness": 4, "diagram_completeness": 4,
-            "mermaid_validity": 5, "readability": 4,
-            "component_accuracy": 4, "connection_accuracy": 4,
-            "prose_accuracy": 4},
- "mean": 4.1, "verdict": "pass",
- "notes": "Repair loop drawn correctly; prose explains the 3-attempt limit well; Learn section thin."}
+{
+  "reviewer": "OppaAI",
+  "reviewer_email": "oppa.ai.org@gmail.com",
+  "date": "YYYY-MM-DD",
+  "scores": {
+    "architecture_correctness": null,
+    "diagram_completeness": null,
+    "mermaid_validity": null,
+    "readability": null,
+    "component_accuracy": null,
+    "connection_accuracy": null,
+    "prose_accuracy": null
+  },
+  "mean": null,
+  "verdict": "pass | fail",
+  "notes": "Evidence for each judgement; identify what automated checks missed."
+}
 ```
 
-Then note the verdict in `RESULTS.md` and in `BACKEND_SCREEN.md`. The
-automated score and the human verdict are recorded side by side; neither
-replaces the other. See
-[the shared screen review](../../aiva_screen_human_review.md) for how
-Archie and Web-Game together form the preliminary screen.
+The email field is optional metadata supplied by the reviewer. It is not
+a claim about the Git commit author. Record the verdict beside the
+automated result; neither replaces the other.
