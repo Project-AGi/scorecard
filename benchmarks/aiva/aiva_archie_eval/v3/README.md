@@ -95,7 +95,10 @@ well enough to make it work.
 
 ## Human review (required)
 
-The automated checks are presence checks — a high score has been
+The automated diagram checks parse the Mermaid block into a graph and
+validate nodes, edges, and cycles — the repair loop must be a real cycle
+back to the sandbox, not just the words "repair" and "sandbox" in the
+diagram. The prose checks are presence checks, and a high score has been
 vacuous emptiness before. An 18/18 without a recorded human review is
 an unreviewed score, not a pass. Review the saved `ARCHITECTURE.md`
 and its rendered diagram against [rubric.md](rubric.md), then fill

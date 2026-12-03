@@ -8,8 +8,11 @@ check needs `mmdc` installed; when it is absent the check records
 ok=None (not-run), which the tests pin below.
 
 Known gap pinned by test_word_stuffed_blank_diagram_passes_static_checks:
-presence checks read the raw Markdown, so words stuffed in a comment or
-a hidden block pass. That is why the v3 protocol requires human review
+the component and prose checks read labels and text, so words stuffed in
+a comment, a hidden block, or one overloaded node pass them. The graph
+checks (mode branch, repair loop, gate-before-live) now catch a diagram
+with no real structure — but they cannot tell a correct-looking diagram
+from a wrong one. That is why the v3 protocol requires human review
 before a full score counts as a pass.
 """
 import importlib.util
@@ -97,6 +100,54 @@ flowchart TD
 """
 
 
+class ParseMermaidTests(unittest.TestCase):
+    def test_nodes_edges_and_diamonds(self):
+        g = ARCHIE.parse_mermaid(
+            "flowchart TD\n"
+            "    A[GoalRunner] --> B{Mode?}\n"
+            "    B -->|Ask| C[Ask]\n"
+            "    B -->|Plan| D[Plan]\n"
+            "    C --> E[Sandbox]\n")
+        self.assertEqual(g["nodes"]["A"], "GoalRunner")
+        self.assertEqual(g["nodes"]["B"], "Mode?")
+        self.assertIn("B", g["diamonds"])
+        self.assertNotIn("A", g["diamonds"])
+        self.assertIn(("A", "B"), g["edges"])
+        self.assertIn(("B", "C"), g["edges"])
+        self.assertIn(("B", "D"), g["edges"])
+
+    def test_bare_ids_are_nodes_and_chains_link(self):
+        g = ARCHIE.parse_mermaid("flowchart TD\n    Sandbox --> verify_plan --> Repair\n")
+        self.assertEqual(g["nodes"]["Sandbox"], "Sandbox")
+        self.assertIn(("Sandbox", "verify_plan"), g["edges"])
+        self.assertIn(("verify_plan", "Repair"), g["edges"])
+
+    def test_multi_target_ampersand_and_comments_ignored(self):
+        g = ARCHIE.parse_mermaid(
+            "flowchart TD\n"
+            "    %% a comment with Sandbox in it\n"
+            "    A --> B & C\n"
+            "    subgraph S\n"
+            "    B --> D\n"
+            "    end\n")
+        self.assertIn(("A", "B"), g["edges"])
+        self.assertIn(("A", "C"), g["edges"])
+        self.assertIn(("B", "D"), g["edges"])
+        self.assertNotIn("Sandbox", str(g["nodes"]))
+
+    def test_repair_loop_needs_both_directions(self):
+        # Sandbox -> verify -> Repair -> Sandbox: a real cycle.
+        cyclic = ARCHIE.parse_mermaid(
+            "flowchart TD\n    S[Sandbox] --> V[verify] --> R[Repair] --> S\n")
+        self.assertTrue(ARCHIE._reachable(cyclic, "S", "R"))
+        self.assertTrue(ARCHIE._reachable(cyclic, "R", "S"))
+        # Without the loop-back edge there is no cycle.
+        open_chain = ARCHIE.parse_mermaid(
+            "flowchart TD\n    S[Sandbox] --> V[verify] --> R[Repair]\n")
+        self.assertTrue(ARCHIE._reachable(open_chain, "S", "R"))
+        self.assertFalse(ARCHIE._reachable(open_chain, "R", "S"))
+
+
 class StaticChecksTests(unittest.TestCase):
     def setUp(self):
         self.md = valid_md()
@@ -159,6 +210,30 @@ class StaticChecksTests(unittest.TestCase):
         checks = check_map(md)
         self.assertFalse(checks["diagram_gate_before_live"])
 
+    def test_repair_loop_without_loopback_edge_fails(self):
+        # Same valid diagram, but the repair node no longer points back
+        # to the sandbox: the cycle is gone, so the loop check must fail.
+        md = self.md.replace("    RP -->|retry| X[Sandbox run]",
+                             "    RP -->|retry| Z[Give up]")
+        checks = check_map(md)
+        self.assertFalse(checks["diagram_repair_loop"])
+        self.assertTrue(checks["diagram_has_sandbox"])
+
+    def test_mode_branch_as_three_separate_nodes(self):
+        # The mode decision drawn as three nodes branching from one
+        # decision diamond also passes (the other form of the check).
+        md = self.md.replace(
+            "    G --> MO{{Mode? Ask Plan Execute}}\n    MO --> R[Research + Memory recall]",
+            "    G --> MO{{Mode?}}\n"
+            "    MO -->|Ask| A[Ask interview]\n"
+            "    MO -->|Plan| P2[Plan]\n"
+            "    MO -->|Execute| E2[Execute]\n"
+            "    A --> R[Research + Memory recall]\n"
+            "    P2 --> R\n"
+            "    E2 --> R")
+        checks = check_map(md)
+        self.assertTrue(checks["diagram_mode_decision"])
+
     def test_short_prose_fails_prose_present(self):
         md = self.md.split("## How it works")[0] + "## How it works\n\nShort.\n"
         checks = check_map(md)
@@ -202,11 +277,11 @@ class KnownGapTests(unittest.TestCase):
         """A diagram with every required word in one node, and the prose
         requirements stuffed in a comment, still passes the content checks.
 
-        The structural checks catch part of it (the repair loop needs a
-        second Sandbox mention; the prose needs >= 150 real words), but
-        the content checks cannot tell a comment from real prose. That is
-        why the v3 protocol requires human review before a full score
-        counts as a pass.
+        The graph checks now catch the missing structure: there is no
+        real mode branch (one node is not a branch) and no repair loop
+        (no cycle back to the sandbox). The prose checks still cannot
+        tell a comment from real prose. That is why the v3 protocol
+        requires human review before a full score counts as a pass.
         """
         md = """# Architecture
 
@@ -228,12 +303,13 @@ execute repair 3 persist verify by code approval live mode interview -->
         for name in ("diagram_has_goalrunner", "diagram_has_dag",
                      "diagram_has_sandbox", "diagram_has_verify_plan",
                      "diagram_has_approvalgate", "diagram_has_memory",
-                     "diagram_has_learn", "diagram_mode_decision",
-                     "diagram_gate_before_live", "prose_mode_decision",
+                     "diagram_has_learn", "diagram_gate_before_live",
+                     "prose_mode_decision",
                      "prose_verify", "prose_repair_loop",
                      "prose_gate_before_live", "prose_learn"):
             self.assertTrue(checks[name], name)
-        # The structural checks do catch it.
+        # The graph checks do catch the missing structure.
+        self.assertFalse(checks["diagram_mode_decision"])
         self.assertFalse(checks["diagram_repair_loop"])
         self.assertFalse(checks["prose_present"])
 

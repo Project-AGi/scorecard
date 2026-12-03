@@ -226,11 +226,111 @@ def mermaid_render_check(mermaid_src: str) -> dict:
                 "detail": f"render check error: {e}"}
 
 
+def parse_mermaid(mermaid_src: str) -> dict:
+    """Parse a Mermaid flowchart into nodes and edges.
+
+    Returns {"nodes": {id: label}, "diamonds": {id, ...},
+    "edges": [(from_id, to_id), ...]}. Node labels are the bracket text
+    (or the id itself for bare nodes). Subgraphs, styles, classes, and
+    comments are ignored. Edge labels are ignored — only the endpoints
+    matter. A node that appears only as an edge endpoint is a node with
+    label = its id.
+    """
+    node_re = re.compile(
+        r"([A-Za-z_][\w]*)\s*"
+        r"(?:\[\[([^\]]*)\]\]|\[([^\]]*)\]|\{\{([^}]*)\}\}|\{([^}]*)\}|"
+        r"\(\(\(([^)]*)\)\)\)|\(\(([^)]*)\)\)|\(\[([^\]]*)\]\)|"
+        r">([^]]*)\]|\[/([^/]*)/\]|\[\\([^\\]*)\\\])")
+    edge_re = re.compile(
+        r"([A-Za-z_][\w]*)\s*"
+        r"(?:--[^>\n]*?-->|-->|-\.+-*>|==+>|---)"
+        r"\s*(?:\|[^|]*\|\s*)?"  # optional |label| after the arrow
+        r"([A-Za-z_][\w]*)")
+    nodes: dict[str, str] = {}
+    diamonds: set[str] = set()
+    edges: list[tuple[str, str]] = []
+    for raw in mermaid_src.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("%%"):
+            continue
+        low = line.lower()
+        if low.startswith(("flowchart", "graph", "subgraph", "end",
+                           "style", "classdef", "class ", "linkstyle",
+                           "click", "direction")):
+            continue
+
+        def _cap(m):
+            nid = m.group(1)
+            label = next((g for g in m.groups()[1:] if g is not None), "")
+            label = label.strip()
+            # Groups 4 ({...}) and 5 ({{...}}) are decision diamonds.
+            if m.group(4) is not None or m.group(5) is not None:
+                diamonds.add(nid)
+            if nid not in nodes:
+                nodes[nid] = label or nid
+            return nid  # keep the id, drop the bracketed label
+
+        line = node_re.sub(_cap, line)
+        # Extract edges. Use a manual loop (not finditer) so chains
+        # (A --> B --> C) re-match the middle node as the next "from".
+        pos = 0
+        while True:
+            m = edge_re.search(line, pos)
+            if not m:
+                break
+            src, dst = m.group(1), m.group(2)
+            edges.append((src, dst))
+            # Multi-target: "A --> B & C" also means A -> C.
+            rest = line[m.end():]
+            while True:
+                mm = re.match(r"\s*&\s*([A-Za-z_][\w]*)", rest)
+                if not mm:
+                    break
+                edges.append((src, mm.group(1)))
+                rest = rest[mm.end():]
+            # Resume at the "to" node so a chain re-matches it as "from".
+            pos = m.start(2)
+    for src, dst in edges:
+        nodes.setdefault(src, src)
+        nodes.setdefault(dst, dst)
+    return {"nodes": nodes, "diamonds": diamonds, "edges": edges}
+
+
+def _find_node(graph: dict, substr: str) -> str | None:
+    """First node id whose label contains substr (case-insensitive)."""
+    sub = substr.lower()
+    for nid, label in graph["nodes"].items():
+        if sub in label.lower():
+            return nid
+    return None
+
+
+def _reachable(graph: dict, start: str, target: str) -> bool:
+    """True if target is reachable from start via >= 1 directed edge."""
+    adj: dict[str, list[str]] = {}
+    for a, b in graph["edges"]:
+        adj.setdefault(a, []).append(b)
+    seen: set[str] = set()
+    stack = list(adj.get(start, []))
+    while stack:
+        cur = stack.pop()
+        if cur == target:
+            return True
+        if cur in seen:
+            continue
+        seen.add(cur)
+        stack.extend(adj.get(cur, []))
+    return False
+
+
 def static_checks(md: str) -> list[dict]:
-    """18 checks: 12 diagram + 6 prose. Presence checks only — a high
-    score establishes only what is tested, not diagram correctness or
-    prose quality. Human review is required before a full score counts
-    as a pass (see rubric.md)."""
+    """18 checks: 12 diagram + 6 prose. The diagram checks parse the
+    Mermaid block into a graph and validate nodes, edges, and cycles —
+    a word stuffed into one node does not count as a branch or a loop.
+    The prose checks are presence checks. A high score establishes only
+    what is tested, not diagram correctness or prose quality. Human
+    review is required before a full score counts as a pass (see
+    rubric.md)."""
     out = []
     low = md.lower()
     diagram = extract_mermaid(md)
@@ -238,6 +338,7 @@ def static_checks(md: str) -> list[dict]:
     prose = prose_text(md)
     plow = prose.lower()
     prose_words = len(plow.split())
+    graph = parse_mermaid(diagram)
 
     # --- Diagram (12) ---
     out.append({"name": "has_mermaid_block",
@@ -252,28 +353,57 @@ def static_checks(md: str) -> list[dict]:
             ("approvalgate", "ApprovalGate"),
             ("memory", "Memory/recall"),
             ("learn", "Learn")]:
-        found = token in dlow
+        found = _find_node(graph, token) is not None
         out.append({"name": f"diagram_has_{token}",
                     "ok": found,
-                    "detail": f"{'found' if found else 'MISSING'}: {label}"})
-    mode_ok = all(w in dlow for w in ("ask", "plan", "execute"))
+                    "detail": f"{'found' if found else 'MISSING'}: {label} node"})
+    # Mode decision: either three separate Ask/Plan/Execute nodes that
+    # branch from a common predecessor, or a single decision-diamond node
+    # whose label names all three.
+    mode_ids = []
+    for w in ("ask", "plan", "execute"):
+        nid = _find_node(graph, w)
+        if nid is not None and nid not in mode_ids:
+            mode_ids.append(nid)
+    diamond_ok = any(
+        all(w in label.lower() for w in ("ask", "plan", "execute"))
+        for nid, label in graph["nodes"].items()
+        if nid in graph["diamonds"])
+    branch_ok = False
+    if len(mode_ids) == 3:
+        for nid in graph["nodes"]:
+            targets = {b for a, b in graph["edges"] if a == nid}
+            if len(targets & set(mode_ids)) >= 2:
+                branch_ok = True
+                break
+    mode_ok = diamond_ok or branch_ok
     out.append({"name": "diagram_mode_decision",
                 "ok": mode_ok,
                 "detail": ("Ask/Plan/Execute branch present" if mode_ok
-                           else "mode branch incomplete (need Ask, Plan, Execute)")})
-    # Repair loop: a repair node plus a second Sandbox mention (the loop
-    # re-enters the sandbox) approximates the verify-fail → repair →
-    # sandbox cycle without parsing the graph.
-    repair_ok = "repair" in dlow and dlow.count("sandbox") >= 2
+                           else "mode branch missing (need Ask, Plan, Execute as a branch or in a decision diamond)")})
+    # Repair loop: a real cycle — the sandbox reaches the repair node and
+    # the repair node reaches back to the sandbox. Two distinct nodes and
+    # a path in both directions; a single node stuffed with both words is
+    # not a loop.
+    sb = _find_node(graph, "sandbox")
+    rp = _find_node(graph, "repair")
+    repair_ok = (sb is not None and rp is not None and sb != rp
+                 and _reachable(graph, sb, rp) and _reachable(graph, rp, sb))
     out.append({"name": "diagram_repair_loop",
                 "ok": repair_ok,
-                "detail": ("repair loop present" if repair_ok
-                           else "repair loop missing (need a repair node and a return to Sandbox)")})
-    gate_ok = _before("approvalgate", "live", dlow)
+                "detail": ("repair loop present (cycle back to Sandbox)" if repair_ok
+                           else "repair loop missing (need a repair node with an edge back to Sandbox)")})
+    # Gate before live: a path from ApprovalGate to live, and no path
+    # back (the gate is strictly upstream of live execution).
+    gate = _find_node(graph, "approvalgate")
+    live = _find_node(graph, "live")
+    gate_ok = (gate is not None and live is not None and gate != live
+               and _reachable(graph, gate, live)
+               and not _reachable(graph, live, gate))
     out.append({"name": "diagram_gate_before_live",
                 "ok": gate_ok,
                 "detail": ("gate before live" if gate_ok
-                           else "ApprovalGate must appear before live execution in the flow")})
+                           else "ApprovalGate must reach live execution, with no path back")})
 
     # --- Prose (6) ---
     out.append({"name": "prose_present",
