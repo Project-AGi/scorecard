@@ -307,6 +307,45 @@ def static_checks(md: str) -> list[dict]:
     return out
 
 
+def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
+    """Execute one independently-artifacted sample at a fixed temperature."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    print(f"[{label}] requesting ARCHITECTURE.md from {a.model} at temp={temperature} ...", flush=True)
+    started = time.perf_counter()
+    md = complete(a.base_url, a.model, a.api_key, a.max_tokens,
+                  a.request_timeout, out_dir, a.think_off,
+                  a.reasoning_effort, a.no_reasoning_effort,
+                  a.reasoning_budget, a.backend, temperature=temperature)
+    (out_dir / "ARCHITECTURE.md").write_text(md)
+    checks = static_checks(md)
+    passed = sum(1 for c in checks if c.get("ok") is True)
+    failed = [c["name"] for c in checks if c.get("ok") is False]
+    not_run = [c["name"] for c in checks if c.get("ok") is None]
+    report = {"label": label, "model": a.model, "temperature": temperature,
+              "bytes": len(md), "passed": passed, "total": len(checks),
+              "failed": failed, "not_run": not_run, "checks": checks,
+              "elapsed_s": time.perf_counter() - started,
+              "visual_judge": None}
+    (out_dir / f"{label}.checks.json").write_text(json.dumps(report, indent=2))
+    (out_dir / f"{label}.meta.json").write_text(json.dumps(
+        {"model": a.model, "temperature": temperature,
+         "max_tokens": a.max_tokens,
+         "reasoning_effort": None if (a.think_off or a.no_reasoning_effort)
+         else a.reasoning_effort,
+         "think_off": a.think_off,
+         "prompt_sha256": __import__("hashlib").sha256(PROMPT.encode()).hexdigest(),
+         "snapshot_commit": "5ecbbdec4765f4775032c3decb111ad6cf5ea4c3",
+         "backend": a.backend, "reasoning_budget": a.reasoning_budget}, indent=2))
+    try:
+        g = json.loads((out_dir / "generation.json").read_text())
+        print(f"[{label}] score={passed}/{len(checks)} TTFT={g.get('ttft_s')}s "
+              f"decode={g.get('decode_tok_s')} tok/s elapsed={g.get('elapsed_s'):.1f}s",
+              flush=True)
+    except Exception:
+        print(f"[{label}] score={passed}/{len(checks)}", flush=True)
+    return report
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--base-url", required=True)
@@ -317,62 +356,54 @@ def main() -> None:
     ap.add_argument("--request-timeout", type=int, default=900)
     ap.add_argument("--backend", choices=["llamacpp", "rustingstrata"], default="llamacpp")
     ap.add_argument("--api-key", default=None)
-    ap.add_argument("--think-off", action="store_true", default=False,
-                    help="disable thinking on Qwen-family models (overrides "
-                         "--reasoning-effort)")
-    ap.add_argument("--reasoning-effort", default="medium",
-                    help="llama.cpp reasoning_effort (default: medium). "
-                         "Swift honours low/medium/xhigh; Ministral ignores it.")
-    ap.add_argument("--no-reasoning-effort", action="store_true", default=False,
-                    help="omit the reasoning_effort field (for non-llama.cpp "
-                         "backends like RustingStrata that may reject it)")
-    ap.add_argument("--reasoning-budget", type=int, default=4096,
-                    help="cap <think> tokens per request (llama.cpp "
-                         "reasoning_budget_tokens; -1 = server default/unlimited)")
+    ap.add_argument("--think-off", action="store_true", default=False)
+    ap.add_argument("--reasoning-effort", default="medium")
+    ap.add_argument("--no-reasoning-effort", action="store_true", default=False)
+    ap.add_argument("--reasoning-budget", type=int, default=4096)
+    ap.add_argument("--single-run", action="store_true",
+                    help="run one diagnostic sample only; not a comparative benchmark result")
     a = ap.parse_args()
-    api_key = a.api_key or os.environ.get("OPENAI_API_KEY", "EMPTY")
-
+    a.api_key = a.api_key or os.environ.get("OPENAI_API_KEY", "EMPTY")
     a.output.mkdir(parents=True, exist_ok=True)
-    print(f"[{a.label}] requesting ARCHITECTURE.md from {a.model} ...", flush=True)
-    started = time.perf_counter()
-    md = complete(a.base_url, a.model, api_key, a.max_tokens,
-                  a.request_timeout, a.output, a.think_off,
-                  a.reasoning_effort, a.no_reasoning_effort,
-                  a.reasoning_budget, a.backend)
-    md_path = a.output / "ARCHITECTURE.md"
-    md_path.write_text(md)
-    print(f"[{a.label}] saved {len(md)/1024:.0f} KB -> {md_path}", flush=True)
-    try:
-        g = json.loads((a.output / "generation.json").read_text())
-        print(f"[{a.label}] TTFT={g.get('ttft_s')}s decode={g.get('decode_tok_s')} tok/s "
-              f"elapsed={g.get('elapsed_s'):.1f}s finish={g.get('finish_reason')} "
-              f"vram_peak={ (g.get('vram') or {}).get('total_peak_mib') } MiB", flush=True)
-    except Exception:
-        pass
 
-    checks = static_checks(md)
-    passed = sum(1 for c in checks if c.get("ok") is True)
-    failed = [c["name"] for c in checks if c.get("ok") is False]
-    not_run = [c["name"] for c in checks if c.get("ok") is None]
-    report = {"label": a.label, "model": a.model, "base_url": a.base_url,
-              "bytes": len(md), "passed": passed, "total": len(checks),
-              "failed": failed, "not_run": not_run, "checks": checks,
-              "elapsed_s": time.perf_counter() - started,
-              # Human review goes here; see rubric.md. Stays None until a
-              # real review is performed — an 18/18 without one is not a pass.
-              "visual_judge": None}
-    (a.output / f"{a.label}.checks.json").write_text(json.dumps(report, indent=2))
-    (a.output / f"{a.label}.meta.json").write_text(json.dumps(
-        {"model": a.model, "max_tokens": a.max_tokens,
-         "reasoning_effort": None if (a.think_off or a.no_reasoning_effort)
-         else a.reasoning_effort,
-         "think_off": a.think_off, "prompt_sha256":
-         __import__("hashlib").sha256(PROMPT.encode()).hexdigest(),
-         "snapshot_commit": "5ecbbdec4765f4775032c3decb111ad6cf5ea4c3",
-         "backend": a.backend, "reasoning_budget": a.reasoning_budget}, indent=2))
-    print(f"[{a.label}] {passed}/{len(checks)} checks passed", flush=True)
-    if failed:
-        print(f"[{a.label}] FAILED: {failed}", flush=True)
+    if a.single_run:
+        report = _run_one(a, a.label, a.output / a.label, _resolve_temperature())
+        if any(c.get("ok") is False for c in report["checks"]):
+            sys.exit(1)
+        return
+
+    temperatures = [0.0, 0.7, 1.0]
+    screening = []
+    for temp in temperatures:
+        label = f"{a.label}-screen-t{str(temp).replace('.', '')}"
+        screening.append(_run_one(a, label, a.output / label, temp))
+
+    # Highest automated pass count wins; ties prefer the lower temperature.
+    winner = sorted(screening, key=lambda x: (-x["passed"], x["temperature"]))[0]
+    repeats = []
+    for n in range(1, 4):
+        label = f"{a.label}-repeat-{n}"
+        repeats.append(_run_one(a, label, a.output / label, winner["temperature"]))
+
+    summary = {
+        "eval": "AIVA-AAA-Eval",
+        "model": a.model,
+        "screening": [{"label": x["label"], "temperature": x["temperature"],
+                       "passed": x["passed"], "total": x["total"],
+                       "failed": x["failed"], "not_run": x["not_run"]}
+                      for x in screening],
+        "winner_temperature": winner["temperature"],
+        "repeats": [{"label": x["label"], "passed": x["passed"],
+                     "total": x["total"], "failed": x["failed"],
+                     "not_run": x["not_run"]} for x in repeats],
+        "human_review_required": True,
+        "visual_judge": None,
+    }
+    (a.output / "summary.json").write_text(json.dumps(summary, indent=2))
+    print(f"[{a.label}] winner temp={winner['temperature']}; "
+          f"screen scores={[x['passed'] for x in screening]}; "
+          f"repeat scores={[x['passed'] for x in repeats]}", flush=True)
+    if any(x["failed"] for x in screening + repeats):
         sys.exit(1)
 
 
