@@ -14,8 +14,8 @@ arguments, outputs, protocol, and scoring.
 - [Companion safety](benchmarks/companion_safety/README.md): INTIMA and AICompanionBench readiness and artifact requirements.
 - [EQ-Bench and Creative Writing](benchmarks/official/eqbench/README.md): pinned v4 and v3 protocols; historical v2 results remain labeled separately.
 - [EvalPlus](benchmarks/official/evalplus/README.md): HumanEval+ and MBPP+ code-generation correctness.
-- [Canvas Eval](benchmarks/aiva_canvas_eval/README.md): canvas tool tasks.
-- [Chatbot Eval](benchmarks/aiva_chat_eval/README.md): blind pairwise conversation preference.
+- [Canvas Eval](benchmarks/aiva/aiva_canvas_eval/README.md): canvas tool tasks.
+- [Chatbot Eval](benchmarks/aiva/aiva_chat_eval/README.md): blind pairwise conversation preference.
 - [IFEval](benchmarks/official/ifeval/README.md): strict and loose instruction following.
 - [IFBench](benchmarks/official/ifbench/README.md): single-turn and fixed-history multi-turn instruction following.
 - [LiveCodeBench](benchmarks/official/livecodebench/README.md): pinned release_v6 code-generation baseline.
