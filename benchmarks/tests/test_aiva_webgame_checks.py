@@ -13,7 +13,7 @@ import subprocess
 import sys
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1] / "aiva_webgame_eval" / "v2"
+ROOT = Path(__file__).resolve().parents[1] / "aiva" / "aiva_webgame_eval" / "v2"
 SPEC = importlib.util.spec_from_file_location("aiva_webgame_eval_v2", ROOT / "restaurant_eval.py")
 WEBGAME = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(WEBGAME)
