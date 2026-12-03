@@ -1,4 +1,4 @@
-"""Unit tests for the Archie v3 runner's pure functions.
+"""Unit tests for the AIVA-AAA-V3 runner's pure functions.
 
 Run with python -m unittest discover -s benchmarks/tests -v.
 
