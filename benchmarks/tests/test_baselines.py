@@ -144,7 +144,7 @@ class TransportTests(unittest.TestCase):
                   ("livecodebench", "LiveCodeBench release_v6")]
         for directory, name in suites:
             for full in (False, True):
-                out = self.root / directory / "results" / (name + str(full))
+                out = self.root / "official" / directory / "results" / (name + str(full))
                 out.mkdir(parents=True)
                 common.write_json(out / "summary.json", {
                     "suite": name, "full_run": full, "model": "fixture", "n": 10,
@@ -172,7 +172,7 @@ class TransportTests(unittest.TestCase):
             self.assertTrue(all(r["loose"] == "50% win" for r in scorecard_all.rows()))
 
     def test_bfcl_v4_mind_adapter_propagates_endpoint_failure(self):
-        sys.path.insert(0, str(common.HERE / "bfcl"))
+        sys.path.insert(0, str(common.HERE / "official" / "bfcl"))
         import mind_memory_run as runner
 
         error = runner.urllib.error.HTTPError(
@@ -241,7 +241,7 @@ class IFBenchOfficialTests(unittest.TestCase):
 @unittest.skipUnless(os.environ.get("LCB_OFFICIAL"), "set LCB_OFFICIAL for official fixture")
 class LiveCodeBenchOfficialTests(unittest.TestCase):
     def test_adapter_indexes_all_release_files_and_scores_subset(self):
-        sys.path.insert(0, str(common.HERE / "livecodebench"))
+        sys.path.insert(0, str(common.HERE / "official" / "livecodebench"))
         import livecodebench_run as runner
         previous = os.getcwd()
         self.addCleanup(os.chdir, previous)

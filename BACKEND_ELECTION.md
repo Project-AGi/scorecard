@@ -229,12 +229,12 @@ partial election is a screening run and must be labeled as such.
 | Archie | `benchmarks/aiva_archie_eval/` | checks passed / 24, elapsed | **×3 runs**, 32K |
 | Restaurant game | `benchmarks/aiva_webgame_eval/` | runs completed, truncation | **×3 runs** |
 | Canvas | `benchmarks/aiva_canvas_eval/` | `check_score`, `valid_rate`, `structural` | read structural, not check alone |
-| BFCL V4 | `benchmarks/bfcl/` | category rates | required for tool validity |
-| IFEval | `benchmarks/ifeval/` | strict, loose | 541 prompts |
-| IFBench single-turn | `benchmarks/ifbench/` | prompt-strict/loose, instruction-strict/loose | 300 prompts |
-| IFBench multi-turn | `benchmarks/ifbench/` | same, instruction-level | 1,387; long, resumable |
-| EvalPlus | `benchmarks/evalplus/` | HumanEval+ pass@1, MBPP+ pass@1 | greedy, official scorer |
-| LongMemEval | `benchmarks/longmemeval/` | full-history baseline | does not measure persistent-memory retrieval |
+| BFCL V4 | `benchmarks/official/bfcl/` | category rates | required for tool validity |
+| IFEval | `benchmarks/official/ifeval/` | strict, loose | 541 prompts |
+| IFBench single-turn | `benchmarks/official/ifbench/` | prompt-strict/loose, instruction-strict/loose | 300 prompts |
+| IFBench multi-turn | `benchmarks/official/ifbench/` | same, instruction-level | 1,387; long, resumable |
+| EvalPlus | `benchmarks/official/evalplus/` | HumanEval+ pass@1, MBPP+ pass@1 | greedy, official scorer |
+| LongMemEval | `benchmarks/official/longmemeval/` | full-history baseline | does not measure persistent-memory retrieval |
 
 Protocol rules that have bitten us before:
 
