@@ -17,6 +17,7 @@ Choose benchmarks that exercise capabilities Grace has or is preparing to add. K
 - [LongMemEval](longmemeval/README.md): full-history conversational-memory baseline; this does not test persistent-memory retrieval.
 
 - [AIVA Archie explainer](aiva_archie_eval/v2/README.md): single-file animated HTML explainer of how Grace works, with browser checks and a human-review rubric.
+- [AIVA Archie v3 (Mermaid from code)](aiva_archie_eval/v3/README.md): Mermaid architecture diagram + prose from a pinned Aidon snapshot, with 18 automated checks and a human-review rubric.
 - [Restaurant simulation game](aiva_webgame_eval/v2/README.md): cartoon restaurant game generation with a browser-tested service loop and separate visual rubric.
 - [Preliminary screen: Archie + Web-Game human review](aiva_screen_human_review.md): the two gates together — what each eliminates, the review procedure, and how verdicts are recorded.
 
