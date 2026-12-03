@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AIVA Archie eval v3 (Milestone 1): model reads the pinned Aidon snapshot
+"""AIVA-AAA-V3 (AIVA AI Agent Architecture, v3; Milestone 1): model reads the pinned Aidon snapshot
 (v3/snapshot/) and writes ARCHITECTURE.md — a Mermaid flowchart plus prose
 describing Aidon's goal-execution architecture.
 
@@ -386,7 +386,7 @@ def main() -> None:
         repeats.append(_run_one(a, label, a.output / label, winner["temperature"]))
 
     summary = {
-        "eval": "AIVA-AAA-Eval",
+        "eval": "AIVA-AAA-V3",
         "model": a.model,
         "screening": [{"label": x["label"], "temperature": x["temperature"],
                        "passed": x["passed"], "total": x["total"],
