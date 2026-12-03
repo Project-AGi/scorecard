@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""AIVA Archie eval v3 (Milestone 1): model reads the pinned Aidon snapshot
+(v3/snapshot/) and writes ARCHITECTURE.md — a Mermaid flowchart plus prose
+describing Aidon's goal-execution architecture.
+
+Usage (from the scorecard repo root on dev, after PR #25 merged):
+  python benchmarks/aiva/aiva_archie_eval/v3/archie_eval.py \
+    --base-url <openai-compatible /v1> --model <alias> \
+    --output benchmarks/aiva/aiva_archie_eval/v3/results/<label> --label <label>
+
+The prompt is prompt.md plus the pinned snapshot (README.md, TREE.md,
+STRUCTURE.md from v3/snapshot/). Server ctx 128K with q4 KV cache
+(--cache-type-k q4_0 --cache-type-v q4_0) — the production setting, so the
+eval measures the real setup. See README.md for the protocol.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SNAPSHOT = HERE / "snapshot"
+PROMPT_MD = (HERE / "prompt.md").read_text()
+SNAPSHOT_TEXT = "\n\n".join(
+    (SNAPSHOT / name).read_text()
+    for name in ("README.md", "TREE.md", "STRUCTURE.md"))
+PROMPT = (PROMPT_MD
+          + "\n\n## Pinned snapshot (Aidon, commit 5ecbbdec, 2026-11-04)\n\n"
+          + SNAPSHOT_TEXT)
+
+
+def _resolve_temperature(temperature: float | None = None) -> float:
+    """Effective sampling temperature: an explicit value wins, else the
+    AIVA_ARCHIE_TEMP env override, else greedy 0."""
+    if temperature is not None:
+        return float(temperature)
+    return float(os.environ.get("AIVA_ARCHIE_TEMP", "0"))
+
+
+def complete(base_url: str, model: str, api_key: str, max_tokens: int,
+             timeout: int, out_dir, think_off: bool = False,
+             reasoning_effort: str = "medium",
+             no_reasoning_effort: bool = False,
+             reasoning_budget: int | None = 4096,
+             backend: str = "llamacpp",
+             temperature: float | None = None) -> str:
+    url = base_url.rstrip("/") + "/chat/completions"
+    # Sampling defaults are the scorecard protocol (greedy, temp 0).
+    # Override via env for explicitly-labelled variants:
+    # AIVA_ARCHIE_TEMP, AIVA_ARCHIE_TOP_P, AIVA_ARCHIE_TOP_K, AIVA_ARCHIE_MIN_P.
+    body = {"model": model,
+            "temperature": _resolve_temperature(temperature),
+            "top_p": float(os.environ.get("AIVA_ARCHIE_TOP_P", "1")),
+            "max_tokens": max_tokens, "stream": True,
+            "messages": [{"role": "user", "content": PROMPT}]}
+    if "AIVA_ARCHIE_TOP_K" in os.environ:
+        body["top_k"] = int(os.environ["AIVA_ARCHIE_TOP_K"])
+    if "AIVA_ARCHIE_MIN_P" in os.environ:
+        body["min_p"] = float(os.environ["AIVA_ARCHIE_MIN_P"])
+    if think_off:
+        # Qwen3-family (Swift): disable thinking for format-parity runs.
+        body["chat_template_kwargs"] = {"enable_thinking": False}
+    elif not no_reasoning_effort:
+        # Native llama.cpp reasoning control (validated server-side against
+        # the template's probed levels; unsupported values get a 400).
+        body["reasoning_effort"] = reasoning_effort
+    if reasoning_budget is not None and reasoning_budget >= 0:
+        # Hard cap on <think> tokens; server closes the think block and
+        # forces the answer when exhausted. Essential for long-output tasks
+        # so thinking cannot eat the whole max_tokens budget.
+        body["thinking_budget" if backend == "rustingstrata" else "reasoning_budget_tokens"] = reasoning_budget
+    # Sample VRAM while the request is in flight (nvidia-smi, per-GPU).
+    vram_samples: list[list[int]] = []
+    vram_stop = threading.Event()
+
+    def _vram_sampler():
+        while not vram_stop.is_set():
+            try:
+                out = subprocess.check_output(
+                    ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+                    stderr=subprocess.DEVNULL, text=True, timeout=5)
+                vals = [int(x.strip()) for x in out.split() if x.strip().isdigit()]
+                if vals:
+                    vram_samples.append(vals)
+            except Exception:
+                pass
+            vram_stop.wait(1.0)
+
+    sampler = threading.Thread(target=_vram_sampler, daemon=True)
+    sampler.start()
+    req = urllib.request.Request(
+        url, data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json",
+                 "Authorization": f"Bearer {api_key}"})
+    started = time.perf_counter()
+    ttft = None
+    chunks_text = []
+    chunks_reasoning = []
+    usage = None
+    finish_reason = None
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            for raw in r:
+                line = raw.decode("utf-8", errors="replace").strip()
+                if not line or not line.startswith("data:"):
+                    continue
+                payload = line[5:].strip()
+                if payload == "[DONE]":
+                    break
+                try:
+                    obj = json.loads(payload)
+                except json.JSONDecodeError:
+                    continue
+                if usage is None and obj.get("usage"):
+                    usage = obj["usage"]
+                choice = (obj.get("choices") or [{}])[0]
+                if choice.get("finish_reason"):
+                    finish_reason = choice["finish_reason"]
+                delta = choice.get("delta") or {}
+                if delta.get("content"):
+                    if ttft is None:
+                        ttft = time.perf_counter() - started
+                    chunks_text.append(delta["content"])
+                if delta.get("reasoning_content"):
+                    chunks_reasoning.append(delta["reasoning_content"])
+    finally:
+        vram_stop.set()
+        sampler.join(timeout=5)
+    elapsed = time.perf_counter() - started
+    text = "".join(chunks_text)
+    think = "".join(chunks_reasoning)
+    data = {"choices": [{"message": {"content": text, "reasoning_content": think},
+                         "finish_reason": finish_reason}],
+            "usage": usage}
+
+    vram_summary = None
+    if vram_samples:
+        n_gpu = len(vram_samples[0])
+        peaks = [max(s[i] for s in vram_samples) for i in range(n_gpu)]
+        avgs = [round(sum(s[i] for s in vram_samples) / len(vram_samples)) for i in range(n_gpu)]
+        vram_summary = {
+            "samples": len(vram_samples),
+            "per_gpu_peak_mib": peaks,
+            "per_gpu_avg_mib": avgs,
+            "total_peak_mib": sum(peaks),
+            "total_avg_mib": sum(avgs),
+        }
+    comp_tokens = (usage or {}).get("completion_tokens")
+    decode_time = (elapsed - ttft) if (ttft is not None and elapsed > ttft) else None
+    throughput = (round(comp_tokens / decode_time, 2) if (comp_tokens and decode_time) else None)
+    (out_dir / "generation.json").write_text(json.dumps({
+        "elapsed_s": elapsed, "ttft_s": (round(ttft, 4) if ttft is not None else None),
+        "decode_time_s": (round(decode_time, 4) if decode_time is not None else None),
+        "decode_tok_s": throughput,
+        "usage": usage,
+        "finish_reason": finish_reason,
+        "vram": vram_summary,
+        "request": body, "response": data,
+    }, indent=2))
+    msg = data["choices"][0]["message"]
+    text = msg.get("content", "")
+    # save any stripped thinking trace for diagnostics (not scored)
+    think = msg.get("reasoning_content", "")
+    if think:
+        (out_dir / "thinking.txt").write_text(think if isinstance(think, str) else json.dumps(think))
+        print(f"[diag] saved {len(think)} chars of reasoning_content", flush=True)
+    # strip accidental fences around the whole Markdown file
+    m = re.search(r"```(?:markdown|md)?\s*(.*?)```", text, re.S | re.I)
+    if m and "# " in m.group(1):
+        return m.group(1).strip()
+    return text.strip()
+
+
+def extract_mermaid(md: str) -> str:
+    """First ```mermaid fenced block, or '' if none."""
+    m = re.search(r"```mermaid\s*(.*?)```", md, re.S | re.I)
+    return m.group(1).strip() if m else ""
+
+
+def prose_text(md: str) -> str:
+    """Markdown with all fenced code blocks removed (the prose only)."""
+    return re.sub(r"```.*?```", "", md, flags=re.S)
+
+
+def _before(a: str, b: str, text: str) -> bool:
+    """True if token a occurs in text before token b (first occurrences)."""
+    ia, ib = text.find(a), text.find(b)
+    return ia != -1 and ib != -1 and ia < ib
+
+
+def mermaid_render_check(mermaid_src: str) -> dict:
+    """Render the diagram with `mmdc` (mermaid-cli) if installed.
+
+    Mirrors the v2 browser check: when the tooling is absent the check is
+    recorded as not-run (ok None), never as a pass or a fail."""
+    if not mermaid_src:
+        return {"name": "mermaid_renders", "ok": False,
+                "detail": "no mermaid block to render"}
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "diagram.mmd"
+            out = Path(td) / "diagram.svg"
+            src.write_text(mermaid_src)
+            r = subprocess.run(["mmdc", "-i", str(src), "-o", str(out)],
+                               capture_output=True, text=True, timeout=120)
+            if r.returncode == 0 and out.exists() and out.stat().st_size > 0:
+                return {"name": "mermaid_renders", "ok": True,
+                        "detail": f"mmdc rendered {out.stat().st_size} bytes"}
+            err = (r.stderr or r.stdout or "").strip().replace("\n", " ")[:200]
+            return {"name": "mermaid_renders", "ok": False,
+                    "detail": f"mmdc failed: {err}"}
+    except FileNotFoundError:
+        return {"name": "mermaid_renders", "ok": None,
+                "detail": "mmdc not installed; render check not run"}
+    except Exception as e:
+        return {"name": "mermaid_renders", "ok": None,
+                "detail": f"render check error: {e}"}
+
+
+def static_checks(md: str) -> list[dict]:
+    """18 checks: 12 diagram + 6 prose. Presence checks only — a high
+    score establishes only what is tested, not diagram correctness or
+    prose quality. Human review is required before a full score counts
+    as a pass (see rubric.md)."""
+    out = []
+    low = md.lower()
+    diagram = extract_mermaid(md)
+    dlow = diagram.lower()
+    prose = prose_text(md)
+    plow = prose.lower()
+    prose_words = len(plow.split())
+
+    # --- Diagram (12) ---
+    out.append({"name": "has_mermaid_block",
+                "ok": bool(diagram),
+                "detail": "mermaid block present" if diagram else "no ```mermaid block"})
+    out.append(mermaid_render_check(diagram))
+    for token, label in [
+            ("goalrunner", "GoalRunner"),
+            ("dag", "DAG"),
+            ("sandbox", "Sandbox"),
+            ("verify_plan", "verify_plan"),
+            ("approvalgate", "ApprovalGate"),
+            ("memory", "Memory/recall"),
+            ("learn", "Learn")]:
+        found = token in dlow
+        out.append({"name": f"diagram_has_{token}",
+                    "ok": found,
+                    "detail": f"{'found' if found else 'MISSING'}: {label}"})
+    mode_ok = all(w in dlow for w in ("ask", "plan", "execute"))
+    out.append({"name": "diagram_mode_decision",
+                "ok": mode_ok,
+                "detail": ("Ask/Plan/Execute branch present" if mode_ok
+                           else "mode branch incomplete (need Ask, Plan, Execute)")})
+    # Repair loop: a repair node plus a second Sandbox mention (the loop
+    # re-enters the sandbox) approximates the verify-fail → repair →
+    # sandbox cycle without parsing the graph.
+    repair_ok = "repair" in dlow and dlow.count("sandbox") >= 2
+    out.append({"name": "diagram_repair_loop",
+                "ok": repair_ok,
+                "detail": ("repair loop present" if repair_ok
+                           else "repair loop missing (need a repair node and a return to Sandbox)")})
+    gate_ok = _before("approvalgate", "live", dlow)
+    out.append({"name": "diagram_gate_before_live",
+                "ok": gate_ok,
+                "detail": ("gate before live" if gate_ok
+                           else "ApprovalGate must appear before live execution in the flow")})
+
+    # --- Prose (6) ---
+    out.append({"name": "prose_present",
+                "ok": prose_words >= 150,
+                "detail": f"{prose_words} prose words (need >= 150)"})
+    prose_mode_ok = all(w in plow for w in ("ask", "plan", "execute")) or "interview" in plow
+    out.append({"name": "prose_mode_decision",
+                "ok": prose_mode_ok,
+                "detail": ("mode decision described" if prose_mode_ok
+                           else "prose must describe the Ask/Plan/Execute mode decision")})
+    prose_verify_ok = "verify_plan" in plow or "verify by code" in plow
+    out.append({"name": "prose_verify",
+                "ok": prose_verify_ok,
+                "detail": ("sandbox verification described" if prose_verify_ok
+                           else "prose must describe verify_plan / verify-by-code")})
+    prose_repair_ok = "repair" in plow and "3" in plow
+    out.append({"name": "prose_repair_loop",
+                "ok": prose_repair_ok,
+                "detail": ("repair loop (max 3) described" if prose_repair_ok
+                           else "prose must describe the repair loop and the 3-attempt limit")})
+    prose_gate_ok = "approval" in plow and _before("approval", "live", plow)
+    out.append({"name": "prose_gate_before_live",
+                "ok": prose_gate_ok,
+                "detail": ("gate before live described" if prose_gate_ok
+                           else "prose must describe the approval gate before live execution")})
+    prose_learn_ok = "learn" in plow and "persist" in plow
+    out.append({"name": "prose_learn",
+                "ok": prose_learn_ok,
+                "detail": ("Learn/persist described" if prose_learn_ok
+                           else "prose must describe Learn persisting the DAG and skills")})
+    return out
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--base-url", required=True)
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--label", required=True)
+    ap.add_argument("--output", type=Path, required=True)
+    ap.add_argument("--max-tokens", type=int, default=32768)
+    ap.add_argument("--request-timeout", type=int, default=900)
+    ap.add_argument("--backend", choices=["llamacpp", "rustingstrata"], default="llamacpp")
+    ap.add_argument("--api-key", default=None)
+    ap.add_argument("--think-off", action="store_true", default=False,
+                    help="disable thinking on Qwen-family models (overrides "
+                         "--reasoning-effort)")
+    ap.add_argument("--reasoning-effort", default="medium",
+                    help="llama.cpp reasoning_effort (default: medium). "
+                         "Swift honours low/medium/xhigh; Ministral ignores it.")
+    ap.add_argument("--no-reasoning-effort", action="store_true", default=False,
+                    help="omit the reasoning_effort field (for non-llama.cpp "
+                         "backends like RustingStrata that may reject it)")
+    ap.add_argument("--reasoning-budget", type=int, default=4096,
+                    help="cap <think> tokens per request (llama.cpp "
+                         "reasoning_budget_tokens; -1 = server default/unlimited)")
+    a = ap.parse_args()
+    api_key = a.api_key or os.environ.get("OPENAI_API_KEY", "EMPTY")
+
+    a.output.mkdir(parents=True, exist_ok=True)
+    print(f"[{a.label}] requesting ARCHITECTURE.md from {a.model} ...", flush=True)
+    started = time.perf_counter()
+    md = complete(a.base_url, a.model, api_key, a.max_tokens,
+                  a.request_timeout, a.output, a.think_off,
+                  a.reasoning_effort, a.no_reasoning_effort,
+                  a.reasoning_budget, a.backend)
+    md_path = a.output / "ARCHITECTURE.md"
+    md_path.write_text(md)
+    print(f"[{a.label}] saved {len(md)/1024:.0f} KB -> {md_path}", flush=True)
+    try:
+        g = json.loads((a.output / "generation.json").read_text())
+        print(f"[{a.label}] TTFT={g.get('ttft_s')}s decode={g.get('decode_tok_s')} tok/s "
+              f"elapsed={g.get('elapsed_s'):.1f}s finish={g.get('finish_reason')} "
+              f"vram_peak={ (g.get('vram') or {}).get('total_peak_mib') } MiB", flush=True)
+    except Exception:
+        pass
+
+    checks = static_checks(md)
+    passed = sum(1 for c in checks if c.get("ok") is True)
+    failed = [c["name"] for c in checks if c.get("ok") is False]
+    not_run = [c["name"] for c in checks if c.get("ok") is None]
+    report = {"label": a.label, "model": a.model, "base_url": a.base_url,
+              "bytes": len(md), "passed": passed, "total": len(checks),
+              "failed": failed, "not_run": not_run, "checks": checks,
+              "elapsed_s": time.perf_counter() - started,
+              # Human review goes here; see rubric.md. Stays None until a
+              # real review is performed — an 18/18 without one is not a pass.
+              "visual_judge": None}
+    (a.output / f"{a.label}.checks.json").write_text(json.dumps(report, indent=2))
+    (a.output / f"{a.label}.meta.json").write_text(json.dumps(
+        {"model": a.model, "max_tokens": a.max_tokens,
+         "reasoning_effort": None if (a.think_off or a.no_reasoning_effort)
+         else a.reasoning_effort,
+         "think_off": a.think_off, "prompt_sha256":
+         __import__("hashlib").sha256(PROMPT.encode()).hexdigest(),
+         "snapshot_commit": "5ecbbdec4765f4775032c3decb111ad6cf5ea4c3",
+         "backend": a.backend, "reasoning_budget": a.reasoning_budget}, indent=2))
+    print(f"[{a.label}] {passed}/{len(checks)} checks passed", flush=True)
+    if failed:
+        print(f"[{a.label}] FAILED: {failed}", flush=True)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
