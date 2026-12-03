@@ -110,15 +110,17 @@ combined score is the raw sum, so compare across protocols with care.
 | 1 | Caveling-2-Mini-GSQ | v2 | 23 / 23 / 25 (23.7) | 21 / 22 | **44.7** | ~5.0m / 9.3m | — | — | 🔵 Top contender |
 | 2 | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S | v2 | 24 / 24 / 24 (24.0) | 20 / 20 | **44.0** | 6.6m / 12.4m | 52.6 | 11.5 GB | 🔵 Top contender |
 | 3 | Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP | v2 | 24 / 24 / 24 (24.0) | 20 / 20 | **44.0** | 6.0m / 14.7m | 35.3 | 12.2 GB | 🟡 Under consideration |
-| 4 | Caveling-2-Mini | v2 | 25 / 25 / 25 (25.0) | 4 / 8 | 29.0 | ~6.6m / 9.4m | — | 18.4 GB | 🔴 Rejected |
-| 5 | Agents-A1 35B A3B Q4_K_M | v2 | 23 / 23 / 21 (22.3) | 6 / 8 | 28.3 | 1.8m / 2.1m | 129.1 | 10.9 GB | 🔵 Top contender |
-| 6 | ~~Occamy 1.0 Abliterated APEX I-Quality~~ | v2 | 22 / 21 / 21 (21.3) | 7 / 8 | 28.3 | 2.9m / 5.6m | 95.0 | 10.8 GB | 🔴 Rejected |
-| 7 | ~~Occamy-Ornith~~ | v2 | 23 / 22 / 24 (23.0) | 4 / 7 | 27.0 | ~2.8m / 4.9m | — | 11 GB | 🔴 Rejected |
-| 8 | ~~Bonsai 2.5 27B~~ | v2 | 24 / 24 / 24 (24.0) | 3 / 5 | 27.0 | 7.7m / 11.1m | 30.2 | 10.4 GB | 🔴 Rejected |
-| 9 | ~~Agents-A1-abliterated-Q4_K (35B, Huihui)~~ | v2 | 24 / 23 / 21 (22.7) | 4 / 5 | 26.7 | 1.7m / 2.2m | 91.0 | 11.2 GB | 🔴 Rejected |
-| 10 | ~~Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated~~ | v2 | 21 / 22 / 19 (20.7) | 6 / 7 | 26.7 | 2.4m / 3.8m | 145.4 | 15.1 GB | 🔴 Rejected |
-| 11 | ~~Occamy 1.0 Abliterated Safetensors i1~~ | v2 | 21 / 22 / 21 (21.3) | 5 / 8 | 26.3 | 2.7m / 3.7m | 103.5 | 11.1 GB | 🔴 Rejected |
-| 12 | ~~Cyber-Tiel~~ | v2 | 22 / 23 / 23 (22.7) | 3 / 8 | 25.7 | ~3.2m / 7.5m | — | 11 GB | 🔴 Rejected |
+| 4 | Agents-A1 35B A3B Q4_K_M | v2 | 23 / 23 / 21 (22.3) | 6 / 8 | 28.3 | 1.8m / 2.1m | 129.1 | 10.9 GB | 🔵 Top contender |
+
+Rejected (kept for the record; full detail in the Archie / Web-Game `RESULTS.md` files and their `reject/` folders):
+- **Caveling-2-Mini** — Combined 29.0 (Archie 25/25/25, Web-Game 4/8): perfect Archie, broken game — dies at `start_day`.
+- **Occamy 1.0 Abliterated APEX I-Quality** — Combined 28.3 (Archie 22/21/21, Web-Game 7/8): rejected by user call; results in `reject/`.
+- **Occamy-Ornith** — Combined 27.0 (Archie 23/22/24, Web-Game 4/7): dies at `start_day` (JS errors).
+- **Bonsai 2.5 27B** — Combined 27.0 (Archie 24/24/24, Web-Game 3/5): t00 artifacts byte-identical (replay); dies before game start + JS bug.
+- **Agents-A1-abliterated-Q4_K** — Combined 26.7 (Archie 24/23/21, Web-Game 4/5): locked 24 is vacuous emptiness; run2 dead.
+- **Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated** — Combined 26.7 (Archie 21/22/19, Web-Game 6/7): run3 leaked prose instead of HTML; 15.1 GB for no gain.
+- **Occamy 1.0 Abliterated Safetensors i1** — Combined 26.3 (Archie 21/22/21, Web-Game 5/8): never reaches 24; best render unreadable text soup.
+- **Cyber-Tiel** — Combined 25.7 (Archie 22/23/23, Web-Game 3/8): dies at `start_day` (JS syntax error).
 
 Notes: the only two full passes on both tasks are Inkling IQ3_S and Swift.
 Bonsai's 24/24/24 is three byte-identical t00 replays, not variance, and it
@@ -135,18 +137,20 @@ winner, reasoning budget 4096.
 
 | Model | Ver | Screen t0 / t0.7 / t1.0 | Winner | Locked ×3 | Elapsed/run | VRAM | Notes |
 |---|:---:|---|---|---|---|---|---|
-| `caveling-2-mini` 🔴 | v2 | 25 / 25 / 23 | t00 | 25, 25, 25 | ~6.6m | 18.4 GB split | clean sweep on the /25 protocol; Web-Game 4/8. |
+| `caveling-2-mini-gsq` 🔵 | v2 | 8 / 25 / 25 | t07 | 23, 23, 25 | ~5.0m | — | t00 screen was 8/25 (near-total failure); t07/t10 were 25/25. Extreme temp sensitivity. Web-Game 21/22. |
 | `swift` 🟡 | v2 | 24 / 24 / 22 | t00 (tie) | 24, 24, 24 | 6.0m locked | ~12.2 GB | 24 at two temps (independent draws); locked ×3 byte-identical — t00 replay, not triplicate variance |
 | `inkling-2-mini-gsq-iqs3` 🔵 | v2 | 24 / 22 / 22 | t00 | 24, 24, 24 | 6.6m | 11.5 GB split | clean sweep |
-| ~~`bonsai-2.5`~~ 🔴 | v2 | 24 / 23 / 22 | t00 | 24, 24, 24 | 7.7m | ~12.4 GB split | 24×3 all byte-identical t00 replays; restaurant 3/5. Results in `reject/bonsai-25/` |
-| `caveling-2-mini-gsq` 🔵 | v2 | 8 / 25 / 25 | t07 | 23, 23, 25 | ~5.0m | — | t00 screen was 8/25 (near-total failure); t07/t10 were 25/25. Extreme temp sensitivity. Web-Game 21/22. |
-| `occamy-ornith` 🔴 | v2 | 23 / 25 / 21 | t07 | 23, 22, 24 | ~2.8m | ~11 GB | never reaches 25; always failing `browser_zero_errors` / `has_real_motion`. Web-Game 3/8 and 4/7. |
-| ~~`agents-a1-abliterated`~~ 🔴 | v2 | 23 / 24 / 22 | t07 | 24, 23, 21 | 1.7m | 11.2 GB split | locked 24 is vacuous emptiness, run2 dead, run3 motion-without-function. Results in `reject/agents-a1-abl/` |
-| `cyber-tiel` 🔴 | v2 | 24 / 23 / 23 | t00 | 22, 23, 23 | ~3.2m | ~11 GB | never reaches 25; always failing `browser_zero_errors` / `has_real_motion`. Web-Game 3/8. |
 | `agents-a1-35b` 🔵 | v2 | 22 / 24 / 24 | t07 (tie) | 23, 23, 21 | 1.8m | 10.9 GB split | fastest quality-class run |
-| ~~`occamy-1.0-abliterated-safetensors.i1-Q4_K_M`~~ 🔴 | v2 | 23 / 22 / 24 | t10 | 21, 22, 21 | 2.7m | ~11 GB | never reaches 24; best render unreadable text soup. Results in `reject/occamy-i1/` |
-| ~~`occamy-1.0-35b-apex-i-quality`~~ 🔴 | v2 | 22 / 21 / 22 | t00 (tie) | 22, 21, 21 | 2.9m | ~10.8 GB | results in `reject/occamy-apex/` |
-| ~~`Occamy-1.0.APEX-I-MiniPlus-V2.1-Abliterated`~~ 🔴 | v2 | 22 / 21 / 23 | t10 | 21, 22, 19 | 2.4m | 15.1 GB split | run3 leaked prose instead of HTML. Results in `reject/occamy-abl-miniplus-v2.1/` |
+
+Rejected (kept for the record; full detail in the Archie v2 `RESULTS.md` and `reject/`):
+- **Caveling-2-Mini** — locked 25, 25, 25 (screen 25/25/23, t00): clean sweep on the /25 protocol; Web-Game 4/8.
+- **Bonsai 2.5** — locked 24, 24, 24 (screen 24/23/22, t00): 24×3 all byte-identical t00 replays; restaurant 3/5.
+- **Occamy-Ornith** — locked 23, 22, 24 (screen 23/25/21, t07): never reaches 25; always failing `browser_zero_errors` / `has_real_motion`.
+- **Agents-A1-abliterated** — locked 24, 23, 21 (screen 23/24/22, t07): locked 24 is vacuous emptiness, run2 dead, run3 motion-without-function.
+- **Cyber-Tiel** — locked 22, 23, 23 (screen 24/23/23, t00): never reaches 25; always failing `browser_zero_errors` / `has_real_motion`.
+- **Occamy 1.0 Abliterated Safetensors i1** — locked 21, 22, 21 (screen 23/22/24, t10): never reaches 24; best render unreadable text soup.
+- **Occamy 1.0 APEX I-Quality** — locked 22, 21, 21 (screen 22/21/22, t00 tie): results in `reject/occamy-apex/`.
+- **Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated** — locked 21, 22, 19 (screen 22/21/23, t10): run3 leaked prose instead of HTML.
 
 ### Web-Game — playable restaurant game
 
@@ -160,15 +164,17 @@ taking scripted interaction (recorded partials read x/8, x/7, x/5).
 | `inkling-2-mini-gsq-iqs3` 🔵 | v2 | 20 / 20, complete | 11.5 GB split | 12.4m | only full pass besides swift |
 | `swift` 🟡 | v2 | 20 / 20, complete | ~12.2 GB | 14.7m | second full pass |
 | `caveling-2-mini-gsq` 🔵 | v2 | 21 / 22, game fully playable | — | 9.3m | new protocol (tables 2–4); all gameplay checks pass incl. tables 2/3/4, patience, day ends; only `#restart-game` times out. Not in any RESULTS.md table yet. |
-| ~~`occamy-1.0-35b-apex-i-quality`~~ 🔴 | v2 | 7 / 8, dies at seat-customer | ~10.8 GB | 5.6m | results in `reject/` |
-| ~~`occamy-1.0-35b-apex-i-miniplus-v2.1`~~ 🔴 | v2 | 6 / 7, dies at start-day | 15.1 GB split | 3.8m | results in `reject/` |
-| ~~`agents-a1-abliterated`~~ 🔴 | v2 | 4 / 5, dies early | 11.2 GB split | 2.2m | results in `reject/` |
 | `agents-a1-35b` 🔵 | v2 | 6 / 8, dies at seat-customer | 10.9 GB split | 2.1m | `start_day` fails, then table click times out |
-| ~~`occamy-1.0-35b-i1`~~ 🔴 | v2 | 5 / 8, tables disabled | ~11 GB | 3.7m | results in `reject/` |
-| ~~`bonsai-2.5`~~ 🔴 | v2 | 3 / 5, dead before game start + JS bug | ~12.4 GB split | 11.1m | results in `reject/` |
-| `occamy-ornith` 🔴 | v2 | 4 / 7 (t07; t00 was 3 / 8), dies at start-day | ~11 GB | 4.9m | SVG `<polygon>` points error + `Cannot read …` |
-| `caveling-2-mini` 🔴 | v2 | 4 / 8, dies at start-day | 18.4 GB split | 9.4m | JS `Unexpected identifier 'to'`; scenario times out waiting for `[data-table="1"]` |
-| `cyber-tiel` 🔴 | v2 | 3 / 8, dies at start-day | ~11 GB | 7.5m | JS `missing ) after argument list` |
+
+Rejected (kept for the record; full detail in the Web-Game v2 `RESULTS.md` and `reject/`):
+- **Occamy 1.0 APEX I-Quality** — 7 / 8, dies at seat-customer.
+- **Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated** — 6 / 7, dies at start-day.
+- **Agents-A1-abliterated** — 4 / 5, dies early.
+- **Occamy 1.0 Abliterated Safetensors i1** — 5 / 8, tables disabled.
+- **Bonsai 2.5** — 3 / 5, dead before game start + JS bug.
+- **Occamy-Ornith** — 4 / 7 (t07; t00 was 3 / 8), dies at start-day (SVG `<polygon>` points error).
+- **Caveling-2-Mini** — 4 / 8, dies at start-day (JS `Unexpected identifier 'to'`).
+- **Cyber-Tiel** — 3 / 8, dies at start-day (JS `missing ) after argument list`).
 
 ### Tools — native tool calling (v2)
 
