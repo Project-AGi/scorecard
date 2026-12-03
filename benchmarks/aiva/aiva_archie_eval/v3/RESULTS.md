@@ -1,10 +1,9 @@
-# Archie Eval v3 — results by model (Milestone 1: ARCHITECTURE.md)
+# AIVA-AAA-Eval — results by model
 
-Protocol: [README](README.md) — pinned Aidon snapshot (commit `5ecbbdec`),
-128K server ctx with q4 KV cache, sampling pre-search (t0/t0.7/t1.0, 1 run
-each, ties → lower temp), three runs at the winning sampling, reasoning
-budget 4096. Folders: `results/<model>/` (screening `t0/t07/t10` + `run1/run2/run3` at the winner).
+Protocol: [README](README.md). Screening runs at temperatures 0, 0.7,
+and 1.0; three additional runs at the winning temperature. Automated
+scores are diagnostic. Human review is required for a pass.
 
-| Model | Screen t0 / t0.7 / t1.0 | Winner | Runs at winner | Elapsed/run | VRAM | Notes |
-|---|---|---|---|---|---|---|
-| _No runs yet_ | | | | | | |
+| Model | Screen 0 / 0.7 / 1.0 | Winner | Repeat scores | Human verdict | Notes |
+|---|---|---|---|---|---|
+| _No runs yet_ | | | | | |
