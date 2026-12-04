@@ -1,4 +1,4 @@
-# Back-end Election — `grace-core`
+# Back-end Election — `aiva-core`
 
 This is the process by which the back-end agent's model is chosen. It is
 deliberately thorough and deliberately slow, because this choice is not
@@ -75,12 +75,12 @@ that the *formal* part stays clean.
 
 ## 2. Role
 
-Grace has more than one seat. Elect **per role**; never merge them into one
+AIVA has more than one seat. Elect **per role**; never merge them into one
 global ranking.
 
 | Role id | Seat | Runs in | Weights |
 |---|---|---|---|
-| `grace-core` | Back-end agent: reasoning, tools, planning, self-improvement | Idle Mode mostly, some Active | §4.1 |
+| `aiva-core` | Back-end agent: reasoning, tools, planning, self-improvement | Idle Mode mostly, some Active | §4.1 |
 | `helper` | Cheap local utility model (classification, extraction) | either | gate-only, no scorecard |
 
 `helper` models are selected by gates alone. There is no point scoring a 2B on
@@ -134,7 +134,7 @@ weight can be treated as a placeholder rather than a finding.
 
 The script refuses to score an election whose weights do not sum to 100.
 
-### 4.1 `grace-core` — back-end agent
+### 4.1 `aiva-core` — back-end agent
 
 | # | Criterion | Weight | Confidence | Primary evidence |
 |---|---|---:|---|---|
@@ -252,7 +252,7 @@ from the election JSON so they never drift from the numbers.
 
 ```bash
 cd diagnostic/scorecard/final_election
-python3 render_charts.py 2026-12-grace-core.json --out charts/
+python3 render_charts.py 2026-12-aiva-core.json --out charts/
 ```
 
 Requires `matplotlib` (system `python3` has it; the scorecard `.venv` does not
@@ -283,7 +283,7 @@ Append one block per election to §9. Keep it short enough to read in a minute.
 
 ```
 Election:   <id>
-Role:       grace-core
+Role:       aiva-core
 Date:       <YYYY-MM-DD>
 Incumbent:  <label>   weighted score: <x>/100
 Candidates: <label>   weighted score: <x>/100   gates: <n>/6   vetoes: <none|V1>
@@ -297,7 +297,7 @@ Artifacts:  <paths to the JSON, charts, and run dirs>
 
 | Date | Role | Incumbent | Challenger(s) | Result | Deciding evidence |
 |---|---|---|---|---|---|
-| — | `grace-core` | — | — | No completed back-end election yet | Screening results only; see [`BACKEND_SCREEN.md`](BACKEND_SCREEN.md) |
+| — | `aiva-core` | — | — | No completed back-end election yet | Screening results only; see [`BACKEND_SCREEN.md`](BACKEND_SCREEN.md) |
 
 Backfill prior back-end decisions from [`BACKEND_SCREEN.md`](BACKEND_SCREEN.md)
 as **provisional** entries when there is time; do not rewrite history as if the
@@ -311,8 +311,8 @@ procedure existed then.
 
 ```json
 {
-  "election": "2026-12-grace-core",
-  "role": "grace-core",
+  "election": "2026-12-aiva-core",
+  "role": "aiva-core",
   "date": "2026-12-01",
   "incumbent": "ministral3-8b-abliterated-iq4xs",
   "protocol": { "ctx": 28672, "quant": "IQ4_XS", "runtime": "llama.cpp b12826" },
