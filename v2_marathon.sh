@@ -24,10 +24,16 @@ LLAMA_CONTAINER=llama-bonsai
 AGI_ROOT=/home/oppa-ai/AGi
 # Same mounts as AIVA/setup.sh: presets where --preset expects them, both
 # model roots at their host paths, and the expert-profile cache.
+# The cache is rustingstrata-calib, not rustingstrata: the container runs as
+# the host user and cannot write the root-owned ~/.cache/rustingstrata
+# (same reason calibrate.py uses rustingstrata-calib). mkdir it here so
+# Docker does not create it as root on a fresh machine.
+STRATA_CACHE_DIR="/home/oppa-ai/.cache/rustingstrata-calib"
+mkdir -p "$STRATA_CACHE_DIR"
 STRATA_MOUNTS=(-v "$AGI_ROOT/models/rustingstrata:/opt/agi/models/rustingstrata:ro"
                -v "/opt/agi/models:/opt/agi/models:ro"
                -v "/home/oppa-ai/Downloads/models:/home/oppa-ai/Downloads/models:ro"
-               -v "/home/oppa-ai/.cache/rustingstrata:/cache:rw")
+               -v "$STRATA_CACHE_DIR:/cache:rw")
 LOG=/home/oppa-ai/AGi/diagnostic/scorecard/v2_marathon.log
 
 log() { echo "[$(date '+%m-%d %H:%M:%S')] $*" | tee -a "$LOG"; }
