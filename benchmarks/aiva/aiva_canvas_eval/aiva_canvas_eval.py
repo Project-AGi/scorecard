@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Grace Canvas Eval: score a model on Grace's own vector canvas.
+"""AIVA Canvas Eval: score a model on AIVA's own vector canvas.
 
 Runs the drawing tasks in tasks.py against any OpenAI-compatible endpoint that
 speaks the canvas_draw tool, then scores the resulting scene graph with the
@@ -1175,7 +1175,7 @@ def main():
         run_args.out = str(out_path)
         run_args.out_dir = str(out_dir)
 
-        print(f"Grace Canvas Eval: {run_args.label} ({len(selected)} tasks; "
+        print(f"AIVA Canvas Eval: {run_args.label} ({len(selected)} tasks; "
               f"{geometry_name} geometry, {pass_name}-pass)", flush=True)
         results = []
         for task in selected:
