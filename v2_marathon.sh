@@ -17,9 +17,26 @@ ARCHIE_OUT=$SCORECARD/benchmarks/aiva/aiva_archie_eval/v2/results
 RESTAU_OUT=$SCORECARD/benchmarks/aiva/aiva_webgame_eval/v2/results
 RUST=/home/oppa-ai/RustingStrata/target/release/rustingstrata
 LLAMA=/home/oppa-ai/llama.cpp/build/bin/llama-server
+LLAMA_IMAGE=ghcr.io/ggml-org/llama.cpp:server-cuda
+STRATA_IMAGE=rustingstrata
+STRATA_CONTAINER=strata-marathon
+LLAMA_CONTAINER=llama-bonsai
+AGI_ROOT=/home/oppa-ai/AGi
+# Same mounts as AIVA/setup.sh: presets where --preset expects them, both
+# model roots at their host paths, and the expert-profile cache.
+STRATA_MOUNTS=(-v "$AGI_ROOT/models/rustingstrata:/opt/agi/models/rustingstrata:ro"
+               -v "/opt/agi/models:/opt/agi/models:ro"
+               -v "/home/oppa-ai/Downloads/models:/home/oppa-ai/Downloads/models:ro"
+               -v "/home/oppa-ai/.cache/rustingstrata:/cache:rw")
 LOG=/home/oppa-ai/AGi/diagnostic/scorecard/v2_marathon.log
 
 log() { echo "[$(date '+%m-%d %H:%M:%S')] $*" | tee -a "$LOG"; }
+
+kill_rs() {
+  pkill -x rustingstrata 2>/dev/null
+  pkill -f "llama-server.*8090" 2>/dev/null
+  docker rm -f "$STRATA_CONTAINER" "$LLAMA_CONTAINER" >/dev/null 2>&1
+}
 
 wait_for_rs() { # $1=port $2=expected model id (must appear in /v1/models)
   for _ in $(seq 1 90); do
@@ -44,23 +61,44 @@ wait_port_free() { # $1=port
 }
 
 start_rs() { # $1=preset $2=alias
-  pkill -x rustingstrata 2>/dev/null; pkill -f "llama-server.*8090" 2>/dev/null; sleep 3
+  kill_rs; sleep 3
   wait_port_free 8081
-  nohup $RUST serve --preset "$1" --ctx 32768 --addr 127.0.0.1:8081 > /tmp/opencode/v2_rs.log 2>&1 &
+  if [ -x "$RUST" ]; then
+    nohup $RUST serve --preset "$1" --ctx 32768 --addr 127.0.0.1:8081 > /tmp/opencode/v2_rs.log 2>&1 &
+  elif docker image inspect "$STRATA_IMAGE" >/dev/null 2>&1; then
+    local preset_cont="/opt/agi/models/rustingstrata/$(basename "$1")"
+    nohup docker run --rm --name "$STRATA_CONTAINER" --gpus all --network host \
+      --user "$(id -u):$(id -g)" -e HOME=/tmp -e XDG_CACHE_HOME=/cache \
+      "${STRATA_MOUNTS[@]}" "$STRATA_IMAGE" \
+      serve --preset "$preset_cont" --ctx 32768 --addr 127.0.0.1:8081 \
+      > /tmp/opencode/v2_rs.log 2>&1 &
+  else
+    log "no native rustingstrata and no $STRATA_IMAGE image"
+    return 1
+  fi
   wait_for_rs 8081 "$2"
 }
 
 start_llama_bonsai() {
-  pkill -x rustingstrata 2>/dev/null; pkill -f "llama-server.*8090" 2>/dev/null; sleep 3
+  kill_rs; sleep 3
   for _ in $(seq 1 30); do
     curl -s -m 3 "http://127.0.0.1:8090/health" > /dev/null 2>&1 || break
     sleep 3
   done
-  nohup $LLAMA \
-    -m /home/oppa-ai/Downloads/models/bonsai-2.5-27b/Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf \
-    --mmproj /home/oppa-ai/Downloads/models/bonsai-2.5-27b/Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf \
-    --host 127.0.0.1 --port 8090 -c 32768 -ngl 99 -fa --jinja \
-    > /tmp/opencode/v2_llama.log 2>&1 &
+  local bonsai=/home/oppa-ai/Downloads/models/bonsai-2.5-27b
+  local args=(-m "$bonsai/Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf"
+              --mmproj "$bonsai/Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf"
+              --host 127.0.0.1 --port 8090 -c 32768 -ngl 99 -fa --jinja)
+  if [ -x "$LLAMA" ]; then
+    nohup $LLAMA "${args[@]}" > /tmp/opencode/v2_llama.log 2>&1 &
+  elif docker image inspect "$LLAMA_IMAGE" >/dev/null 2>&1; then
+    nohup docker run --rm --name "$LLAMA_CONTAINER" --gpus all --network host \
+      -v "/home/oppa-ai/Downloads/models:/home/oppa-ai/Downloads/models:ro" \
+      "$LLAMA_IMAGE" "${args[@]}" > /tmp/opencode/v2_llama.log 2>&1 &
+  else
+    log "no native llama-server and no $LLAMA_IMAGE image"
+    return 1
+  fi
   for _ in $(seq 1 60); do
     curl -s -m 5 http://127.0.0.1:8090/health | grep -q ok && return 0
     sleep 5
@@ -163,5 +201,5 @@ else
   log "llama bonsai FAILED to load, skipping"
 fi
 
-pkill -x rustingstrata 2>/dev/null; pkill -f "llama-server.*8090" 2>/dev/null
+kill_rs
 log "MARATHON DONE"

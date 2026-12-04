@@ -10,6 +10,10 @@ Winner rule: highest median server decode tok/s at 8192 among successful,
 VRAM-fitting runs. Every label is a new results directory; finished labels
 are never overwritten (skip on re-run, so resume is just re-invoking).
 
+Server backend: Docker by default (one `docker run` per config, image
+`rustingstrata`, same mounts as AIVA/setup.sh). Set
+STRATA_CALIB_BACKEND=native to use ~/RustingStrata's built binary.
+
 Examples:
   calibrate.py --preset models/rustingstrata/cyber-tiel.toml
   calibrate.py --preset models/rustingstrata/caveling-2-mini.toml \\
@@ -21,12 +25,35 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import time
 import urllib.request
 from pathlib import Path
 
 RS = "/home/oppa-ai/RustingStrata/target/release/rustingstrata"
+
+# Where the server comes from. "docker" (default) runs a fresh
+# `docker run` per config, so chunk/ctx/spec/device flags can change between
+# labels exactly as they do with the native binary; the image entrypoint is
+# already `rustingstrata`. Set STRATA_CALIB_BACKEND=native to use the
+# checkout binary instead (e.g. on a machine without the image).
+BACKEND_MODE = os.environ.get("STRATA_CALIB_BACKEND", "docker").lower()
+DOCKER_IMAGE = os.environ.get("STRATA_CALIB_IMAGE", "rustingstrata")
+CONTAINER = f"strata-calib-{os.getpid()}"
+AGI_ROOT = Path(__file__).resolve().parents[4]
+HOME_DIR = Path.home()
+# Mirrors AIVA/setup.sh's container mounts: presets where --preset expects
+# them and both model roots at their host paths. The cache is a separate
+# calibration dir so the container (running as the host user) can write the
+# expert profile even when ~/.cache/rustingstrata was created by root.
+CACHE_DIR = HOME_DIR / ".cache" / "rustingstrata-calib"
+MOUNTS = [
+    f"{AGI_ROOT / 'models' / 'rustingstrata'}:/opt/agi/models/rustingstrata:ro",
+    "/opt/agi/models:/opt/agi/models:ro",
+    f"{HOME_DIR / 'Downloads' / 'models'}:{HOME_DIR / 'Downloads' / 'models'}:ro",
+    f"{CACHE_DIR}:/cache:rw",
+]
 PY = "/home/oppa-ai/AGi/AIVA/.venv/bin/python"
 BACKEND = "RustingStrata-1.4.5"
 PORT = 8081
@@ -72,29 +99,76 @@ def port_busy() -> bool:
 
 
 def kill_server() -> None:
-    subprocess.run(["pkill", "-x", "rustingstrata"], capture_output=True)
-    subprocess.run(["pkill", "-f", "rustingstrata serve"], capture_output=True)
+    if BACKEND_MODE == "docker":
+        subprocess.run(["docker", "rm", "-f", CONTAINER], capture_output=True)
+        # Sweep containers left by an interrupted earlier sweep (same name
+        # prefix, possibly another pid).
+        orphans = subprocess.run(
+            ["docker", "ps", "-aq", "--filter", "name=strata-calib-"],
+            capture_output=True, text=True).stdout.split()
+        if orphans:
+            subprocess.run(["docker", "rm", "-f", *orphans], capture_output=True)
+    else:
+        subprocess.run(["pkill", "-x", "rustingstrata"], capture_output=True)
+        subprocess.run(["pkill", "-f", "rustingstrata serve"], capture_output=True)
     for _ in range(45):
         if not port_busy():
             return
         time.sleep(1)
-    subprocess.run(["pkill", "-9", "-x", "rustingstrata"], capture_output=True)
+    if BACKEND_MODE != "docker":
+        subprocess.run(["pkill", "-9", "-x", "rustingstrata"], capture_output=True)
     time.sleep(2)
 
 
 def wait_port_free(seconds: int = 60) -> bool:
     deadline = time.time() + seconds
     while time.time() < deadline:
-        running = subprocess.run(["pgrep", "-f", "rustingstrata serve"],
-                                 capture_output=True).returncode == 0
-        if not running and not port_busy():
+        # The container's process is not visible to pgrep on the host; for
+        # Docker the port check alone decides.
+        if BACKEND_MODE != "docker":
+            running = subprocess.run(["pgrep", "-f", "rustingstrata serve"],
+                                     capture_output=True).returncode == 0
+            if running:
+                time.sleep(1)
+                continue
+        if not port_busy():
             return True
         time.sleep(1)
     return False
 
 
+def server_cmd(preset: str, flags: list[str]) -> list[str]:
+    if BACKEND_MODE == "docker":
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        # Presets are mounted at /opt/agi/models/rustingstrata inside the
+        # container; every model path inside them is mounted at its host
+        # path, so only the preset argument itself needs translating.
+        preset_host_dir = AGI_ROOT / "models" / "rustingstrata"
+        preset_path = Path(preset)
+        if preset_path.parent == preset_host_dir:
+            preset = f"/opt/agi/models/rustingstrata/{preset_path.name}"
+        cmd = ["docker", "run", "--name", CONTAINER,
+               "--gpus", "all", "--network", "host",
+               "--user", f"{os.getuid()}:{os.getgid()}",
+               "-e", "HOME=/tmp", "-e", "XDG_CACHE_HOME=/cache"]
+        for mount in MOUNTS:
+            cmd += ["-v", mount]
+        cmd += [DOCKER_IMAGE, "serve", "--preset", preset,
+                "--addr", f"127.0.0.1:{PORT}"]
+    else:
+        cmd = [RS, "serve", "--preset", preset, "--addr", f"127.0.0.1:{PORT}"]
+    return cmd + flags
+
+
+def log_container_tail() -> None:
+    out = subprocess.run(["docker", "logs", "--tail", "20", CONTAINER],
+                         capture_output=True, text=True)
+    for line in (out.stderr or out.stdout).splitlines()[-6:]:
+        log("  container: " + line)
+
+
 def start_server(preset: str, alias: str, flags: list[str]):
-    cmd = [RS, "serve", "--preset", preset, "--addr", f"127.0.0.1:{PORT}"] + flags
+    cmd = server_cmd(preset, flags)
     for attempt in range(1, 4):
         kill_server()
         if not wait_port_free(60):
@@ -109,6 +183,8 @@ def start_server(preset: str, alias: str, flags: list[str]):
         while time.time() < deadline:
             if proc.poll() is not None:
                 log(f"server exited rc={proc.returncode} (attempt {attempt})")
+                if BACKEND_MODE == "docker":
+                    log_container_tail()
                 break
             try:
                 models = http_json(BASE + "/models", timeout=5)
@@ -129,6 +205,8 @@ def start_server(preset: str, alias: str, flags: list[str]):
             time.sleep(5)
         else:
             log(f"load timeout (attempt {attempt})")
+            if BACKEND_MODE == "docker":
+                log_container_tail()
         kill_server()
         time.sleep(5)
     log("all load attempts failed")
