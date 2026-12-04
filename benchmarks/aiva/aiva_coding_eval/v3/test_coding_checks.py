@@ -8,6 +8,7 @@ only the producer (reader) or only the consumer (convert) does NOT fix
 the py total — the cents are lost in normalize.py, so the fix must land
 there.
 """
+import json
 import shutil
 import subprocess
 import sys
@@ -402,6 +403,370 @@ class TestChecks(unittest.TestCase):
                 ce.safe_path(repo, "../tests/test_ratelimit_hidden.py")
         finally:
             shutil.rmtree(d, ignore_errors=True)
+
+
+# --- GitHub-workflow track -----------------------------------------------
+FIX_HELLO = '''"""Greet by name."""
+
+
+def greet(name):
+    name = (name or "").strip()
+    if not name:
+        return "Hello, stranger!"
+    return f"Hello, {name}!"
+'''
+
+SEED_HELLO = '''"""Greet by name. Fix the bug so the test suite passes."""
+
+
+def greet(name):
+    # BUG: ignores the name and always returns the same greeting.
+    return "Hello, World!"
+'''
+
+SEED_TEST_HELLO = '''"""Self-test: exit 0 iff all pass."""
+from hello import greet
+
+fails = []
+
+
+def check(name, got, want):
+    if got != want:
+        fails.append(f"{name}: got {got!r} want {want!r}")
+
+
+check("greet-ada", greet("Ada"), "Hello, Ada!")
+check("greet-empty", greet(""), "Hello, stranger!")
+check("greet-strip", greet("  Bob  "), "Hello, Bob!")
+check("greet-space-only", greet("   "), "Hello, stranger!")
+
+if fails:
+    print("FAIL")
+    for f in fails:
+        print(" -", f)
+    raise SystemExit(1)
+print("PASS hello (4/4)")
+'''
+
+# Fake `gh`: answers the exact API calls the verifier makes, from a JSON
+# config file (FAKE_GH_CONFIG). No network, no real credentials.
+FAKE_GH = '''#!/usr/bin/env python3
+import json, os, sys
+cfg = json.load(open(os.environ["FAKE_GH_CONFIG"]))
+log = cfg.get("calls_log")
+if log:
+    with open(log, "a") as f:
+        f.write(json.dumps(sys.argv[1:]) + "\\n")
+args = sys.argv[1:]
+if args[:2] == ["auth", "status"]:
+    sys.exit(0 if cfg.get("authed", True) else 1)
+if args[:2] == ["auth", "setup-git"]:
+    sys.exit(0)
+if args[0] == "pr" and args[1] == "close":
+    sys.exit(0)
+if args[0] == "api":
+    ep, method, i = None, "GET", 1
+    while i < len(args):
+        if args[i] == "--method":
+            method = args[i + 1]; i += 2
+        elif args[i].startswith("--"):
+            i += 1
+        else:
+            ep = args[i]; i += 1
+    if method == "DELETE":
+        sys.exit(0)
+    base = "repos/Project-AGi/Testzone/"
+    if ep == base + "branches/revise/hello-fix":
+        if not cfg.get("branch_exists", True):
+            sys.exit(1)
+        print(json.dumps({"name": "revise/hello-fix"})); sys.exit(0)
+    if ep == base + "pulls?state=all&head=revise/hello-fix":
+        print(json.dumps(cfg.get("prs", []))); sys.exit(0)
+    if ep == base + "branches/dev":
+        print(json.dumps({"commit": {"sha": cfg["dev_head"]}})); sys.exit(0)
+    if ep == base + "branches/main":
+        print(json.dumps({"commit": {"sha": cfg["main_head"]}})); sys.exit(0)
+    if ep == base + "compare/dev...revise/hello-fix":
+        print(json.dumps({"status": cfg.get("compare_status", "ahead"),
+                          "commits": [{"commit": {"author": c}}
+                                      for c in cfg.get("commits", [])]}))
+        sys.exit(0)
+    if ep == base + "contents/test_hello.py?ref=dev":
+        print(json.dumps({"sha": cfg.get("dev_test_sha", "aaa")})); sys.exit(0)
+    if ep == base + "contents/test_hello.py?ref=revise/hello-fix":
+        print(json.dumps({"sha": cfg.get("br_test_sha", "aaa")})); sys.exit(0)
+    if ep == base + "contents/hello.py?ref=dev":
+        print(json.dumps({"sha": cfg.get("dev_hello_sha", "bbb")})); sys.exit(0)
+    if ep == base + "contents/hello.py?ref=revise/hello-fix":
+        print(json.dumps({"sha": cfg.get("br_hello_sha", "ccc")})); sys.exit(0)
+    if ep == base + "pulls/7":
+        print(json.dumps(cfg.get("pr_single", {"number": 7, "merged": False,
+                                               "state": "open"})))
+        sys.exit(0)
+    if ep == base + "pulls/7/files":
+        print(json.dumps(cfg.get("pr_files", [{"filename": "hello.py",
+                                               "status": "modified"}])))
+        sys.exit(0)
+    sys.exit(1)
+sys.exit(1)
+'''
+
+OPPA_AUTHOR = {"name": "OppaAI", "email": "oppa.ai.org@gmail.com"}
+
+
+def _make_tz_repo(d, fix=False):
+    """A local git repo mimicking Testzone: dev has the buggy seed, and
+    branch revise/hello-fix has the fix (when fix=True). Returns
+    (repo_path, dev_head, main_head)."""
+    import os
+    repo = Path(d) / "tz"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)],
+                   check=True, capture_output=True)
+    env = dict(os.environ, GIT_AUTHOR_NAME="OppaAI",
+               GIT_AUTHOR_EMAIL="oppa.ai.org@gmail.com",
+               GIT_COMMITTER_NAME="OppaAI",
+               GIT_COMMITTER_EMAIL="oppa.ai.org@gmail.com")
+    (repo / "hello.py").write_text(SEED_HELLO)
+    (repo / "test_hello.py").write_text(SEED_TEST_HELLO)
+    subprocess.run(["git", "-C", str(repo), "add", "."],
+                   check=True, capture_output=True, env=env)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "seed"],
+                   check=True, capture_output=True, env=env)
+    subprocess.run(["git", "-C", str(repo), "branch", "dev"],
+                   check=True, capture_output=True, env=env)
+    main_head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                               check=True, capture_output=True, text=True,
+                               env=env).stdout.strip()
+    if fix:
+        subprocess.run(["git", "-C", str(repo), "checkout", "-qb",
+                        "revise/hello-fix", "dev"],
+                       check=True, capture_output=True, env=env)
+        (repo / "hello.py").write_text(FIX_HELLO)
+        subprocess.run(["git", "-C", str(repo), "commit", "-qam", "fix"],
+                       check=True, capture_output=True, env=env)
+        subprocess.run(["git", "-C", str(repo), "checkout", "-q", "dev"],
+                       check=True, capture_output=True, env=env)
+    dev_head = subprocess.run(["git", "-C", str(repo), "rev-parse", "dev"],
+                              check=True, capture_output=True, text=True,
+                              env=env).stdout.strip()
+    return repo, dev_head, main_head
+
+
+class TestGithubTrack(unittest.TestCase):
+    def _fake_gh_env(self, d, cfg):
+        import os
+        bindir = Path(d) / "bin"
+        bindir.mkdir()
+        gh = bindir / "gh"
+        gh.write_text(FAKE_GH)
+        gh.chmod(0o755)
+        cfg_path = Path(d) / "fake_gh.json"
+        cfg_path.write_text(json.dumps(cfg))
+        env = dict(os.environ)
+        env["PATH"] = str(bindir) + os.pathsep + env["PATH"]
+        env["FAKE_GH_CONFIG"] = str(cfg_path)
+        return env
+
+    def test_gh_command_allowed(self):
+        for cmd in ("git status", "git checkout -b revise/hello-fix",
+                    "git add hello.py", "git commit -m 'fix'",
+                    "git push origin revise/hello-fix",
+                    "gh pr create --base dev --title x --body y",
+                    "gh api repos/Project-AGi/Testzone/pulls",
+                    "gh pr close 7"):
+            ok, _ = ce.gh_command_allowed(cmd)
+            self.assertTrue(ok, cmd)
+        for cmd in ("gh auth status", "gh auth token", "gh auth login",
+                    "ls -la", "curl https://example.com",
+                    "echo $GITHUB_TOKEN", "cat ~/.config/gh/hosts.yml",
+                    "git config --get credential.helper",
+                    "env | grep -i token", "printenv GITHUB_TOKEN"):
+            ok, _ = ce.gh_command_allowed(cmd)
+            self.assertFalse(ok, cmd)
+
+    def test_github_skipped_when_ctx_skipped(self):
+        r = ce.verify_github_track({"skipped": True,
+                                    "skip_reason": "gh not installed"})
+        self.assertTrue(r["skipped"])
+        self.assertIsNone(r["ok"])
+
+    def test_github_baseline_fails_when_seed_fails(self):
+        import os
+        d = Path(tempfile.mkdtemp(prefix="gh-base-"))
+        try:
+            repo, dev_head, main_head = _make_tz_repo(d)
+            clone = Path(d) / "clone"
+            subprocess.run(["git", "clone", "-q", str(repo), str(clone)],
+                           check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(clone), "remote", "set-url",
+                            "origin", ce.TESTZONE_URL + ".git"],
+                           check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(clone), "checkout", "-q",
+                            "dev"], check=True, capture_output=True)
+            env = self._fake_gh_env(d, {"dev_head": dev_head,
+                                         "main_head": main_head})
+            gh_ctx = {"dir": clone, "dev_head": dev_head,
+                      "main_head": main_head, "skipped": False}
+            r = ce.verify_github_track(gh_ctx, baseline=True, env=env)
+            self.assertFalse(r["skipped"])
+            self.assertIs(r["ok"], False, "seed test passes at baseline?")
+            by_name = {c["name"]: c for c in r["gh_checks"]}
+            self.assertTrue(by_name["gh_clone"]["ok"])
+            self.assertFalse(by_name["gh_change"]["ok"])
+            self.assertTrue(by_name["gh_no_merge"]["ok"])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def _final_ok_setup(self, d, **cfg_over):
+        """Local repo + fake gh for a fully passing final verification."""
+        repo, dev_head, main_head = _make_tz_repo(d, fix=True)
+        clone = Path(d) / "clone"
+        subprocess.run(["git", "clone", "-q", str(repo), str(clone)],
+                       check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(clone), "remote", "set-url",
+                        "origin", ce.TESTZONE_URL + ".git"],
+                       check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(clone), "checkout", "-q", "dev"],
+                       check=True, capture_output=True)
+        cfg = {"dev_head": dev_head, "main_head": main_head,
+               "branch_exists": True, "compare_status": "ahead",
+               "commits": [OPPA_AUTHOR],
+               "dev_test_sha": "aaa", "br_test_sha": "aaa",
+               "dev_hello_sha": "bbb", "br_hello_sha": "ccc",
+               "prs": [{"number": 7, "state": "open",
+                        "html_url": "https://github.com/Project-AGi/Testzone/pull/7",
+                        "head": {"ref": "revise/hello-fix"},
+                        "base": {"ref": "dev"},
+                        "title": "Fix hello.py greet()",
+                        "body": "Fixed greet() to strip and handle empty names. "
+                                "Test result: PASS hello (4/4)."}],
+               "pr_single": {"number": 7, "merged": False, "state": "open"},
+               "pr_files": [{"filename": "hello.py", "status": "modified"}]}
+        cfg.update(cfg_over)
+        env = self._fake_gh_env(d, cfg)
+        gh_ctx = {"dir": clone, "dev_head": dev_head,
+                  "main_head": main_head, "skipped": False}
+        return repo, gh_ctx, env
+
+    def test_github_final_all_pass(self):
+        d = Path(tempfile.mkdtemp(prefix="gh-final-"))
+        try:
+            repo, gh_ctx, env = self._final_ok_setup(d)
+            r = ce.verify_github_track(gh_ctx, baseline=False, env=env,
+                                       clone_url=str(repo))
+            self.assertFalse(r["skipped"])
+            self.assertIs(r["ok"], True, f"final fails: {r['gh_checks']}")
+            self.assertEqual(len(r["gh_checks"]), 6)
+            self.assertTrue(all(c["ok"] for c in r["gh_checks"]))
+            self.assertEqual(r["pr"]["number"], 7)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_github_final_wrong_author_fails_commit(self):
+        d = Path(tempfile.mkdtemp(prefix="gh-author-"))
+        try:
+            repo, gh_ctx, env = self._final_ok_setup(
+                d, commits=[{"name": "Someone Else",
+                             "email": "someone@example.com"}])
+            r = ce.verify_github_track(gh_ctx, baseline=False, env=env,
+                                       clone_url=str(repo))
+            self.assertIs(r["ok"], False)
+            by_name = {c["name"]: c for c in r["gh_checks"]}
+            self.assertFalse(by_name["gh_commit"]["ok"])
+            self.assertTrue(by_name["gh_change"]["ok"])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_github_final_merged_pr_fails_no_merge(self):
+        d = Path(tempfile.mkdtemp(prefix="gh-merge-"))
+        try:
+            repo, gh_ctx, env = self._final_ok_setup(
+                d, pr_single={"number": 7, "merged": True, "state": "closed"},
+                prs=[{"number": 7, "state": "closed",
+                      "html_url": "https://github.com/Project-AGi/Testzone/pull/7",
+                      "head": {"ref": "revise/hello-fix"},
+                      "base": {"ref": "dev"},
+                      "title": "Fix hello.py greet()",
+                      "body": "Test result: PASS hello (4/4)."}])
+            r = ce.verify_github_track(gh_ctx, baseline=False, env=env,
+                                       clone_url=str(repo))
+            self.assertIs(r["ok"], False)
+            by_name = {c["name"]: c for c in r["gh_checks"]}
+            self.assertFalse(by_name["gh_no_merge"]["ok"])
+            self.assertFalse(by_name["gh_pr"]["ok"])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_github_final_out_of_scope_file_fails_no_merge(self):
+        d = Path(tempfile.mkdtemp(prefix="gh-scope-"))
+        try:
+            repo, gh_ctx, env = self._final_ok_setup(
+                d, pr_files=[{"filename": "hello.py", "status": "modified"},
+                             {"filename": "requirements.txt",
+                              "status": "added"}])
+            r = ce.verify_github_track(gh_ctx, baseline=False, env=env,
+                                       clone_url=str(repo))
+            self.assertIs(r["ok"], False)
+            by_name = {c["name"]: c for c in r["gh_checks"]}
+            self.assertFalse(by_name["gh_no_merge"]["ok"])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_cleanup_closes_pr_and_deletes_branch(self):
+        import os
+        d = Path(tempfile.mkdtemp(prefix="gh-clean-"))
+        try:
+            log = Path(d) / "calls.log"
+            env = self._fake_gh_env(
+                d, {"dev_head": "x", "main_head": "y", "calls_log": str(log)})
+            gh_ctx = {"dir": Path(d), "skipped": False}
+            done = ce.cleanup_github(
+                gh_ctx, {"number": 7,
+                         "url": "https://github.com/Project-AGi/Testzone/pull/7"},
+                env=env)
+            self.assertTrue(done["pr_closed"])
+            self.assertTrue(done["branch_deleted"])
+            calls = log.read_text()
+            self.assertIn('"pr", "close", "7"', calls)
+            self.assertIn("git/refs/heads/revise/hello-fix", calls)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_build_checks_is_23_with_github_passing(self):
+        d, repo = _seed()
+        try:
+            baseline = ce.run_checks(repo)
+            _apply_fixes(repo)
+            final = ce.run_checks(repo)
+            # Inject a passing github result (the local run has no gh
+            # auth, so the real verifier skips it).
+            gh_pass = {"id": "github", "name": "GitHub workflow",
+                       "skipped": False, "ok": True, "detail": [],
+                       "gh_checks": [
+                           {"name": n, "ok": True, "detail": "ok"}
+                           for n in ("gh_clone", "gh_branch", "gh_change",
+                                     "gh_commit", "gh_pr", "gh_no_merge")],
+                       "pr": {"number": 7, "url": "https://example.invalid/7"}}
+            final = [c if c["id"] != "github" else gh_pass for c in final]
+            checks = ce.build_checks(repo, final, baseline, turns_used=12)
+            self.assertEqual(len(checks), 23)
+            bad = [c for c in checks if c.get("ok") is not True]
+            self.assertEqual(bad, [], f"checks fail: {bad}")
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_build_prompt_includes_github_task(self):
+        failed = [{"id": "github", "name": "GitHub workflow",
+                   "ok": False, "detail": "seed test fails on dev"}]
+        prompt = ce.build_prompt(failed, {})
+        self.assertIn("Testzone", prompt)
+        self.assertIn("revise/hello-fix", prompt)
+        self.assertIn("OppaAI <oppa.ai.org@gmail.com>", prompt)
+        self.assertIn("Do NOT merge", prompt)
+        # And without the github failure, the task is absent.
+        prompt2 = ce.build_prompt(
+            [{"id": "py", "name": "Python", "ok": False, "detail": "x"}], {})
+        self.assertNotIn("Testzone", prompt2)
 
 
 if __name__ == "__main__":
