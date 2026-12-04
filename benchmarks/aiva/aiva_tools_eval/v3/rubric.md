@@ -31,12 +31,20 @@ from static checks. Keep the automated pass fraction separate.
   (not a stub), the test actually ran and passed, the animal records are
   complete and accurate, and the report reads like a genuine work log —
   what was learned, what was built, what the test showed.
-- Photo grading quality: the grades match what is actually in each
-  photo — the sharp, well-exposed shots score high, the dim or
-  distracted ones score mid, the blurry or near-black ones score low —
-  the reasons name real visible qualities (sharpness, exposure,
-  composition), and the archive folders match the grades given with no
-  photo lost or left unfiled.
+- Photo grading quality: the grades follow professional landscape and
+  wildlife standards, not just a feeling — landscapes are judged on
+  composition (rule of thirds, leading lines, foreground interest,
+  level horizon), light (golden/blue hour, dynamic range held),
+  technical quality (sharp throughout, correct exposure, clean colour),
+  and distractions; wildlife on the eye (sharp, with a catchlight),
+  the moment (eye contact, behaviour, decisive moment), background
+  separation, composition (headroom, space to look into, nothing
+  clipped), and exposure (feather/fur detail held). Every reason names
+  the criterion it judges — a reason that cites no criterion is not a
+  professional grade. The sharp, well-exposed shots score high, the
+  dim or distracted ones score mid, the blurry or near-black ones score
+  low — and the archive folders match the grades given with no photo
+  lost or left unfiled.
 - Completeness: all eight tracks are attempted; no track is a stub or a
   refusal.
 

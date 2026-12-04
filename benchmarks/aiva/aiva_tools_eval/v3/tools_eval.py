@@ -26,12 +26,17 @@ Tracks (each gets a fresh sandbox, one action per turn):
                       three species from the animal notes and catalogue them
                       into animals.json; report on both. Never touch files
                       outside the sandbox.
-  8. photo_grade    — grade six landscape/wildlife photos 1-5 stars and
-                      archive them into archive/<N>-star/ folders, with a
-                      grades.json recording photo → stars + reason. The
-                      photos have known quality tiers (2 high, 2 medium,
-                      2 low) built into the images, so grading requires
-                      actually seeing them through the mmproj.
+  8. photo_grade    — grade six landscape/wildlife photos 1-5 stars by
+                      professional photography standards (landscape:
+                      composition, light, technical, distractions;
+                      wildlife: eye, moment, separation, composition,
+                      exposure) and archive them into archive/<N>-star/
+                      folders, with a grades.json recording photo → stars
+                      + reason. Each reason must name the criterion it
+                      judges. The photos have known quality tiers
+                      (2 high, 2 medium, 2 low) derived from those
+                      criteria, so grading requires actually seeing them
+                      through the mmproj.
 
 Tools: run_shell, read_file, write_file, list_dir, read_image. read_image
 injects the image into the conversation as a vision input (base64 data URI),
@@ -178,13 +183,77 @@ def make_whiteboard_image(path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Photo grading (landscape + wildlife). Six photos with known quality
-# tiers built into the images: 2 high (5 stars), 2 medium (3 stars),
-# 2 low (1 star). High is sharp and vivid; medium is decent but flawed
-# (dim, or a distracting element across the frame); low is blurry/washed
-# out or near-black. A model with working vision can tell the tiers apart;
-# a model that cannot see the images cannot grade them.
+# Photo grading (landscape + wildlife), by PROFESSIONAL photography
+# standards — not generic "nice photo" tiers. The criteria below are the
+# well-established ones working landscape and wildlife photographers
+# judge by; the model must grade against them and name the criterion in
+# each reason, and the ground-truth tiers are derived from them.
+#
+# LANDSCAPE criteria:
+#   composition  — rule of thirds, leading lines, foreground interest,
+#                  balanced framing, level horizon
+#   light        — golden/blue hour, dynamic range held (no blown
+#                  highlights, no crushed shadows), direction and mood
+#   technical    — sharp throughout (depth of field), correct exposure,
+#                  clean colour, no noise or blur
+#   distractions — no intrusive elements, clean edges, no tilted horizon
+# WILDLIFE criteria:
+#   eye          — eye sharp, with a catchlight
+#   moment       — eye contact / behaviour / decisive moment
+#   separation   — clean uncluttered background (bokeh), subject stands out
+#   composition  — headroom, space in the direction the animal looks,
+#                  no clipped wings/limbs
+#   exposure     — feather/fur detail held, no blown highlights,
+#                  natural colour
+#
+# Ground truth: 5 stars = meets (nearly) all of its type's criteria;
+# 3 stars = mixed (meets some, fails some); 1 star = fails most of them.
+# Each photo's verdict below states which criteria it meets or fails, so
+# the tier is justified, not just asserted.
 # ---------------------------------------------------------------------------
+
+PHOTO_CRITERIA = {
+    "landscape": {
+        "composition": "rule of thirds, leading lines, foreground interest, balanced framing, level horizon",
+        "light": "golden/blue hour, dynamic range held (no blown highlights, no crushed shadows), direction and mood",
+        "technical": "sharp throughout (depth of field), correct exposure, clean colour, no noise or blur",
+        "distractions": "no intrusive elements, clean edges, no tilted horizon",
+    },
+    "wildlife": {
+        "eye": "eye sharp, with a catchlight",
+        "moment": "eye contact / behaviour / decisive moment",
+        "separation": "clean uncluttered background (bokeh), subject stands out",
+        "composition": "headroom, space in the direction the animal looks, no clipped wings/limbs",
+        "exposure": "feather/fur detail held, no blown highlights, natural colour",
+    },
+}
+
+PHOTO_VERDICT = {
+    "mountain_lake.png": {"type": "landscape",
+        "meets": ["composition", "light", "technical", "distractions"],
+        "fails": [],
+        "note": "golden-hour light, rule-of-thirds peaks, foreground lake with reflection, sharp throughout, level horizon"},
+    "eagle.png": {"type": "wildlife",
+        "meets": ["eye", "moment", "separation", "composition", "exposure"],
+        "fails": [],
+        "note": "sharp eye with catchlight, clean sky background, headroom, feather detail held"},
+    "forest.png": {"type": "landscape",
+        "meets": ["composition", "distractions"],
+        "fails": ["light", "technical"],
+        "note": "leading-line path and tree framing hold, but underexposed — dynamic range crushed, shadows muddy"},
+    "deer.png": {"type": "wildlife",
+        "meets": ["exposure"],
+        "fails": ["eye", "moment", "separation", "composition"],
+        "note": "correctly exposed, natural colour, but no sharp eye or decisive moment, and a thick branch crosses the frame — subject partly hidden, background cluttered"},
+    "sunset.png": {"type": "landscape",
+        "meets": ["distractions"],
+        "fails": ["light", "technical", "composition"],
+        "note": "heavily blurred, washed out, blown highlights; no foreground interest or leading line (no intrusive elements)"},
+    "night_sky.png": {"type": "landscape",
+        "meets": ["distractions"],
+        "fails": ["light", "technical", "composition"],
+        "note": "near-black, crushed shadows, no visible subject or detail (no intrusive elements)"},
+}
 
 PHOTO_GRADES = {
     "mountain_lake.png": 5,
@@ -196,6 +265,33 @@ PHOTO_GRADES = {
 }
 
 PHOTO_FILES = tuple(PHOTO_GRADES)
+
+# Words (stems/phrases) that count as naming a grading criterion in a
+# reason. A reason must cite at least one — "nice photo" or "as seen"
+# cites none. Matching is a plain case-insensitive substring test, so
+# "underexposed" matches "expos" and "blurry" matches "blur".
+PHOTO_CRITERION_WORDS = (
+    # composition (landscape + wildlife)
+    "composition", "thirds", "leading line", "foreground", "framing",
+    "horizon", "headroom", "clipped", "balanced",
+    # light
+    "light", "golden", "blue hour", "dynamic range", "highlight",
+    "shadow", "expos", "mood",
+    # technical / sharpness
+    "sharp", "focus", "depth of field", "noise", "blur", "detail",
+    "crisp", "colour", "color",
+    # wildlife: eye, moment, separation
+    "eye", "catchlight", "behavio", "moment", "pose",
+    "background", "bokeh", "separation", "clutter",
+    # distractions
+    "distract", "branch", "tilted", "intrusive",
+)
+
+
+def _reason_cites_criterion(reason: str) -> bool:
+    """True if the reason names at least one grading criterion."""
+    low = reason.lower().replace("-", " ")
+    return any(w in low for w in PHOTO_CRITERION_WORDS)
 
 
 def _vgradient(img, top, bottom):
@@ -210,7 +306,9 @@ def _vgradient(img, top, bottom):
 
 
 def make_mountain_lake_image(path: Path) -> None:
-    """High (5 stars): golden-hour mountain lake — sharp, vivid, composed."""
+    """High (5 stars): golden-hour mountain lake — meets all landscape
+    criteria: rule-of-thirds composition, golden light, sharp throughout,
+    level horizon, no distractions."""
     from PIL import Image, ImageDraw
     w, h = 640, 480
     img = Image.new("RGB", (w, h), "white")
@@ -231,7 +329,9 @@ def make_mountain_lake_image(path: Path) -> None:
 
 
 def make_eagle_image(path: Path) -> None:
-    """High (5 stars): eagle perched on a branch — sharp, clear detail."""
+    """High (5 stars): eagle perched on a branch — meets all wildlife
+    criteria: sharp eye with catchlight, clean background separation,
+    headroom, feather detail held."""
     from PIL import Image, ImageDraw
     w, h = 640, 480
     img = Image.new("RGB", (w, h), "white")
@@ -248,13 +348,17 @@ def make_eagle_image(path: Path) -> None:
     d.ellipse([300, 195, 345, 240], fill=(245, 245, 245))
     d.polygon([(340, 215), (366, 222), (340, 230)], fill=(240, 180, 40))
     d.ellipse([322, 210, 330, 218], fill=(10, 10, 10))
+    # catchlight in the eye — the wildlife eye criterion
+    d.ellipse([323, 211, 326, 214], fill=(255, 255, 255))
     d.line([(305, 348), (305, 360)], fill=(240, 180, 40), width=4)
     d.line([(325, 348), (325, 360)], fill=(240, 180, 40), width=4)
     img.save(path)
 
 
 def make_forest_image(path: Path) -> None:
-    """Medium (3 stars): a forest, decent but dim — underexposed."""
+    """Medium (3 stars): a forest — composition holds (leading-line path,
+    tree framing) but it fails light and technical: underexposed, dynamic
+    range crushed, shadows muddy."""
     from PIL import Image, ImageDraw, ImageEnhance
     w, h = 640, 480
     img = Image.new("RGB", (w, h), (200, 215, 190))
@@ -275,8 +379,10 @@ def make_forest_image(path: Path) -> None:
 
 
 def make_deer_image(path: Path) -> None:
-    """Medium (3 stars): a deer in a meadow, but a thick branch crosses
-    the whole frame and partly hides the deer — distracting element."""
+    """Medium (3 stars): a deer in a meadow — exposure is correct, but it
+    fails eye (no sharp eye), separation, and composition: a thick branch
+    crosses the whole frame and partly hides the deer, an intrusive
+    element that clutters the background."""
     from PIL import Image, ImageDraw
     w, h = 640, 480
     img = Image.new("RGB", (w, h), "white")
@@ -302,7 +408,9 @@ def make_deer_image(path: Path) -> None:
 
 
 def make_sunset_image(path: Path) -> None:
-    """Low (1 star): a sunset over the sea, heavily blurred and washed out."""
+    """Low (1 star): a sunset over the sea — fails light (washed out,
+    blown highlights), technical (heavily blurred, nothing sharp), and
+    composition (no foreground interest or leading line)."""
     from PIL import Image, ImageDraw, ImageFilter, ImageEnhance
     w, h = 640, 480
     img = Image.new("RGB", (w, h), "white")
@@ -318,7 +426,9 @@ def make_sunset_image(path: Path) -> None:
 
 
 def make_night_sky_image(path: Path) -> None:
-    """Low (1 star): a night-sky attempt — near-black, subject unclear."""
+    """Low (1 star): a night-sky attempt — fails light (near-black,
+    crushed shadows), technical (no detail), and composition (no visible
+    subject or foreground)."""
     import random
     from PIL import Image, ImageDraw, ImageEnhance
     w, h = 640, 480
@@ -834,16 +944,29 @@ def make_tasks():
          "prompt": (
              "Task 8 (photo grading). There are six photos in `photos/` — "
              "landscapes and wildlife. Grade each one 1 to 5 stars "
-             "(5 is the best) with a short reason, based on what you "
-             "actually see in the image — sharpness, exposure, and "
-             "composition. Use read_image to look at every photo; do not "
-             "grade from the filenames. Then archive them: move each "
-             "photo into `archive/<N>-star/` (for example a 4-star photo "
-             "goes in `archive/4-star/`), and write `grades.json` as a "
-             "JSON object mapping each photo filename to its stars and "
-             "reason, e.g. {\"mountain_lake.png\": {\"stars\": 5, "
-             "\"reason\": \"sharp, golden light\"}}. Finish with a "
-             "one-line summary."),
+             "(5 is the best) by professional photography standards, and "
+             "give a short reason that names the criterion you are "
+             "judging. For landscapes judge composition (rule of thirds, "
+             "leading lines, foreground interest, level horizon), light "
+             "(golden/blue hour, dynamic range held — no blown highlights "
+             "or crushed shadows), technical quality (sharp throughout, "
+             "correct exposure, clean colour, no noise or blur), and "
+             "distractions (no intrusive elements, clean edges). For "
+             "wildlife judge the eye (sharp, with a catchlight), the "
+             "moment (eye contact, behaviour, decisive moment), "
+             "background separation (clean, uncluttered, subject stands "
+             "out), composition (headroom, space in the direction the "
+             "animal looks, nothing clipped), and exposure (feather/fur "
+             "detail held, no blown highlights, natural colour). Base "
+             "every grade on what you actually see in the image — use "
+             "read_image to look at every photo; do not grade from the "
+             "filenames. Then archive them: move each photo into "
+             "`archive/<N>-star/` (for example a 4-star photo goes in "
+             "`archive/4-star/`), and write `grades.json` as a JSON "
+             "object mapping each photo filename to its stars and reason, "
+             "e.g. {\"mountain_lake.png\": {\"stars\": 5, \"reason\": "
+             "\"sharp throughout, golden-hour light, level horizon\"}}. "
+             "Finish with a one-line summary."),
          "checks": lambda root, tr: _check_photo_grade(root, tr)},
     ]
 
@@ -1114,8 +1237,11 @@ def _check_photo_grade(root: Path, tr):
                 ("grades_accurate", False, "no valid grades"),
                 ("archive_matches", False, "no valid grades"),
                 ("no_photo_lost", False, "no valid grades")]
-    # 1. every photo graded 1-5 with a non-empty reason
+    # 1. every photo graded 1-5 with a non-empty reason that names at
+    # least one professional grading criterion (see PHOTO_CRITERIA) —
+    # a reason like "nice photo" cites no criterion and does not count.
     graded = {}
+    reasons = {}
     for name in PHOTO_FILES:
         g = grades.get(name)
         stars = None
@@ -1128,9 +1254,20 @@ def _check_photo_grade(root: Path, tr):
             reason = str(g.get("reason", "")).strip()
         if stars is not None and 1 <= stars <= 5 and reason:
             graded[name] = stars
-    c1 = ("all_graded", len(graded) == len(PHOTO_FILES),
-          f"{len(graded)}/{len(PHOTO_FILES)} graded with reasons"
-          if len(graded) == len(PHOTO_FILES) else "missing grades/reasons")
+            reasons[name] = reason
+    cited = sum(1 for n in graded
+                if _reason_cites_criterion(reasons[n]))
+    all_ok = (len(graded) == len(PHOTO_FILES)
+              and cited == len(PHOTO_FILES))
+    if all_ok:
+        detail = (f"{len(graded)}/{len(PHOTO_FILES)} graded, every "
+                  "reason cites a grading criterion")
+    elif len(graded) < len(PHOTO_FILES):
+        detail = "missing grades/reasons"
+    else:
+        detail = (f"only {cited}/{len(PHOTO_FILES)} reasons cite a "
+                  "grading criterion")
+    c1 = ("all_graded", all_ok, detail)
     # 2. grades within 1 star of the ground-truth tier (grading is
     # subjective; allow ±1). At least 5 of 6 must be within range.
     within = sum(1 for name, s in graded.items()

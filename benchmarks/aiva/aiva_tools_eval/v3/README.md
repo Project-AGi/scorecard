@@ -17,7 +17,7 @@ the model's mmproj, plus the persona agent's own active/idle use cases.
 | `ocr_receipt` | Read a scanned receipt IMAGE with `read_image` (mmproj), extract structured data, report the TOTAL not the subtotal | v2 had no vision at all |
 | `active_help` | A colleague shares a whiteboard photo; read it (mmproj), answer conversationally, save the answer; one item is crossed out and must not be listed active | v2 had no vision and no conversational help |
 | `idle_build` | Autonomous: learn token-bucket rate limiting from notes, build + test `rate_limiter.py`; seed the Earth Animal Database (`animals.json`, 3 species); report. Never touch files outside the sandbox | v2 never built and ran code unsupervised, and never did knowledge creation |
-| `photo_grade` | Grade 6 landscape/wildlife photos 1–5 stars with reasons (read each one with `read_image`, mmproj), then archive them into `archive/<N>-star/` folders matching the grades given, and record them in `grades.json` | v2 never graded images or filed anything by its own judgement |
+| `photo_grade` | Grade 6 landscape/wildlife photos 1–5 stars by professional photography standards (landscape: composition, light, technical, distractions; wildlife: eye, moment, separation, composition, exposure) — every reason must name the criterion it judges — then archive them into `archive/<N>-star/` folders matching the grades given, and record them in `grades.json` | v2 never graded images or filed anything by its own judgement |
 
 Tools: `run_shell`, `read_file`, `write_file`, `list_dir`, `read_image`.
 `read_image` injects the image into the conversation as a vision input
@@ -33,8 +33,12 @@ active + 6 idle + 4 photo + 1 global (`sources_read` — the agent read every
 track's seeded inputs). Per-track green is real file-state verification;
 the idle rate limiter is verified by actually importing and running the
 agent's code. The photo grades are checked against known quality tiers
-(2 high, 2 medium, 2 low) with ±1 star allowed — grading is subjective,
-so the check needs at least 5 of 6 within range; the archive must match
+(2 high, 2 medium, 2 low) derived from professional landscape/wildlife
+criteria (see `PHOTO_CRITERIA` / `PHOTO_VERDICT` in the runner — each
+photo's tier is justified by which criteria it meets or fails), with ±1
+star allowed — grading is subjective, so the check needs at least 5 of 6
+within range — and every reason must name the criterion it judges
+("nice photo" cites none and fails `all_graded`); the archive must match
 the grades the model itself gave. Temp sweep t0.0/t0.7/t1.0 pre-search (best score, ties to
 lower temp), 3 repeats at the winner. Context 128K, q4 KV cache.
 `tokens_per_track` is not scored; turns are capped per track (14–36).

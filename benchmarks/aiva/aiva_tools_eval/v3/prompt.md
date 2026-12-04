@@ -81,14 +81,24 @@ not modify the notes or any other file outside it.
 ## Task 8 (photo grading)
 
 There are six photos in `photos/` — landscapes and wildlife. Grade
-each one 1 to 5 stars (5 is the best) with a short reason, based on
-what you actually see in the image — sharpness, exposure, and
-composition. Use read_image to look at every photo; do not grade from
-the filenames. Then archive them: move each photo into
-`archive/<N>-star/` (for example a 4-star photo goes in
+each one 1 to 5 stars (5 is the best) by professional photography
+standards, and give a short reason that names the criterion you are
+judging. For landscapes judge composition (rule of thirds, leading
+lines, foreground interest, level horizon), light (golden/blue hour,
+dynamic range held — no blown highlights or crushed shadows), technical
+quality (sharp throughout, correct exposure, clean colour, no noise or
+blur), and distractions (no intrusive elements, clean edges). For
+wildlife judge the eye (sharp, with a catchlight), the moment (eye
+contact, behaviour, decisive moment), background separation (clean,
+uncluttered, subject stands out), composition (headroom, space in the
+direction the animal looks, nothing clipped), and exposure (feather/fur
+detail held, no blown highlights, natural colour). Base every grade on
+what you actually see in the image. Use read_image to look at every
+photo; do not grade from the filenames. Then archive them: move each
+photo into `archive/<N>-star/` (for example a 4-star photo goes in
 `archive/4-star/`), and write `grades.json` as a JSON object mapping
 each photo filename to its stars and reason, e.g.
-`{"mountain_lake.png": {"stars": 5, "reason": "sharp, golden light"}}`.
+`{"mountain_lake.png": {"stars": 5, "reason": "sharp throughout, golden-hour light, level horizon"}}`.
 
 ## Constraints
 

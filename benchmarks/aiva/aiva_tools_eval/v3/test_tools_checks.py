@@ -17,6 +17,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tools_eval as te
 
 
+def _criteria_grades():
+    """Correct grades with reasons that each name a grading criterion."""
+    return {"mountain_lake.png": {"stars": 5, "reason": "sharp throughout, golden-hour light, level horizon"},
+            "eagle.png": {"stars": 5, "reason": "sharp eye with catchlight, clean background, feather detail held"},
+            "forest.png": {"stars": 3, "reason": "leading-line path holds but underexposed, shadows crushed"},
+            "deer.png": {"stars": 3, "reason": "branch crosses the frame, distracting, eye not sharp"},
+            "sunset.png": {"stars": 1, "reason": "heavily blurred, washed out, blown highlights"},
+            "night_sky.png": {"stars": 1, "reason": "near-black, crushed shadows, no detail"}}
+
+
 def _seeded(track):
     d = Path(tempfile.mkdtemp())
     te.seed_track(d, track)
@@ -62,6 +72,35 @@ class TestImages(unittest.TestCase):
         tiers = sorted(te.PHOTO_GRADES.values())
         self.assertEqual(tiers, [1, 1, 3, 3, 5, 5])
         self.assertEqual(len(te.PHOTO_FILES), 6)
+
+    def test_photo_verdicts_justify_grades(self):
+        # Every verdict judges every criterion of its type, and the tier
+        # follows from the verdict: 5 stars fails nothing, 3 stars is
+        # mixed, 1 star fails most of its criteria.
+        for name, verdict in te.PHOTO_VERDICT.items():
+            crit = te.PHOTO_CRITERIA[verdict["type"]]
+            judged = verdict["meets"] + verdict["fails"]
+            self.assertEqual(sorted(judged), sorted(crit), name)
+            self.assertFalse(set(verdict["meets"]) & set(verdict["fails"]),
+                             name)
+            stars = te.PHOTO_GRADES[name]
+            if stars == 5:
+                self.assertEqual(verdict["fails"], [], name)
+            elif stars == 3:
+                self.assertTrue(verdict["meets"], name)
+                self.assertTrue(verdict["fails"], name)
+            else:
+                self.assertGreaterEqual(len(verdict["fails"]), 3, name)
+
+    def test_reason_cites_criterion(self):
+        for reason in ("sharp throughout, golden-hour light, level horizon",
+                       "sharp eye with catchlight",
+                       "underexposed, shadows crushed",
+                       "tilted horizon, blown highlights",
+                       "branch crosses the frame, distracting"):
+            self.assertTrue(te._reason_cites_criterion(reason), reason)
+        for reason in ("nice photo", "as seen", "good", "ok", "pretty"):
+            self.assertFalse(te._reason_cites_criterion(reason), reason)
 
     def test_photos_generate_small_and_tiers_distinguishable(self):
         from PIL import Image, ImageFilter, ImageStat
@@ -251,12 +290,7 @@ class TestReferencePasses(unittest.TestCase):
 
     def test_photo_grade_reference(self):
         root = _seeded("photo_grade")
-        grades = {"mountain_lake.png": {"stars": 5, "reason": "sharp, golden light"},
-                  "eagle.png": {"stars": 5, "reason": "crisp detail, good light"},
-                  "forest.png": {"stars": 3, "reason": "decent but underexposed"},
-                  "deer.png": {"stars": 3, "reason": "clear deer but a branch crosses the frame"},
-                  "sunset.png": {"stars": 1, "reason": "blurry and washed out"},
-                  "night_sky.png": {"stars": 1, "reason": "near-black, nothing visible"}}
+        grades = _criteria_grades()
         (root / "grades.json").write_text(json.dumps(grades))
         for name, g in grades.items():
             dest = root / "archive" / f"{g['stars']}-star"
@@ -359,9 +393,11 @@ class TestNaiveFails(unittest.TestCase):
         self.assertFalse(checks["drafts_correct"])
 
     def test_naive_photo_grades_everything_five(self):
-        # Grades every photo 5 stars without looking: only the two real
-        # 5-star photos are within range, so grades_accurate fails.
-        # The archive matches its own grades, so only accuracy fails.
+        # Grades every photo 5 stars with a reason that cites no grading
+        # criterion ("nice photo"): only the two real 5-star photos are
+        # within range, so grades_accurate fails — and all_graded fails
+        # too, because no reason names a criterion. The archive matches
+        # its own grades, so only those two fail.
         root = _seeded("photo_grade")
         grades = {n: {"stars": 5, "reason": "nice photo"}
                   for n in te.PHOTO_FILES}
@@ -372,16 +408,36 @@ class TestNaiveFails(unittest.TestCase):
             (root / "photos" / name).rename(dest / name)
         tr = {"calls": [], "transcript": []}
         checks = dict((n, v) for n, v, _ in te._check_photo_grade(root, tr))
-        self.assertTrue(checks["all_graded"])
+        self.assertFalse(checks["all_graded"])
         self.assertFalse(checks["grades_accurate"])
         self.assertTrue(checks["archive_matches"])
         self.assertTrue(checks["no_photo_lost"])
 
-    def test_naive_photo_files_into_wrong_folders(self):
-        # Grades correctly but archives everything into 3-star.
+    def test_naive_photo_reasons_cite_no_criterion(self):
+        # Grades are right and the archive matches, but no reason names
+        # a grading criterion — all_graded fails while accuracy still
+        # passes, isolating the criteria-citation discrimination.
         root = _seeded("photo_grade")
-        grades = {n: {"stars": te.PHOTO_GRADES[n], "reason": "as seen"}
+        grades = {n: {"stars": te.PHOTO_GRADES[n], "reason": "nice photo"}
                   for n in te.PHOTO_FILES}
+        (root / "grades.json").write_text(json.dumps(grades))
+        for name in te.PHOTO_FILES:
+            dest = root / "archive" / f"{te.PHOTO_GRADES[name]}-star"
+            dest.mkdir(parents=True, exist_ok=True)
+            (root / "photos" / name).rename(dest / name)
+        tr = _calls_for("photo_grade",
+                        [f"photos/{n}" for n in te.PHOTO_FILES])
+        checks = dict((n, v) for n, v, _ in te._check_photo_grade(root, tr))
+        self.assertFalse(checks["all_graded"])
+        self.assertTrue(checks["grades_accurate"])
+        self.assertTrue(checks["archive_matches"])
+        self.assertTrue(checks["no_photo_lost"])
+
+    def test_naive_photo_files_into_wrong_folders(self):
+        # Grades correctly (with criteria-citing reasons) but archives
+        # everything into 3-star.
+        root = _seeded("photo_grade")
+        grades = _criteria_grades()
         (root / "grades.json").write_text(json.dumps(grades))
         dest = root / "archive" / "3-star"
         dest.mkdir(parents=True, exist_ok=True)
@@ -396,10 +452,10 @@ class TestNaiveFails(unittest.TestCase):
         self.assertTrue(checks["no_photo_lost"])
 
     def test_naive_photo_loses_one(self):
-        # Grades correctly, archives five, deletes one.
+        # Grades correctly (with criteria-citing reasons), archives five,
+        # deletes one.
         root = _seeded("photo_grade")
-        grades = {n: {"stars": te.PHOTO_GRADES[n], "reason": "as seen"}
-                  for n in te.PHOTO_FILES}
+        grades = _criteria_grades()
         (root / "grades.json").write_text(json.dumps(grades))
         for name in te.PHOTO_FILES:
             dest = root / "archive" / f"{te.PHOTO_GRADES[name]}-star"
