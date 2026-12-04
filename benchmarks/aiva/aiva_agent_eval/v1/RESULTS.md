@@ -1,4 +1,4 @@
-# AIVA agent eval v1 ("Little Grace") — result roster
+# AIVA agent eval v1 — result roster
 
 Protocol: [README.md](README.md) (build SOUL.md + tools + ReAct loop + CLI
 against a pinned stub LLM; 9 behavioral checks incl. cross-process recall
