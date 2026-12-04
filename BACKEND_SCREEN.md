@@ -17,16 +17,16 @@ partial historical runs are labeled separately from official benchmark scores.
 | `agents-a1-35b` | Agents-A1-Q4_K_M (35B, official InternScience) + mmproj (RustingStrata 1.4.5, ctx 16384, kv q8, dev0,1) | 35B | Fast-speed agentic model for research and co-work | 🔵 Top contender | 129.1 tok/s decode @8K (chunk2048, ngram-mod n12, vrm6144, dev0,1, f16-class q8 KV). Fastest quality-class agent on the rig. Archie 23/23/21 (v2 locked); restaurant 6/8 (v2, scenario incomplete); tools 12/12; research 94.4. |
 | `inkling-2-mini-gsq-iqs3` | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S + mmproj + DSpark (RustingStrata 1.4.5, ctx 16384, dev0,1) | Mini (11.6GB GSQ-RCO IQ3_S) | Fastest Inkling on this rig, single-GPU-able | 🔵 Top contender | 52.6 tok/s decode @8K (chunk256 engine-capped, ngram-simple, dev0,1, f16). Single-GPU: 43.5 tok/s, ~10 GB (frees GPU1). Archie 24/24/24; Web-Game 20/20; tools 12/12; research 96.3. |
 | `swift1.5-qwen3.8-27B` | Swift 1.5 Qwen 3.8 27B GSQ-RCO IQ3_S MTP | 27B | Back-end agent for reasoning, tool calling, and vision | 🟡 Under consideration | Archie 24/24/24; Web-Game 20/20; tools 12/12; research 96.3. Same full-pass quality as Inkling at lower decode speed for vision routing. |
-| `caveling-2-mini-gsq` | Caveling-2-Mini GSQ | Mini | Back-end agent for reasoning and game building | 🔵 Top contender | Archie v2 locked 23/23/25 (/25); Web-Game 21/22 (v2, new protocol) — game fully playable, only `#restart-game` times out. Strongest new model; near full-pass on both. |
+| `caveling-2-mini-gsq` | Caveling-2-Mini GSQ | Mini | Back-end agent for reasoning and game building | 🔵 Top contender | 65.5 tok/s decode @8K (chunk2048, ngram-mod n6, dev0,1, f16), 11.5 GB split. Archie v2 locked 23/23/25 (/25); Web-Game 21/22 (v2, new protocol) — game fully playable, only `#restart-game` times out. Strongest new model; near full-pass on both. |
 | `occamy-1.0-35b-apex-i-quality` | Occamy 1.0 APEX Q6_K + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 30B MoE | Fast-speed agentic model for research and co-work | 🔴 Rejected | 95.0 tok/s decode at 8K. Rejected by user call; Roger kept alive via cyber-tiel + occamy-ornith trials. v2 locked 22/21/21, restaurant 7/8. Results in v2 + v1 `reject/`. |
 | `occamy-1.0-35b-apex-i-miniplus-v2.1` | Occamy-1.0.APEX-I-MiniPlus-V2.1-Abliterated (14.75 GB) + mmproj-Q8_0 + MTP draft (RustingStrata 1.4.5, ctx 16384, dev0,1) | 256x2.6B MoE | Fastest-speed of Occamy model with MTP | 🔴 Rejected | 145.4 tok/s decode @8K. Fails standalone: 15.1 GB VRAM for no quality gain over apex; v2 locked 21/22/19, run3 leaked prose instead of HTML. Results in v2 `reject/occamy-abl-miniplus-v2.1/`. |
 | `bonsai-2.5` | Ternary Bonsai 2.5 27B Q2_0-MTP + mmproj BF16 (llama.cpp b12916) | 27B | Lighter weight backend agentic/coding model | 🔴 Rejected | Archie v2 locked 24/24/24 but all t00 artifacts byte-identical (replay, not triplicate) and cross-temp slides 24/23/22; restaurant 3/5 in 11 min, dies before game state initializes plus a real JS bug (`dt` redeclared). Smallest file, hungriest runtime (~12.4 GB, ~7.7m/run), llama.cpp-only. Results in v2 `reject/bonsai-25/`. |
 | `agents-a1-abliterated-35b` | Agents-A1-abliterated-Q4_K (35B, Huihui) + mmproj BF16 (RustingStrata 1.4.2, ctx 16384, kv q8, dev0,1) | 35B | Uncensored candidate for Agents-A1 model | 🔴 Rejected | 91.0 tok/s decode @8K. Fails standalone: v2 locked 24/23/21 where the 24 is vacuous emptiness, run2 dead, run3 motion-without-function; official sibling dominates on speed (129 vs 91) and behavior. Results in v2 `reject/agents-a1-abl/`. |
 | `inkling-2-mini-ud-q4kxl` | Inkling-2-Mini-UD-Q4_K_XL + mmproj BF16 + DSpark (RustingStrata 1.4.5, ctx 16384/32768, dev0,1) | Mini (17.6GB UD-Q4_K_XL) | UnbiasedBob's S-tier pick fastest and best performance Unsloth quant on this rig | 🔴 Rejected | 48.2 tok/s decode @8K. Not a quality call: v1 Archie 21/24 ×3 is fine, but IQ3_S beats it on speed (52.6 vs 48.2) and VRAM (11.5 vs 17.5 GB split) at 24/24/24 + 20/20. Results in v1 `reject/inkling-16k-x3/`, `reject/inkling-ud-q4kxl-bob-run1/`, restaurant v1 `reject/inkling-restaurant-32k/`. |
 | `occamy-1.0-35b-i1` | Occamy 1.0 i1 Q4_K_M + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 30B MoE | Fast-speed agentic model for research and co-work | 🔴 Rejected | 103.5 tok/s decode at 8K. Fails on its own terms: v2 locked runs 21/22/21 (never reaches 24), best render is unreadable text soup with dead controls, motion never clears the bar. (Apex draws better and abl-miniplus is faster/smaller, but i1 fails the workability standard standalone.) Results in v2 `reject/occamy-i1/`. |
-| `caveling-2-mini` | Caveling-2-Mini | Mini | Back-end agent for reasoning and game building | 🔴 Rejected | Archie v2 locked 25/25/25 (/25) — clean sweep — but Web-Game 4/8 (v2), dies at `start_day` (JS `Unexpected identifier 'to'`). Same failure shape as Bonsai: perfect Archie, broken game. VRAM ~18.4 GB split (highest of the group). |
-| `cyber-tiel` | Cyber-Tiel | — | Back-end agent for reasoning and game building | 🔴 Rejected | Archie v2 locked 22/23/23 (/25), never reaches 25; Web-Game 3/8 (v2), dies at `start_day` (JS `missing ) after argument list`). VRAM ~11 GB (1 GPU). |
-| `occamy-ornith` | Occamy-Ornith | — | Back-end agent for reasoning and game building | 🔴 Rejected | Archie v2 locked 23/22/24 (/25); Web-Game 3/8 (t00) and 4/7 (t07) (v2), dies at `start_day` (JS errors). VRAM ~11 GB (1 GPU). |
+| `caveling-2-mini` | Caveling-2-Mini | Mini | Back-end agent for reasoning and game building | 🔴 Rejected | 44.6 tok/s decode @8K (chunk1024, ngram-simple, dev0,1, f16), 18.4 GB split (highest of the group). Archie v2 locked 25/25/25 (/25) — clean sweep — but Web-Game 4/8 (v2), dies at `start_day` (JS `Unexpected identifier 'to'`). Same failure shape as Bonsai: perfect Archie, broken game. |
+| `cyber-tiel` | Cyber-Tiel | — | Back-end agent for reasoning and game building | 🔴 Rejected | 150.5 tok/s decode @8K (chunk512, short64, ngram-mod n6, dev0,1, f16), 21.2 GB split. Archie v2 locked 22/23/23 (/25), never reaches 25; Web-Game 3/8 (v2), dies at `start_day` (JS `missing ) after argument list`). |
+| `occamy-ornith` | Occamy-Ornith | — | Back-end agent for reasoning and game building | 🔴 Rejected | 185.4 tok/s decode @8K (chunk128, ngram-mod n16, dev0,1, f16), 20.7 GB split. Archie v2 locked 23/22/24 (/25); Web-Game 3/8 (t00) and 4/7 (t07) (v2), dies at `start_day` (JS errors). |
 | `inkling-2-mini-ad-q4k` | Inkling-2-Mini-Uncensored-AD-Q4_K + mmproj BF16 (RustingStrata 1.4.2, ctx 16384) | Mini (16GB Q4_K) | Small uncensored agent candidate | 🔴 Rejected | 37.3 tok/s decode @8K; too slow and inferior to Qwen3.8 27B. (pending — kept on disk, not yet removed) |
 | `ornith-1.5-35b-a3b-heretic` | **Ornith-1.5-35B-A3B-Heretic-MTP-APEX-GSQ-RCO-IQ3_S.gguf** + `mmproj-Ornith-1.5-35B-A3B-Heretic-MTP-BF16.gguf` (RustingStrata 1.4.2, ctx 16384) | 35B-A3B | Fast-speed agentic model for research, co-work, and light coding | 🔴 Rejected | 114.4 tok/s decode @8K with MTP+ngram. Fast on benchmarks but benchmaxxed: Heretic abliteration breaks agentic instruction-following (prose instead of HTML, 17/21 Archie v1, 5/7 restaurant v1). Model removed 2026-11-30. |
 | `joyfox-qwen3.6-35b-a3b-rp` | JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 35B-A3B | **2-in-1 chat & agentic** (RP/aggressive MoE) | 🔴 Rejected | 82.6 tok/s decode @8K with MTP+ngram. Consistently truncated (3/8 restaurant v1, 19/15/17 Archie v1); lowest performer. Cross-listed in the front-end card because the intended role spans chat and agentic work. Model removed 2026-11-30. |
@@ -64,6 +64,10 @@ not elimination gates.
 - **Agents-A1 35B A3B Q4_K_M**: `ngram-mod n12 d8, vrm6144,6144, chunk2048, mtp0, short32, dev0,1, kv q8` — `agents-a1` (129.1 tok/s @8K; n6/n16/chunk-variants rejected)
 - **Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP-UD-IQ3_S**: `ngram-mod d4 n12, vrm512, chunk256, mtp0, short32, kv q8, dev0,1` — `strata-Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP-UD-IQ3_S-dev0-1.json`
 - **Agents-A1-abliterated-Q4_K (35B, Huihui)**: `ngram-simple d8 n12, vrm6144, chunk4096, mtp0, short32, kv q8, dev0,1` — `strata-Agents-A1-abliterated-Q4_K-dev0-1.json`
+- **Occamy Ornith 35B A3B MTP Q4_K_M**: `ngram-mod n16, vrm512, chunk128, mtp0, short32, dev0,1, kv f16` — `occamy-ornith.toml` (185.4 tok/s @8K; mtp2 172.3, kvq8 169.1, spec-none 103.5 rejected)
+- **Cyber-Tiel Coder 35B A3B MTP UD-Q4_K_XL**: `ngram-mod n6, vrm512, chunk512, mtp0, short64, dev0,1, kv f16` — `cyber-tiel.toml` (150.5 tok/s @8K; MTP mtp1/mtp2 116.9/129.0, spec-none 82.1, kvq8 126.5 rejected)
+- **Caveling 2 Mini GSQ-RCO IQ3_S**: `ngram-mod n6, vrm512, chunk2048, mtp0, short32, dev0,1, kv f16` — `caveling-gsq-rco.toml` (65.5 tok/s @8K; ngram-simple 52.3, vrm256 62.2, n8/n16 59.4/54.1, kvq8 51.4, DSpark 42.7 rejected)
+- **Caveling 2 Mini Q4_K_M**: `ngram-simple, vrm512, chunk1024, mtp0, short32, dev0,1, kv f16` — `caveling-2-mini.toml` (44.6 tok/s @8K; DSpark 29.0, kvq8 35.9, ctx32768 41.8 rejected)
 
 All agentic models tested so far, ranked by decode @8K then VRAM (sampled peak,
 summed across GPUs). Rows are the calibrated best config per model; per-sweep
@@ -71,27 +75,34 @@ data is in `results/inference_perf/<label>/summary.json`.
 
 | # | Model | Quant | Speculation | Decode@512/2K/8K | Prefill@512/2K/8K | TTFT@512/2K/8K | VRAM |
 |---:|---|---|---|---:|---:|---:|---:|
-| 1 | Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated | GGUF 14.75 GB | ngram-mod, vrm256, chunk2048 (dev0,1, kv f16) | 118.8/148.7/145.4 | 952/1668/1928 | 570ms/1.25s/4.28s | 15.1GB (2 GPUs) |
-| 2 | Agents-A1 35B A3B Q4_K_M | Q4_K_M | ngram-mod n12 d8, vrm6144, chunk2048 (dev0,1, kv q8) | 99.2/100.5/129.1 | 364/926/1074 | 1.44s/2.25s/7.66s | 10.9GB (2 GPUs) |
-| 3 | Ornith 1.5 35B A3B Heretic MTP APEX GSQ-RCO IQ3_S | IQ3_S | MTP+ngram, vrm512, chunk4096 (mtp1) | 118.7/118.7/114.4 | 667/1541/1880 | 791ms/1.34s/4.38s | 10.7GB |
-| 4 | Occamy 1.0 Abliterated Safetensors i1 | Q4_K_M | ngram, vrm256, chunk2048 (no MTP head) | 112.3/104.5/103.5 | 533/1074/1336 | 999ms/1.93s/6.15s | 11.1GB |
-| 5 | Occamy 1.0 Abliterated APEX I-Quality | Q6_K | ngram, vrm512, chunk2048 (no MTP head) | 110.3/77.3/95.0 | 373/987/1239 | 1.40s/2.09s/6.64s | 10.8GB |
-| 6 | Agents-A1-abliterated-Q4_K (35B, Huihui) | Q4_K | ngram-simple d8 n12, mtp0, vrm6144 (dev0,1, kv q8) | 95.3/92.4/91.0 | 377/975/1583 | 1.39s/2.11s/5.19s | 11.2GB (2 GPUs) |
-| 7 | JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1 | Q6_K | MTP+ngram (mtp2), vrm512, chunk4096 | 66.4/71.3/82.6 | 166/621/1198 | 4.23s/3.37s/6.87s | 10.8GB |
-| 8 | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S | GSQ-RCO IQ3_S | ngram-simple, vrm128, chunk256 (dev0,1, kv f16) | 52.4/54.2/52.6 | 723/775/727 | 780ms/2.71s/11.35s | 11.5GB (2 GPUs) |
-| 9 | ~~Inkling-2-Mini-UD-Q4_K_XL~~ | UD-Q4_K_XL | ngram-simple n12 d16, vrm128, chunk256 (dev0,1, kv f16) | 50.6/49.5/48.2 | 744/774/729 | 760ms/2.72s/11.33s | 17.5GB (2 GPUs) |
-| 10 | ~~Inkling-2-Mini-Uncensored-AD-Q4_K~~ | AD-Q4_K | ngram-simple, vrm128, chunk256 | 42.7/36.1/37.3 | 234/276/238 | 2.33s/7.55s/34.62s | 11.0GB |
-| 11 | Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP | UD-IQ3_S | ngram-mod d4 n12, mtp0 (dev0,1, kv q8) | 41.1/35.8/35.3 | 336/542/618 | 1.64s/3.88s/13.36s | 12.2GB (2 GPUs) |
-| 12 | ~~Bonsai 2.5 27B~~ | Q2_0 ternary | none (llama.cpp b12766) | 32.4/31.8/30.2 | 514/569/578 | 1.09s/3.76s/14.50s | 10.4GB (2 GPUs) |
+| 1 | Occamy Ornith 35B A3B MTP | Q4_K_M | ngram-mod n16, vrm512, chunk128 (dev0,1, kv f16) | 149.9/166.0/185.4 | 532/615/547 | 993ms/3.35s/15.01s | 20.7GB (2 GPUs) |
+| 2 | Cyber-Tiel Coder 35B A3B MTP | UD-Q4_K_XL | ngram-mod n6, vrm512, chunk512, short64 (dev0,1, kv f16) | 146.8/140.1/150.5 | 584/866/980 | 913ms/2.39s/8.40s | 21.2GB (2 GPUs) |
+| 3 | Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated | GGUF 14.75 GB | ngram-mod, vrm256, chunk2048 (dev0,1, kv f16) | 118.8/148.7/145.4 | 952/1668/1928 | 570ms/1.25s/4.28s | 15.1GB (2 GPUs) |
+| 4 | Agents-A1 35B A3B Q4_K_M | Q4_K_M | ngram-mod n12 d8, vrm6144, chunk2048 (dev0,1, kv q8) | 99.2/100.5/129.1 | 364/926/1074 | 1.44s/2.25s/7.66s | 10.9GB (2 GPUs) |
+| 5 | Ornith 1.5 35B A3B Heretic MTP APEX GSQ-RCO IQ3_S | IQ3_S | MTP+ngram, vrm512, chunk4096 (mtp1) | 118.7/118.7/114.4 | 667/1541/1880 | 791ms/1.34s/4.38s | 10.7GB |
+| 6 | Occamy 1.0 Abliterated Safetensors i1 | Q4_K_M | ngram, vrm256, chunk2048 (no MTP head) | 112.3/104.5/103.5 | 533/1074/1336 | 999ms/1.93s/6.15s | 11.1GB |
+| 7 | Occamy 1.0 Abliterated APEX I-Quality | Q6_K | ngram, vrm512, chunk2048 (no MTP head) | 110.3/77.3/95.0 | 373/987/1239 | 1.40s/2.09s/6.64s | 10.8GB |
+| 8 | Agents-A1-abliterated-Q4_K (35B, Huihui) | Q4_K | ngram-simple d8 n12, mtp0, vrm6144 (dev0,1, kv q8) | 95.3/92.4/91.0 | 377/975/1583 | 1.39s/2.11s/5.19s | 11.2GB (2 GPUs) |
+| 9 | JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1 | Q6_K | MTP+ngram (mtp2), vrm512, chunk4096 | 66.4/71.3/82.6 | 166/621/1198 | 4.23s/3.37s/6.87s | 10.8GB |
+| 10 | Caveling 2 Mini GSQ-RCO IQ3_S | GSQ-RCO IQ3_S | ngram-mod n6, vrm512, chunk2048 (dev0,1, kv f16) | 51.6/48.3/65.5 | 772/790/737 | 814ms/2.76s/11.30s | 11.5GB (2 GPUs) |
+| 11 | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S | GSQ-RCO IQ3_S | ngram-simple, vrm128, chunk256 (dev0,1, kv f16) | 52.4/54.2/52.6 | 723/775/727 | 780ms/2.71s/11.35s | 11.5GB (2 GPUs) |
+| 12 | ~~Inkling-2-Mini-UD-Q4_K_XL~~ | UD-Q4_K_XL | ngram-simple n12 d16, vrm128, chunk256 (dev0,1, kv f16) | 50.6/49.5/48.2 | 744/774/729 | 760ms/2.72s/11.33s | 17.5GB (2 GPUs) |
+| 13 | Caveling 2 Mini | Q4_K_M | ngram-simple, vrm512, chunk1024 (dev0,1, kv f16) | 41.0/43.1/44.6 | 748/816/767 | 763ms/2.58s/10.77s | 18.4GB (2 GPUs) |
+| 14 | ~~Inkling-2-Mini-Uncensored-AD-Q4_K~~ | AD-Q4_K | ngram-simple, vrm128, chunk256 | 42.7/36.1/37.3 | 234/276/238 | 2.33s/7.55s/34.62s | 11.0GB |
+| 15 | Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP | UD-IQ3_S | ngram-mod d4 n12, mtp0 (dev0,1, kv q8) | 41.1/35.8/35.3 | 336/542/618 | 1.64s/3.88s/13.36s | 12.2GB (2 GPUs) |
+| 16 | ~~Bonsai 2.5 27B~~ | Q2_0 ternary | none (llama.cpp b12766) | 32.4/31.8/30.2 | 514/569/578 | 1.09s/3.76s/14.50s | 10.4GB (2 GPUs) |
 
 Notes: ranked by decode @8K (fastest first), VRAM as the tiebreak. Struck-through
 names are models removed for speed, not quality — a faster alternative exists:
 the UD and AD Inklings lose to GSQ IQ3_S on speed (and UD also on VRAM), and
 Bonsai is fatter and slower than both Swift 1.5 Qwen 3.8 27B and the Inklings.
-Occamy has no MTP head; Ornith MTP gives +28% over ngram-only. Inkling has no
-MTP head. JoyFox native MTP gives minimal gain over ngram-only. RustingStrata
-versions: 1.4.5 for Inkling/MiniPlus/Agents-A1, 1.4.2 for the rest; Bonsai is
-llama.cpp.
+Occamy has no MTP head; the older Ornith Heretic MTP gives +28% over ngram-only.
+Inkling has no MTP head. JoyFox native MTP gives minimal gain over ngram-only.
+Caveling-GSQ, Cyber-Tiel, and Occamy-Ornith were calibrated with ngram-mod
+(n16 on Ornith, n6 on the others); Caveling 2 Mini uses ngram-simple.
+Cyber-Tiel's and Ornith's native MTP heads both lost to ngram-mod. RustingStrata versions: 1.4.5 for
+Inkling/MiniPlus/Agents-A1 and all four new calibrations, 1.4.2 for the rest;
+Bonsai is llama.cpp.
 
 ### AIVA Custom Evaluation (Archie + Web-Game)
 
@@ -107,7 +118,7 @@ combined score is the raw sum, so compare across protocols with care.
 
 | # | Model | Ver | Archie locked ×3 | Web-Game | Combined | Elapsed A / W | Decode@8K | VRAM | Status |
 |---:|---|:---:|---:|---:|---:|---:|---:|---:|---|
-| 1 | Caveling-2-Mini-GSQ | v2 | 23 / 23 / 25 (23.7) | 21 / 22 | **44.7** | ~5.0m / 9.3m | — | — | 🔵 Top contender |
+| 1 | Caveling-2-Mini-GSQ | v2 | 23 / 23 / 25 (23.7) | 21 / 22 | **44.7** | ~5.0m / 9.3m | 65.5 | 11.5 GB | 🔵 Top contender |
 | 2 | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S | v2 | 24 / 24 / 24 (24.0) | 20 / 20 | **44.0** | 6.6m / 12.4m | 52.6 | 11.5 GB | 🔵 Top contender |
 | 3 | Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP | v2 | 24 / 24 / 24 (24.0) | 20 / 20 | **44.0** | 6.0m / 14.7m | 35.3 | 12.2 GB | 🟡 Under consideration |
 | 4 | Agents-A1 35B A3B Q4_K_M | v2 | 23 / 23 / 21 (22.3) | 6 / 8 | 28.3 | 1.8m / 2.1m | 129.1 | 10.9 GB | 🔵 Top contender |
@@ -137,7 +148,7 @@ winner, reasoning budget 4096.
 
 | Model | Ver | Screen t0 / t0.7 / t1.0 | Winner | Locked ×3 | Elapsed/run | VRAM | Notes |
 |---|:---:|---|---|---|---|---|---|
-| `caveling-2-mini-gsq` 🔵 | v2 | 8 / 25 / 25 | t07 | 23, 23, 25 | ~5.0m | — | t00 screen was 8/25 (near-total failure); t07/t10 were 25/25. Extreme temp sensitivity. Web-Game 21/22. |
+| `caveling-2-mini-gsq` 🔵 | v2 | 8 / 25 / 25 | t07 | 23, 23, 25 | ~5.0m | 11.5 GB | t00 screen was 8/25 (near-total failure); t07/t10 were 25/25. Extreme temp sensitivity. Web-Game 21/22. |
 | `swift` 🟡 | v2 | 24 / 24 / 22 | t00 (tie) | 24, 24, 24 | 6.0m locked | ~12.2 GB | 24 at two temps (independent draws); locked ×3 byte-identical — t00 replay, not triplicate variance |
 | `inkling-2-mini-gsq-iqs3` 🔵 | v2 | 24 / 22 / 22 | t00 | 24, 24, 24 | 6.6m | 11.5 GB split | clean sweep |
 | `agents-a1-35b` 🔵 | v2 | 22 / 24 / 24 | t07 (tie) | 23, 23, 21 | 1.8m | 10.9 GB split | fastest quality-class run |
@@ -163,7 +174,7 @@ taking scripted interaction (recorded partials read x/8, x/7, x/5).
 |---|:---:|---|---|---|---|
 | `inkling-2-mini-gsq-iqs3` 🔵 | v2 | 20 / 20, complete | 11.5 GB split | 12.4m | only full pass besides swift |
 | `swift` 🟡 | v2 | 20 / 20, complete | ~12.2 GB | 14.7m | second full pass |
-| `caveling-2-mini-gsq` 🔵 | v2 | 21 / 22, game fully playable | — | 9.3m | new protocol (tables 2–4); all gameplay checks pass incl. tables 2/3/4, patience, day ends; only `#restart-game` times out. Not in any RESULTS.md table yet. |
+| `caveling-2-mini-gsq` 🔵 | v2 | 21 / 22, game fully playable | 11.5 GB | 9.3m | new protocol (tables 2–4); all gameplay checks pass incl. tables 2/3/4, patience, day ends; only `#restart-game` times out. Not in any RESULTS.md table yet. |
 | `agents-a1-35b` 🔵 | v2 | 6 / 8, dies at seat-customer | 10.9 GB split | 2.1m | `start_day` fails, then table click times out |
 
 Rejected (kept for the record; full detail in the Web-Game v2 `RESULTS.md` and `reject/`):
@@ -356,16 +367,17 @@ BFCL V3 artifacts are historical and are not full benchmark scores.
 ## What the numbers say
 
 **Inkling IQ3_S and Swift are the only full passes on both custom tasks.**
-Both clear Archie 24/24/24 and Web-Game 20/20. Inkling is the faster decoder
-(52.6 vs 35.3 tok/s @8K) and fits one GPU at ~10 GB, so it is the current
-back-end default. Swift keeps the same quality with vision routing and the
+Both clear Archie 24/24/24 and Web-Game 20/20. Of the two, Inkling is the faster
+decoder (52.6 vs 35.3 tok/s @8K) and fits one GPU at ~10 GB, so it is the
+current back-end default. Swift keeps the same quality with vision routing and the
 lower-VRAM Qwen stack.
 
 **Caveling-GSQ is the strongest new model.** Archie 23/23/25 locked and
 Web-Game 21/22 on the new protocol — the game fully played through, only
-the restart check timed out. It is the closest thing to a third full pass.
-Caveling proper is the mirror image: a clean Archie sweep (25/25/25) with a
-broken game (4/8, dies at `start_day`).
+the restart check timed out. It is the closest thing to a third full pass, and
+at 65.5 tok/s @8K it decodes faster than Inkling in 11.5 GB. Caveling proper is
+the mirror image: a clean Archie sweep (25/25/25) with a broken game (4/8, dies
+at `start_day`).
 
 **Agents-A1 is the speed play, not the quality play.** 129.1 tok/s @8K makes it
 the fastest quality-class agent, and it stays close on Archie (23/23/21), but
@@ -383,6 +395,10 @@ Inklings.
 95.0 tok/s) but never reaches 24 and renders text soup; Apex draws better but
 still tops out at 22/21/21. MiniPlus is fastest of the family (145.4) but
 spends 15.1 GB for no quality gain and leaks prose on run 3.
+
+**Ornith and Cyber-Tiel are fast but not workable.** Occamy-Ornith (185.4 tok/s
+@8K) and Cyber-Tiel (150.5) are the two fastest decoders on the rig, ahead of
+MiniPlus, but both die at `start_day` in Web-Game and never reach 25 on Archie.
 
 **Tools are saturated at this difficulty; research is close.** All three
 survivors score 12/12 on tools, with the single expected missing-file error
@@ -406,10 +422,11 @@ versus 3,691 — more output, same scene-graph score.
 
 ## Gaps
 
-1. **Pending weights** — QFN Q2_0 is not downloaded, so its rows are
-   absent. cyber-tiel, occamy-ornith, caveling, and caveling-gsq are now
-   downloaded with v2 Archie + Web-Game rows (this update); none of the
-   four has inference-perf data (decode @8K unmeasured).
+1. **QFN perf calibration pending** — `swift-flash-next` is downloaded and
+   has a baseline run (44.7 tok/s decode @8K, ~22 GB split), but the
+   calibrated sweep has not been rerun, so it stays baseline-only until the
+   next calibration pass. Caveling, Caveling-GSQ, Cyber-Tiel, and
+   Occamy-Ornith now have calibrated inference-perf rows.
 2. **BFCL V4 run pending** — the active official tool-calling benchmark has no
    completed model score.
 3. **Repair coverage is thin** — own-failure rows exist only for
