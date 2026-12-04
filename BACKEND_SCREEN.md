@@ -14,19 +14,19 @@ partial historical runs are labeled separately from official benchmark scores.
 
 | Label | Model / build | Size | Intended role | Status | Justification |
 |---|---|---:|---|---|---|
-| `agents-a1-35b` | Agents-A1-Q4_K_M (35B, official InternScience) + mmproj (RustingStrata 1.4.5, ctx 16384, kv q8, dev0,1) | 35B | Fast-speed agentic model for research and co-work | 🔵 Top contender | 129.1 tok/s decode @8K (chunk2048, ngram-mod n12, vrm6144, dev0,1, f16-class q8 KV). Fastest quality-class agent on the rig. Archie 23/23/21 (v2 locked); restaurant 6/8 (v2, scenario incomplete); tools 12/12; research 94.4. |
-| `inkling-2-mini-gsq-iqs3` | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S + mmproj + DSpark (RustingStrata 1.4.5, ctx 16384, dev0,1) | Mini (11.6GB GSQ-RCO IQ3_S) | Fastest Inkling on this rig, single-GPU-able | 🔵 Top contender | 52.6 tok/s decode @8K (chunk256 engine-capped, ngram-simple, dev0,1, f16). Single-GPU: 43.5 tok/s, ~10 GB (frees GPU1). Archie 24/24/24; Web-Game 20/20; tools 12/12; research 96.3. |
-| `swift1.5-qwen3.8-27B` | Swift 1.5 Qwen 3.8 27B GSQ-RCO IQ3_S MTP | 27B | Back-end agent for reasoning, tool calling, and vision | 🟡 Under consideration | Archie 24/24/24; Web-Game 20/20; tools 12/12; research 96.3. Same full-pass quality as Inkling at lower decode speed for vision routing. |
-| `caveling-2-mini-gsq` | Caveling-2-Mini GSQ | Mini | Back-end agent for reasoning and game building | 🔵 Top contender | 65.5 tok/s decode @8K (chunk2048, ngram-mod n6, dev0,1, f16), 11.5 GB split. Archie v2 locked 23/23/25 (/25); Web-Game 21/22 (v2, new protocol) — game fully playable, only `#restart-game` times out. Strongest new model; near full-pass on both. |
+| `agents-a1-35b` | Agents-A1-Q4_K_M (35B, official InternScience) + mmproj (RustingStrata 1.4.5, ctx 16384, kv q8, dev0,1) | 35B | Fast-speed agentic model for research and co-work | 🔴 Rejected | 129.1 tok/s decode @8K (chunk2048, ngram-mod n12, vrm6144, dev0,1, f16-class q8 KV). Fastest quality-class agent on the rig, but fails both screen gates: Archie human review 0/3 (broken packets / dead Step / missing `launch.sh` + fake motion) and Web-Game 6/8 (dies at seat-customer). Tools 12/12; research 94.4. |
+| `inkling-2-mini-gsq-iqs3` | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S + mmproj + DSpark (RustingStrata 1.4.5, ctx 16384, dev0,1) | Mini (11.6GB GSQ-RCO IQ3_S) | Fastest Inkling on this rig, single-GPU-able | 🔵 Top contender | 52.6 tok/s decode @8K (chunk256 engine-capped, ngram-simple, dev0,1, f16). Single-GPU: 43.5 tok/s, ~10 GB (frees GPU1). Archie 24/24/24; Web-Game 20/20; tools 12/12; research 96.3. Human review: all 3 pass, mean 4.57. |
+| `swift1.5-qwen3.8-27B` | Swift 1.5 Qwen 3.8 27B GSQ-RCO IQ3_S MTP | 27B | Back-end agent for reasoning, tool calling, and vision | 🟡 Under consideration | Archie 24/24/24; Web-Game 20/20; tools 12/12; research 96.3. Same full-pass quality as Inkling at lower decode speed for vision routing. Human review: all 3 pass, mean 3.86 (motion 5/5; identical artifacts, run2/run3 reuse run1 scores). |
+| `caveling-2-mini-gsq` | Caveling-2-Mini GSQ | Mini | Back-end agent for reasoning and game building | 🔵 Top contender | 65.5 tok/s decode @8K (chunk2048, ngram-mod n6, dev0,1, f16), 11.5 GB split. Archie v2 locked 23/23/25 (/25); Web-Game 21/22 (v2, new protocol) — game fully playable, only `#restart-game` times out. Strongest new model; near full-pass on both. Human review: run1 pass (3.86), run2 pass (3.57), run3 pass (3.29). |
 | `occamy-1.0-35b-apex-i-quality` | Occamy 1.0 APEX Q6_K + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 30B MoE | Fast-speed agentic model for research and co-work | 🔴 Rejected | 95.0 tok/s decode at 8K. Rejected by user call; Roger kept alive via cyber-tiel + occamy-ornith trials. v2 locked 22/21/21, restaurant 7/8. Results in v2 + v1 `reject/`. |
 | `occamy-1.0-35b-apex-i-miniplus-v2.1` | Occamy-1.0.APEX-I-MiniPlus-V2.1-Abliterated (14.75 GB) + mmproj-Q8_0 + MTP draft (RustingStrata 1.4.5, ctx 16384, dev0,1) | 256x2.6B MoE | Fastest-speed of Occamy model with MTP | 🔴 Rejected | 145.4 tok/s decode @8K. Fails standalone: 15.1 GB VRAM for no quality gain over apex; v2 locked 21/22/19, run3 leaked prose instead of HTML. Results in v2 `reject/occamy-abl-miniplus-v2.1/`. |
 | `bonsai-2.5` | Ternary Bonsai 2.5 27B Q2_0-MTP + mmproj BF16 (llama.cpp b12916) | 27B | Lighter weight backend agentic/coding model | 🔴 Rejected | Archie v2 locked 24/24/24 but all t00 artifacts byte-identical (replay, not triplicate) and cross-temp slides 24/23/22; restaurant 3/5 in 11 min, dies before game state initializes plus a real JS bug (`dt` redeclared). Smallest file, hungriest runtime (~12.4 GB, ~7.7m/run), llama.cpp-only. Results in v2 `reject/bonsai-25/`. |
 | `agents-a1-abliterated-35b` | Agents-A1-abliterated-Q4_K (35B, Huihui) + mmproj BF16 (RustingStrata 1.4.2, ctx 16384, kv q8, dev0,1) | 35B | Uncensored candidate for Agents-A1 model | 🔴 Rejected | 91.0 tok/s decode @8K. Fails standalone: v2 locked 24/23/21 where the 24 is vacuous emptiness, run2 dead, run3 motion-without-function; official sibling dominates on speed (129 vs 91) and behavior. Results in v2 `reject/agents-a1-abl/`. |
 | `inkling-2-mini-ud-q4kxl` | Inkling-2-Mini-UD-Q4_K_XL + mmproj BF16 + DSpark (RustingStrata 1.4.5, ctx 16384/32768, dev0,1) | Mini (17.6GB UD-Q4_K_XL) | UnbiasedBob's S-tier pick fastest and best performance Unsloth quant on this rig | 🔴 Rejected | 48.2 tok/s decode @8K. Not a quality call: v1 Archie 21/24 ×3 is fine, but IQ3_S beats it on speed (52.6 vs 48.2) and VRAM (11.5 vs 17.5 GB split) at 24/24/24 + 20/20. Results in v1 `reject/inkling-16k-x3/`, `reject/inkling-ud-q4kxl-bob-run1/`, restaurant v1 `reject/inkling-restaurant-32k/`. |
 | `occamy-1.0-35b-i1` | Occamy 1.0 i1 Q4_K_M + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 30B MoE | Fast-speed agentic model for research and co-work | 🔴 Rejected | 103.5 tok/s decode at 8K. Fails on its own terms: v2 locked runs 21/22/21 (never reaches 24), best render is unreadable text soup with dead controls, motion never clears the bar. (Apex draws better and abl-miniplus is faster/smaller, but i1 fails the workability standard standalone.) Results in v2 `reject/occamy-i1/`. |
-| `caveling-2-mini` | Caveling-2-Mini | Mini | Back-end agent for reasoning and game building | 🔴 Rejected | 44.6 tok/s decode @8K (chunk1024, ngram-simple, dev0,1, f16), 18.4 GB split (highest of the group). Archie v2 locked 25/25/25 (/25) — clean sweep — but Web-Game 4/8 (v2), dies at `start_day` (JS `Unexpected identifier 'to'`). Same failure shape as Bonsai: perfect Archie, broken game. |
-| `cyber-tiel` | Cyber-Tiel | — | Back-end agent for reasoning and game building | 🔴 Rejected | 150.5 tok/s decode @8K (chunk512, short64, ngram-mod n6, dev0,1, f16), 21.2 GB split. Archie v2 locked 22/23/23 (/25), never reaches 25; Web-Game 3/8 (v2), dies at `start_day` (JS `missing ) after argument list`). |
-| `occamy-ornith` | Occamy-Ornith | — | Back-end agent for reasoning and game building | 🔴 Rejected | 185.4 tok/s decode @8K (chunk128, ngram-mod n16, dev0,1, f16), 20.7 GB split. Archie v2 locked 23/22/24 (/25); Web-Game 3/8 (t00) and 4/7 (t07) (v2), dies at `start_day` (JS errors). |
+| `caveling-2-mini` | Caveling-2-Mini | Mini | Back-end agent for reasoning and game building | 🔴 Rejected | 44.6 tok/s decode @8K (chunk1024, ngram-simple, dev0,1, f16), 18.4 GB split (highest of the group). Archie v2 locked 25/25/25 (/25) — clean sweep — but Web-Game 4/8 (v2), dies at `start_day` (JS `Unexpected identifier 'to'`). Same failure shape as Bonsai: perfect Archie, broken game. Human review: all 3 pass, mean 4.0 (identical artifacts). |
+| `cyber-tiel` | Cyber-Tiel | — | Back-end agent for reasoning and game building | 🔴 Rejected | 150.5 tok/s decode @8K (chunk512, short64, ngram-mod n6, dev0,1, f16), 21.2 GB split. Archie v2 locked 22/23/23 (/25), never reaches 25; Web-Game 3/8 (v2), dies at `start_day` (JS `missing ) after argument list`). Human review: runs 1 and 3 fail, unscored (dead Play/Step; 0.21% / 0.05% motion); run2 pass, mean 3.0 (motion 1/5). |
+| `occamy-ornith` | Occamy-Ornith | — | Back-end agent for reasoning and game building | 🔴 Rejected | 185.4 tok/s decode @8K (chunk128, ngram-mod n16, dev0,1, f16), 20.7 GB split. Archie v2 locked 23/22/24 (/25); Web-Game 3/8 (t00) and 4/7 (t07) (v2), dies at `start_day` (JS errors). Human review: all 3 locked runs fail, unscored (dead Play/Step; run1/run2 handlers undefined, run3 stuck). |
 | `inkling-2-mini-ad-q4k` | Inkling-2-Mini-Uncensored-AD-Q4_K + mmproj BF16 (RustingStrata 1.4.2, ctx 16384) | Mini (16GB Q4_K) | Small uncensored agent candidate | 🔴 Rejected | 37.3 tok/s decode @8K; too slow and inferior to Qwen3.8 27B. (pending — kept on disk, not yet removed) |
 | `ornith-1.5-35b-a3b-heretic` | **Ornith-1.5-35B-A3B-Heretic-MTP-APEX-GSQ-RCO-IQ3_S.gguf** + `mmproj-Ornith-1.5-35B-A3B-Heretic-MTP-BF16.gguf` (RustingStrata 1.4.2, ctx 16384) | 35B-A3B | Fast-speed agentic model for research, co-work, and light coding | 🔴 Rejected | 114.4 tok/s decode @8K with MTP+ngram. Fast on benchmarks but benchmaxxed: Heretic abliteration breaks agentic instruction-following (prose instead of HTML, 17/21 Archie v1, 5/7 restaurant v1). Model removed 2026-11-30. |
 | `joyfox-qwen3.6-35b-a3b-rp` | JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 35B-A3B | **2-in-1 chat & agentic** (RP/aggressive MoE) | 🔴 Rejected | 82.6 tok/s decode @8K with MTP+ngram. Consistently truncated (3/8 restaurant v1, 19/15/17 Archie v1); lowest performer. Cross-listed in the front-end card because the intended role spans chat and agentic work. Model removed 2026-11-30. |
@@ -138,6 +138,14 @@ Bonsai's 24/24/24 is three byte-identical t00 replays, not variance, and it
 dies before the game starts. Per-run detail and rejected artifacts live in the
 Archie and Web-Game `RESULTS.md` files and their `reject/` folders.
 
+Human review (2026-12-03, all 21 locked runs): `agents-a1-35b` runs 1–3,
+`cyber-tiel` runs 1 and 3, and `occamy-ornith` runs 1–3 are recorded as
+`visual_judge: fail` without category scores (hard fail stops scoring).
+`cyber-tiel` run2 (3.0, motion 1/5), `swift` run1–3 (3.86, motion 5/5;
+identical artifacts), `inkling-2-mini-gsq-iqs3` run1–3 (4.57),
+`caveling-2-mini` run1–3 (4.0; identical artifacts), and `caveling-gsq` run1
+(3.86), run2 (3.57), and run3 (3.29) pass.
+
 ## Results — back-end
 
 ### Archie — single-file HTML explainer
@@ -148,17 +156,18 @@ winner, reasoning budget 4096.
 
 | Model | Ver | Screen t0 / t0.7 / t1.0 | Winner | Locked ×3 | Elapsed/run | VRAM | Notes |
 |---|:---:|---|---|---|---|---|---|
-| `caveling-2-mini-gsq` 🔵 | v2 | 8 / 25 / 25 | t07 | 23, 23, 25 | ~5.0m | 11.5 GB | t00 screen was 8/25 (near-total failure); t07/t10 were 25/25. Extreme temp sensitivity. Web-Game 21/22. |
-| `swift` 🟡 | v2 | 24 / 24 / 22 | t00 (tie) | 24, 24, 24 | 6.0m locked | ~12.2 GB | 24 at two temps (independent draws); locked ×3 byte-identical — t00 replay, not triplicate variance |
-| `inkling-2-mini-gsq-iqs3` 🔵 | v2 | 24 / 22 / 22 | t00 | 24, 24, 24 | 6.6m | 11.5 GB split | clean sweep |
-| `agents-a1-35b` 🔵 | v2 | 22 / 24 / 24 | t07 (tie) | 23, 23, 21 | 1.8m | 10.9 GB split | fastest quality-class run |
+| `caveling-2-mini-gsq` 🔵 | v2 | 8 / 25 / 25 | t07 | 23, 23, 25 | ~5.0m | 11.5 GB | t00 screen was 8/25 (near-total failure); t07/t10 were 25/25. Extreme temp sensitivity. Web-Game 21/22; human review run1 pass (3.86), run2 pass (3.57), run3 pass (3.29). |
+| `swift` 🟡 | v2 | 24 / 24 / 22 | t00 (tie) | 24, 24, 24 | 6.0m locked | ~12.2 GB | 24 at two temps (independent draws); locked ×3 byte-identical — t00 replay, not triplicate variance; human review all 3 pass, mean 3.86 (motion 5/5; identical artifacts) |
+| `inkling-2-mini-gsq-iqs3` 🔵 | v2 | 24 / 22 / 22 | t00 | 24, 24, 24 | 6.6m | 11.5 GB split | clean sweep; human review all 3 pass, mean 4.57 |
+| `agents-a1-35b` 🔵 | v2 | 22 / 24 / 24 | t07 (tie) | 23, 23, 21 | 1.8m | 10.9 GB split | fastest quality-class run; human review fail ×3 (unscored: broken packets / dead Step / missing `launch.sh` + fake motion) |
 
 Rejected (kept for the record; full detail in the Archie v2 `RESULTS.md` and `reject/`):
-- **Caveling-2-Mini** — locked 25, 25, 25 (screen 25/25/23, t00): clean sweep on the /25 protocol; Web-Game 4/8.
+- **Caveling-2-Mini** — locked 25, 25, 25 (screen 25/25/23, t00): clean sweep on the /25 protocol; Web-Game 4/8. Human review: all 3 pass, mean 4.0 (identical artifacts).
 - **Bonsai 2.5** — locked 24, 24, 24 (screen 24/23/22, t00): 24×3 all byte-identical t00 replays; restaurant 3/5.
-- **Occamy-Ornith** — locked 23, 22, 24 (screen 23/25/21, t07): never reaches 25; always failing `browser_zero_errors` / `has_real_motion`.
+- **Occamy-Ornith** — locked 23, 22, 24 (screen 23/25/21, t07): never reaches 25; always failing `browser_zero_errors` / `has_real_motion`. Human review: all 3 locked runs fail, unscored (dead Play/Step; run1/run2 handlers undefined, run3 stuck).
+- **Agents-A1** — locked 23, 23, 21 (screen 22/24/24, t07 tie): fastest quality-class run (129.1 tok/s @8K), but fails both screen gates — Archie human review 0/3, unscored (broken packets / dead Step / missing `launch.sh` + fake motion), and Web-Game 6/8 (dies at seat-customer).
 - **Agents-A1-abliterated** — locked 24, 23, 21 (screen 23/24/22, t07): locked 24 is vacuous emptiness, run2 dead, run3 motion-without-function.
-- **Cyber-Tiel** — locked 22, 23, 23 (screen 24/23/23, t00): never reaches 25; always failing `browser_zero_errors` / `has_real_motion`.
+- **Cyber-Tiel** — locked 22, 23, 23 (screen 24/23/23, t00): never reaches 25; always failing `browser_zero_errors` / `has_real_motion`. Human review: runs 1 and 3 fail, unscored (dead Play/Step; 0.21% / 0.05% motion); run2 pass, mean 3.0 (motion 1/5).
 - **Occamy 1.0 Abliterated Safetensors i1** — locked 21, 22, 21 (screen 23/22/24, t10): never reaches 24; best render unreadable text soup.
 - **Occamy 1.0 APEX I-Quality** — locked 22, 21, 21 (screen 22/21/22, t00 tie): results in `reject/occamy-apex/`.
 - **Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated** — locked 21, 22, 19 (screen 22/21/23, t10): run3 leaked prose instead of HTML.
@@ -174,7 +183,7 @@ taking scripted interaction (recorded partials read x/8, x/7, x/5).
 |---|:---:|---|---|---|---|
 | `inkling-2-mini-gsq-iqs3` 🔵 | v2 | 20 / 20, complete | 11.5 GB split | 12.4m | only full pass besides swift |
 | `swift` 🟡 | v2 | 20 / 20, complete | ~12.2 GB | 14.7m | second full pass |
-| `caveling-2-mini-gsq` 🔵 | v2 | 21 / 22, game fully playable | 11.5 GB | 9.3m | new protocol (tables 2–4); all gameplay checks pass incl. tables 2/3/4, patience, day ends; only `#restart-game` times out. Not in any RESULTS.md table yet. |
+| `caveling-2-mini-gsq` 🔵 | v2 | 21 / 22, game fully playable | 11.5 GB | 9.3m | new protocol (tables 2–4); all gameplay checks pass incl. tables 2/3/4, patience, day ends; only `#restart-game` times out — end overlay intercepts the click (harness-side). Recorded in `RESULTS.md`. |
 | `agents-a1-35b` 🔵 | v2 | 6 / 8, dies at seat-customer | 10.9 GB split | 2.1m | `start_day` fails, then table click times out |
 
 Rejected (kept for the record; full detail in the Web-Game v2 `RESULTS.md` and `reject/`):
@@ -379,11 +388,12 @@ at 65.5 tok/s @8K it decodes faster than Inkling in 11.5 GB. Caveling proper is
 the mirror image: a clean Archie sweep (25/25/25) with a broken game (4/8, dies
 at `start_day`).
 
-**Agents-A1 is the speed play, not the quality play.** 129.1 tok/s @8K makes it
-the fastest quality-class agent, and it stays close on Archie (23/23/21), but
-the restaurant scenario still dies at `start_day` (6/8). It is the right model
-for research and co-work loops where latency dominates; it is not yet a
-full-pass game builder.
+**Agents-A1 is fast, but it is not a quality play.** 129.1 tok/s @8K makes it
+the fastest quality-class agent, and it stays close on Archie's automated checks
+(23/23/21), but every locked run fails human review (broken packets / dead Step /
+missing `launch.sh` + fake motion; 0/3) and the restaurant scenario dies at
+`start_day` (6/8). It is rejected for the front-end screen: its speed only counts
+on a task that values latency over both gates.
 
 **Bonsai's perfect Archie score is a replay, not variance.** All three locked
 t00 artifacts are byte-identical, cross-temp slides to 24/23/22, and the

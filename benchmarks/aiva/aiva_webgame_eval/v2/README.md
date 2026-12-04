@@ -1,9 +1,21 @@
-# Restaurant sim eval — v2 protocol
+# Web-Game eval — v2 (restaurant + Pac-Man + Frontier)
 
 v1 is frozen under `../v1/` (runner, prompt, results, `RESULTS.md`). Do not
 mix v1 and v2 scores.
 
-## v2 protocol (current)
+Web-Game v2 is a three-scenario screen. Each scenario has its own runner,
+prompt, rubric, and results roster; they share the sampling/context rules and
+the `visual_judge` format. **Run them in one folder in the order below and
+score each separately — there is no merged number** (one combined score would
+hide which board failed).
+
+| # | Scenario | Tier | Runner | Rubric | Results |
+|---|---|---|---|---|---|
+| 1 | Restaurant sim | Medium | [`restaurant_eval.py`](restaurant_eval.py) | [`rubric.md`](rubric.md) | [`RESULTS.md`](RESULTS.md) |
+| 2 | Pac-Man 3D maze | Easy | [`pacman/pacman_eval.py`](pacman/pacman_eval.py) | [`pacman/rubric.md`](pacman/rubric.md) | [`pacman/RESULTS.md`](pacman/RESULTS.md) |
+| 3 | The Last Frontier | Difficult | [`frontier/frontier_eval.py`](frontier/frontier_eval.py) | [`frontier/rubric.md`](frontier/rubric.md) | [`frontier/RESULTS.md`](frontier/RESULTS.md) |
+
+## Restaurant board — v2 protocol
 
 - **Server ctx 32768**, max_tokens 32768, reasoning budget 4096, temp 0,
   medium effort (unchanged from v1 — 32K already had 2× headroom).
@@ -47,6 +59,9 @@ mid-scenario keeps only the checks it actually passed, so check
 
 ## Results
 
-Per-model results live in [RESULTS.md](RESULTS.md) — that file is the
-single source of truth; do not duplicate its table here. Folders:
-`results/<model>/` (screening runs + locked runs), rejects in `reject/`.
+The cross-scenario coverage index and the restaurant roster live in
+[RESULTS.md](RESULTS.md) — that file is the single source of truth for the
+restaurant board; do not duplicate its table here. Pac-Man and Frontier
+rosters: [`pacman/RESULTS.md`](pacman/RESULTS.md),
+[`frontier/RESULTS.md`](frontier/RESULTS.md). Folders: `results/<model>/`,
+rejects in `reject/`.
