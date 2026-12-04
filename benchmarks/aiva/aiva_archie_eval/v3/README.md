@@ -25,15 +25,19 @@ must generate from the same pinned Aidon snapshot:
   architecture. Implemented in this PR (prompt, runner, 18 checks,
   rubric). The Mermaid diagram is the visual part of M1, not the whole
   of it.
-- **M2: README.md** — planned.
-- **M3: arXiv-style paper** — planned.
-- **M4: Archie HTML explainer** — planned. Same task as the v2 HTML
+- **M2: README.md** — implemented (prompt, runner, 14 checks,
+  rubric).
+- **M3: arXiv-style paper** — implemented (prompt, runner, 15 checks,
+  rubric).
+- **M4: Archie HTML explainer** — implemented (prompt, runner, 18
+  checks, rubric). Same task as the v2 HTML
   explainer, new style: dark theme, glowing boxes, icon-driven,
   color-coded, dark palette of mint, rose, and dark green, title on
   top, centred, animated packets/dots with working Play / Pause /
   Restart / Step controls and a stage indicator. Style described in
   words only in the prompt — no person name, no image reference.
-- **M5: Slides for potential customers** — planned. Same M4 theme,
+- **M5: Slides for potential customers** — implemented (prompt, runner,
+  14 checks, rubric). Same M4 theme,
   professional looking, leading with Aidon's main sell point: it is not
   a chatbot that answers questions — it takes one goal and does the
   rest (researches, plans as a DAG, builds its own tools when it lacks
