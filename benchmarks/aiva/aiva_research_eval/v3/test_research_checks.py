@@ -566,6 +566,31 @@ def test_build_messages_animal_vision_images():
     assert "redpanda" not in text_parts.lower()
 
 
+def test_build_messages_regenerates_missing_images():
+    """If the images are missing, build_messages regenerates them."""
+    import shutil
+    names = ("robin.png", "fox.png", "redpanda.png")
+    with tempfile.TemporaryDirectory() as tmp:
+        stash = Path(tmp)
+        for name in names:
+            shutil.move(str(HERE / "images" / name), str(stash / name))
+        try:
+            pack = PACK_BY_FIELD["animal-vision"]
+            messages = ev.build_messages(pack, "prompt")
+            content = messages[0]["content"]
+            images = [c for c in content if c["type"] == "image_url"]
+            assert len(images) == 3
+            for name in names:
+                assert (HERE / "images" / name).exists(), name
+                assert (HERE / "images" / name).read_bytes() == (stash / name).read_bytes(), name
+        finally:
+            # Restore the originals (regeneration is byte-identical, but
+            # be explicit so the staging dir is left as it was).
+            for name in names:
+                if not (HERE / "images" / name).exists():
+                    shutil.move(str(stash / name), str(HERE / "images" / name))
+
+
 def test_animal_images_exist_and_valid():
     from PIL import Image
     for name in ("robin.png", "fox.png", "redpanda.png"):
