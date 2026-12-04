@@ -111,6 +111,6 @@ side. Per-benchmark raw data and the exact protocol live in each suite's
 |---|---|
 | [FRONTEND_SCREEN.md](FRONTEND_SCREEN.md) | Front-end candidates, perf, IFEval / IFBench / EvalPlus / EQ-Bench / Chatbot |
 | [BACKEND_SCREEN.md](BACKEND_SCREEN.md) | Agentic candidates, perf, Archie + Web-Game, tools / research / safety / repair, Canvas |
-| [FRONTEND_ELECTION.md](FRONTEND_ELECTION.md) | Formal `grace-front` election procedure and record |
-| [BACKEND_ELECTION.md](BACKEND_ELECTION.md) | Formal `grace-core` election procedure and record |
+| [FRONTEND_ELECTION.md](FRONTEND_ELECTION.md) | Formal `aiva-front` election procedure and record |
+| [BACKEND_ELECTION.md](BACKEND_ELECTION.md) | Formal `aiva-core` election procedure and record |
 | [SMALL_MODELS.md](SMALL_MODELS.md) | 2–4B helper reference data |
