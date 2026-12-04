@@ -56,7 +56,11 @@ matching, so a heading alone never counts as a fact.
 ## Vision note (animal-vision)
 
 The three photos are generated programmatically by
-`make_animal_images.py` (PIL, no web downloads) and live in `images/`.
+`make_animal_images.py` (PIL, no web downloads). They are NOT shipped
+in the repo (binary files cannot go through the text-only push path):
+the runner generates them on first use into `images/` (they are
+deterministic — regeneration is byte-identical, verified by test) and
+reads them from there afterwards.
 They are simple, bold illustrations — the distinctive features (red
 breast, white eye-ring, white tail tip, ringed tail) are drawn large.
 Field notes describing what each photo shows are included alongside

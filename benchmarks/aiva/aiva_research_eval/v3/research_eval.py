@@ -250,6 +250,22 @@ def build_prompt(pack: dict) -> str:
     return "".join(parts)
 
 
+def ensure_images(names: list) -> None:
+    """Make sure the animal-vision images exist, generating them if needed.
+
+    The PNGs are NOT shipped in the repo (binary files cannot go through the
+    text-only push path). They are deterministic — make_animal_images.py
+    regenerates them byte-identically — so the runner generates them on
+    first use into IMAGES_DIR and reads them from there afterwards.
+    """
+    missing = [n for n in names if not (IMAGES_DIR / n).exists()]
+    if not missing:
+        return
+    IMAGES_DIR.mkdir(parents=True, exist_ok=True)
+    subprocess.run([sys.executable, str(HERE / "make_animal_images.py"),
+                    "--out", str(IMAGES_DIR)], check=True)
+
+
 def build_messages(pack: dict, prompt: str) -> list:
     """Chat messages for one field. The animal-vision field attaches the
     three photos as base64 image parts (no filenames — the model must
@@ -257,6 +273,7 @@ def build_messages(pack: dict, prompt: str) -> list:
     images = pack.get("images", [])
     if not images:
         return [{"role": "user", "content": prompt}]
+    ensure_images(images)
     content = [{"type": "text", "text": prompt}]
     for i, name in enumerate(images):
         label = "ABC"[i]
