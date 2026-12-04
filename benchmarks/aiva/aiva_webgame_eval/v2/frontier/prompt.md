@@ -22,8 +22,12 @@ and a Start button. You are a wandering warrior who discovers an
 abandoned frontier settlement. The game runs 3 days of 60 seconds each
 (180 seconds total). Start with the warrior and 2 settlers (population
 3), housing capacity 3, and wood 30, stone 20, food 30, gold 20,
-iron 10. Win by surviving all 3 days with at least 5 villagers alive.
-Lose if the warrior falls or every villager dies.
+iron 10. Win by surviving all 3 days with population at least 5 —
+the warrior counts toward population (start at 3, so recruit at least
+2 more settlers). Lose if the warrior falls or every villager dies.
+The four acts below are phases of one continuous game, not separate
+levels or modes — the game flows from exploration into settlement,
+then raids, then the final day, without a break or a level select.
 Act 1 — explore: move the warrior with arrow keys or WASD (one cell
 per press; on-screen direction buttons do the same). The warrior starts
 near the centre of the map. Resource nodes (trees, rocks, berry bushes)
@@ -39,10 +43,11 @@ Lumber Camp 10 wood, Quarry 10 wood + 5 stone, Workshop 15 wood +
 10 stone, Wall 5 wood, Watchtower 10 wood + 5 stone, Market 15 wood +
 10 stone + 5 gold. Recruit new settlers with the Recruit button when
 housing capacity allows; recruiting is free. Assign villagers to 5
-jobs: farmer produces food, woodcutter produces wood, miner produces
-stone and iron, trader produces gold, guard defends the village. Each
-working villager produces 1 unit of their resource every 8 seconds,
-automatically, without further player input.
+jobs: farmer produces 1 food,
+woodcutter produces 1 wood, miner produces 1 stone and 1 iron,
+trader produces 1 gold, guard defends the village. Each working
+villager produces their resource automatically every 8 seconds,
+without further player input.
 Act 3 — survive: raiders attack at a fixed time, 30 seconds into day
 2 (2 raiders) and 30 seconds into day 3 (4 raiders + 1 beast). Raiders
 attack villagers and buildings. The warrior fights by moving into a

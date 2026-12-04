@@ -141,12 +141,17 @@ def browser_checks(path):
             page.wait_for_timeout(350)
             # Pause early, while the game is safely running (day 1) — the
             # 180s game clock means a late pause could land after the end.
+            wood_before_pause = number(state(), 'wood')
             page.locator('#pause-game').click()
             paused = state()
             paused_pos = warrior()
-            page.wait_for_timeout(1200)
+            # Wait longer than one 8s production tick: if production is
+            # not frozen, the woodcutter's tick fires inside the pause
+            # and wood rises, failing the check.
+            page.wait_for_timeout(9000)
             record('pause_freezes_timers', paused.get('phase') == 'paused' and
-                   state().get('clock') == paused.get('clock') and warrior() == paused_pos)
+                   state().get('clock') == paused.get('clock') and warrior() == paused_pos and
+                   number(state(), 'wood') == wood_before_pause)
             page.locator('#pause-game').click()
             record('resume', state().get('phase') == 'running')
             # The woodcutter produces 1 wood per 8s with no further input;
@@ -176,7 +181,12 @@ def browser_checks(path):
                     'Number(document.querySelector("#village").dataset.raiders) > 0',
                     60000)
                 peak = number(village(), 'raiders')
-                record('raid_arrives', True, f'raiders={peak:g}')
+                # Raiders may spawn staggered; poll once more after 3s
+                # and take the max, so a staggered spawn is not mistaken
+                # for a short raid. The day 2 raid is exactly 2 raiders.
+                page.wait_for_timeout(3000)
+                peak = max(peak, number(village(), 'raiders'))
+                record('raid_arrives', peak == 2, f'raiders={peak:g} (day 2 raid is 2)')
             except Exception as exc:
                 record('raid_arrives', False,
                        f'no raiders in 60s: {str(exc)[:200]}')
