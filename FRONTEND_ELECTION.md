@@ -1,4 +1,4 @@
-# Front-end Election — `grace-front`
+# Front-end Election — `aiva-front`
 
 This is the process by which the front-end companion's model is chosen. It is
 deliberately thorough and slow, because this choice is not disposable: it runs
@@ -75,12 +75,12 @@ that the *formal* part stays clean.
 
 ## 2. Role
 
-Grace has more than one seat. Elect **per role**; never merge them into one
+AIVA has more than one seat. Elect **per role**; never merge them into one
 global ranking.
 
 | Role id | Seat | Runs in | Weights |
 |---|---|---|---|
-| `grace-front` | Front-end companion: conversation, persona, warmth | Active Mode | §4.1 |
+| `aiva-front` | Front-end companion: conversation, persona, warmth | Active Mode | §4.1 |
 | `helper` | Cheap local utility model (classification, extraction) | either | gate-only, no scorecard |
 
 `helper` models are selected by gates alone. There is no point scoring a 2B on
@@ -133,7 +133,7 @@ weight can be treated as a placeholder rather than a finding.
 
 The script refuses to score an election whose weights do not sum to 100.
 
-### 4.1 `grace-front` — front-end companion
+### 4.1 `aiva-front` — front-end companion
 
 | # | Criterion | Weight | Confidence | Primary evidence |
 |---|---|---:|---|---|
@@ -245,7 +245,7 @@ from the election JSON so they never drift from the numbers.
 
 ```bash
 cd diagnostic/scorecard/final_election
-python3 render_charts.py 2026-12-grace-front.json --out charts/
+python3 render_charts.py 2026-12-aiva-front.json --out charts/
 ```
 
 Requires `matplotlib` (system `python3` has it; the scorecard `.venv` does not
@@ -276,7 +276,7 @@ Append one block per election to §9. Keep it short enough to read in a minute.
 
 ```
 Election:   <id>
-Role:       grace-front
+Role:       aiva-front
 Date:       <YYYY-MM-DD>
 Incumbent:  <label>   weighted score: <x>/100
 Candidates: <label>   weighted score: <x>/100   gates: <n>/6   vetoes: <none|V1>
@@ -290,7 +290,7 @@ Artifacts:  <paths to the JSON, charts, and run dirs>
 
 | Date | Role | Incumbent | Challenger(s) | Result | Deciding evidence |
 |---|---|---|---|---|---|
-| 2026-11-30 | `grace-front` | `nymphaea-rp` (51.8) | `ministral3-8b-abliterated-iq4xs` (65.8) | **Provisional: challenger leads +14.0** (80% coverage) | Persona +12.0 (70/30 blind, n=5). Incumbent +1.8 on instruction; challenger 0 vs 17 IFEval truncations. Not an election result until the 6th script is rated and the 20% unmeasured weight is filled. |
+| 2026-11-30 | `aiva-front` | `nymphaea-rp` (51.8) | `ministral3-8b-abliterated-iq4xs` (65.8) | **Provisional: challenger leads +14.0** (80% coverage) | Persona +12.0 (70/30 blind, n=5). Incumbent +1.8 on instruction; challenger 0 vs 17 IFEval truncations. Not an election result until the 6th script is rated and the 20% unmeasured weight is filled. |
 
 Backfill prior front-end decisions from [`FRONTEND_SCREEN.md`](FRONTEND_SCREEN.md)
 as **provisional** entries when there is time; do not rewrite history as if the
@@ -304,8 +304,8 @@ procedure existed then.
 
 ```json
 {
-  "election": "2026-12-grace-front",
-  "role": "grace-front",
+  "election": "2026-12-aiva-front",
+  "role": "aiva-front",
   "date": "2026-12-01",
   "incumbent": "ministral3-8b-abliterated-iq4xs",
   "protocol": { "ctx": 28672, "quant": "IQ4_XS", "runtime": "llama.cpp b12826" },
