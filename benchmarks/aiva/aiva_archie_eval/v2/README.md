@@ -1,5 +1,10 @@
 # AIVA Archie eval — v2 protocol
 
+> **FROZEN 2026-12-03.** v2 is closed and kept as the historical record:
+> runner, prompt, rubric, results, and roster are not edited further. Do not
+> add runs here, and do not mix v2 scores with v1 or v3 (different task and
+> sampling). See [v3](../v3/README.md).
+
 v1 is frozen under `../v1/` (runner, prompt, results, `RESULTS.md`). Do not
 mix v1 and v2 scores: different sampling, different context.
 
