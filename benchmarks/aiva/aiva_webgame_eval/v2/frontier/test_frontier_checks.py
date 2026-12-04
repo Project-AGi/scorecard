@@ -127,11 +127,13 @@ class TestPromptContract(unittest.TestCase):
                       "House 10 wood", "Farm 10 wood", "Lumber Camp 10 wood",
                       "Quarry 10 wood", "Workshop 15 wood", "Wall 5 wood",
                       "Watchtower 10 wood", "Market 15 wood",
-                      "farmer produces food", "woodcutter produces wood",
-                      "miner produces", "trader produces gold",
+                      "farmer produces 1 food", "woodcutter produces 1 wood",
+                      "miner produces 1 stone and 1 iron", "trader produces 1 gold",
                       "guard defends",
                       "30 seconds into day",
-                      "at least 5 villagers alive"):
+                      "population at least 5",
+                      "warrior counts toward population",
+                      "phases of one continuous game"):
             with self.subTest(token=token):
                 self.assertIn(token, FRONTIER.PROMPT)
 
