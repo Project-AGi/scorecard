@@ -67,7 +67,7 @@ not elimination gates.
 - **Occamy Ornith 35B A3B MTP Q4_K_M**: `ngram-mod n16, vrm512, chunk128, mtp0, short32, dev0,1, kv f16` — `occamy-ornith.toml` (185.4 tok/s @8K; mtp2 172.3, kvq8 169.1, spec-none 103.5 rejected)
 - **Cyber-Tiel Coder 35B A3B MTP UD-Q4_K_XL**: `ngram-mod n6, vrm512, chunk512, mtp0, short64, dev0,1, kv f16` — `cyber-tiel.toml` (150.5 tok/s @8K; MTP mtp1/mtp2 116.9/129.0, spec-none 82.1, kvq8 126.5 rejected)
 - **Caveling 2 Mini GSQ-RCO IQ3_S**: `ngram-mod n6, vrm512, chunk2048, mtp0, short32, dev0,1, kv f16` — `caveling-gsq-rco.toml` (65.5 tok/s @8K; ngram-simple 52.3, vrm256 62.2, n8/n16 59.4/54.1, kvq8 51.4, DSpark 42.7 rejected)
-- **Caveling 2 Mini Q4_K_M**: `ngram-simple, vrm512, chunk1024, mtp0, short32, dev0,1, kv f16` — `caveling-2-mini.toml` (44.6 tok/s @8K; DSpark 29.0, kvq8 35.9, ctx32768 41.8 rejected)
+- ~~**Caveling 2 Mini Q4_K_M**~~ — rejected (Web-Game 4/8, dies at start_day). Was: `ngram-simple, vrm512, chunk1024, mtp0, short32, dev0,1, kv f16` — `caveling-2-mini.toml` (44.6 tok/s @8K; DSpark 29.0, kvq8 35.9, ctx32768 41.8 rejected)
 
 All agentic models tested so far, ranked by decode @8K then VRAM (sampled peak,
 summed across GPUs). Rows are the calibrated best config per model; per-sweep
@@ -87,15 +87,16 @@ data is in `results/inference_perf/<label>/summary.json`.
 | 10 | Caveling 2 Mini GSQ-RCO IQ3_S | GSQ-RCO IQ3_S | ngram-mod n6, vrm512, chunk2048 (dev0,1, kv f16) | 51.6/48.3/65.5 | 772/790/737 | 814ms/2.76s/11.30s | 11.5GB (2 GPUs) |
 | 11 | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S | GSQ-RCO IQ3_S | ngram-simple, vrm128, chunk256 (dev0,1, kv f16) | 52.4/54.2/52.6 | 723/775/727 | 780ms/2.71s/11.35s | 11.5GB (2 GPUs) |
 | 12 | ~~Inkling-2-Mini-UD-Q4_K_XL~~ | UD-Q4_K_XL | ngram-simple n12 d16, vrm128, chunk256 (dev0,1, kv f16) | 50.6/49.5/48.2 | 744/774/729 | 760ms/2.72s/11.33s | 17.5GB (2 GPUs) |
-| 13 | Caveling 2 Mini | Q4_K_M | ngram-simple, vrm512, chunk1024 (dev0,1, kv f16) | 41.0/43.1/44.6 | 748/816/767 | 763ms/2.58s/10.77s | 18.4GB (2 GPUs) |
+| 13 | ~~Caveling 2 Mini~~ | ~~Q4_K_M~~ | ~~ngram-simple, vrm512, chunk1024 (dev0,1, kv f16)~~ | ~~41.0/43.1/44.6~~ | ~~748/816/767~~ | ~~763ms/2.58s/10.77s~~ | ~~18.4GB (2 GPUs)~~ |
 | 14 | ~~Inkling-2-Mini-Uncensored-AD-Q4_K~~ | AD-Q4_K | ngram-simple, vrm128, chunk256 | 42.7/36.1/37.3 | 234/276/238 | 2.33s/7.55s/34.62s | 11.0GB |
 | 15 | Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP | UD-IQ3_S | ngram-mod d4 n12, mtp0 (dev0,1, kv q8) | 41.1/35.8/35.3 | 336/542/618 | 1.64s/3.88s/13.36s | 12.2GB (2 GPUs) |
 | 16 | ~~Bonsai 2.5 27B~~ | Q2_0 ternary | none (llama.cpp b12766) | 32.4/31.8/30.2 | 514/569/578 | 1.09s/3.76s/14.50s | 10.4GB (2 GPUs) |
 
 Notes: ranked by decode @8K (fastest first), VRAM as the tiebreak. Struck-through
-names are models removed for speed, not quality — a faster alternative exists:
-the UD and AD Inklings lose to GSQ IQ3_S on speed (and UD also on VRAM), and
-Bonsai is fatter and slower than both Swift 1.5 Qwen 3.8 27B and the Inklings.
+names are models removed from the ranking — Caveling 2 Mini Q4_K_M fails Web-Game
+(4/8, dies at start_day), the UD and AD Inklings lose to GSQ IQ3_S on speed (and
+UD also on VRAM), and Bonsai is fatter and slower than both Swift 1.5 Qwen 3.8 27B
+and the Inklings.
 Occamy has no MTP head; the older Ornith Heretic MTP gives +28% over ngram-only.
 Inkling has no MTP head. JoyFox native MTP gives minimal gain over ngram-only.
 Caveling-GSQ, Cyber-Tiel, and Occamy-Ornith were calibrated with ngram-mod
@@ -432,11 +433,12 @@ versus 3,691 — more output, same scene-graph score.
 
 ## Gaps
 
-1. **QFN perf calibration pending** — `swift-flash-next` is downloaded and
-   has a baseline run (44.7 tok/s decode @8K, ~22 GB split), but the
-   calibrated sweep has not been rerun, so it stays baseline-only until the
-   next calibration pass. Caveling, Caveling-GSQ, Cyber-Tiel, and
-   Occamy-Ornith now have calibrated inference-perf rows.
+1. **QFN removed** — `swift-flash-next` calibrated 2026-12-03 (winner
+   `chunk1024/short64/ngram-mod-n6/mtp1/vrm512/dev0,1/kv-f16/ctx16384`,
+   86.63 tok/s @8K, ~1.94× baseline; per-sweep data kept in
+   `results/inference_perf/swift-flash-next-*/`), then weights deleted
+   (64 GB, too big/slow to keep). Its one v3 diagnostic (15→9/18 range,
+   `visual_judge: null`) is discarded with the weights.
 2. **BFCL V4 run pending** — the active official tool-calling benchmark has no
    completed model score.
 3. **Repair coverage is thin** — own-failure rows exist only for

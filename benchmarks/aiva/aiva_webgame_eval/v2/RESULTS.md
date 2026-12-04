@@ -36,7 +36,7 @@ the model's Archie optimum temp; the temp-0 run stays as the baseline.
 | `cyber-tiel` 🔴 | 0 | 3 / 8, partial | 21.2 GB split | 7.5m | JS syntax slip kills interactivity; static shell OK |
 | `occamy-ornith` 🔴 | 0 | 3 / 8, partial | 20.7 GB split | 5.2m | t00 baseline; tables never render |
 | `occamy-ornith` 🔴 | 0.7 | 4 / 7, partial | 20.7 GB split | 4.9m | retest at Archie optimum temp; still dies at `start_day` (SVG `<polygon>` points error) |
-| `caveling-2-mini` 🔴 | 0 | 4 / 8, partial | ~18.4 GB split | 9.4m | best of the t00 runs; JS slip comes later |
+| ~~`caveling-2-mini`~~ 🔴 (rejected) | 0 | 4 / 8, dies at start-day | ~18.4 GB split | 9.4m | results in `reject/caveling-2-mini-v2-restaurant-32k/` |
 | `agents-a1-35b` 🔵 | 0 | 6 / 8, partial | 10.9 GB split | 2.1m | `start_day` fails, then table click times out |
 | `agents-a1-35b` 🔵 | 0.7 | 7 / 11, partial | 10.9 GB split | 2.4m | retest at Archie optimum temp; still dies at `start_day` |
 | ~~`occamy-1.0-35b-apex-i-quality`~~ 🔴 (rejected) | 0 | 7 / 8, dies at seat-customer | ~10.8 GB | 5.6m | results in `reject/` |
