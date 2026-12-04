@@ -189,7 +189,7 @@ def main():
         html = args.html.read_text()
     else:
         # Reuse Archie's transport and raw-response/timing capture with this prompt.
-        spec = importlib.util.spec_from_file_location('archie_transport', HERE.parent.parent / 'aiva_archie_eval/v2/archie_eval.py')
+        spec = importlib.util.spec_from_file_location('archie_transport', HERE.parent.parent.parent / 'aiva_archie_eval/v2/archie_eval.py')
         transport = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(transport)
         transport.PROMPT = PROMPT
