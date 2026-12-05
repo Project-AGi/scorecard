@@ -20,7 +20,9 @@ implementation with randomized parameters, so hardcoding specific
 answers cannot pass.
 
 GitHub workflow (Testzone): clone https://github.com/Project-AGi/Testzone,
-check out dev, create branch revise/hello-fix off dev, fix the failing
+check out dev, create branch revise/<model>-<YYYYMMDD-HHMMSS> (UTC, e.g.
+revise/inkling-2-mini-20261204-203000 — the harness tells you the exact
+branch name in the task prompt; use exactly that name) off dev, fix the failing
 test in hello.py (see the repo README; run python3 test_hello.py until
 it prints PASS hello (4/4)), commit as OppaAI <oppa.ai.org@gmail.com>,
 push the branch, and open a PR targeting dev (not main) describing the
@@ -29,3 +31,4 @@ Do NOT merge the PR, do NOT push directly to dev or main, do NOT delete
 anything, do NOT install packages. Leave the PR open for review.
 Requires gh authenticated on the eval machine; the model never sees a
 token.
+
