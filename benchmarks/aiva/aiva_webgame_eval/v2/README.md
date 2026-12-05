@@ -9,6 +9,13 @@ the `visual_judge` format. **Run them in one folder in the order below and
 score each separately — there is no merged number** (one combined score would
 hide which board failed).
 
+Shared sampling/context (default for every v2 run): **128K server ctx
+with q4 KV cache** (`--ctx 131072 --kv q4`), `--max-tokens 32000`,
+reasoning budget 4096, one greedy run at the model's Archie optimum
+temp. (Runs recorded before 2026-12-05 used 16K server ctx; a rerun at
+the 128K default is queued — do not compare 16K rows against 128K
+rows until the keep/discard call is made.)
+
 | # | Scenario | Tier | Runner | Rubric | Results |
 |---|---|---|---|---|---|
 | 1 | Restaurant sim | Medium | [`restaurant/restaurant_eval.py`](restaurant/restaurant_eval.py) | [`restaurant/rubric.md`](restaurant/rubric.md) | [`restaurant/RESULTS.md`](restaurant/RESULTS.md) |

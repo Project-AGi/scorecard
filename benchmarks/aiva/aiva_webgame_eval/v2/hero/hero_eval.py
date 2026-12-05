@@ -3,8 +3,7 @@
 
 Third Web-Game scenario (v2), run sequentially after the restaurant
 and Pac-Man games in the same run folder, separate files/scores per
-game, no merged total. It replaces The Last Frontier (deleted
-2026-12-05): a number-gated path-choice puzzle in an isometric stone
+game, no merged total: a number-gated path-choice puzzle in an isometric stone
 arena — the hero's power number must grow past each enemy's level
 number, through kills (+10 power) and chests, until he can beat the
 boss Bone King (level 100). Player-controlled: arrows/WASD or the
