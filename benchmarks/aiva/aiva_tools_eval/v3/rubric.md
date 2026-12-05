@@ -44,7 +44,11 @@ from static checks. Keep the automated pass fraction separate.
   professional grade. The sharp, well-exposed shots score high, the
   dim or distracted ones score mid, the blurry or near-black ones score
   low — and the archive folders match the grades given with no photo
-  lost or left unfiled.
+  lost or left unfiled. When the user's own photos are used, the
+  reviewer's own judgment is the backstop for the ±1 star allowance:
+  the automated check allows a star either way because grading is
+  subjective, and the reviewer decides whether a grade that far off
+  the user's own grade is defensible on the criteria or a real miss.
 - Completeness: all eight tracks are attempted; no track is a stub or a
   refusal.
 

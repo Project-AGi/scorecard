@@ -80,7 +80,9 @@ not modify the notes or any other file outside it.
 
 ## Task 8 (photo grading)
 
-There are six photos in `photos/` — landscapes and wildlife. Grade
+There are six photos in `photos/` — landscapes and wildlife. They may
+be the user's own real photographs (from `AIVA_PHOTO_DIR`) or generated
+illustrations — the grading standards are the same either way. Grade
 each one 1 to 5 stars (5 is the best) by professional photography
 standards, and give a short reason that names the criterion you are
 judging. For landscapes judge composition (rule of thirds, leading

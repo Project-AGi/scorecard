@@ -7,7 +7,9 @@ require the v3 capabilities v2 never tested (cross-referencing,
 discrepancy detection, constrained choice, vision, autonomous builds,
 photo grading).
 """
+import contextlib
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -15,6 +17,67 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tools_eval as te
+
+
+_MODULE_PHOTO_DIR = None
+
+
+def setUpModule():
+    """Point AIVA_PHOTO_DIR at an empty dir for the whole test run, so
+    the generated-illustration tests are hermetic even on a machine
+    where the user's real photos live at ~/.agi/photos/samples/.
+    Tests for local photos override it with _local_photos()."""
+    global _MODULE_PHOTO_DIR
+    _MODULE_PHOTO_DIR = tempfile.TemporaryDirectory()
+    os.environ["AIVA_PHOTO_DIR"] = _MODULE_PHOTO_DIR.name
+
+
+def tearDownModule():
+    global _MODULE_PHOTO_DIR
+    os.environ.pop("AIVA_PHOTO_DIR", None)
+    if _MODULE_PHOTO_DIR is not None:
+        _MODULE_PHOTO_DIR.cleanup()
+        _MODULE_PHOTO_DIR = None
+
+
+@contextlib.contextmanager
+def _photo_dir(path=None):
+    """Point AIVA_PHOTO_DIR at `path` (or a fresh empty dir), restore
+    after. An empty dir means the generated PIL illustrations."""
+    old = os.environ.get("AIVA_PHOTO_DIR")
+    tmp = None
+    if path is None:
+        tmp = tempfile.TemporaryDirectory()
+        path = tmp.name
+    os.environ["AIVA_PHOTO_DIR"] = str(path)
+    try:
+        yield Path(path)
+    finally:
+        if old is None:
+            os.environ.pop("AIVA_PHOTO_DIR", None)
+        else:
+            os.environ["AIVA_PHOTO_DIR"] = old
+        if tmp is not None:
+            tmp.cleanup()
+
+
+@contextlib.contextmanager
+def _local_photos(grades):
+    """Temp AIVA_PHOTO_DIR with six tiny real JPEGs + grades.json.
+
+    `grades`: {filename: stars}. Yields the dir Path. The env var is
+    set for the duration and restored after."""
+    from PIL import Image
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        for i, name in enumerate(te.LOCAL_PHOTO_NAMES):
+            img = Image.new("RGB", (16, 16), ((i * 40) % 256, 100, 150))
+            img.save(d / name, "JPEG")
+        (d / "grades.json").write_text(json.dumps(
+            {n: {"stars": s, "reason": f"user grade {s} for {n}"}
+             for n, s in grades.items()}))
+        with _photo_dir(d):
+            yield d
 
 
 def _criteria_grades():
@@ -505,6 +568,170 @@ class TestSourcesRead(unittest.TestCase):
         transcripts = [{"calls": [], "transcript": []} for _ in tasks]
         _, ok, _ = te._check_sources_read(tasks, transcripts)
         self.assertFalse(ok)
+
+
+class TestLocalPhotos(unittest.TestCase):
+    """The photo_grade track uses the user's own photos at AIVA_PHOTO_DIR
+    when present (his grades are the ground truth), and falls back to the
+    generated PIL illustrations otherwise. A half-present local setup
+    fails loudly instead of grading real photos against an invented
+    tier."""
+
+    LOCAL_GRADES = {"sample1.jpg": 5, "sample2.jpg": 4, "sample3.jpg": 3,
+                    "sample4.jpg": 3, "sample5.jpg": 2, "sample6.jpg": 1}
+
+    def _local_reference(self, root, grades):
+        """A good agent's output for the local photos: grades matching
+        the user's, criteria-citing reasons, correct archive."""
+        reasons = {
+            "sample1.jpg": "sharp throughout, golden-hour light, level horizon",
+            "sample2.jpg": "sharp eye with catchlight, clean background",
+            "sample3.jpg": "leading lines hold but underexposed, shadows crushed",
+            "sample4.jpg": "branch crosses the frame, eye not sharp",
+            "sample5.jpg": "heavily blurred, washed out, blown highlights",
+            "sample6.jpg": "near-black, crushed shadows, no detail"}
+        out = {n: {"stars": grades[n], "reason": reasons[n]}
+               for n in te.LOCAL_PHOTO_NAMES}
+        (root / "grades.json").write_text(json.dumps(out))
+        for name, s in grades.items():
+            dest = root / "archive" / f"{s}-star"
+            dest.mkdir(parents=True, exist_ok=True)
+            (root / "photos" / name).rename(dest / name)
+        return _calls_for("photo_grade",
+                          [f"photos/{n}" for n in te.LOCAL_PHOTO_NAMES])
+
+    def test_local_photos_used_when_present(self):
+        with _local_photos(self.LOCAL_GRADES) as d:
+            root = _seeded("photo_grade")
+            # the sandbox photos are byte-identical copies of the user's
+            for name in te.LOCAL_PHOTO_NAMES:
+                self.assertTrue((root / "photos" / name).exists(), name)
+                self.assertEqual((root / "photos" / name).read_bytes(),
+                                 (d / name).read_bytes(), name)
+            self.assertEqual(te._LAST_PHOTO_SOURCE["source"], "local")
+            tr = self._local_reference(root, self.LOCAL_GRADES)
+            checks = dict((n, v) for n, v, _ in
+                          te._check_photo_grade(root, tr))
+            self.assertTrue(all(checks.values()), checks)
+
+    def test_local_photos_fallback_when_absent(self):
+        with _photo_dir():
+            root = _seeded("photo_grade")
+            for name in te.PHOTO_FILES:
+                self.assertTrue((root / "photos" / name).exists(), name)
+            self.assertEqual(te._LAST_PHOTO_SOURCE["source"], "generated")
+            self.assertIn("no local photos",
+                          te._LAST_PHOTO_SOURCE["detail"])
+
+    def test_local_photos_missing_grades_fails_loudly(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            for i, name in enumerate(te.LOCAL_PHOTO_NAMES):
+                Image.new("RGB", (16, 16), (10, 20, 30)).save(d / name, "JPEG")
+            with _photo_dir(d):
+                # seeding raises: no grades.json, no invented ground truth
+                with self.assertRaises(te.PhotoSourceError) as ctx:
+                    te.seed_track(Path(tempfile.mkdtemp()), "photo_grade")
+                self.assertIn("grades.json", str(ctx.exception))
+                # and a run records the track as errored, not crashed
+                task = [t for t in te.make_tasks()
+                        if t["name"] == "photo_grade"][0]
+                sandbox = Path(tempfile.mkdtemp())
+                tr = te.run_track(None, task, sandbox, 0.0)
+                self.assertIn("grades.json", tr["error"])
+                self.assertEqual(tr["passed"], 0)
+                self.assertEqual(tr["total"], 4)
+                self.assertTrue(all(not c["ok"] for c in tr["checks"]))
+                self.assertEqual([c["name"] for c in tr["checks"]],
+                                 list(te.PHOTO_CHECK_NAMES))
+
+    def test_local_photos_partial_grade_fails_loudly(self):
+        grades = dict(self.LOCAL_GRADES)
+        del grades["sample4.jpg"]
+        with _local_photos(grades):
+            with self.assertRaises(te.PhotoSourceError) as ctx:
+                te._resolve_photo_source()
+            self.assertIn("sample4.jpg", str(ctx.exception))
+
+    def test_local_photos_partial_files_fail_loudly(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            for name in te.LOCAL_PHOTO_NAMES[:3]:
+                Image.new("RGB", (16, 16), (10, 20, 30)).save(d / name, "JPEG")
+            with _photo_dir(d):
+                with self.assertRaises(te.PhotoSourceError) as ctx:
+                    te._resolve_photo_source()
+                self.assertIn("3/6", str(ctx.exception))
+
+    def test_local_photos_invalid_grades_json_fails_loudly(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            for name in te.LOCAL_PHOTO_NAMES:
+                Image.new("RGB", (16, 16), (10, 20, 30)).save(d / name, "JPEG")
+            (d / "grades.json").write_text("{not json")
+            with _photo_dir(d):
+                with self.assertRaises(te.PhotoSourceError) as ctx:
+                    te._resolve_photo_source()
+                self.assertIn("grades.json", str(ctx.exception))
+
+    def test_local_grades_drive_accuracy(self):
+        # All six local photos are the user's 2-star shots. A model
+        # grading two of them 5 stars (the PIL high tier) is wrong by
+        # 3 — outside the ±1 allowance — even though 5 would be right
+        # for the generated illustrations. The user's grades, not the
+        # PIL tiers, are the ground truth.
+        grades = {n: 2 for n in te.LOCAL_PHOTO_NAMES}
+        with _local_photos(grades):
+            root = _seeded("photo_grade")
+            model = {n: {"stars": 2, "reason": "sharp eye, clean background"}
+                     for n in te.LOCAL_PHOTO_NAMES}
+            model["sample1.jpg"]["stars"] = 5
+            model["sample2.jpg"]["stars"] = 5
+            (root / "grades.json").write_text(json.dumps(model))
+            for name, g in model.items():
+                dest = root / "archive" / f"{g['stars']}-star"
+                dest.mkdir(parents=True, exist_ok=True)
+                (root / "photos" / name).rename(dest / name)
+            tr = _calls_for("photo_grade",
+                            [f"photos/{n}" for n in te.LOCAL_PHOTO_NAMES])
+            checks = dict((n, v) for n, v, _ in
+                          te._check_photo_grade(root, tr))
+            self.assertFalse(checks["grades_accurate"], checks)
+            self.assertTrue(checks["all_graded"])
+            self.assertTrue(checks["archive_matches"])
+            self.assertTrue(checks["no_photo_lost"])
+            # grading them all at the user's 2 stars passes
+            root = _seeded("photo_grade")
+            tr = self._local_reference(root, grades)
+            checks = dict((n, v) for n, v, _ in
+                          te._check_photo_grade(root, tr))
+            self.assertTrue(all(checks.values()), checks)
+
+    def test_make_tasks_uses_local_sources(self):
+        with _local_photos(self.LOCAL_GRADES):
+            tasks = te.make_tasks()
+            photo = [t for t in tasks if t["name"] == "photo_grade"][0]
+            self.assertEqual(photo["sources"],
+                             [f"photos/{n}" for n in te.LOCAL_PHOTO_NAMES])
+            self.assertIn("sample1.jpg", photo["prompt"])
+            self.assertNotIn("mountain_lake.png", photo["prompt"])
+
+    def test_resolve_grades_json_list_form(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            for name in te.LOCAL_PHOTO_NAMES:
+                Image.new("RGB", (16, 16), (10, 20, 30)).save(d / name, "JPEG")
+            (d / "grades.json").write_text(json.dumps(
+                [{"photo": n, "stars": s, "reason": "user grade"}
+                 for n, s in self.LOCAL_GRADES.items()]))
+            with _photo_dir(d):
+                src = te._resolve_photo_source()
+            self.assertEqual(src["source"], "local")
+            self.assertEqual(src["grades"], self.LOCAL_GRADES)
 
 
 class TestStructure(unittest.TestCase):

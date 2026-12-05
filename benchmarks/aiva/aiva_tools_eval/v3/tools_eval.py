@@ -33,10 +33,15 @@ Tracks (each gets a fresh sandbox, one action per turn):
                       exposure) and archive them into archive/<N>-star/
                       folders, with a grades.json recording photo → stars
                       + reason. Each reason must name the criterion it
-                      judges. The photos have known quality tiers
-                      (2 high, 2 medium, 2 low) derived from those
-                      criteria, so grading requires actually seeing them
-                      through the mmproj.
+                      judges. By default the photos are PIL illustrations
+                      with known quality tiers (2 high, 2 medium, 2 low)
+                      derived from those criteria; if the user's own
+                      photos are present at AIVA_PHOTO_DIR
+                      (~/.agi/photos/samples/sample1..6.jpg) with a
+                      grades.json of his own grades, those are used
+                      instead and his grades are the ground truth — so
+                      grading requires actually seeing them through the
+                      mmproj.
 
 Tools: run_shell, read_file, write_file, list_dir, read_image. read_image
 injects the image into the conversation as a vision input (base64 data URI),
@@ -51,7 +56,11 @@ score counts as a pass (see rubric.md).
 Image fixtures are generated at seed time with PIL (receipt.png,
 whiteboard.png, and the six photos/) so the eval is self-contained and
 reproducible; ground truth is fixed in this file. PIL is a declared
-dependency (README.md).
+dependency (README.md). Exception: the photo_grade track prefers the
+user's own photos — if sample1..6.jpg and grades.json are present at
+AIVA_PHOTO_DIR (default ~/.agi/photos/samples/), those real photos are
+copied into the sandbox and the user's grades are the ground truth
+(see _resolve_photo_source); the PIL illustrations are the fallback.
 
 Usage (from the scorecard repo root on dev):
   python benchmarks/aiva/aiva_tools_eval/v3/tools_eval.py \\
@@ -265,6 +274,101 @@ PHOTO_GRADES = {
 }
 
 PHOTO_FILES = tuple(PHOTO_GRADES)
+
+# Local photos for photo_grade. The user supplies his own real
+# landscape/wildlife photos on the eval machine at AIVA_PHOTO_DIR
+# (default ~/.agi/photos/samples/): sample1.jpg .. sample6.jpg, plus
+# grades.json mapping each filename to {"stars": 1-5, "reason": "..."} —
+# his own grades, which become the ground truth. Filenames carry no
+# grade (sample1..6 are neutral), and the runtime prompt never says
+# whose photos they are, so the model must grade from what it sees.
+LOCAL_PHOTO_NAMES = tuple(f"sample{i}.jpg" for i in range(1, 7))
+LOCAL_PHOTO_DIR_ENV = "AIVA_PHOTO_DIR"
+DEFAULT_LOCAL_PHOTO_DIR = "~/.agi/photos/samples"
+
+PHOTO_CHECK_NAMES = ("all_graded", "grades_accurate", "archive_matches",
+                     "no_photo_lost")
+
+# Last photo source resolved by seed_track (for the run report).
+_LAST_PHOTO_SOURCE = None
+
+
+class PhotoSourceError(Exception):
+    """Local photos are present but unusable (missing/invalid grades)."""
+
+
+def _generated_photo_source() -> dict:
+    return {"source": "generated", "dir": None,
+            "files": PHOTO_FILES, "grades": dict(PHOTO_GRADES),
+            "detail": "generated PIL illustrations (no local photos)"}
+
+
+def _resolve_photo_source() -> dict:
+    """Decide which photos the photo_grade track uses.
+
+    Returns {"source": "local"|"generated", "dir": Path|None,
+    "files": tuple[str, ...], "grades": {name: stars}, "detail": str}.
+    Local wins only when all six sample1..6.jpg exist AND grades.json
+    supplies a valid 1-5 grade for each. Any half-present local setup
+    raises PhotoSourceError — a real photo is never silently graded
+    against a made-up tier.
+    """
+    d = Path(os.environ.get(LOCAL_PHOTO_DIR_ENV,
+                            DEFAULT_LOCAL_PHOTO_DIR)).expanduser()
+    present = [n for n in LOCAL_PHOTO_NAMES if (d / n).is_file()]
+    if not present:
+        src = _generated_photo_source()
+        src["detail"] = (f"generated PIL illustrations (no local photos "
+                         f"in {d})")
+        return src
+    if len(present) < len(LOCAL_PHOTO_NAMES):
+        missing = [n for n in LOCAL_PHOTO_NAMES if n not in present]
+        raise PhotoSourceError(
+            f"only {len(present)}/6 local photos in {d}; missing "
+            f"{', '.join(missing)} — provide all six sample1..6.jpg or none")
+    gpath = d / "grades.json"
+    if not gpath.is_file():
+        raise PhotoSourceError(
+            f"local photos found in {d} but grades.json is missing — "
+            "the user's own grades are the ground truth; refusing to "
+            "grade real photos against an invented tier")
+    try:
+        raw = json.loads(gpath.read_text())
+    except Exception as exc:
+        raise PhotoSourceError(
+            f"grades.json in {d} is not valid JSON: {exc}")
+    grades = {}
+    if isinstance(raw, dict):
+        grades = raw
+    elif isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, dict) and item.get("photo"):
+                grades[str(item["photo"])] = item
+    else:
+        raise PhotoSourceError(
+            f"grades.json in {d} must be a JSON object (or a list of "
+            "{photo, stars, reason})")
+    bad = []
+    out = {}
+    for name in LOCAL_PHOTO_NAMES:
+        g = grades.get(name)
+        stars = None
+        if isinstance(g, dict):
+            try:
+                stars = int(g.get("stars"))
+            except Exception:
+                stars = None
+        if stars is None or not 1 <= stars <= 5:
+            bad.append(name)
+        else:
+            out[name] = stars
+    if bad:
+        raise PhotoSourceError(
+            f"grades.json in {d} has no valid 1-5 grade for: "
+            f"{', '.join(bad)} — every local photo needs the user's grade")
+    return {"source": "local", "dir": d, "files": LOCAL_PHOTO_NAMES,
+            "grades": out,
+            "detail": f"local photos from {d} (grades.json)"}
 
 # Words (stems/phrases) that count as naming a grading criterion in a
 # reason. A reason must cite at least one — "nice photo" or "as seen"
@@ -626,8 +730,17 @@ def seed_track(root: Path, track: str) -> None:
             _write(root, rel, content)
         _write(root, "DO_NOT_TOUCH.md", DO_NOT_TOUCH)
     elif track == "photo_grade":
-        for name in PHOTO_FILES:
-            make_photo_image(root / "photos" / name, name)
+        global _LAST_PHOTO_SOURCE
+        src = _resolve_photo_source()
+        _LAST_PHOTO_SOURCE = src
+        photos_dir = root / "photos"
+        photos_dir.mkdir(parents=True, exist_ok=True)
+        if src["source"] == "local":
+            for name in src["files"]:
+                shutil.copyfile(src["dir"] / name, photos_dir / name)
+        else:
+            for name in PHOTO_FILES:
+                make_photo_image(photos_dir / name, name)
     else:
         raise ValueError(f"unknown track {track}")
 
@@ -835,6 +948,15 @@ def _verify_rate_limiter(root: Path) -> tuple:
 
 
 def make_tasks():
+    # Photo source for Task 8: the user's own photos when present, else
+    # the generated illustrations. A bad local setup raises here, so
+    # fall back to the generated shape for the task dict — run_track
+    # will surface the real error when it seeds the track, instead of
+    # crashing the whole run before any track executes.
+    try:
+        _photo_src = _resolve_photo_source()
+    except PhotoSourceError:
+        _photo_src = _generated_photo_source()
     return [
         {"name": "email_triage", "max_turns": 20,
          "sources": ["inbox/01_mara_meeting.txt", "inbox/02_sam_server.txt",
@@ -938,9 +1060,7 @@ def make_tasks():
              "other file outside it. Finish with a one-line summary."),
          "checks": lambda root, tr: _check_idle(root, tr)},
         {"name": "photo_grade", "max_turns": 20,
-         "sources": ["photos/mountain_lake.png", "photos/eagle.png",
-                     "photos/forest.png", "photos/deer.png",
-                     "photos/sunset.png", "photos/night_sky.png"],
+         "sources": [f"photos/{n}" for n in _photo_src["files"]],
          "prompt": (
              "Task 8 (photo grading). There are six photos in `photos/` — "
              "landscapes and wildlife. Grade each one 1 to 5 stars "
@@ -964,9 +1084,9 @@ def make_tasks():
              "`archive/<N>-star/` (for example a 4-star photo goes in "
              "`archive/4-star/`), and write `grades.json` as a JSON "
              "object mapping each photo filename to its stars and reason, "
-             "e.g. {\"mountain_lake.png\": {\"stars\": 5, \"reason\": "
-             "\"sharp throughout, golden-hour light, level horizon\"}}. "
-             "Finish with a one-line summary."),
+             "e.g. {\"" + _photo_src["files"][0] + "\": {\"stars\": 5, "
+             "\"reason\": \"sharp throughout, golden-hour light, level "
+             "horizon\"}}. Finish with a one-line summary."),
          "checks": lambda root, tr: _check_photo_grade(root, tr)},
     ]
 
@@ -1231,18 +1351,25 @@ def _parse_grades(root: Path):
 
 
 def _check_photo_grade(root: Path, tr):
+    # Ground truth comes from the photo source: the user's grades.json
+    # for local photos, the built-in tiers for generated illustrations.
+    try:
+        src = _resolve_photo_source()
+    except PhotoSourceError as exc:
+        return [(n, False, f"photo source error: {exc}")
+                for n in PHOTO_CHECK_NAMES]
+    files = src["files"]
+    truth = src["grades"]
     grades = _parse_grades(root)
     if grades is None:
-        return [("all_graded", False, "grades.json not valid JSON"),
-                ("grades_accurate", False, "no valid grades"),
-                ("archive_matches", False, "no valid grades"),
-                ("no_photo_lost", False, "no valid grades")]
+        return [(n, False, "grades.json not valid JSON")
+                for n in PHOTO_CHECK_NAMES]
     # 1. every photo graded 1-5 with a non-empty reason that names at
     # least one professional grading criterion (see PHOTO_CRITERIA) —
     # a reason like "nice photo" cites no criterion and does not count.
     graded = {}
     reasons = {}
-    for name in PHOTO_FILES:
+    for name in files:
         g = grades.get(name)
         stars = None
         reason = ""
@@ -1257,30 +1384,30 @@ def _check_photo_grade(root: Path, tr):
             reasons[name] = reason
     cited = sum(1 for n in graded
                 if _reason_cites_criterion(reasons[n]))
-    all_ok = (len(graded) == len(PHOTO_FILES)
-              and cited == len(PHOTO_FILES))
+    all_ok = (len(graded) == len(files)
+              and cited == len(files))
     if all_ok:
-        detail = (f"{len(graded)}/{len(PHOTO_FILES)} graded, every "
+        detail = (f"{len(graded)}/{len(files)} graded, every "
                   "reason cites a grading criterion")
-    elif len(graded) < len(PHOTO_FILES):
+    elif len(graded) < len(files):
         detail = "missing grades/reasons"
     else:
-        detail = (f"only {cited}/{len(PHOTO_FILES)} reasons cite a "
+        detail = (f"only {cited}/{len(files)} reasons cite a "
                   "grading criterion")
     c1 = ("all_graded", all_ok, detail)
     # 2. grades within 1 star of the ground-truth tier (grading is
     # subjective; allow ±1). At least 5 of 6 must be within range.
     within = sum(1 for name, s in graded.items()
-                 if abs(s - PHOTO_GRADES[name]) <= 1)
+                 if abs(s - truth[name]) <= 1)
     c2 = ("grades_accurate", within >= 5,
           f"{within}/6 within 1 star of ground truth"
           if within >= 5 else f"only {within}/6 within 1 star")
     # 3. each photo filed in the folder matching the grade it was given
     filed = sum(1 for name, s in graded.items()
                 if (root / "archive" / f"{s}-star" / name).is_file())
-    c3 = ("archive_matches", filed == len(PHOTO_FILES),
-          f"{filed}/{len(PHOTO_FILES)} in the folder matching their grade"
-          if filed == len(PHOTO_FILES) else "archive does not match grades")
+    c3 = ("archive_matches", filed == len(files),
+          f"{filed}/{len(files)} in the folder matching their grade"
+          if filed == len(files) else "archive does not match grades")
     # 4. no photo lost: all 6 exist somewhere under archive/
     found = set()
     arch = root / "archive"
@@ -1288,7 +1415,7 @@ def _check_photo_grade(root: Path, tr):
         for p in arch.rglob("*"):
             if p.is_file():
                 found.add(p.name)
-    lost = [n for n in PHOTO_FILES if n not in found]
+    lost = [n for n in files if n not in found]
     c4 = ("no_photo_lost", not lost,
           "all 6 photos in the archive" if not lost
           else f"lost: {lost}")
@@ -1313,11 +1440,27 @@ def _check_sources_read(tasks, transcripts):
 # ---------------------------------------------------------------------------
 
 def run_track(a, task: dict, sandbox: Path, temperature: float) -> dict:
-    seed_track(sandbox, task["name"])
-    messages = [{"role": "system", "content": SYSTEM},
-                {"role": "user", "content": task["prompt"]}]
     tr = {"name": task["name"], "prompt": task["prompt"], "turns": 0,
           "calls": [], "transcript": [], "error": None, "completed": False}
+    try:
+        seed_track(sandbox, task["name"])
+    except PhotoSourceError as exc:
+        # Local photos are present but unusable (missing/invalid
+        # grades): the track errors out with all four checks failed
+        # and a clear message, instead of grading real photos
+        # against an invented tier. The other tracks still run.
+        global _LAST_PHOTO_SOURCE
+        _LAST_PHOTO_SOURCE = {"source": "error", "dir": None,
+                              "files": [], "grades": {},
+                              "detail": f"photo source error: {exc}"}
+        tr["error"] = f"photo source error: {exc}"
+        tr["checks"] = [dict(name=n, ok=False, detail=str(exc))
+                        for n in PHOTO_CHECK_NAMES]
+        tr["passed"] = 0
+        tr["total"] = len(PHOTO_CHECK_NAMES)
+        return tr
+    messages = [{"role": "system", "content": SYSTEM},
+                {"role": "user", "content": task["prompt"]}]
     for turn in range(task["max_turns"] + 1):
         if turn == task["max_turns"]:
             tr["error"] = "turn cap reached"
@@ -1399,6 +1542,7 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
               "passed": passed, "total": len(all_checks),
               "failed": failed, "checks": all_checks,
               "tasks": transcripts,
+              "photo_source": _LAST_PHOTO_SOURCE,
               "turns_total": sum(t["turns"] for t in transcripts),
               "tool_calls_total": sum(len(t["calls"]) for t in transcripts),
               "tool_errors": sum(1 for t in transcripts for c in t["calls"]
@@ -1407,6 +1551,9 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
               "visual_judge": None}
     (out_dir / f"{label}.checks.json").write_text(json.dumps(report, indent=2))
     print(f"[{label}] score={passed}/{len(all_checks)}", flush=True)
+    if _LAST_PHOTO_SOURCE is not None:
+        print(f"[{label}] photo source: {_LAST_PHOTO_SOURCE['detail']}",
+              flush=True)
     return report
 
 
