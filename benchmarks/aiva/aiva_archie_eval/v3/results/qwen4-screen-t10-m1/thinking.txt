@@ -1,0 +1,195 @@
+I need to write ARCHITECTURE.md documenting Aidon's goal-execution architecture based on the pinned snapshot. Only include components/connections that are evidenced in the snapshot.
+
+Let me carefully derive the flow from imports and signatures.
+
+Entry: `src/system/main.py` — `main(argv)`:
+- imports `build_parser` from cli_parser (or `run_webui` from cli_webui)
+- imports `GoalRunner, format_run_stats` from agentic.loop
+- imports `FakeClient` from model_client
+- imports `Sandbox` from capabilities.sandbox
+- imports `_goal_extra_tools` from goal_tools
+- imports from runtime: `_LazyMemory, _cli_gate, _make_governor, _make_memory, _make_web_researcher, _network_available, _run_sandbox, _run_workspace, _scheduled_gate, _startup_style, make_deep_researcher`
+
+So: Config.load(home) — from config.py; runtime helpers make memory, governor, sandbox, researcher.
+
+GoalRunner.run(goal, spec, research_report, live_actions).
+
+GoalRunner imports:
+- interface.approval ApprovalGate, Decision
+- system.model_client Message, ModelClient
+- capabilities.sandbox Sandbox
+- capabilities.tools ToolRegistry
+- verify.verify_plan
+- CapabilityInterviewMixin (capability_interview)
+- PlanExecutionMixin (plan_execution)
+- PlanRunMixin (plan_run)
+- ToolDispatchMixin (tool_dispatch)
+- RunFinalizationMixin (run_finalization)
+- RunSupportMixin (run_support)
+- PlanningMixin (planning) with MAX_REPLANS
+- elapsed.ElapsedTimer
+- run_types: MAX_ATTEMPTS, MAX_PLAN_REPAIRS, Plan, RunReport, Step, ...
+
+GoalRunner methods: `_chat`, `_chat_goal_with_memory`, `_backend_name`, `run`, `_propose_join_step`, `_is_image_edit_goal`, `_composed_plan(experiences, goal)`.
+
+Interview: `interview.py` — InterviewRunner with `start_from_message(message, ask, approve, use_memory)`, `load_attached_spec(sheet_text, approve)`, uses `spec.py` Spec with `verify()`, `spec_sheet`, `parse_spec_sheet`, PLACEHOLDERS, SPEC_SHEET_TEMPLATE. InterviewResult. `_goals_related`.
+
+Plan mode vs Ask mode vs Execute mode — from README: Plan mode is default; Ask mode guided interview producing verified spec; spec sheet attachment can provide requirements; Execute mode runs straight through.
+
+Research: `research.py` Researcher (fetch, research), ResearchReport, Source. runtime `make_deep_researcher`, `_make_web_researcher`. Also `deep_research.py` exists but no signature snapshot given — only 24 files have signatures. Hmm, the "24 flow-critical files" — the snapshot includes signatures for files listed: main, model_client, config, runtime, loop, interview, spec, research, planning, dag, adapt, dag_executor, plan_run, verify, dag_store, learn_cycle, governor, memory, stores, sandbox, tools, plugins, skill_lifecycle, approval. That's 24. So I should focus on those plus the directory layout for layout references. I can mention other files only as they appear in layout, but connections not in the snapshot should not be drawn. Safer: draw only nodes from the 24 signature files, plus entry points from the layout maybe minimally.
+
+Planning: `planning.py` PlanningMixin `_plan(goal, failure_context, spec, research_context, skill_full, triage_note)`, `_research_and_replan(plan, goal, spec)`, `_memory_query_variants`, `_memory_context`, `_fallback_image_edit_plan`, `_failure_lessons_note`.
+
+DAG: `dag.py` — DAG, DAGNode, route_executor, dag_from_experience, adapt_dag, compose_dags, combine_dags, topological_order, to_plan_steps, validate, validate_strict, relativize.
+
+adapt.py: generalize_nodes, instantiate_template, adapt_tools_skills, adapt_experience.
+
+dag_store.py: DagStore list/get/save/learn/delete.
+
+dag_executor.py: DAGExecutor with execute, execute_parallel, resume, checkpoints.
+
+plan_run.py: PlanRunMixin `_execute_plan(goal, plan)` — uses verify_plan, budget_currency_criteria, requested_exact_content_criteria, requested_shopping_item_criteria, Decision, MAX_ATTEMPTS, MAX_PLAN_REPAIRS, plan_is_reversible.
+
+verify.py: verify_plan, check_criterion, read_deliverable etc.
+
+sandbox.py: Sandbox.run — backends: bubblewrap (_bwrap_argv), subprocess.
+
+tools.py: ToolRegistry.call, names, ToolResult, _confined, _calc.
+
+plugins.py: PluginRegistry (load_all, tool_names, skill_texts, call, adopt), preflight_plugin, ask_plugin_approval, commit_plugin.
+
+skill_lifecycle.py: LifecycleStore — state, record_success, record_failure, record_learn, governor_check.
+
+approval.py: ApprovalGate.ask(kind, title, body), Decision.
+
+governor.py: Governor.check / record — file-based caps, fail closed.
+
+memory: memory.py Memory (record, record_episodic, recall, recall_both, promote_to_ltm, conversation_history...), stores.py make_store, hybrid search (_hybrid_search, _rrf), SQLiteFaissStore, QdrantStore, SQLiteStore, InMemoryStore.
+
+model_client.py: ModelClient, HttpModelClient (Baseten HTTP), NativeModelClient (Ollama native chat API), MetaModelAPIClient, FakeClient, client_for_config(config).
+
+Now build the flow:
+
+1. User goal → src/system/main.py `main(argv)` (cli_parser build_parser; cli_webui run_webui for WebUI). Then runtime helpers: Config.load(home)/ensure_home, `_make_memory`, `_make_governor`, `_make_web_researcher`, `_run_sandbox`/`_run_workspace`, `_network_available`, `_cli_gate`/`_scheduled_gate`, `make_deep_researcher`.
+2. Model client selection: model_client.client_for_config(config) → HttpModelClient / NativeModelClient / MetaModelAPIClient / FakeClient.
+3. Mode decision: Plan mode (default) / Ask mode interview / attached spec sheet / Execute mode. Hmm — Is there a decision node for mode in the snapshot? The README describes modes; GoalRunner has `mode`, `question_ask`, `resume_interview` params; InterviewRunner.start_from_message(message, ask, approve, use_memory). I think I can represent: "Goal received → mode choice (README: Plan/Ask/Execute; InterviewRunner / load_attached_spec)". That's grounded enough in README + signatures. I'll draw a decision diamond "Mode?" with branches: Ask mode → InterviewRunner.start_from_message → Spec.verify(); attached spec sheet → parse_spec_sheet/load_attached_spec; Execute → straight to plan/run.
+
+Careful: I must not invent connections. The README states these modes, and the snapshot has interview.py and spec.py with the relevant methods. Drawing "Ask mode → InterviewRunner" and "Interview → Spec.verify → GoalRunner.run(goal, spec...)" is a reasonable inference from signatures (GoalRunner.run takes spec; InterviewRunner imports spec; loop imports CapabilityInterviewMixin... hmm, actually interview is a separate runner). Actually is there direct evidence GoalRunner gets a spec? `run(self, goal, spec, research_report, live_actions)` and planning `_plan(..., spec, ...)`. And InterviewRunner `_save_spec`, `InterviewResult`. README says the interview produces a verified spec before planning. So the arrow interview → GoalRunner.run(spec) is documented.
+
+4. Memory recall: `_chat_goal_with_memory`, `_memory_context(query)`, `Memory.recall_both` → stores hybrid search. Also research: Researcher.research → ResearchReport. GoalRunner.run takes research_report; PlanningMixin `_research_and_replan`.
+
+5. Planning: PlanningMixin._plan(goal, failure_context, spec, research_context, skill_full, triage_note). Recall/adapt saved workflows: dag.dag_from_experience / adapt_dag / adapt_experience; DAG compose/combine via `_composed_plan(experiences, goal)` and `_propose_join_step`. DAG.to_plan_steps → Plan. Then DAG validate.
+
+6. DAGExecutor.execute / execute_parallel — runs nodes; checkpoints in dag_executor (crash-resume `resume`).
+
+Hmm, there's ambiguity: both a DAG path and a plan path exist (plan_run._execute_plan). The GoalRunner has PlanExecutionMixin, PlanRunMixin. dag_executor is separate. I need to depict DAG construction → plan steps → execution, with a loop of verify → repair (MAX_ATTEMPTS/MAX_PLAN_REPAIRS ≤ 3) → re-verify. And cycles: repair loop, research-and-replan loop (MAX_REPLANS).
+
+7. Verify: verify_plan(workdir, deliverables, criteria) → check_criterion, read_deliverable, budget_currency_criteria etc. Decision: passed? If not → repair failed steps (≤ MAX_ATTEMPTS=3) → loop back to execution.
+
+8. Approval: ApprovalGate.ask(kind, title, body) → Decision (approved / rejected / timeout fail-closed). Only if live action / irreversible... `plan_is_reversible`, `allowed_side_effect_tools`, SIDE_EFFECT_TOOL_WORDS in run_types; preapproval files exist but no signature. I'll show approval gate before live actions, with decision diamond: approved → live execution (Backend/PluginRegistry.call, live.py? no signature; keep to tools/plugins/sandbox); rejected/timeout → stop/end without live action.
+
+9. Live: execution — hmm, `capabilities/execution.py` exists in layout but no signature. I could reference "execution backend" as GoalRunner.execution_backend param and sandbox. Let's use Sandbox + ToolRegistry + PluginRegistry.call for execution. Careful about inventing. Sandbox.run(command, env, input_text) is real. ToolRegistry.call real. PluginRegistry.call real.
+
+Then post-live verify + rollback on failure (README says "Live — execute only what was approved, verify, rollback on failure"). Rollback: no file signature; README mentions rollback. I could show a decision "live verification failed?" → rollback per README. Risky but README documents it. plan_is_reversible is a real function. I'll keep it modest: mention in prose that README states rollback on failure, and in the diagram maybe just "verify + rollback (README)". Hmm, "no invented connections". A rollback node isn't an invented component per se (README says rollback exists), but there's no file. I'll avoid drawing a rollback node and describe it in prose as documented behavior... Actually even prose describing rollback is fine since README states it. But maybe better to keep prose tied to snapshot signatures. I'll include a brief mention "failure repair and rollback described in the README" — acceptable.
+
+10. Learn: DagStore.learn(goal, nodes) persists DAG; Memory.record_episodic + promote_to_ltm; skill_lifecycle LifecycleStore.record_success/record_failure/record_learn; skill adoption via plugins.PluginRegistry.adopt → preflight_plugin → ask_plugin_approval → commit_plugin; LifecycleStore states candidate → validated → trusted (README). tools.py ToolRegistry for sandbox tools; plugin tools usable immediately (README). learn_cycle.run_learn_cycle idle cycle (signature not in snapshot; it's in layout). dag_store is in snapshot so use it.
+
+11. Governor.check/record — caps on calls/tokens/learns, fail closed. Governor used via runtime._make_governor(config, budget_key). Connect: Governor gating model calls? Governor.check(conversation_id, calls, tokens, learns). I'll show Governor as a control node consulted at budget checkpoints (runtime._make_governor, loop budgets). Keep it as a side node connected to runtime and learn cycle/skill governor_check.
+
+12. Trace/report: interface/report.py, agentic/trace.py in layout but no signatures. Skip or minimal.
+
+Also model_client is used by every phase (planning, interview, verify model second opinion off by default). model_verifier in GoalRunner (verifier_model.py no signature) — optional model second opinion. Keep as note in prose maybe.
+
+Let me now design the Mermaid flowchart carefully with valid syntax. Node IDs simple alphanumeric. Labels with quotes to be safe (parentheses/brackets inside labels need quoting). I'll use quoted labels: A["text"].
+
+Avoid special characters like `<br/>`? It's fine in Mermaid but let me use it sparingly; safer to avoid. Use `["..."]` with no parentheses issues — quoted strings handle parentheses fine. Avoid double quotes inside labels.
+
+Let me draft:
+
+```mermaid
+flowchart TD
+  U["User goal (chat, WhatsApp, Slack, CLI)"] --> M["src/system/main.py :: main(argv)"]
+  M --> CP{"Entry mode"}
+  CP -->|"run_webui"| W["src/interface/cli_webui.py :: run_webui"]
+  ...
+```
+
+Hmm, cli_webui has no signature; but main.py imports run_webui and cli_parser.build_parser. That's in-snapshot (imports). I think it's fine to include main as branch node. But keep it small to avoid noise. Maybe:
+
+M --> P["cli_parser.build_parser"]
+M --> Cfg["system/config.py :: Config.load / Config.ensure_home"]
+M --> RT["system/runtime.py :: _make_memory, _make_governor, _run_sandbox, _make_web_researcher, _cli_gate"]
+
+Then RT --> MC["system/model_client.py :: client_for_config"] --> R["agentic/loop.py :: GoalRunner"]
+RT --> MEM["memory/memory.py :: Memory"] --> ST["memory/stores.py :: make_store (SQLite+FAISS / Qdrant)"]
+RT --> GOV["agentic/governor.py :: Governor.check / record"]
+
+Mode decision: R --> MODE{"Mode?"}
+- Plan mode default → R.Plan? Actually GoalRunner.run handles it. Let's do:
+
+R --> MD{"Mode: Plan / Ask / Execute / attached spec"}
+MD -->|"Ask"| IV["agentic/interview.py :: InterviewRunner.start_from_message"]
+MD -->|"attached spec sheet"| SP["agentic/spec.py :: Spec.parse_spec_sheet"]
+MD -->|"Plan (default) or Execute"| PL
+IV --> SV["agentic/spec.py :: Spec.verify"] --> PL
+
+Memory recall: PL? The planning mixin does `_memory_context(query)` → Memory.recall_both. Let me insert recall before planning:
+
+R --> RECALL["agentic/planning.py :: PlanningMixin._memory_context"] --> MEM
+Also research: R --> RES["agentic/research.py :: Researcher.research"] --> RR["ResearchReport"]
+
+Then PL["agentic/planning.py :: PlanningMixin._plan"] with inputs spec, research_context, skill_full, triage_note.
+
+Recall/adapt saved workflows: PL -.-> E["agentic/adapt.py :: adapt_experience"] and D["agentic/dag.py :: dag_from_experience / adapt_dag"]? And `GoalRunner._composed_plan(experiences, goal)` → combine_dags/compose_dags → _propose_join_step.
+
+Let me make a subgraph "Recall and adaptation" — Mermaid subgraphs are valid. But must be careful with syntax. I'll include subgraphs for clarity? Risk: rendering checks — subgraphs are standard and fine. I'll use them modestly, maybe two: "Sandboxed execution" and "Learning". Actually to reduce syntax risk, I'll skip subgraphs. Hmm, subgraphs are widely supported; but simpler is better for validity. I'll use a couple—actually let me avoid subgraphs entirely to be safe. It's easier to verify.
+
+Let me lay out the whole flow linearly with loops:
+
+Nodes:
+1. U user goal
+2. MAIN main.py::main(argv)
+3. CLIP build_parser; WEBUI run_webui
+4. CFG Config.load
+5. RT runtime helpers
+6. MC model_client.client_for_config → HttpModelClient / NativeModelClient / MetaModelAPIClient / FakeClient
+7. GOV Governor.check
+8. MODE decision
+9. INT InterviewRunner.start_from_message
+10. SPECINT Spec.verify
+11. SHEET Spec.parse_spec_sheet (attached spec sheet)
+12. MEMRECALL Memory.recall_both / recall → stores hybrid
+13. RES Researcher.research → ResearchReport; deep researcher make_deep_researcher
+14. PLAN PlanningMixin._plan → Plan (run_types)
+15. EXP Recall DAG: dag.dag_from_experience; adapt.adapt_experience; loop._composed_plan; dag.compose_dags/combine_dags; loop._propose_join_step
+16. STEPS dag.to_plan_steps / dag.validate
+17. EXEC execution: plan_run.PlanRunMixin._execute_plan; steps through Sandbox.run and ToolRegistry.call / PluginRegistry.call; DAGExecutor.execute / execute_parallel with checkpoints
+18. VERIFY verify_plan + check_criterion / read_deliverable / budget_currency_criteria...
+19. DEC passed?
+20. REPAIR failed steps only, ≤ MAX_ATTEMPTS (3) → back to EXEC (cycle)
+21. LIVE? decision: does plan need live action / side-effect tools (SIDE_EFFECT_TOOL_WORDS, allowed_side_effect_tools, plan_is_reversible)
+22. GATE ApprovalGate.ask → Decision
+23. DEC2 approved? approved → live execution backend (GoalRunner.execution_backend, sandbox) ; else → stop (fail closed on timeout)
+24. POST-verify live → verify_plan again; failure → repair/rollback (loop?)
+25. LEARN: DagStore.learn, Memory.record_episodic/promote_to_ltm, LifecycleStore.record_success/record_failure
+26. PLUGIN ADOPT: plugins.adopt → preflight_plugin → ask_plugin_approval → commit_plugin; skill lifecycle candidate→validated→trusted; only trusted skills enter plan prompts (_SKILL_FULL_CHARS in planning; skill_texts)
+27. END RunReport / format_run_stats
+28. LEARNCYCLE learn_cycle.run_learn_cycle (no signature — it's in layout only; I'll skip to avoid invented connection. Actually run_learn_cycle(home, sandbox, governor_check, max_per_day) is documented? learn_cycle.py signature is not in the snapshot (not among the 24). Only layout listing. Hmm, layout lists file names only. So skip learn_cycle.)
+
+Wait — skill_lifecycle.py IS in the snapshot (with signatures), including governor_check. Good.
+
+Also dag_store.DagStore.learn(goal, nodes) and memory — good.
+
+Let me be careful about "verify → repair" cycle and "research and replan" cycle (MAX_REPLANS in planning).
+
+Also `_research_and_replan(plan, goal, spec)` — loop back from research to planning: RES → REPLAN → PLAN.
+
+Now writing prose ≥150 words.
+
+Let me write the Mermaid carefully.
+
+```
+flowchart TD
+    U["User goal<br/>(WebUI, WhatsApp, Slack, CLI)"] --> MAIN["src/system/main.py — main(argv)"]
+```
+Em dash inside quoted label is fine. Let me

@@ -1,0 +1,381 @@
+Let me analyze the Aidon architecture from the snapshot to build an accurate flow diagram.
+
+The key flow is in `src/agentic/loop.py` - the `GoalRunner` class. Let me trace the goal execution flow:
+
+1. **User gives a goal** → `GoalRunner.run(goal, spec, research_report, live_actions)`
+2. **Mode selection** - Plan mode (default), Ask mode (interview → verified spec), Execute mode
+3. **Research** - web search, YouTube, hybrid recall over past episodes and knowledge
+4. **Plan** - DAG construction (steps, deliverables, criteria)
+5. **Sandbox execution** - execute in Modal Sandbox, Docker, subprocess, or VM over SSH
+6. **Verify by code** - verification with optional model second opinion
+7. **Repair failed steps** - at most 3 attempts
+8. **Approve** - human decision card before live action, fail-closed on timeout
+9. **Live execution** - execute approved actions, verify, rollback on failure
+10. **Learn** - persist DAG and new skills
+
+Let me look at the actual flow more carefully from the code:
+
+From `loop.py`:
+- `GoalRunner.__init__` - takes client, sandbox, gate, home, memory, etc.
+- `GoalRunner.run(goal, spec, research_report, live_actions)` - main entry point
+- `_chat_goal_with_memory(goal)` - goal understanding with memory recall
+- Planning mixin: `_plan(goal, failure_context, spec, research_context, skill_full, triage_note)`
+- `_research_and_replan(plan, goal, spec)` - research and replan
+- `PlanRunMixin._execute_plan(goal, plan)` - execute plan
+- `verify_plan(workdir, deliverables, criteria)` - verification
+- `DAGExecutor` - executes the DAG with checkpoints
+- `ApprovalGate.ask(kind, title, body)` - human approval
+- `RunFinalizationMixin` - finalization
+- `RunSupportMixin` - support
+- `ToolDispatchMixin` - tool dispatch
+- `adapt_dag` / `adapt_experience` - adaptation from past experiences
+- `learn_cycle` - self-improvement
+
+Let me trace the actual flow from the README and code:
+
+1. **Goal Input** - User provides goal (chat, WhatsApp, Slack, CLI)
+2. **Mode Selection** - Plan (default) / Ask (interview) / Execute
+3. **Interview** (Ask mode) - `InterviewRunner` → `Spec` (verified spec)
+4. **Research** - `Researcher.research()` - web search, YouTube, knowledge base
+5. **Memory Recall** - `Memory.recall_both()` - hybrid recall over episodes and knowledge
+6. **Plan Construction** - `PlanningMixin._plan()` → creates `Plan` with `DAG`
+7. **DAG Adaptation** - `adapt_dag()` / `adapt_experience()` - adapt past workflows
+8. **DAG Execution** - `DAGExecutor.execute()` - sandbox execution with checkpoints
+9. **Verification** - `verify_plan()` - code-based verification
+11. **Repair** - `repair.py` - repair failed steps (max 3 attempts)
+12. **Approval Gate** - `ApprovalGate.ask()` - human decision
+13. **Live Execution** - execute approved actions
+14. **Run Finalization** - `RunFinalizationMixin`
+15. **Learn Cycle** - `learn_cycle.run_learn_cycle()` - persist DAG, skills
+
+Let me look at the flow more carefully from the code signatures:
+
+From `loop.py`:
+```python
+class GoalRunner:
+    def __init__(self, client, sandbox, gate, home, memory, ...)
+    def run(self, goal, spec, research_report, live_actions)
+    def _chat_goal_with_memory(self, goal)
+```
+
+From `planning.py`:
+```python
+class PlanningMixin:
+    def _plan(self, goal, failure_context, spec, research_context, skill_full, triage_note)
+    def _research_and_replan(self, plan, goal, spec)
+```
+
+From `plan_run.py`:
+```python
+class PlanRunMixin:
+    def _execute_plan(self, goal, plan)
+```
+
+From `dag_executor.py`:
+```python
+class DAGExecutor:
+    def __init__(self, dag, run_node, state, run_id)
+    def execute(self)
+    def execute_parallel(self, max_workers)
+    def resume(self)
+```
+
+From `verify.py`:
+```python
+def verify_plan(workdir, deliverables, criteria)
+```
+
+From `approval.py`:
+```python
+class ApprovalGate:
+    def ask(self, kind, title, body)
+```
+
+From `run_finalization.py` (implied):
+```python
+class RunFinalizationMixin
+```
+
+From `learn_cycle.py`:
+```python
+def run_learn_cycle(home, sandbox, governor_check, max_per_day)
+```
+
+From `adapt.py`:
+```python
+def adapt_experience(experience, new_goal, client)
+def adapt_dag(experience, new_goal, client)
+```
+
+From `dag_store.py`:
+```python
+class DagStore:
+    def learn(self, goal, nodes)
+    def save(self, dag_id, goal, nodes, memory, merge, layout)
+```
+
+Now let me construct the flow:
+
+1. **GoalRunner.run()** - Start: user gives goal
+2. **Mode Selection** - Plan / Ask / Execute
+3. **Interview** (Ask mode only) - InterviewRunner → Spec
+4. **Research** - Researcher.research() with web search + YouTube
+5. **Memory Recall** - Hybrid recall (SQLite+FAISS/Qdrant)
+6. **Plan Construction** - PlanningMixin._plan() → DAG
+7. **DAG Adaptation** - adapt_dag() from past experiences (DagStore)
+8. **DAG Execution** - DAGExecutor.execute() in Sandbox
+9. **Verification** - verify_plan() (code-based)
+10. **Repair Loop** - repair failed steps (max 3 attempts) ← cycle back to DAG Execution
+11. **Approval Gate** - ApprovalGate.ask() (human decision, fail-closed on timeout)
+12. **Live Execution** - execute approved actions
+13. **Run Finalization** - RunFinalizationMixin
+14. **Learn Cycle** - run_learn_cycle() → persist DAG + skills
+
+Let me think about the decision shapes:
+- Mode Selection (diamond): Plan → Research, Ask → Interview, Execute → Plan directly
+- Repair loop: after verification, if failed → repair → back to DAG Execution
+- Approval: human decides approve/reject → if reject, rollback; if approve, live execution
+
+Let me design the flow nodes with real component/file names:
+
+1. **GoalRunner.run()** (loop.py) - "Goal Input"
+2. **Mode Selector** (loop.py / mode_stops.py) - "Mode Selection"
+3. **InterviewRunner** (interview.py) - "Interview → Spec" (Ask mode)
+4. **Researcher.research()** (research.py) - "Research"
+5. **Memory.recall_both()** (memory.py) - "Memory Recall"
+6. **PlanningMixin._plan()** (planning.py) - "Plan DAG"
+7. **adapt_dag()** (adapt.py) - "Adapt DAG"
+8. **DAGExecutor.execute()** (dag_executor.py) - "Sandbox Execute"
+9. **verify_plan()** (verify.py) - "Verify"
+10. **repair** (repair.py) - "Repair Failed Steps"
+11. **ApprovalGate.ask()** (approval.py) - "Human Approval"
+12. **Live Execution** (plan_execution.py / capabilities) - "Live Execute"
+13. **RunFinalizationMixin** (run_finalization.py) - "Finalize Run"
+14. **run_learn_cycle()** (learn_cycle.py) - "Learn & Persist"
+
+Let me also consider the decision branches:
+- Mode Selection: Plan → Research, Ask → Interview → Spec → Research, Execute → Plan
+- After Verify: pass → Approval, fail → Repair (max 3) → back to DAG Execution
+- After Approval: approve → Live Execute, reject/timeout → Rollback → End
+
+Let me now design the visual layout. I'll create a professional dark-themed infographic with:
+- Dark background (deep navy/charcoal)
+- Mint green (#4ECDC4 or similar) for user/input stage
+- Rose (#FF6B6B or #E95420) for execution/sandbox stage
+- Dark green (#2ECC71 or #16A34A) for approval/live stage
+- Glowing boxes
+- Animated packets flowing along connectors
+
+Let me think about the layout. I'll arrange it as a vertical flow with some horizontal branching for the mode selection.
+
+Layout plan (responsive, 1280x800):
+- Title at top
+- Flow goes top to bottom
+- Left side: Mode selection branch (Ask mode → Interview)
+- Center: Main flow
+- Right side: Memory recall (supporting)
+
+Actually, let me simplify. The flow is primarily linear with a few branches:
+
+```
+[User Goal] → [Mode Selection] → [Research] → [Plan DAG] → [Adapt DAG] → [Sandbox Execute] → [Verify] → (fail)→ [Repair] → (back to Execute)
+                                    ↓ (Ask mode)
+                              [Interview] → [Spec] → (joins Research)
+                                    ↓ (pass)
+                            [Human Approval] → [Live Execute] → [Finalize] → [Learn & Persist]
+                                    ↓ (reject/timeout)
+                              [Rollback] → [End]
+```
+
+Let me also include the memory recall as a supporting node that feeds into Plan.
+
+Let me design this carefully. I'll use SVG for the graphics and JS for the animation.
+
+Let me plan the stages for the step controls:
+1. Goal Input (GoalRunner.run)
+2. Mode Selection
+3. Interview (Ask mode) / Research (Plan mode)
+4. Memory Recall
+5. Plan DAG
+6. Adapt DAG
+7. Sandbox Execute
+8. Verify
+9. Repair (loop back)
+10. Human Approval
+11. Live Execute
+12. Finalize
+13. Learn & Persist
+
+Actually, let me reconsider. The "Step" control should advance one stage at a time. Let me define clear stages.
+
+Let me think about what stages to include:
+1. Goal Input
+2. Mode Selection (decision)
+3. Interview (Ask mode branch)
+4. Research
+5. Memory Recall
+6. Plan DAG
+7. Adapt DAG
+8. Sandbox Execute
+9. Verify (decision)
+10. Repair (loop back to 8)
+11. Human Approval (decision)
+12. Live Execute
+13. Finalize
+14. Learn & Persist
+
+That's 14 stages. Let me make it work.
+
+Actually, I need to be careful about the loop. When stepping, if we're at "Repair" and it loops back to "Sandbox Execute", the step should go to "Sandbox Execute" again. Let me handle this in the JS.
+
+Let me now write the HTML. I'll use inline SVG for the graphics and CSS animations + JS for the packet flow.
+
+Let me design the color palette:
+- Background: #0D1B2A (deep navy)
+- Mint: #4ECDC4
+- Rose: #FF6B6B
+- Dark Green: #2ECC71
+- Accent: #A29BFE (purple for memory/learn)
+- Text: #E8E8E8
+- Box bg: #162232
+- Glow colors matching the stage colors
+
+Let me build this step by step. I'll create a comprehensive single HTML file.
+
+Let me think about the layout more carefully. I want it to be readable at 1280x800 without scrolling sideways.
+
+I'll use a layout where:
+- The main flow goes vertically down the center
+- Mode selection branches to the left (Interview) and right (direct to Research)
+- Memory recall is on the right side, feeding into Plan
+- Repair loop goes to the right side and back
+
+Let me sketch the positions:
+
+```
+Row 1:  [User Goal] (center top)
+Row 2:  [Mode Selection] (center)
+Row 3:  [Interview] (left)  →  [Research] (center)  ← [Memory Recall] (right)
+Row 4:  [Plan DAG] (center)
+Row 5:  [Adapt DAG] (center)
+Row 6:  [Sandbox Execute] (center)
+Row 7:  [Verify] (center, diamond)
+Row 8:  [Repair] (right, loops back to Sandbox Execute)
+Row 9:  [Human Approval] (center, diamond)
+Row 10: [Live Execute] (center)
+Row 11: [Finalize] (center)
+Row 12: [Learn & Persist] (center, bottom)
+```
+
+Actually, let me reconsider the layout to make it cleaner. I'll use a more structured grid.
+
+Let me think about this differently. I'll create a flowchart with defined node positions and connections, then animate packets along the connections.
+
+Let me define the nodes with their positions (in a coordinate system, say 1200x700 for the flow area):
+
+Node positions (x, y):
+1. Goal Input: (600, 50)
+2. Mode Selection: (600, 130)
+3. Interview: (250, 220) - left branch
+4. Research: (600, 220) - center
+5. Memory Recall: (950, 220) - right
+6. Plan DAG: (600, 310)
+7. Adapt DAG: (600, 390)
+8. Sandbox Execute: (600, 470)
+9. Verify: (600, 550) - diamond
+10. Repair: (950, 550) - right, loops back
+11. Human Approval: (600, 630) - diamond
+12. Live Execute: (600, 710)
+13. Finalize: (600, 790)
+14. Learn & Persist: (600, 870)
+
+Wait, I need to fit this in 1280x800 with title and controls. Let me adjust.
+
+Actually, let me make the flow more compact and use the full width. Let me also think about the decision shapes.
+
+Let me reconsider. I'll make the flow vertical but more compact, with branches going left/right.
+
+Let me define the flow stages for the step indicator:
+1. Goal Input
+2. Mode Selection
+3. Interview (Ask mode) / Research (Plan mode)
+4. Memory Recall
+5. Plan DAG
+6. Adapt DAG
+7. Sandbox Execute
+8. Verify
+9. Repair (if needed)
+10. Human Approval
+11. Live Execute
+12. Finalize
+13. Learn & Persist
+
+For the step indicator, I'll number them 1-13.
+
+Let me now write the code. This is going to be a substantial HTML file.
+
+Let me think about the animation approach:
+- Use requestAnimationFrame to move packets along the connectors
+- Packets are small glowing circles
+- They follow the path from one node to the next
+- When a node is "active", it glows brightly
+- Packets continue flowing even when not stepping (in play mode)
+
+For the controls:
+- Play: auto-advance through stages with smooth animation
+- Pause: pause the auto-advance
+- Restart: go back to stage 1
+- Step: advance one stage at a time
+
+Let me write this now. I'll be careful to:
+1. Use only real components from the snapshot
+2. Create inline SVG graphics
+3. Dark theme with mint, rose, dark green
+4. Responsive layout
+5. Zero console errors
+
+Let me code this up.
+
+Actually, let me re-examine the flow more carefully from the code to make sure I'm accurate.
+
+From `loop.py` - `GoalRunner.run()`:
+```python
+def run(self, goal, spec, research_report, live_actions):
+```
+
+This is the main entry. It takes a goal, optional spec, research_report, and live_actions.
+
+From the README:
+1. Choose a mode — Plan mode is the default, Ask mode for guided interview, Execute mode
+2. Research and recall — web search and YouTube, plus hybrid recall
+3. Plan — steps, deliverables, criteria, as a DAG
+4. Sandbox — execute in Modal Sandbox, Docker, subprocess, or VM over SSH, verify by code, repair only failed steps, at most 3 attempts
+5. Approve (you) — one decision card before any live action, fail-closed on timeout
+6. Live — execute only what was approved, verify, rollback on failure
+7. Learn — persist the DAG and new skills
+
+So the flow is:
+1. Goal Input → GoalRunner.run()
+2. Mode Selection (Plan/Ask/Execute)
+3a. Ask mode → InterviewRunner → Spec
+3b. Plan/Execute mode → Researcher.research()
+4. Memory Recall (hybrid recall) - supports planning
+5. PlanningMixin._plan() → DAG
+6. adapt_dag() - adapt from past experiences
+7. DAGExecutor.execute() in Sandbox
+8. verify_plan() - code verification
+9. repair - failed steps (max 3 attempts) ← loop to 7
+10. ApprovalGate.ask() - human approval
+11. Live execution (what was approved)
+12. RunFinalizationMixin - finalize
+13. run_learn_cycle() - persist DAG + skills
+
+Let me also note:
+- The `DagStore.learn()` method persists DAGs
+- `skill_lifecycle.py` handles skill lifecycle
+- `learn_cycle.py` runs the idle self-improvement cycle
+
+Now let me also think about the decision shapes:
+- Mode Selection (diamond): Plan → Research, Ask → Interview → Spec → joins Research, Execute → Plan directly (skip research? or still do research?)
+
+Actually, from the

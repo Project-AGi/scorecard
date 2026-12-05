@@ -1,0 +1,252 @@
+Let me analyze the Aidon codebase snapshot to understand the actual goal-execution flow. I need to trace the real flow from the user's goal to completion based on the code signatures.
+
+Let me trace the flow from the README and the code:
+
+From the README, the high-level flow is:
+1. **Choose a mode** — Plan mode (default), Ask mode (guided interview → verified spec), or Execute mode
+2. **Research and recall** — web search and YouTube, plus hybrid recall over past episodes and knowledge
+3. **Plan** — steps, deliverables, criteria, as a DAG
+4. **Sandbox** — execute in Modal Sandbox, Docker, subprocess, or VM over SSH, verify by code, repair only failed steps, at most 3 attempts
+5. **Approve (you)** — one decision card before any live action, fail-closed on timeout
+6. **Live** — execute only what was approved, verify, rollback on failure
+7. **Learn** — persist the DAG and new skills, so next similar goal reuses and adapts
+
+Now let me trace through the actual code to get the real component/file names for each step.
+
+The entry point is `src/system/main.py` → `main(argv)`.
+
+`GoalRunner` in `src/agentic/loop.py` is the core. Its `run(self, goal, spec, research_report, live_actions)` method is the main execution.
+
+Let me look at the mixins that GoalRunner composes:
+- `CapabilityInterviewMixin` (interview)
+- `PlanExecutionMixin` (plan_execution)
+- `PlanRunMixin` (plan_run)
+- `ToolDispatchMixin` (tool_dispatch)
+- `RunFinalizationMixin` (run_finalization)
+- `RunSupportMixin` (run_support)
+- `PlanningMixin` (planning)
+
+Let me trace the actual flow more carefully.
+
+**Step 1: Goal Intake / Mode Selection**
+
+`main()` in `system/main.py`:
+- Parses args, builds config
+- Creates `_LazyMemory`, `_cli_gate`, `_make_governor`, `_make_memory`, `_make_web_researcher`
+- Creates `GoalRunner`
+- Calls `run_react`? No wait, `main` calls `GoalRunner.run`.
+
+Actually let me look at `run_react` — it's `def run_react(client, messages, tools)`. This is a separate function.
+
+The README quickstart shows `./launch.sh goal "Plan a dinner for two"` — so `main()` receives a goal and runs it.
+
+Let me think about the flow based on the `GoalRunner.run` signature: `run(self, goal, spec, research_report, live_actions)`.
+
+The flow stages based on the README and code:
+
+1. **Intake/Mode Selection** — `intake.py` has the intake logic. The mode is chosen here: Plan, Ask, Execute. Let me check `intake.py`... it's in the list. `intake_schema.py`.
+
+Actually, I need to be careful. The instruction says "if a step or a connection is not in the snapshot, do not draw it." So I need to only draw what's actually in the code.
+
+Let me look at the key files that define the flow:
+
+- `main.py` — entry point
+- `loop.py` — GoalRunner, the main loop
+- `intake.py` — intake/mode selection
+- `interview.py` — InterviewRunner, guided interview to spec
+- `spec.py` — Spec model
+- `research.py` — Researcher
+- `planning.py` — PlanningMixin, plan construction
+- `dag.py` — DAG, adaptive DAG
+- `adapt.py` — adapt saved workflow
+- `dag_executor.py` — DAGExecutor
+- `plan_run.py` — PlanRunMixin, plan-wide execution coordinator
+- `verify.py` — verifier
+- `approval.py` — ApprovalGate
+- `run_finalization.py` — RunFinalizationMixin
+- `run_support.py` — RunSupportMixin
+- `tool_dispatch.py` — ToolDispatchMixin
+- `plan_execution.py` — PlanExecutionMixin
+- `learn_cycle.py` — idle self-improvement
+- `dag_store.py` — DagStore
+- `sandbox.py` — Sandbox
+- `governor.py` — Governor
+- `memory.py` — Memory
+- `model_client.py` — ModelClient
+- `model_router.py` — model routing
+- `runtime.py` — runtime construction
+
+Let me think about the actual goal-execution flow that the README describes and that the code supports. The README's 7-step flow is the authoritative "goal-execution flow":
+
+1. Choose a mode
+2. Research and recall
+3. Plan (DAG)
+4. Sandbox (execute, verify, repair)
+5. Approve (you)
+6. Live (execute approved, verify, rollback)
+7. Learn (persist DAG and skills)
+
+Now, let me map these to real components:
+
+**Stage 1: Mode Selection / Intake** — `intake.py` (mode selection: Plan/Ask/Execute), `spec.py` (Spec). The `GoalRunner.__init__` takes `mode`, `question_ask`, `resume_interview`, etc.
+
+Actually, let me look at how the flow works. The README says:
+- Plan mode is default
+- Ask mode → guided interview → verified spec
+- Execute mode → straight through
+
+So there's a decision point: which mode?
+
+In Ask mode, `InterviewRunner` (`interview.py`) interviews the user to produce a `Spec` (`spec.py`).
+
+**Stage 2: Research & Recall** — `research.py` (`Researcher`) for web search/YouTube; `memory.py` (`Memory.recall_both`) for hybrid recall over episodes and knowledge. Also `deep_research.py` for deep research. `research_allow.py`, `research_cache.py`, `research_agents.py`.
+
+**Stage 3: Planning** — `planning.py` (`PlanningMixin._plan`) constructs the plan as a DAG (`dag.py` `DAG`). Also `adapt.py` (`adapt_experience`) recalls past workflows and adapts them. `dag_store.py` (`DagStore`) stores/recalls DAGs. The plan has steps, deliverables, criteria. `verify.py` (`verify_plan`) validates the plan.
+
+**Stage 4: Sandbox Execution** — `dag_executor.py` (`DAGExecutor`) executes the DAG. `sandbox.py` (`Sandbox`) runs commands in isolated workdir. `plan_run.py` (`PlanRunMixin._execute_plan`) coordinates plan-wide execution. Repair: `repair.py`. Verification: `verify.py`. Max 3 attempts (`MAX_ATTEMPTS` in `run_types.py`).
+
+**Stage 5: Approval** — `approval.py` (`ApprovalGate.ask`) presents a decision card. Fail-closed on timeout.
+
+**Stage 6: Live Execution** — execute only approved actions. `plan_execution.py` (`PlanExecutionMixin`), `tool_dispatch.py` (`ToolDispatchMixin`), `execution.py` (`capabilities/execution.py`). Verify, rollback on failure (`run_types.py` `plan_is_reversible`).
+
+**Stage 7: Learn** — `learn_cycle.py` (`run_learn_cycle`), `dag_store.py` (`DagStore.learn`/`save`), `skill_lifecycle.py` (skill lifecycle candidate→validated→trusted), `failure_lessons.py`.
+
+Hmm, let me reconsider. I want to build a flow that's faithful to the code. Let me trace `GoalRunner.run` more carefully.
+
+The `GoalRunner.run(self, goal, spec, research_report, live_actions)` — this is the main entry. It takes a goal, an optional spec, research report, and live_actions.
+
+The mixins give us methods:
+- `PlanningMixin._plan(goal, failure_context, spec, research_context, skill_full, triage_note)` — plan construction
+- `PlanningMixin._research_and_replan(plan, goal, spec)` — research-driven replanning
+- `PlanRunMixin._execute_plan(goal, plan)` — execute the plan
+- `PlanExecutionMixin` — plan execution
+- `ToolDispatchMixin` — tool dispatch
+- `RunFinalizationMixin` — run finalization
+- `RunSupportMixin` — run support
+
+Let me construct a faithful flow. I'll base it on the README's explicit 7 steps since those are the authoritative "goal-execution flow" and map each to real files/components.
+
+Actually, let me reconsider the whole thing. The prompt says "Depict the real goal-execution flow, from the user's goal to completion, as you find it in the snapshot. Every step of the flow appears as a node; use decision shapes where the flow branches, and show cycles where the flow loops back."
+
+So I need to identify:
+- Nodes (steps/components)
+- Decision shapes (branches)
+- Cycles (loops)
+
+Let me design the flow based on what I can evidence from the code:
+
+1. **User Goal** (input) — the user provides a goal
+2. **Intake / Mode Selection** (`intake.py`) — decision: Plan mode / Ask mode / Execute mode
+   - Branch: If Ask mode → **Interview** (`interview.py` → `spec.py`) produces verified Spec
+   - If Plan mode (default) → proceed
+   - If Execute mode → straight to execution
+3. **Research & Recall** (`research.py` `Researcher`, `memory.py` `Memory.recall_both`, `deep_research.py`) — web search + hybrid recall
+   - Decision: research needed?
+4. **Planning** (`planning.py` `PlanningMixin._plan`, `dag.py` `DAG`) — build DAG with steps/deliverables/criteria
+   - Cycle: `_research_and_replan` loops back to research if planning fails / needs more info
+   - Adaptation: `adapt.py` `adapt_experience` / `dag_store.py` `DagStore` recall past DAGs
+5. **Plan Verification** (`verify.py` `verify_plan`) — verify the plan
+   - Decision: plan valid? If not → repair/replan (cycle back to planning)
+6. **Sandbox Execution** (`dag_executor.py` `DAGExecutor`, `sandbox.py` `Sandbox`, `plan_run.py` `PlanRunMixin._execute_plan`) — execute DAG in sandbox
+   - Cycle: repair failed steps, max 3 attempts (`MAX_ATTEMPTS`)
+7. **Approval Gate** (`approval.py` `ApprovalGate.ask`) — human decision card, fail-closed
+   - Decision: approve/reject? If reject or timeout → fails closed (rollback)
+8. **Live Execution** (`plan_execution.py`, `tool_dispatch.py`, `execution.py`, `capabilities/execution.py`) — execute approved actions, verify, rollback on failure
+9. **Learn / Finalization** (`run_finalization.py`, `learn_cycle.py`, `dag_store.py` `DagStore.learn`, `skill_lifecycle.py`) — persist DAG + skills, skill lifecycle candidate→validated→trusted
+
+Let me also include the supporting infrastructure that's part of the flow:
+- **Model Client** (`model_client.py`, `model_router.py`) — Muse Spark Open for reasoning (used throughout)
+- **Memory** (`memory.py`) — recall, persistence
+- **Governor** (`governor.py`) — budget caps, fail-closed
+- **Sandbox** (`sandbox.py`) — execution backend (Modal/Docker/subprocess/SSH)
+
+Now, I need to be careful not to invent. Let me only include components that are actually in the snapshot files.
+
+Let me settle on a node list (real files/classes from the snapshot):
+
+1. **User Goal** — user input (not a file, but the trigger)
+2. **Intake / Mode Selection** — `intake.py` (mode decision: Plan / Ask / Execute)
+3. **Interview → Spec** — `interview.py` + `spec.py` (Ask mode path)
+4. **Research & Recall** — `research.py` (`Researcher`) + `memory.py` (`Memory.recall_both`)
+5. **Plan (DAG)** — `planning.py` (`PlanningMixin._plan`) + `dag.py` (`DAG`)
+6. **Adapt Past DAG** — `adapt.py` (`adapt_experience`) + `dag_store.py` (`DagStore`) — recall & adapt
+7. **Verify Plan** — `verify.py` (`verify_plan`)
+8. **Sandbox Execute** — `dag_executor.py` (`DAGExecutor`) + `sandbox.py` (`Sandbox`) + `plan_run.py` (`PlanRunMixin._execute_plan`)
+9. **Repair Loop** — `repair.py` + `run_types.py` (`MAX_ATTEMPTS`)
+10. **Approval Gate** — `approval.py` (`ApprovalGate.ask`)
+11. **Live Execution** — `plan_execution.py` / `tool_dispatch.py` + `execution.py`
+12. **Verify & Rollback** — `verify.py` + `run_types.py` (`plan_is_reversible`)
+13. **Learn / Persist** — `learn_cycle.py` (`run_learn_cycle`) + `dag_store.py` (`learn`) + `skill_lifecycle.py`
+
+Hmm, that's a lot of nodes. Let me consolidate to keep it clean and readable, maybe ~9-11 stages. The stage indicator example was "Stage 3/9: GoalRunner", suggesting ~9 stages.
+
+Let me design 9 main stages:
+
+1. **Intake** (`intake.py`) — Mode selection: Plan / Ask / Execute
+2. **Interview → Spec** (`interview.py` → `spec.py`) — Ask mode: guided interview → verified spec [branch]
+3. **Research & Recall** (`research.py` + `memory.py`) — web search + hybrid recall
+4. **Plan as DAG** (`planning.py` + `dag.py`) — steps, deliverables, criteria
+5. **Adapt & Recall** (`adapt.py` + `dag_store.py`) — recall & adapt past workflows [cycle]
+6. **Verify Plan** (`verify.py`) — evidence-based plan verification
+7. **Sandbox Execute** (`dag_executor.py` + `sandbox.py` + `plan_run.py`) — execute in sandbox, repair failed steps (max 3) [cycle]
+8. **Approval Gate** (`approval.py`) — human decision card, fail-closed
+9. **Live Execution & Learn** (`plan_execution.py` + `learn_cycle.py` + `dag_store.py`) — execute approved, verify, rollback, persist
+
+Hmm, let me reconsider. Combining live execution and learn might be too much. But the README has 7 high-level steps, and I want ~9 stages for a good stage indicator.
+
+Actually, let me restructure to match the README's 7 steps more directly, then split a couple for clarity:
+
+1. **Intake — Mode Selection** (`intake.py`)
+2. **Interview → Verified Spec** (`interview.py`, `spec.py`) [Ask mode branch]
+3. **Research & Recall** (`research.py`, `memory.py`)
+4. **Plan — DAG Construction** (`planning.py`, `dag.py`, `adapt.py`, `dag_store.py`)
+5. **Verify Plan** (`verify.py`)
+6. **Sandbox Execution** (`dag_executor.py`, `sandbox.py`, `plan_run.py`, `repair.py`)
+7. **Approval Gate** (`approval.py`)
+8. **Live Execution** (`plan_execution.py`, `tool_dispatch.py`, `execution.py`)
+9. **Learn & Persist** (`learn_cycle.py`, `dag_store.py`, `skill_lifecycle.py`)
+
+That's 9 stages. 
+
+Now the decision shapes and cycles:
+- **Decision 1** (after Intake): Mode branch → Ask mode leads to Interview (stage 2), then back to merge; Plan/Execute proceed. Actually, Ask mode's interview produces a spec that feeds into planning. Execute mode skips research? No — execute mode runs straight through. Let me think.
+
+From README: "Choose Ask mode for a guided interview that turns chat answers into a verified spec; an attached spec sheet can also provide the requirements, or run straight through in Execute mode."
+
+So:
+- Plan mode (default): goal → research → plan
+- Ask mode: goal → interview → spec → plan
+- Execute mode: goal → (skip planning?) execute straight through
+
+Hmm, "run straight through in Execute mode" — execute mode skips the interview and planning? Or skips research? I think execute mode runs the goal directly without the full plan/interview. But I shouldn't invent. Let me represent the mode selection as a decision with branches to Interview (Ask), and a direct path.
+
+Actually, the cleanest faithful representation:
+- Intake decides mode
+- If Ask → Interview produces Spec → merge into planning context
+- If Plan → proceed to research
+- If Execute → proceed directly (straight through)
+
+The Interview node is a branch that loops back (merge) into the main flow before planning. And an attached spec sheet is another input.
+
+- **Cycle 1** (Research→Plan): `_research_and_replan` in `planning.py` — if plan needs more research, loop back to research. Also plan verification failure → replan.
+- **Cycle 2** (Verify plan → repair/replan): `verify_plan` fails → `repair.py` repairs → back to plan/verify.
+- **Cycle 3** (Sandbox repair loop): `MAX_ATTEMPTS` (3) — failed steps repaired, loop back.
+- **Cycle 4** (Learn): after live execution, learn cycle persists DAG and skills; skill lifecycle candidate→validated→trusted.
+
+Let me also show the Approval gate decision: approve → live execution; reject/timeout → rollback/fail-closed (end or back to planning?).
+
+Let me now think about the visual layout. I want a professional, dark-themed infographic with:
+- Mint, rose, dark green palette, glowing boxes
+- System fonts
+- Title on top, centred
+- Animated packets along connectors
+- Play/Pause/Restart/Step controls
+- Stage indicator "Stage 3/9: Research & Recall"
+- 1-line tooltip/description per node
+- Responsive at 1280×800
+- Legend
+- Inline SVG or Canvas graphics
+
+Design approach: I'll use a vertical top-to-bottom flow with a snake (boustrophedon) layout to fit 9 stages nicely, or a multi-column layout. Given 9 stages and 1280×800, a 3-column × 3-row grid or a 2-column snake layout would work.
+
+Let me do a snake layout: left-to-right on row 1, right-to-left on row 2, left-to-right on row 3. With

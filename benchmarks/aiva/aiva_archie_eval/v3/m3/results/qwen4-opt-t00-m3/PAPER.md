@@ -1,0 +1,30 @@
+# Aidon: A Sandbox-First, Human-Approved Agent for Verifiable Goal Execution
+
+## Abstract
+
+Aidon is an experimental autonomous AI agent that takes a single goal in plain natural language and carries it through to completion under human supervision. The system is designed for users who want an agent to do complex work but do not want to write prompts or orchestrate steps themselves: Aidon is intended to work out its own workflow while spending as little time and as few tokens as it can. A goal enters through a web UI, WhatsApp, Slack, or the command line, and the user selects a mode — Plan (default), Ask (a guided interview that produces a verified specification), an attached spec sheet, or Execute. Aidon then recalls relevant past episodes and knowledge from a hybrid vector store, performs source-backed research, and constructs a plan as a directed acyclic graph of steps with dependencies, deliverables, and acceptance criteria rather than a loose list. Work runs first in a sandbox (Modal, Docker, subprocess, or a VM over SSH) with resource limits, is verified by code that inspects the actual deliverables, and only failed steps are repaired, within a bounded number of attempts. Before any consequential live action, a single approval card is presented to a human and fails closed on timeout. Successful workflows and newly adopted tools and skills are persisted so that similar future goals can reuse and adapt them. This paper describes the architecture and the goal-execution pipeline as documented in a pinned snapshot of the repository, and states plainly what the snapshot does and does not allow us to evaluate.
+
+## 1. Introduction
+
+Many people want to use AI to accomplish complex tasks but do not know how to write effective prompts or how to guide an AI through the necessary steps. Aidon was created to address that gap directly: rather than asking the user to decompose the work, Aidon attempts to determine the workflow itself, using as little time and as few tokens as possible, while validating its own output before anything goes live.
+
+The design is organized around four capabilities that the project presents as its core contribution:
+
+1. **Natural language and interview as source input.** Goals are expressed in plain language, and the agent can interview the user to fill in missing details, so that people without programming or AI experience can drive an autonomous agent by talking to it. Plan mode is the default; Ask mode runs a guided interview that produces a verified specification before planning. The same conversation works in chat, on WhatsApp or Slack, or on the command line.
+2. **Growth of its own capabilities.** Aidon can draft, sandbox-test, and adopt tools and skills that plug into its agentic workflows, including niche tools tailored to a user's own task. A tool plugin is a directory with a manifest and module files; it is tested in the sandbox first, scanned for unsafe patterns, and adopted only on human approval, after which its tools are usable immediately in the current run and in every later goal. Skills follow a candidate → validated → trusted lifecycle, and only trusted skills enter plan prompts.
+3. **A human in the loop for decisions.** Every consequential action passes through human review and approval before it goes live, with verification and rollback on failure. Work runs in a sandbox first, is verified by code, and only failed steps are repaired, at most three attempts; the approval card fails closed on timeout, and approvals can also be given by replying `approve` or `reject` on WhatsApp or Slack.
+4. **DAG generation of workflows after successful runs.** Plans are represented as directed acyclic graphs of steps with dependencies, deliverables, and acceptance criteria, so the agent knows what depends on what and what "done" means for each step. Eligible successful workflows are saved and can be recalled and adapted to similar goals, reducing repeated planning work over time.
+
+The remainder of this paper describes the system as it appears in a pinned snapshot of the Aidon repository (commit `5ecbbdec`, dated 2026-11-04): the README, the `src/` layout, and the signatures of 24 flow-critical modules. Because the snapshot contains signatures and documentation but no function bodies and no measurement data, this paper describes structure and design intent, and is explicit about what cannot be evaluated from it.
+
+## 2. Related Work
+
+The snapshot does not include a bibliography, and this paper therefore does not cite specific external papers, authors, or venues. Instead, Aidon is positioned against broad, well-known categories of agent design, described generically.
+
+**Prompt-only assistants.** A single-turn or conversational assistant returns text and leaves decomposition, tool use, and verification to the user. Aidon differs by taking a goal rather than a prompt, and by producing artifacts that are checked by code rather than asserted by a model.
+
+**Autonomous tool loops.** Reason-and-act style agents interleave model calls with tool invocations until a task appears complete. The Aidon snapshot contains such a primitive — `run_react(client, messages, tools)` in `src/agentic/loop.py` — but the main path is not a bare loop: it is a staged pipeline with an explicit plan object, a sandbox boundary, a verifier, an approval gate, and a learning step.
+
+**Graph and workflow planners.** Representing work as a graph with dependencies is a common way to express ordering constraints and parallelism. Aidon's contribution here is not the graph representation itself but its lifecycle: plans are compiled to DAGs, executed with crash-resume checkpoints, persisted after successful runs, and adapted to new goals by generalizing and re-instantiating saved nodes.
+
+**Retrieval-augmented memory.** Vector stores over past interactions are widely used to give agents continuity. Aidon uses a hybrid dense/sparse ranking over SQLite+FAISS or Qdrant, with an episodic-to-long-term promotion path, retention decay, and redaction, and it constrains research claims to what a fetched source excerpt actually contains
