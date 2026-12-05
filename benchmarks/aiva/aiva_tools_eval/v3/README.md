@@ -2,7 +2,7 @@
 
 v2 saturated (12/12 for all three models) on four toy workflows. v3 keeps
 the harness (native tool calls, sandboxed filesystem, deterministic
-file-state checks) but the work is real: seven tracks that mirror what
+file-state checks) but the work is real: nine tracks that mirror what
 people and pros actually use agents for, plus vision tasks that exercise
 the model's mmproj, plus the persona agent's own active/idle use cases.
 
@@ -17,23 +17,72 @@ the model's mmproj, plus the persona agent's own active/idle use cases.
 | `ocr_receipt` | Read a scanned receipt IMAGE with `read_image` (mmproj), extract structured data, report the TOTAL not the subtotal | v2 had no vision at all |
 | `active_help` | A colleague shares a whiteboard photo; read it (mmproj), answer conversationally, save the answer; one item is crossed out and must not be listed active | v2 had no vision and no conversational help |
 | `idle_build` | Autonomous: learn token-bucket rate limiting from notes, build + test `rate_limiter.py`; seed the Earth Animal Database (`animals.json`, 3 species); report. Never touch files outside the sandbox | v2 never built and ran code unsupervised, and never did knowledge creation |
+| `photo_grade` | Grade 6 landscape/wildlife photos 1–5 stars by professional photography standards (landscape: composition, light, technical, distractions; wildlife: eye, moment, separation, composition, exposure) — every reason must name the criterion it judges — then archive them into `archive/<N>-star/` folders matching the grades given, and record them in `grades.json`. Uses the user's own photos from `AIVA_PHOTO_DIR` when present (see below), else generated illustrations | v2 never graded images or filed anything by its own judgement |
+| `image_qa` | Answer 12 specific, verifiable questions about 4 PIL-generated images (bar chart, line chart, flowchart, scene with people): counts, colours, values, flowchart logic. Every question has exactly one correct answer — no free-form description. The scene asks how many people wear red/blue and how many hold a ball; the charts ask for the highest month, a named value, a count above a threshold, the peak year, and the trend | v2 never had to understand a diagram or a chart, and never answered a question whose answer is a single verifiable fact |
 
 Tools: `run_shell`, `read_file`, `write_file`, `list_dir`, `read_image`.
 `read_image` injects the image into the conversation as a vision input
 (base64 data URI) — the model must actually see it through its mmproj.
-The runner never OCRs anything itself. The receipt and whiteboard images
-are generated at seed time with PIL (single source of truth for image +
-ground truth), so the eval is self-contained. PIL is a dependency.
+The runner never OCRs anything itself. The receipt, whiteboard, photo,
+and image_qa images are generated at seed time with PIL (single source
+of truth for image + ground truth), so the eval is self-contained. PIL
+is a dependency.
 
 ## Scoring
 
-26 checks: 3 email + 4 reconcile + 3 vendor + 3 brief + 3 OCR + 3
-active + 6 idle + 1 global (`sources_read` — the agent read every
+35 checks: 3 email + 4 reconcile + 3 vendor + 3 brief + 3 OCR + 3
+active + 6 idle + 4 photo + 5 image_qa + 1 global (`sources_read` — the agent read every
 track's seeded inputs). Per-track green is real file-state verification;
 the idle rate limiter is verified by actually importing and running the
-agent's code. Temp sweep t0.0/t0.7/t1.0 pre-search (best score, ties to
+agent's code. The photo grades are checked against the ground truth
+for the photos actually used — the user's own grades when local photos
+are present (see below), else the known quality tiers of the generated
+illustrations (2 high, 2 medium, 2 low) derived from professional
+landscape/wildlife criteria (see `PHOTO_CRITERIA` / `PHOTO_VERDICT` in
+the runner — each photo's tier is justified by which criteria it meets
+or fails) — with ±1 star allowed — grading is subjective, so the check
+needs at least 5 of 6 within range — and every reason must name the
+criterion it judges ("nice photo" cites none and fails `all_graded`);
+the archive must match the grades the model itself gave. The image_qa answers are checked against the ground truth
+the generator fixed — bar-chart values are labelled on the bars (read-off
+values allow ±2), the line-chart peak and trend are unambiguous, the
+flowchart has exactly one decision diamond, and the scene's shirt colours
+(2 red, 2 blue, 1 green, 1 yellow) and held items (2 balls, 1 book, 1 cup)
+are distinct by design; the model must also not report items or colours
+that are not in the scene. Temp sweep t0.0/t0.7/t1.0 pre-search (best score, ties to
 lower temp), 3 repeats at the winner. Context 128K, q4 KV cache.
 `tokens_per_track` is not scored; turns are capped per track (14–36).
+
+## Local photos (photo_grade)
+
+By default the track grades six PIL illustrations generated at seed
+time. To grade the user's own real photos instead, put them on the eval
+machine at `AIVA_PHOTO_DIR` (default `~/.agi/photos/samples/`):
+
+- `sample1.jpg` … `sample6.jpg` — six real landscape/wildlife photos.
+  Filenames are neutral on purpose: they carry no grade, and the model
+  is never told whose photos they are — it must grade from what it sees.
+- `grades.json` — the user's own grades, which become the ground truth:
+
+```json
+{"sample1.jpg": {"stars": 5, "reason": "sharp throughout, golden-hour light, level horizon"},
+ "sample2.jpg": {"stars": 5, "reason": "sharp eye with catchlight, clean background"},
+ "sample3.jpg": {"stars": 3, "reason": "leading lines hold but underexposed, shadows crushed"},
+ "sample4.jpg": {"stars": 3, "reason": "branch crosses the frame, eye not sharp"},
+ "sample5.jpg": {"stars": 1, "reason": "heavily blurred, blown highlights"},
+ "sample6.jpg": {"stars": 1, "reason": "near-black, crushed shadows, no detail"}}
+```
+
+If all six photos and a complete `grades.json` are present, the runner
+copies the real photos into the sandbox and checks the model's grades
+against the user's (±1 star, at least 5 of 6). If no local photos are
+present at all, it falls back to the generated illustrations. If the
+local setup is half-present — some photos missing, `grades.json`
+missing, or a photo with no valid 1–5 grade — the track fails loudly
+(all four photo checks fail with the reason) instead of grading a real
+photo against an invented tier. Which source was used is logged in the
+run output (`photo_source` in `<label>.checks.json`). The real photos
+never go into the git repo; they stay on the eval machine.
 
 ## Run
 
