@@ -1,0 +1,203 @@
+Let me carefully read the snapshot and figure out the goal-execution flow, using only components present in the snapshot.
+
+Key files with signatures:
+
+1. `src/system/main.py` — CLI entry point. `main(argv)`. Imports: Config, cli_parser.build_parser, cli_webui.run_webui, agentic.loop.GoalRunner + format_run_stats, model_client.FakeClient, capabilities.sandbox.Sandbox, goal_tools._goal_extra_tools, runtime helpers (_LazyMemory, _cli_gate, _make_governor, _make_memory, _make_web_researcher, _network_available, _run_sandbox, _run_workspace, _scheduled_gate, _startup_style, make_deep_researcher).
+
+2. `src/system/runtime.py` — runtime construction helpers: _cli_gate (ApprovalGate), _make_governor, _make_memory, _make_web_researcher, _network_available, _run_workspace, _run_sandbox, make_deep_researcher, _LazyMemory.
+
+3. `src/system/config.py` — Config.load(home), workdir, library_dir, ingest_path, ensure_home.
+
+4. `src/system/model_client.py` — ModelClient, HttpModelClient, NativeModelClient, MetaModelAPIClient, FakeClient, client_for_config.
+
+5. `src/agentic/loop.py` — GoalRunner with mixins: CapabilityInterviewMixin, PlanExecutionMixin, PlanRunMixin, ToolDispatchMixin, RunFinalizationMixin, RunSupportMixin, PlanningMixin. Methods: run(goal, spec, research_report, live_actions), _chat, _chat_goal_with_memory, _backend_name, _propose_join_step, _is_image_edit_goal, _composed_plan. Also run_react(client, messages, tools).
+
+6. `src/agentic/interview.py` — InterviewRunner: start_from_message(message, ask, approve, use_memory), ensure_template, _save_spec, load_attached_spec(sheet_text, approve), _prefill, _record_exchange. InterviewResult.
+
+7. `src/agentic/spec.py` — Spec, verify(), spec_sheet, parse_spec_sheet.
+
+8. `src/agentic/research.py` — Researcher: fetch, research(question, urls, claims). ResearchReport, Source.
+
+9. `src/agentic/planning.py` — PlanningMixin: _plan(goal, failure_context, spec, research_context, skill_full, triage_note), _research_and_replan(plan, goal, spec), _memory_context(query), _memory_query_variants, _failure_lessons_note, _fallback_image_edit_plan.
+
+10. `src/agentic/dag.py` — DAG, DAGNode, route_executor, adapt_dag, compose_dags, combine_dags, dag_from_experience, to_plan_steps, validate, topological_order.
+
+11. `src/agentic/adapt.py` — adapt_experience, generalize_nodes, instantiate_template, adapt_tools_skills.
+
+12. `src/agentic/dag_executor.py` — DAGExecutor: execute, execute_parallel, resume, checkpoints.
+
+13. `src/agentic/plan_run.py` — PlanRunMixin._execute_plan(goal, plan).
+
+14. `src/agentic/verify.py` — verify_plan(workdir, deliverables, criteria), check_criterion, budget_currency_criteria, etc.
+
+15. `src/agentic/dag_store.py` — DagStore: save, learn(goal, nodes), list_dags, get, delete.
+
+16. `src/agentic/learn_cycle.py` — run_learn_cycle(home, sandbox, governor_check, max_per_day).
+
+17. `src/agentic/governor.py` — Governor: check, record.
+
+18. `src/memory/memory.py` — Memory: record, recall, recall_both, conversation_context, promote_to_ltm, prune, etc.
+
+19. `src/memory/stores.py` — make_store, SQLiteFaissStore, QdrantStore, SQLiteStore, InMemoryStore, hybrid search.
+
+20. `src/capabilities/sandbox.py` — Sandbox: run(command, env, input_text), isolated().
+
+21. `src/capabilities/tools.py` — ToolRegistry: call(name, args), names().
+
+22. `src/capabilities/plugins.py` — PluginRegistry: load_all, call, adopt; preflight_plugin, ask_plugin_approval, commit_plugin.
+
+23. `src/capabilities/skill_lifecycle.py` — LifecycleStore: state, record_success, record_failure, record_learn, governor_check.
+
+24. `src/interface/approval.py` — ApprovalGate.ask(kind, title, body), Decision.
+
+That's 24 files. Good.
+
+Now I need to build a flowchart of the goal-execution flow from user's goal to completion, using only these components and connections that are evidenced.
+
+Connections evidenced by imports/signatures:
+
+- main.py → Config.load, build_parser, run_webui, GoalRunner, Sandbox, _goal_extra_tools, runtime helpers (_cli_gate → ApprovalGate, _make_governor → Governor, _make_memory → Memory, _make_web_researcher → Researcher, _network_available, _run_sandbox, _run_workspace, make_deep_researcher).
+- runtime.py → ApprovalGate, Sandbox, Config, goal_tools.
+- GoalRunner.run(goal, spec, research_report, live_actions) — takes spec (from interview), research_report (from Researcher), live_actions.
+- GoalRunner uses mixins: PlanningMixin._plan, PlanRunMixin._execute_plan, ToolDispatchMixin, RunFinalizationMixin, RunSupportMixin, CapabilityInterviewMixin.
+- PlanningMixin._plan(goal, failure_context, spec, research_context, skill_full, triage_note) — uses memory context (_memory_context), failure lessons note.
+- PlanningMixin._research_and_replan(plan, goal, spec) — replan loop (MAX_REPLANS in planning.py).
+- PlanRunMixin._execute_plan(goal, plan) — uses verify_plan, Decision, MAX_ATTEMPTS, MAX_PLAN_REPAIRS, plan_is_reversible.
+- verify.verify_plan(workdir, deliverables, criteria).
+- Sandbox.run(command, env, input_text).
+- ToolRegistry.call(name, args) — the only tools the loop executes directly.
+- ApprovalGate.ask(kind, title, body) → Decision.
+- Memory.record / recall / recall_both / conversation_context.
+- stores.make_store.
+- DagStore.learn(goal, nodes) / save.
+- DAG.to_plan_steps, validate, topological_order, adapt_dag, compose_dags.
+- DAGExecutor(dag, run_node, state, run_id).execute / resume.
+- InterviewRunner.start_from_message → Spec; load_attached_spec; _save_spec; Spec.verify.
+- Researcher.research(question, urls, claims) → ResearchReport.
+- Governor.check / record.
+- PluginRegistry.adopt(source_dir, gate, approve, ...) → preflight_plugin, ask_plugin_approval, commit_plugin; skill_lifecycle LifecycleStore.record_success/failure/learn, governor_check.
+- learn_cycle.run_learn_cycle(home, sandbox, governor_check, max_per_day).
+
+Now the flow:
+
+1. User goal → `src/system/main.py` (CLI) — or WebUI/messaging, but the snapshot's entry point is main.py. The README says WebUI at 127.0.0.1:8765, launch.sh --cli, launch.sh goal. main.py imports run_webui from cli_webui. So: goal arrives via CLI (`main.py`) or WebUI (`cli_webui.run_webui`). I should be careful: cli_webui isn't in the 24-file snapshot but is imported by main.py. I can mention it as imported by main.py. Hmm, "No invented components" — cli_webui is in the source tree listing and imported in main.py, so it's fine to include as a node? The instruction says node labels name the real component/file. cli_webui.py is a real file in the tree. But it's not in the 24 signature files. To be safe, I could keep the main path through main.py and mention WebUI in prose as an alternative surface that main.py dispatches to via run_webui. I think including a node "cli_webui.run_webui" is defensible since main.py imports it. But the flowchart should focus on goal execution. I'll include a decision: "goal given on CLI?" → run_webui vs GoalRunner. Actually main(argv) with build_parser; if no goal, run webui. Let me include it lightly.
+
+2. Config.load(home) → Config; runtime helpers build: _make_memory → Memory (with _LazyMemory), _make_governor → Governor, _cli_gate → ApprovalGate, _run_sandbox → Sandbox, _make_web_researcher → Researcher, _network_available.
+
+3. Model client: MetaModelAPIClient.client_for_config(config) → ModelClient (HttpModelClient / NativeModelClient).
+
+4. Mode decision: Plan mode (default) vs Ask mode (interview) vs attached spec sheet vs Execute mode. From README: "Choose a mode — Plan mode is the default. Choose Ask mode for a guided interview...; an attached spec sheet can also provide the requirements, or run straight through in Execute mode."
+
+Evidence in snapshot: InterviewRunner.start_from_message(message, ask, approve, use_memory) — `ask` param; load_attached_spec(sheet_text, approve); Spec.verify(); _save_spec. GoalRunner.__init__ has `mode`, `question_ask`, `resume_interview`. So the mode decision is evidenced.
+
+5. Interview: InterviewRunner.start_from_message → questions → Spec → Spec.verify() → spec_sheet / _save_spec. Loop back for more questions (max_questions).
+
+6. Research: Researcher.research(question, urls, claims) → ResearchReport. Also _make_web_researcher in runtime; make_deep_researcher.
+
+7. Recall: Memory.recall_both / conversation_context → memory context for planning. PlanningMixin._memory_context(query), _memory_query_variants.
+
+8. Adaptation: DAG.adapt_dag(experience, new_goal, client) / adapt.adapt_experience — recall of past workflows. GoalRunner._composed_plan(experiences, goal), _propose_join_step(goal, dags), DAG.compose_dags / combine_dags.
+
+9. Planning: PlanningMixin._plan(goal, failure_context, spec, research_context, skill_full, triage_note) → Plan (run_types.Plan, Step). DAG.to_plan_steps, DAG.validate.
+
+10. Research-and-replan: PlanningMixin._research_and_replan(plan, goal, spec) → decision: replan? loop back to _plan (MAX_REPLANS).
+
+11. Execution: PlanRunMixin._execute_plan(goal, plan) → per-step execution via ToolRegistry.call / Sandbox.run; DAGExecutor.execute for DAG-based runs with checkpoints; resume on crash.
+
+12. Verify: verify.verify_plan(workdir, deliverables, criteria) → pass/fail. Decision diamond: verified? If failed → repair (MAX_PLAN_REPAIRS / MAX_ATTEMPTS) → loop back to execution.
+
+13. Approval: ApprovalGate.ask(kind, title, body) → Decision (approve/reject/timeout fail-closed). If approved → live execution (Sandbox with live backend / execution_backend); if rejected → stop.
+
+14. Learn: DagStore.learn(goal, nodes) / save; Memory.record_episodic / promote_to_ltm; LifecycleStore.record_success/record_failure; Governor.record.
+
+15. Completion: RunReport / format_run_stats / delivery_summary (delivery_summary.py is in tree but not in signatures — avoid). RunFinalizationMixin is a mixin of GoalRunner — I can name it as a node since it's imported by loop.py.
+
+Let me be careful about which nodes to use. The 24 files:
+
+1. src/system/main.py
+2. src/system/model_client.py
+3. src/system/config.py
+4. src/system/runtime.py
+5. src/agentic/loop.py
+6. src/agentic/interview.py
+7. src/agentic/spec.py
+8. src/agentic/research.py
+9. src/agentic/planning.py
+10. src/agentic/dag.py
+11. src/agentic/adapt.py
+12. src/agentic/dag_executor.py
+13. src/agentic/plan_run.py
+14. src/agentic/verify.py
+15. src/agentic/dag_store.py
+16. src/agentic/learn_cycle.py
+17. src/agentic/governor.py
+18. src/memory/memory.py
+19. src/memory/stores.py
+20. src/capabilities/sandbox.py
+21. src/capabilities/tools.py
+22. src/capabilities/plugins.py
+23. src/capabilities/skill_lifecycle.py
+24. src/interface/approval.py
+
+Good — 24.
+
+Now, the diagram. Mermaid flowchart TD. Need decision diamonds `{...}` and cycles.
+
+Let me draft:
+
+```mermaid
+flowchart TD
+    U([User goal: chat, WhatsApp/Slack, or CLI]) --> M["src/system/main.py — main(argv)"]
+    M --> P{"Goal given on the command line?"}
+    P -- no --> W["cli_webui.run_webui"]
+    P -- yes --> C["src/system/config.py — Config.load(home)"]
+    C --> RT["src/system/runtime.py — _make_memory, _make_governor, _cli_gate, _run_sandbox, _make_web_researcher"]
+    RT --> MC["src/system/model_client.py — MetaModelAPIClient.client_for_config"]
+    ...
+```
+
+Hmm, careful: is `cli_webui.run_webui` a real connection? main.py imports `from cli_webui import run_webui`. Yes. And build_parser. I'll include build_parser maybe as part of main node. Keep it simple.
+
+Then runtime constructs: Memory (via _LazyMemory), Governor, ApprovalGate, Sandbox, Researcher.
+
+Then mode decision:
+
+```
+    RT --> MODE{"Mode?"}
+    MODE -- "Ask mode" --> IV["src/agentic/interview.py — InterviewRunner.start_from_message"]
+    MODE -- "attached spec sheet" --> LS["src/agentic/interview.py — load_attached_spec"]
+    MODE -- "Plan mode (default) / Execute mode" --> LR
+```
+
+Interview loop: IV --> SP["src/agentic/spec.py — Spec.verify()"] --> Q{"Spec verified?"} -- no --> IV (loop back, max_questions) -- yes --> SAVE["_save_spec"] --> LR.
+
+Research: LR["src/agentic/loop.py — GoalRunner.run(goal, spec, research_report, live_actions)"] --> RES["src/agentic/research.py — Researcher.research(question, urls, claims)"] --> RR["ResearchReport"] --> LR? Hmm. Actually GoalRunner.run receives research_report as an argument, so research happens before/around. runtime._make_web_researcher builds the Researcher. I'll show: RT --> RES (researcher built), and GoalRunner.run --> RES.research --> ResearchReport --> planning.
+
+Let me structure the main spine:
+
+1. User goal
+2. main.py main(argv)
+3. decision: CLI goal vs WebUI
+4. Config.load
+5. runtime helpers (memory, governor, gate, sandbox, researcher, network check)
+6. model client
+7. GoalRunner constructed (loop.py)
+8. mode decision: Ask / spec sheet / Plan / Execute
+9. Interview loop → Spec.verify → save spec
+10. GoalRunner.run
+11. Memory recall (recall_both / conversation_context) — via PlanningMixin._memory_context
+12. Experience adaptation: DAG.adapt_dag / adapt.adapt_experience / GoalRunner._composed_plan / _propose_join_step / DAG.compose_dags
+13. PlanningMixin._plan → Plan
+14. PlanningMixin._research_and_replan → decision replan? loop back to _plan
+15. PlanRunMixin._execute_plan → steps
+16. Execution: ToolRegistry.call / Sandbox.run; DAGExecutor.execute/resume
+17. verify_plan → decision verified?
+18. fail → repair (MAX_ATTEMPTS / MAX_PLAN_REPAIRS) → back to execution
+19. ApprovalGate.ask → Decision
+20. approved → live execution (Sandbox live backend) → verify again → rollback on failure
+21. Learn: DagStore.learn, Memory.record_episodic/promote_to_ltm, LifecycleStore.record_success, Governor.record
+22. RunFinalizationMixin → RunReport / format_run_stats → done
+
+Also plugins: capability growth — plugin_generation isn't in snapshot; plugins.py has adopt, preflight_plugin, ask_plugin_approval, commit_plugin; skill_lifecycle LifecycleStore. Where does that fit? It's a side branch: during a run, a missing capability → PluginRegistry.adopt → preflight_plugin → scan → ask_plugin_approval (ApprovalGate) → commit_plugin → tools usable. And skill lifecycle: candidate → validated → trusted, record_success/failure/learn, governor_check. And learn_cycle.run_learn_cycle is an idle cycle (not in the goal path strictly, but it's part of learning). I could include it as a side branch from the learn phase, noting it's an idle cycle. Hmm — "show the goal-execution flow from the user's goal to completion". The learn cycle is idle-triggered, not part of the run. I might include it as a dashed/optional node connected from the learn phase with a note "idle cycle". Risk: "no invented connections". run_learn_cycle(home, sandbox, governor_check, max_per_day) — governor_check comes from LifecycleStore.governor_check. That's a real signature-level connection. I'll include it as a side node from the learn phase labeled "idle self-improvement cycle (not in-run)". Actually to be safe about "no invented connections", I'll connect: Learn phase → run_learn_cycle (idle) and LifecycleStore.governor_check → run_learn_cycle. Hmm, that's a bit of a stretch but both are signature-supported: run_learn_cycle takes governor_check and sandbox; LifecycleStore has governor_check(name, max_learns_per_day). I think it's fine but I could also just mention it in prose. Let me include it in the diagram as a side branch since it's one of the 24 files and should probably appear. Actually, the requirement says "Every step appears as a node" — steps of the goal-execution flow. learn_cycle isn't a step of goal execution. But including it as an optional side branch is fine and shows the file. I'll include it lightly with a note.
+
+Similarly plugins.py and skill_lifecycle.py: capability growth during a run. GoalRunner.__init__ takes `plugins`, `acquisition_governor`. ToolDispatchMixin dispatches tool calls; PluginRegistry.call(name, args, ctx, ...) is the plugin tool path. So: ToolRegistry.call (sandbox tools) vs PluginRegistry.call (plugin tools). That
