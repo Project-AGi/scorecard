@@ -18,9 +18,9 @@ rows until the keep/discard call is made.)
 
 | # | Scenario | Tier | Runner | Rubric | Results |
 |---|---|---|---|---|---|
-| 1 | Restaurant sim | Medium | [`restaurant/restaurant_eval.py`](restaurant/restaurant_eval.py) | [`restaurant/rubric.md`](restaurant/rubric.md) | [`restaurant/RESULTS.md`](restaurant/RESULTS.md) |
-| 2 | Pac-Man 3D maze | Easy | [`pacman/pacman_eval.py`](pacman/pacman_eval.py) | [`pacman/rubric.md`](pacman/rubric.md) | [`pacman/RESULTS.md`](pacman/RESULTS.md) |
-| 3 | Hero's Trial | Difficult | [`hero/hero_eval.py`](hero/hero_eval.py) | [`hero/rubric.md`](hero/rubric.md) | [`hero/RESULTS.md`](hero/RESULTS.md) |
+| 1 | Restaurant sim | Medium | [`restaurant/restaurant_eval.py`](restaurant/restaurant_eval.py) | [`restaurant/rubric.md`](restaurant/rubric.md) | [`archive/restaurant_RESULTS.md`](archive/restaurant_RESULTS.md) |
+| 2 | Pac-Man 3D maze | Easy | [`pacman/pacman_eval.py`](pacman/pacman_eval.py) | [`pacman/rubric.md`](pacman/rubric.md) | [`archive/pacman_RESULTS.md`](archive/pacman_RESULTS.md) |
+| 3 | Hero's Trial | Difficult | [`hero/hero_eval.py`](hero/hero_eval.py) | [`hero/rubric.md`](hero/rubric.md) | [`archive/hero_RESULTS.md`](archive/hero_RESULTS.md) |
 
 ## Human review (required)
 
@@ -42,9 +42,8 @@ mid-scenario keeps only the checks it actually passed, so check
 
 ## Results
 
-The cross-scenario coverage index lives in
-[RESULTS.md](RESULTS.md). Rosters live beside their runners:
-[`restaurant/RESULTS.md`](restaurant/RESULTS.md),
-[`pacman/RESULTS.md`](pacman/RESULTS.md),
-[`hero/RESULTS.md`](hero/RESULTS.md). Folders: `results/<model>/`,
-rejects in `reject/`.
+Prior scores are archived in [../archive/RESULTS.md](../archive/RESULTS.md)
+with run artifacts in `../archive/results/` — kept for reference until the
+deletion call. Rosters will be rebuilt beside their runners on rerun
+(`restaurant/RESULTS.md`, `pacman/RESULTS.md`, `hero/RESULTS.md`). Folders:
+`results/<model>/`, rejects in `reject/`.

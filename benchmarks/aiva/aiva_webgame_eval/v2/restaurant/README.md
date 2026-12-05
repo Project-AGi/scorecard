@@ -39,7 +39,8 @@ stays `null` until a real review is performed.
 
 ## Results
 
-The restaurant roster lives in [RESULTS.md](RESULTS.md). The
+The restaurant roster is archived in
+[../archive/restaurant_RESULTS.md](../archive/restaurant_RESULTS.md). The
 cross-scenario coverage index is in
-[../RESULTS.md](../RESULTS.md).
+[../archive/RESULTS.md](../archive/RESULTS.md).
 

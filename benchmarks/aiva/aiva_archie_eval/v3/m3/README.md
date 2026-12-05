@@ -38,4 +38,4 @@ review is performed).
 
 ## Results
 
-Per-model results live in [../RESULTS.md](../RESULTS.md) (combined M1–M5 table).
+Prior scores are archived in [../archive/RESULTS.md](../archive/RESULTS.md) (combined M1–M5 table).

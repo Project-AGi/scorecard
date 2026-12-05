@@ -128,7 +128,7 @@ Archie and Web-Game together form the screen.
 
 ## Results
 
-Per-model results live in [../RESULTS.md](../RESULTS.md) — that file is the
+Per-model results live in [../archive/RESULTS.md](../archive/RESULTS.md) — that file is the
 single source of truth; do not duplicate its table here. Detailed per-run
 tables live in each result folder (`<label>.checks.json`,
 `<label>.meta.json`).
