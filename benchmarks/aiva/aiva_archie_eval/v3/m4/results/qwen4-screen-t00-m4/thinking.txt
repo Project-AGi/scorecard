@@ -1,0 +1,211 @@
+The user is asking for a single self-contained HTML file that explains Aidon's goal execution architecture with animations. I need to depict the actual flow: user's goal → main.py → mode selection (Plan/Ask/Execute) → interview/spec → research → planning (DAG) → sandbox execution → verification → repair loop (max 3 attempts) → approval gate → live execution → learning (DAG store, memory) → completion.
+
+Let me design the stages based on the snapshot:
+
+1. User's goal — via WebUI/messaging/CLI (src/interface/webui.py, messaging.py, repl.py) → src/system/main.py
+2. Mode selection — Plan (default) / Ask (interview) / Execute — decision diamond
+3. Ask mode: InterviewRunner (interview.py) → Spec (spec.py) verified spec
+4. Research — Researcher (research.py), web search + recall from memory (memory.py)
+5. Planning — PlanningMixin._plan (planning.py) → DAG (dag.py)
+6. Sandbox execution — PlanRunMixin._execute_plan → Sandbox (sandbox.py), ToolRegistry (tools.py)
+7. Verification — verify_plan (verify.py) — decision: pass?
+8. Repair loop — repair failed steps, max 3 attempts (MAX_ATTEMPTS) — cycle back to execution
+9. Approval — ApprovalGate (approval.py) — decision: approve? fail-closed on timeout
+10. Live execution — execute only approved actions, verify, rollback on failure
+11. Learning — DagStore.learn, memory recording, skill lifecycle
+12. Completion — RunReport / delivery
+
+That's about 10–12 stages. The prompt says "Stage 3/9" as an example, so the number is flexible. Let me go with 10 stages:
+
+1. Goal intake — main.py (CLI) / WebUI / messaging
+2. Mode selection — decision (Plan / Ask / Execute)
+3. Interview & spec — interview.py → spec.py (Ask mode only)
+4. Research & recall — research.py + memory.py
+5. Planning — planning.py → DAG (dag.py)
+6. Sandbox execution — sandbox.py + tools.py (plan_run.py)
+7. Verification — verify.py — decision
+8. Repair loop — max 3 attempts (cycle back to 6)
+9. Approval — approval.py — decision (fail-closed)
+10. Live execution — live.py? Actually live.py exists in capabilities. The README says "Live — execute only approved things, verify, rollback on failure."
+11. Learning — dag_store.py learn + memory + skill_lifecycle
+12. Completion — RunReport
+
+Maybe I can consolidate: 10 stages. Let me define:
+
+Stage 1: Goal intake (main.py, webui/messaging/repl)
+Stage 2: Mode selection (decision: Plan/Ask/Execute)
+Stage 3: Interview → verified spec (interview.py, spec.py)
+Stage 4: Research & recall (research.py, memory.py)
+Stage 5: Plan as DAG (planning.py, dag.py)
+Stage 6: Sandbox execution (sandbox.py, tools.py)
+Stage 7: Verification (verify.py) — decision
+Stage 8: Repair failed steps (max 3 attempts) — cycle back to 6
+Stage 9: Human approval (approval.py) — decision, fail-closed
+Stage 10: Live execution (live.py)
+Stage 11: Learning (dag_store.py, skill_lifecycle.py, memory.py)
+Stage 12: Completion (RunReport)
+
+That's 12 stages. Fine.
+
+Layout: SVG flow diagram with nodes. Dark theme with mint (#7FFFD4-ish), rose (#D9578C), dark green. Glowing boxes.
+
+Build the SVG with nodes placed in a serpentine layout, connectors as paths, animated dots moving along paths via requestAnimationFrame using getPointAtLength.
+
+Controls: Play/Pause/Restart/Step buttons, stage indicator.
+
+Implementation plan:
+- SVG viewBox e.g. 1200x760, responsive width.
+- Nodes: rounded rectangles with glow (filter), decision diamonds, user icon (drawn SVG person), robot icon.
+- Connectors: paths with arrow markers.
+- Packets: circles animated along active path segments.
+- Stage highlighting: current node glows brighter, others dim.
+- Tooltip: description label under each node (1 line), plus a detail panel showing current stage description.
+
+Let me lay out coordinates. Serpentine: row 1 left→right, row 2 right→left, row 3 left→right.
+
+Nodes (12):
+Row 1 (y=110): User goal (x=90), Intake main.py (x=300), Mode selection diamond (x=510), Interview (x=720), Spec (x=930)... hmm, mode selection branches: Ask → interview → spec → back to planning; Plan → planning; Execute → straight to execution.
+
+Simpler: keep the main path linear with decision diamonds and cycle-back arrows.
+
+Let me design:
+
+Row 1 (y=120):
+- N1 User goal (x=100) — user icon
+- N2 Intake — main.py / WebUI / messaging (x=320)
+- N3 Mode selection (diamond, x=540)
+- N4 Interview → Spec (x=760) [Ask mode]
+- N5 Research & recall (x=980)
+
+Row 2 (y=340):
+- N6 Plan as DAG (x=980)
+- N7 Sandbox execution (x=760)
+- N8 Verification (diamond, x=540)
+- N9 Repair (x=320) — cycle back to N7
+- N10 Approval (diamond, x=100)
+
+Row 3 (y=560):
+- N11 Live execution (x=100)
+- N12 Learning (x=320)
+- N13 Completion (x=540)
+
+Hmm, that's 13 nodes. Let me count stages: 13 stages. Fine, or consolidate interview+spec into one node. Let me consolidate: "Interview → verified spec (interview.py · spec.py)". Then 12 nodes.
+
+Actually let me keep it clean:
+
+Stages (12):
+1. Goal intake — user's goal via WebUI, WhatsApp/Slack, or CLI (main.py)
+2. Mode selection — Plan (default), Ask, or Execute (decision)
+3. Interview & spec — InterviewRunner asks questions; Spec.verify() (Ask mode)
+4. Research & recall — Researcher fetches sources; Memory.recall_both()
+5. Plan as DAG — PlanningMixin._plan builds DAG with steps, deliverables, criteria
+6. Sandbox execution — PlanRunMixin._execute_plan runs steps in Sandbox via ToolRegistry
+7. Verification — verify_plan checks deliverables by code (decision)
+8. Repair — repair only failed steps, max 3 attempts (cycle back to 6)
+9. Approval — ApprovalGate.ask() — human decision card, fail-closed on timeout (decision)
+10. Live execution — execute only approved actions, verify, rollback on failure
+11. Learning — DagStore.learn() persists DAG; memory records; skill lifecycle
+12. Completion — RunReport delivered to user
+
+Connections:
+- 1→2
+- 2→3 (Ask mode)
+- 2→5 (Plan mode) — branch arrow
+- 2→10? Execute mode "runs straight through in Execute mode" — hmm, Execute mode skips planning? README: "or runs straight through in Execute mode." To avoid overcomplicating, I can draw a dashed branch from mode selection to... Actually, to be safe and not invent connections, I'll draw the Ask branch (2→3→4) and main path (2→5). For Execute mode, I could label the branch but... the README says Execute mode runs straight through. I'll draw a dashed edge from mode selection to sandbox execution labeled "Execute mode" — that's supported by README. Hmm, risk of "inventing connections." README explicitly says Execute mode runs straight through, so an edge to execution is defensible. I'll include it as a dashed line labeled "Execute."
+
+- 3→4 (spec → research)
+- 4→5
+- 5→6
+- 6→7
+- 7→8 (fail)
+- 8→6 (cycle, "retry ≤3")
+- 7→9 (pass)
+- 9→10 (approve; reject → end? fail-closed. I could add a small "reject/timeout → stop" note but maybe skip the node; just label the edge "approve".)
+- 10→11
+- 11→12
+- 12→1 (loop back? "next similar goal reuses" — learning feeds memory for next goal. I could draw a dashed edge from 11 back to 4 (recall) labeled "reused for next goal." That's supported: "the next similar goal reuses and adapts." I'll add a dashed edge from Learning back to Research & recall.)
+
+Layout coordinates (viewBox 1240 x 780):
+
+Row 1 y=130:
+- User (x=80, icon) — actually make "User goal" a node with a person icon.
+- N1 Intake main.py: x=250
+- N2 Mode selection diamond: x=470
+- N3 Interview & spec: x=700
+- N4 Research & recall: x=950
+
+Row 2 y=380:
+- N5 Plan as DAG: x=950
+- N6 Sandbox execution: x=700
+- N7 Verification diamond: x=470
+- N8 Repair: x=250
+
+Row 3 y=620:
+- N9 Approval diamond: x=950? Hmm, flow direction. After repair (x=250, row 2), verification pass → approval. Let me reorganize row 2 right-to-left: 5 (950), 6 (700), 7 (470), 8 (250). Then row 3 left-to-right starting from x=250? Approval at x=250 row 3? Then live at 470, learning at 700, completion at 950.
+
+Row 3 y=620:
+- N9 Approval diamond: x=250
+- N10 Live execution: x=470
+- N11 Learning: x=700
+- N12 Completion: x=950
+
+Edges:
+- User(80,130) → N1(250,130)
+- N1→N2
+- N2→N3 (Ask)
+- N2→N5 dashed (Plan default) — from mode diamond down to plan node at (950,380)? That's a long path. Hmm. Plan mode: mode selection → planning. Path from (470,130) to (950,380). Could route: right then down. But N3 is at (700,130) in between. Route below row 1? Messy.
+
+Alternative layout: put mode selection branching vertically. Let me reconsider:
+
+Row 1: User → Intake → Mode selection (diamond) → [Ask branch down] Interview & spec → then down to Research.
+Main: Mode → Research (Plan default, straight right).
+
+Row 1: User(80), Intake(260), Mode(450), Research(700), Plan DAG(950)
+Row 2 (right-to-left): Sandbox(950), Verify(700), Repair(450)... and Interview below mode: Interview(450, 260)? Then Interview → Research? Diagonal.
+
+Hmm. Let me try:
+
+Row 1 y=120: User(90) → Intake(280) → Mode diamond(480) → Research(720) → Plan DAG(960)
+Row 2 y=360: Interview(480) [below mode, Ask branch] → then edge from Interview to Research? Interview at (480,360), Research at (720,120). Edge going up-right. Or Interview → Research with elbow.
+
+Actually simpler: Interview & spec node below mode selection; edge mode→interview (down, "Ask"), edge interview→research (elbow up-right). Plan edge mode→research straight ("Plan default"). Execute edge mode→sandbox dashed long... skip Execute edge or route it along the bottom? Might get cluttered. I'll include a dashed edge from mode selection going down-left... hmm.
+
+Alternative: skip the Execute edge to avoid clutter; just mention Execute in the mode node's tooltip. The requirement is not to invent connections; omitting is safe. But showing branches is good. I'll include the Ask branch and mention Execute in the label. Actually, I could draw a dashed Execute edge from mode diamond going down and around to sandbox... too messy. Skip.
+
+Row 2 y=360: Interview(480), then flow continues: Plan DAG(960,120) → down to Sandbox(960,360) → Verify diamond(720,360) → Repair(480,360)? But Interview is at (480,360). Conflict.
+
+Let me shift: Interview at (480, 250)? Rows at y=120, 300, 480, 660? Four rows might be too tall. ViewBox height 800 is fine.
+
+New layout:
+Row 1 y=110: User(90) → Intake(290) → Mode(500) → Research(740) → Plan DAG(980)
+Row 2 y=300: Interview(500) [below mode]
+Row 3 y=470: Sandbox(980) → Verify(740) → Repair(500)
+Row 4 y=650: Approval(500)? Hmm.
+
+Edges: Interview(500,300) → Research(740,110): elbow up. Plan DAG(980,110) → Sandbox(980,470): vertical down on right side. Sandbox→Verify→Repair leftward. Repair→Sandbox cycle (loop back). Verify→Approval: Verify(740,470) → Approval... row 4: Approval(740,650)? Then Live(980,650), Learning... running out of room.
+
+This is getting complex. Let me simplify to a cleaner serpentine with 3 rows and put Interview as a side branch.
+
+Final layout (viewBox 1240×760):
+
+Row 1 y=120:
+- User goal: (95,120) — person icon + label
+- N1 Intake: (285,120) "main.py · WebUI · messaging"
+- N2 Mode selection: (490,120) diamond
+- N3 Research & recall: (730,120)
+- N4 Plan as DAG: (975,120)
+
+Row 2 y=370:
+- N5 Sandbox execution: (975,370)
+- N6 Verification: (730,370) diamond
+- N7 Repair: (490,370)
+- Interview & spec: (490,120)? No — that's where mode is...
+
+Interview branch: place Interview & spec at (490, 250)? Between rows. Mode(490,120) → Interview(490,250) down arrow "Ask mode". Interview → Research(730,120): elbow from (490,250) right then up to (730,120)? Crosses the mode→research edge. Hmm, mode→research is a straight horizontal line at y=120 from 490 to 730. Interview→research elbow: from top of interview (490,225) up to y=120... merges into the mode→research line. Acceptable: two arrows merging into research. Actually I can route interview→research as: from (490,250) go right to (640,250), then up to (640,120)? That hits the mode→research line at (640,120) and then arrow into research's left side... but research's left side already has an arrow. Two arrows entering the same point is fine visually if slightly offset.
+
+Simpler: Interview → Research edge: from right of interview (560,250) horizontally to (660,250), then curve up to bottom of research (730,155). OK.
+
+Row 2 continued: Repair(490,370) → cycle back to Sandbox: loop arrow from repair up/right to sandbox. Repair is at (490,370), sandbox at (975,370) — long. Cycle: from top of repair (490,345) up to y=300, right to (975,300)? Crosses verify node at (730,370)? No, y=300 is above verify (verify is at y=370, diamond half-height ~45, top at 325). y=300 line passes just above. Then down into top of sandbox (975,345). Hmm, but verify→? Verify pass → approval.
+
+Row 3 y=620:
+- Approval: (490,620) diamond? Flow: Verify(730,370) pass → Approval. Route: from bottom of verify (730,41

@@ -1,0 +1,283 @@
+Let me analyze the Aidon codebase snapshot to understand the goal-execution flow. I need to trace the real flow from the user's goal to completion.
+
+Key files to understand the flow:
+1. `src/system/main.py` - entry point, calls `GoalRunner`
+2. `src/agentic/loop.py` - `GoalRunner.run()` - the main goal loop
+3. `src/agentic/interview.py` - InterviewRunner for Ask mode
+4. `src/agentic/spec.py` - Spec verification
+5. `src/agentic/research.py` - Researcher
+6. `src/agentic/planning.py` - PlanningMixin, `_plan`, `_research_and_replan`
+7. `src/agentic/dag.py` - DAG construction
+8. `src/agentic/adapt.py` - adapt_dag from experience
+9. `src/agentic/dag_executor.py` - DAGExecutor
+10. `src/agentic/plan_run.py` - PlanRunMixin, `_execute_plan`
+11. `src/agentic/verify.py` - verify_plan
+12. `src/agentic/run_finalization.py` - RunFinalizationMixin
+13. `src/agentic/run_support.py` - RunSupportMixin
+14. `src/interface/approval.py` - ApprovalGate
+15. `src/capabilities/sandbox.py` - Sandbox
+16. `src/capabilities/tools.py` - ToolRegistry
+17. `src/capabilities/plugins.py` - Plugin system
+18. `src/capabilities/skill_lifecycle.py` - Skill lifecycle
+19. `src/capabilities/repair.py` - repair
+20. `src/memory/memory.py` - Memory
+21. `src/agentic/learn_cycle.py` - learn cycle
+22. `src/agentic/dag_store.py` - DagStore
+23. `src/agentic/governor.py` - Governor
+24. `src/agentic/checkpoint.py` - checkpoint
+
+Let me trace the actual flow from `GoalRunner.run()`:
+
+From `loop.py`, the `GoalRunner.run(goal, spec, research_report, live_actions)`:
+- The run method is the core. Let me think about what it does based on the imports and mixins.
+
+The `GoalRunner` has these mixins:
+- `CapabilityInterviewMixin` (interview)
+- `PlanExecutionMixin` (plan_execution.py - not in the snapshot! Let me check... actually it's imported in loop.py but not in the signature list. Wait, the signature list has 24 flow-critical files. Let me re-read.)
+
+The 24 flow-critical files listed in the snapshot are the ones I was given signatures for. Let me re-read the list... Actually the snapshot gives me the full source tree listing plus signatures for specific files. The "24 flow-critical files" refers to the ones with signatures provided.
+
+Let me trace the flow from `GoalRunner.run()`. The run method signature is:
+`def run(self, goal, spec, research_report, live_actions)`
+
+Based on the README and architecture doc, the flow is:
+1. User provides a goal (natural language)
+2. Mode selection (Plan/Ask/Execute) - via `mode_stops.py` or the run_types
+3. Interview (Ask mode) - `InterviewRunner` to produce a verified `Spec`
+4. Research - `Researcher.research()` for facts with sources
+5. Planning - `PlanningMixin._plan()` produces a `Plan` with DAG
+6. DAG adaptation from experience - `adapt_dag` / `compose_dags`
+7. Plan validation - `verify_plan`
+8. Sandbox execution - `DAGExecutor.execute()` with `Sandbox`
+9. Verification - `verify.py` criteria
+10. Repair (failed steps, max 3 attempts) - `repair.py`
+11. Human approval - `ApprovalGate.ask()` before live actions
+12. Live execution
+13. Learning - persist DAG, skills via `DagStore.learn()`, `learn_cycle.py`
+
+Let me look more carefully at the actual flow. The `GoalRunner.run()` method. Let me infer from the imports and the README:
+
+From `run_types.py`:
+- `Plan`, `RunReport`, `Step`, `MAX_ATTEMPTS`, `MAX_PLAN_REPAIRS`
+- `plan_is_reversible`
+
+From `loop.py` GoalRunner.run():
+The run method orchestrates the full goal execution. Let me piece together the flow from the README's numbered steps and the code structure:
+
+1. **Goal Intake** - User gives goal via `main.py` → `GoalRunner.run(goal, ...)`
+2. **Mode Selection** - Plan/Ask/Execute mode (from `run_types.py` `mode`, and `mode_stops.py`)
+3. **Interview (Ask mode)** - `InterviewRunner.start_from_message()` → produces `Spec` via `spec.py`
+4. **Spec Verification** - `Spec.verify()` 
+5. **Research** - `Researcher.research(question, urls, claims)` → `ResearchReport` with `Source` objects
+6. **Planning** - `PlanningMixin._plan(goal, failure_context, spec, research_context, skill_full, triage_note)` → `Plan` with DAG
+7. **DAG Adaptation** - `adapt_dag(experience, new_goal, client)` / `compose_dags(dags)` / `combine_dags(dags, join)`
+8. **Plan Validation** - `verify_plan(workdir, deliverables, criteria)` 
+9. **Sandbox Execution** - `DAGExecutor.execute()` / `execute_parallel()` with `Sandbox.run()`
+10. **Verification** - `verify.py` criteria (budget_currency, requested_exact_content, requested_shopping_item)
+11. **Repair** - `repair.py` for failed steps (max 3 attempts via `MAX_ATTEMPTS`, `MAX_PLAN_REPAIRS`)
+12. **Human Approval** - `ApprovalGate.ask(kind, title, body)` → `Decision` (approve/reject)
+13. **Live Execution** - execute approved actions via `ToolRegistry.call()` / plugins
+14. **Run Finalization** - `RunFinalizationMixin` 
+15. **Learning** - `DagStore.learn(goal, nodes)`, `learn_cycle.py` `run_learn_cycle()`
+16. **Skill Lifecycle** - `skill_lifecycle.py` candidate → validated → trusted
+
+Wait, I need to be careful. Let me re-read the README flow:
+
+> 1. **Choose a mode** — Plan mode is the default. Choose Ask mode for a guided interview that turns chat answers into a verified spec; an attached spec sheet can also provide the requirements, or run straight through in Execute mode.
+> 2. **Research and recall** — web search and YouTube, plus hybrid recall over past episodes and knowledge, facts only if a source excerpt contains them
+> 3. **Plan** — steps, deliverables, and criteria, as a DAG, not a loose list
+> 4. **Sandbox** — execute in Modal Sandbox, Docker, subprocess, or on a VM over SSH, verify by code (with an optional model second opinion, off by default), repair only failed steps, at most 3 attempts
+> 5. **Approve (you)** — one decision card before any live action, fail-closed on timeout
+> 6. **Live** — execute only what was approved, verify, rollback on failure
+> 7. **Learn** — persist the DAG and new skills, so the next similar goal reuses and adapts, saving tokens and calls
+
+So the 7 main stages are:
+1. Mode Selection (Plan/Ask/Execute)
+2. Research & Recall
+3. Plan (DAG)
+4. Sandbox Execution + Verify + Repair
+5. Human Approval
+6. Live Execution + Verify + Rollback
+7. Learn (persist DAG & skills)
+
+Now let me map these to actual components:
+
+Stage 1: Mode Selection
+- `run_types.py` - `RunType`/mode enum (plan/ask/execute)
+- `mode_stops.py` - mode stopping logic
+- `interview.py` - `InterviewRunner` (Ask mode)
+- `spec.py` - `Spec`, `verify`, `parse_spec_sheet` (Ask mode produces verified spec)
+
+Stage 2: Research & Recall
+- `research.py` - `Researcher`, `ResearchReport`, `Source`
+- `memory.py` - `Memory.recall_both()`, `recall()`, `forget_search()`
+- `stores.py` - `SQLiteFaissStore`, `QdrantStore`, `Hybrid search`
+- `embedder.py` - `Embedder`, `EmbeddingGemma 2`
+- `kb.py` - knowledge base
+- `research_allow.py`, `research_cache.py`, `research_agents.py`
+
+Stage 3: Planning
+- `planning.py` - `PlanningMixin._plan()`, `_research_and_replan()`
+- `dag.py` - `DAG`, `DAGNode`, `adapt_dag()`, `compose_dags()`, `combine_dags()`
+- `adapt.py` - `adapt_dag()`, `instantiate_template()`, `adapt_tools_skills()`
+- `plan_execution.py` - `PlanExecutionMixin` (not in signature list but imported)
+- `plan_guard.py` - plan guard
+- `clef_dag.py` - Clef DAG (decision model)
+- `run_types.py` - `Plan`, `Step`
+
+Stage 4: Sandbox Execution
+- `dag_executor.py` - `DAGExecutor`, `execute()`, `execute_parallel()`, checkpoints
+- `sandbox.py` - `Sandbox`, `SandboxResult`, `run()`
+- `tools.py` - `ToolRegistry`, `Tool`, `ToolResult`
+- `plugins.py` - `PluginRegistry`, `commit_plugin()`, `preflight_plugin()`
+- `repair.py` - repair failed steps
+- `verify.py` - `verify_plan()`, criteria functions
+- `governor.py` - `Governor` (caps, fail closed)
+- `checkpoint.py` - checkpoints
+
+Stage 5: Human Approval
+- `approval.py` - `ApprovalGate`, `Decision`, `ask()`
+- `preapproval.py`, `preapproval_gate.py` - pre-approval
+
+Stage 6: Live Execution
+- `live.py` - live execution
+- `execution.py` - execution
+- `tool_dispatch.py` - `ToolDispatchMixin`, `_normalize_shell_args`
+- `plan_run.py` - `PlanRunMixin._execute_plan()`
+- `run_finalization.py` - `RunFinalizationMixin`
+- `delivery_summary.py` - delivery
+- `result_delivery.py` - result delivery
+- `reply_delivery.py` - reply delivery
+
+Stage 7: Learning
+- `learn_cycle.py` - `run_learn_cycle()`
+- `dag_store.py` - `DagStore`, `learn()`, `save()`
+- `skill_lifecycle.py` - `LifecycleStore`, candidate→validated→trusted
+- `skill_library.py`, `skill_import.py` - skill library
+- `experience.py` - experience storage
+- `failure_lessons.py` - failure lessons
+- `lifecycle.py` - lifecycle
+
+Now, the 24 flow-critical files with signatures. Let me count the files that have signature blocks in the snapshot:
+
+1. src/system/main.py
+2. src/system/model_client.py
+3. src/system/config.py
+4. src/system/runtime.py
+5. src/agentic/loop.py
+6. src/agentic/interview.py
+7. src/agentic/spec.py
+8. src/agentic/research.py
+9. src/agentic/planning.py
+10. src/agentic/dag.py
+11. src/agentic/adapt.py
+12. src/agentic/dag_executor.py
+13. src/agentic/plan_run.py
+14. src/agentic/verify.py
+15. src/agentic/dag_store.py
+16. src/agentic/learn_cycle.py
+17. src/agentic/governor.py
+18. src/memory/memory.py
+19. src/memory/stores.py
+20. src/capabilities/sandbox.py
+21. src/capabilities/tools.py
+22. src/capabilities/plugins.py
+23. src/capabilities/skill_lifecycle.py
+24. src/interface/approval.py
+
+Yes, 24 files. Good.
+
+Now I need to design the flow diagram. Let me think about the actual execution flow as depicted in `GoalRunner.run()`.
+
+From the README and code structure, here's the flow I'll depict:
+
+```
+User Goal
+  ↓
+[Mode Selection]  ── Ask mode ──→ [Interview] → [Spec Verify] ──→ (verified spec)
+  ↓ (Plan/Execute)
+[Research & Recall]  ←→ [Memory: SQLite+FAISS/Qdrant]
+  ↓
+[Planning]  →  [DAG Construction]
+  ↓
+[DAG Adapt]  ←→ [Experience/DAG Store]  (cycle: recall past DAGs, adapt)
+  ↓
+[Plan Validation]  (verify_plan)
+  ↓
+[Sandbox Execution]  ←→ [Sandbox: Modal/Docker/subprocess/VM]
+  ↓ (with checkpoints)
+[Verification]  ── fail ──→ [Repair]  ──(max 3 attempts)──→ back to Sandbox Execution
+  ↓ success
+[Human Approval]  (ApprovalGate, fail-closed on timeout)
+  ↓ approve
+[Live Execution]  ←→ [ToolRegistry / Plugins]
+  ↓
+[Run Finalization]
+  ↓
+[Learning]  → [DAG Store: save] → [Skill Lifecycle: candidate→validated→trusted]
+  ↓ (loop back to experience for future goals)
+```
+
+Let me simplify this into clear stages for the infographic. I'll define stages:
+
+Stage 1: Mode Selection — `run_types.py` / `mode_stops.py` — Choose Plan/Ask/Execute mode
+Stage 2: Interview (Ask) — `interview.py` `InterviewRunner` — guided interview to fill missing details
+Stage 3: Spec Verification — `spec.py` `Spec.verify()` — verified spec sheet
+Stage 4: Research & Recall — `research.py` + `memory.py` — web search + hybrid recall
+Stage 5: Planning & DAG — `planning.py` + `dag.py` — steps, deliverables, criteria as DAG
+Stage 6: DAG Adaptation — `adapt.py` + `dag_store.py` — recall past workflows, adapt to new goal
+Stage 7: Sandbox Execution — `dag_executor.py` + `sandbox.py` — execute with checkpoints
+Stage 8: Verification & Repair — `verify.py` + `repair.py` — verify by code, repair failed steps (≤3 attempts)
+Stage 9: Human Approval — `approval.py` `ApprovalGate` — decision card, fail-closed on timeout
+Stage 10: Live Execution — `live.py` + `tools.py` + `plugins.py` — execute approved actions
+Stage 11: Run Finalization — `run_finalization.py` — wrap up
+Stage 12: Learning — `learn_cycle.py` + `dag_store.py` + `skill_lifecycle.py` — persist DAG & skills
+
+Hmm, that's 12 stages. Let me reconsider. The README says 7 high-level steps. But the code has more granular steps. Let me aim for a good balance - maybe 9-10 stages that are clear.
+
+Actually, let me reconsider the flow more carefully by thinking about what `GoalRunner.run()` actually does. The run method is the orchestrator. Let me think about the actual control flow:
+
+```
+run(goal, spec, research_report, live_actions):
+    1. Determine mode (plan/ask/execute)
+    2. If Ask mode: run InterviewRunner to produce Spec
+    3. If spec needed: verify spec
+    4. Research (web + recall from memory)
+    5. Plan (generate DAG via PlanningMixin._plan)
+    6. Adapt DAG from experience (adapt_dag, compose_dags)
+    7. Validate plan (verify_plan)
+    8. Execute in sandbox (DAGExecutor.execute) with checkpoints
+    9. Verify results (verify.py criteria)
+    10. Repair failed steps (repair.py, max 3 attempts) - loop back to execution
+    11. Human approval (ApprovalGate.ask) before live actions
+    12. Live execution (ToolRegistry, plugins)
+    13. Run finalization
+    14. Learning (DagStore.learn, skill lifecycle, learn_cycle)
+```
+
+Let me design the flow with decision shapes and cycles. I'll use about 10 stages:
+
+1. **Mode Selection** (diamond: decision) — Plan / Ask / Execute
+   - Ask → Interview → Spec Verify → merge back
+   - Plan/Execute → continue
+
+2. **Interview** (Ask mode only) — `InterviewRunner`
+3. **Spec Verification** — `Spec.verify()`
+4. **Research & Recall** — `Researcher` + `Memory.recall_both()`
+5. **Planning** — `PlanningMixin._plan()` → `Plan` + `DAG`
+6. **DAG Adaptation** — `adapt_dag()` ← `DagStore` (experience recall)
+7. **Sandbox Execution** — `DAGExecutor.execute()` + `Sandbox.run()` (+ checkpoints)
+8. **Verification & Repair** — `verify_plan()` + `repair()` (loop: max 3 attempts)
+9. **Human Approval** — `ApprovalGate.ask()` → `Decision` (decision diamond)
+10. **Live Execution** — `ToolRegistry.call()` + `Plugins`
+11. **Run Finalization** — `RunFinalizationMixin`
+12. **Learning** — `DagStore.learn()` + `skill_lifecycle` + `run_learn_cycle()`
+
+That's 12 stages. Let me group some to make it cleaner. Actually, 12 is fine for a detailed explainer. But let me reconsider — the judge wants flow clarity for a newcomer. Let me keep it at a good granularity.
+
+Actually, I'll go with 10 stages to keep it digestible:
+
+Stage 1: Mode Selection — Plan / Ask / Execute
+Stage 2: Interview (Ask mode) — InterviewRunner
+Stage 3: Spec Verification — Spec.verify()
+Stage 4: Research & Recall — Researcher + Memory (SQLite+FAISS/Qdrant
