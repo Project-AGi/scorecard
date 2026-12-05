@@ -1,7 +1,7 @@
 # Restaurant sim eval — v2 protocol
 
 Medium tier of the Web-Game v2 three-scenario screen (Easy: Pac-Man,
-Difficult: The Last Frontier). Overview and shared rules:
+Difficult: Hero's Trial). Overview and shared rules:
 [../README.md](../README.md).
 
 ## Protocol
@@ -29,7 +29,7 @@ Difficult: The Last Frontier). Overview and shared rules:
   fails only that table's check, never the scenario.
 - Fresh `../results/<label>/` per run; incomplete/failed runs go to
   `../reject/` (kept forever, never bulk-deleted). Results and rejects
-  live at the v2 level, shared with the Pac-Man and Frontier scenarios.
+  live at the v2 level, shared with the Pac-Man and Hero scenarios.
 
 ## Human review (required)
 
@@ -42,3 +42,4 @@ stays `null` until a real review is performed.
 The restaurant roster lives in [RESULTS.md](RESULTS.md). The
 cross-scenario coverage index is in
 [../RESULTS.md](../RESULTS.md).
+
