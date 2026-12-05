@@ -274,9 +274,9 @@ def plan_only(preset: str, alias: str, inc: dict, stages: list[tuple]) -> None:
     print("dry run: no servers started, nothing measured.")
 
 
-def stage(preset: str, alias: str, inc: dict, inc_label: str, prefix: str,
-          key: str, candidates: list[tuple], targets: list[int],
-          compare: bool = True, dry: bool = False):
+def stage(preset: str, model_alias: str, label_prefix: str, inc: dict,
+          inc_label: str, prefix: str, key: str, candidates: list[tuple],
+          targets: list[int], compare: bool = True, dry: bool = False):
     base = read_summary(inc_label)
     best_med = base["median"] if base else None
     best_val = inc[key]
@@ -285,7 +285,7 @@ def stage(preset: str, alias: str, inc: dict, inc_label: str, prefix: str,
         f"median@8192={best_med}")
     start_cfg = dict(inc)
     for value, suffix in candidates:
-        label = f"{alias}-{prefix}{suffix}"
+        label = f"{label_prefix}-{prefix}{suffix}"
         if dry:
             log(f"   would run {label}: {key}={value}")
             continue
@@ -297,7 +297,7 @@ def stage(preset: str, alias: str, inc: dict, inc_label: str, prefix: str,
             log(f"SKIP {label} (incomplete dir)")
             med = None
         else:
-            proc = start_server(preset, alias,
+            proc = start_server(preset, model_alias,
                                 build_flags(start_cfg, **{key: value}))
             if proc is None:
                 log(f"FAILED to load {label}")
@@ -305,7 +305,7 @@ def stage(preset: str, alias: str, inc: dict, inc_label: str, prefix: str,
                 med = None
             else:
                 try:
-                    r = run_perf(alias, label, targets)
+                    r = run_perf(model_alias, label, targets)
                     med = r["median"] if r else None
                     log(f"   {label}: median@8192={med}")
                 finally:
@@ -334,6 +334,10 @@ def main() -> None:
     ap.add_argument("--targets", type=int, nargs="+",
                     default=[512, 2048, 8192])
     ap.add_argument("--dev0-targets", type=int, nargs="+", default=[512, 2048])
+    ap.add_argument("--device", default="0,1",
+                    help="GPU device list for every sweep stage (default: 0,1)")
+    ap.add_argument("--vram-values", type=int, nargs="+", default=VRM_VALUES,
+                    help="vram-margin candidates in MB (default: 128 256)")
     ap.add_argument("--chunk-values", type=int, nargs="+", default=CHUNK_VALUES)
     ap.add_argument("--no-mtp", action="store_true",
                     help="skip the MTP stage (no MTP head, e.g. Caveling)")
@@ -345,33 +349,36 @@ def main() -> None:
     args = ap.parse_args()
 
     SCRIPTS.mkdir(parents=True, exist_ok=True)
-    alias = args.label_prefix or alias_from_preset(args.preset)
+    model_alias = alias_from_preset(args.preset)
+    label_prefix = args.label_prefix or model_alias
     inc = {"chunk": 256, "short": 32, "spec_type": "ngram-simple",
            "spec_ngram_size_n": 12, "mtp": 0, "vram_margin": 512,
-           "device": "0,1", "kv": "f16", "ctx": 16384, "draft_model": None}
-    inc_label = f"{alias}-baseline"
+           "device": args.device, "kv": "f16", "ctx": 16384, "draft_model": None}
+    inc_label = f"{label_prefix}-baseline"
 
     if args.dry_run:
-        print(f"model={alias} preset={args.preset}")
+        print(f"model={model_alias} label_prefix={label_prefix} "
+              f"preset={args.preset}")
         print(f"would run: baseline + chunk{args.chunk_values} + short{SHORT_VALUES} "
               f"+ spec{SPEC_VALUES} + sp-n{SPN_VALUES} "
               f"+ {'mtp skipped' if args.no_mtp else f'mtp{MTP_VALUES}'} "
               f"+ {'draft ' + args.draft_model if args.draft_model else 'no draft'} "
-              f"+ vrm{VRM_VALUES} + dev0 probe + kvq8 "
+              f"+ vrm{args.vram_values} + device {args.device} "
+              f"+ {'no dev probe' if args.device == '0' else 'dev0 probe'} + kvq8 "
               f"+ {'no ctx32k' if args.skip_ctx32k else 'ctx32768 fallback'}")
         return
 
-    log(f"=== calibrate {alias} started ===")
+    log(f"=== calibrate {label_prefix} started ===")
 
     base = read_summary(inc_label)
     if base is None and not (RESULTS / inc_label).exists():
-        proc = start_server(args.preset, alias, [])
+        proc = start_server(args.preset, model_alias, [])
         if proc is None:
             log("baseline failed to load; aborting")
             kill_server()
             return
         try:
-            base = run_perf(alias, inc_label, args.targets)
+            base = run_perf(model_alias, inc_label, args.targets)
         finally:
             kill_server()
         if base is None:
@@ -380,58 +387,61 @@ def main() -> None:
     else:
         log(f"SKIP {inc_label} (exists)")
 
-    inc, inc_label = stage(args.preset, alias, inc, inc_label, "chunk",
+    inc, inc_label = stage(args.preset, model_alias, label_prefix, inc, inc_label, "chunk",
                            "chunk", [(v, str(v)) for v in args.chunk_values],
                            args.targets)
-    inc, inc_label = stage(args.preset, alias, inc, inc_label, "short",
+    inc, inc_label = stage(args.preset, model_alias, label_prefix, inc, inc_label, "short",
                            "short", [(v, str(v)) for v in SHORT_VALUES],
                            args.targets)
-    inc, inc_label = stage(args.preset, alias, inc, inc_label, "spec-",
+    inc, inc_label = stage(args.preset, model_alias, label_prefix, inc, inc_label, "spec-",
                            "spec_type", [(v, v) for v in SPEC_VALUES],
                            args.targets)
 
     if inc["spec_type"] == "ngram-mod":
-        inc, inc_label = stage(args.preset, alias, inc, inc_label, "sp-n",
+        inc, inc_label = stage(args.preset, model_alias, label_prefix, inc, inc_label, "sp-n",
                                "spec_ngram_size_n",
                                [(v, str(v)) for v in SPN_VALUES], args.targets)
     else:
         log("skip sp-n: ngram-mod is not the incumbent spec type")
 
     if not args.no_mtp:
-        inc, inc_label = stage(args.preset, alias, inc, inc_label, "mtp",
+        inc, inc_label = stage(args.preset, model_alias, label_prefix, inc, inc_label, "mtp",
                                "mtp", [(v, str(v)) for v in MTP_VALUES],
                                args.targets)
     else:
         log("skip mtp stage (--no-mtp)")
 
     if args.draft_model:
-        inc, inc_label = stage(args.preset, alias, inc, inc_label, "draft",
+        inc, inc_label = stage(args.preset, model_alias, label_prefix, inc, inc_label, "draft",
                                "draft_model", [(args.draft_model, "on")],
                                args.targets)
 
-    inc, inc_label = stage(args.preset, alias, inc, inc_label, "vrm",
-                           "vram_margin", [(v, str(v)) for v in VRM_VALUES],
+    inc, inc_label = stage(args.preset, model_alias, label_prefix, inc, inc_label, "vrm",
+                           "vram_margin", [(v, str(v)) for v in args.vram_values],
                            args.targets)
 
-    stage(args.preset, alias, inc, inc_label, "dev", "device",
-          [("0", "0")], targets=args.dev0_targets, compare=False)
+    if inc["device"] == "0":
+        log("skip dev probe: already single-GPU")
+    else:
+        stage(args.preset, model_alias, label_prefix, inc, inc_label, "dev", "device",
+              [("0", "0")], targets=args.dev0_targets, compare=False)
 
-    inc, inc_label = stage(args.preset, alias, inc, inc_label, "kv", "kv",
+    inc, inc_label = stage(args.preset, model_alias, label_prefix, inc, inc_label, "kv", "kv",
                            [("q8", "q8")], args.targets)
 
     if not args.skip_ctx32k:
         ctx_cfg = dict(inc)
         ctx_cfg.update({"device": "0", "kv": "q8", "ctx": 32768})
-        label = f"{alias}-ctx32768"
+        label = f"{label_prefix}-ctx32768"
         if read_summary(label) is None and not (RESULTS / label).exists():
-            proc = start_server(args.preset, alias, build_flags(ctx_cfg))
+            proc = start_server(args.preset, model_alias, build_flags(ctx_cfg))
             if proc is not None:
                 try:
-                    run_perf(alias, label, args.targets)
+                    run_perf(model_alias, label, args.targets)
                 finally:
                     kill_server()
 
-    log(f"=== calibrate {alias} finished: {inc} label={inc_label} ===")
+    log(f"=== calibrate {label_prefix} finished: {inc} label={inc_label} ===")
 
 
 if __name__ == "__main__":
