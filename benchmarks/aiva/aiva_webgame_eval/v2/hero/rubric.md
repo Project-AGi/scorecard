@@ -23,6 +23,13 @@ judge scores from static checks. Keep the automated pass fraction separate.
 - Game feel: scoring, feedback, win/lose — clear feedback on kills,
   chest openings, failed attacks, victory over the boss, and defeat
   at 0 HP.
+- Ad-style art direction: cartoon-action-ad look — chunky hero with
+  oversized sword, glowing enemy eyes and level badges, torch flicker
+  and glow, chests with golden glow and sparkle, slash arcs, hit
+  flashes, floating damage numbers, screen shake, kill coin-bursts,
+  level-up light ring, and comic banners for the boss and victory.
+  Static flat shapes with no light, glow, or combat effects score low
+  even if the layout is correct.
 - Responsiveness/accessibility: mobile layout, contrast, touch-sized
   direction buttons, keyboard controls.
 

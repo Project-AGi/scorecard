@@ -2,17 +2,25 @@ Build ONE complete, self-contained HTML file: a playable hero arena
 game titled "Hero's Trial". Return ONLY <!DOCTYPE html> through
 </html>, without markdown fences, planning notes, or explanations.
 
-VISUAL BRIEF
-Create an original, polished isometric hero arena game on a 12x12 grid
-map: a stone temple platform with grass edges, torches, waterfall
-cliffs at the borders, skeleton and mage enemies standing guard with
-level badges over their heads, red treasure chests, and a red-armoured
-hero with a sword and a power number over his head. The arena must
-dominate the page; a plain grid of divs or an emoji-only scene is
-insufficient. Draw original graphics with inline SVG, Canvas or CSS;
-do not use external libraries, images, fonts, network requests, or
-copyrighted game assets. Show a readable HUD with hero power, HP,
-gold, enemies remaining, and stage. Make it attractive at 1440x900
+VISUAL BRIEF — premium mobile-game-ad look
+Style the game like a high-budget cartoon action-ad: bold shapes,
+saturated colors, dramatic light. A stone temple platform with grass
+edges, burning torches with animated flicker and warm glow, waterfall
+cliffs at the borders, drifting clouds and god-rays in the sky. A
+chunky red-armoured hero with an oversized sword and a power-number
+badge over his head; skeleton and mage sentries with glowing eyes and
+level badges over theirs; red treasure chests with golden seams,
+glow, and idle sparkle. Juice every fight: white slash arcs, hit
+flashes, floating damage numbers, a short screen shake on hits,
+coin-burst particles on kills, and a level-up ring of light around
+the hero each time his power grows. Open stage 3 (or the boss fight)
+with a full-width comic banner naming Bone King, and end victory and
+defeat with matching banners. The arena must dominate the page; a
+plain grid of divs or an emoji-only scene is insufficient. Draw all
+art with inline SVG, Canvas or CSS; do not use external libraries,
+images, fonts, network requests, or copyrighted game assets. Show a
+readable HUD with hero power, an HP bar, gold with a coin icon,
+enemies remaining, and stage. Make it attractive at 1440x900
 and usable at 390x844 with touch-sized controls and readable text.
 
 GAMEPLAY
