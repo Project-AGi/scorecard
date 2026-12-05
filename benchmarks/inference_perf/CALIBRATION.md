@@ -72,7 +72,7 @@ first):
 ./AIVA/scorecard.sh perf \
   --base-url http://127.0.0.1:8081/v1 \
   --model <alias from /v1/models> \
-  --backend RustingStrata-1.4.5 \
+  --backend RustingStrata-1.5.1 \
   --model-file /opt/agi/models/<model>.gguf \
   --repeats 3 --warmup 1 \
   --label <new-label>
@@ -176,7 +176,7 @@ usually a bad `model`/`mmproj` path or an OOM at the chosen `ctx`.
 ./AIVA/scorecard.sh perf \
   --base-url http://127.0.0.1:8081/v1 \
   --model <alias> \
-  --backend RustingStrata-1.4.5 \
+  --backend RustingStrata-1.5.1 \
   --model-file /opt/agi/models/<model>/<model>.gguf \
   --repeats 3 --warmup 1 \
   --label <model>-baseline
@@ -199,7 +199,7 @@ pkill -f 'rustingstrata serve --preset models/rustingstrata/<model>.toml'
   --addr 127.0.0.1:8081 &
 
 ./AIVA/scorecard.sh perf --base-url http://127.0.0.1:8081/v1 \
-  --model <alias> --backend RustingStrata-1.4.5 \
+  --model <alias> --backend RustingStrata-1.5.6 \
   --model-file /opt/agi/models/<model>/<model>.gguf \
   --repeats 3 --warmup 1 --label <model>-chunk2048
 ```
