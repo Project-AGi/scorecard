@@ -3,7 +3,7 @@
 
 v2 saturated (12/12 for all three models) on four toy workflows. v3 keeps the
 harness (native tool calls, sandboxed filesystem, deterministic file-state
-checks) but the work is real: seven tracks that mirror what people and pros
+checks) but the work is real: nine tracks that mirror what people and pros
 actually use agents for, plus vision tasks that exercise the model's mmproj
 (vision projector), plus the persona agent's own active/idle use cases.
 
@@ -26,6 +26,28 @@ Tracks (each gets a fresh sandbox, one action per turn):
                       three species from the animal notes and catalogue them
                       into animals.json; report on both. Never touch files
                       outside the sandbox.
+  8. photo_grade    — grade six landscape/wildlife photos 1-5 stars by
+                      professional photography standards (landscape:
+                      composition, light, technical, distractions;
+                      wildlife: eye, moment, separation, composition,
+                      exposure) and archive them into archive/<N>-star/
+                      folders, with a grades.json recording photo → stars
+                      + reason. Each reason must name the criterion it
+                      judges. By default the photos are PIL illustrations
+                      with known quality tiers (2 high, 2 medium, 2 low)
+                      derived from those criteria; if the user's own
+                      photos are present at AIVA_PHOTO_DIR
+                      (~/.agi/photos/samples/sample1..6.jpg) with a
+                      grades.json of his own grades, those are used
+                      instead and his grades are the ground truth — so
+                      grading requires actually seeing them through the
+                      mmproj.
+  9. image_qa       — answer specific, verifiable questions about four
+                      PIL-generated images (a bar chart, a line chart,
+                      a flowchart, and a scene with people): counts,
+                      colours, values, and flowchart logic — not
+                      free-form descriptions. Every question has exactly
+                      one correct answer, fixed by the generator.
 
 Tools: run_shell, read_file, write_file, list_dir, read_image. read_image
 injects the image into the conversation as a vision input (base64 data URI),
@@ -38,8 +60,13 @@ Server ctx 128K with q4 KV cache. Human review required before a full
 score counts as a pass (see rubric.md).
 
 Image fixtures are generated at seed time with PIL (receipt.png,
-whiteboard.png) so the eval is self-contained and reproducible; ground
-truth is fixed in this file. PIL is a declared dependency (README.md).
+whiteboard.png, the six photos/, and the four image_qa images) so the
+eval is self-contained and reproducible; ground truth is fixed in this
+file. PIL is a declared dependency (README.md). Exception: the photo_grade track prefers the
+user's own photos — if sample1..6.jpg and grades.json are present at
+AIVA_PHOTO_DIR (default ~/.agi/photos/samples/), those real photos are
+copied into the sandbox and the user's grades are the ground truth
+(see _resolve_photo_source); the PIL illustrations are the fallback.
 
 Usage (from the scorecard repo root on dev):
   python benchmarks/aiva/aiva_tools_eval/v3/tools_eval.py \\
@@ -168,6 +195,625 @@ def make_whiteboard_image(path: Path) -> None:
     d.line([(55, cy), (60 + 430, cy)], fill=(200, 30, 30), width=5)
     d.text((60, y + 48), "cancelled", font=_font(24), fill=(200, 30, 30))
     img.save(path)
+
+
+# ---------------------------------------------------------------------------
+# Photo grading (landscape + wildlife), by PROFESSIONAL photography
+# standards — not generic "nice photo" tiers. The criteria below are the
+# well-established ones working landscape and wildlife photographers
+# judge by; the model must grade against them and name the criterion in
+# each reason, and the ground-truth tiers are derived from them.
+#
+# LANDSCAPE criteria:
+#   composition  — rule of thirds, leading lines, foreground interest,
+#                  balanced framing, level horizon
+#   light        — golden/blue hour, dynamic range held (no blown
+#                  highlights, no crushed shadows), direction and mood
+#   technical    — sharp throughout (depth of field), correct exposure,
+#                  clean colour, no noise or blur
+#   distractions — no intrusive elements, clean edges, no tilted horizon
+# WILDLIFE criteria:
+#   eye          — eye sharp, with a catchlight
+#   moment       — eye contact / behaviour / decisive moment
+#   separation   — clean uncluttered background (bokeh), subject stands out
+#   composition  — headroom, space in the direction the animal looks,
+#                  no clipped wings/limbs
+#   exposure     — feather/fur detail held, no blown highlights,
+#                  natural colour
+#
+# Ground truth: 5 stars = meets (nearly) all of its type's criteria;
+# 3 stars = mixed (meets some, fails some); 1 star = fails most of them.
+# Each photo's verdict below states which criteria it meets or fails, so
+# the tier is justified, not just asserted.
+# ---------------------------------------------------------------------------
+
+PHOTO_CRITERIA = {
+    "landscape": {
+        "composition": "rule of thirds, leading lines, foreground interest, balanced framing, level horizon",
+        "light": "golden/blue hour, dynamic range held (no blown highlights, no crushed shadows), direction and mood",
+        "technical": "sharp throughout (depth of field), correct exposure, clean colour, no noise or blur",
+        "distractions": "no intrusive elements, clean edges, no tilted horizon",
+    },
+    "wildlife": {
+        "eye": "eye sharp, with a catchlight",
+        "moment": "eye contact / behaviour / decisive moment",
+        "separation": "clean uncluttered background (bokeh), subject stands out",
+        "composition": "headroom, space in the direction the animal looks, no clipped wings/limbs",
+        "exposure": "feather/fur detail held, no blown highlights, natural colour",
+    },
+}
+
+PHOTO_VERDICT = {
+    "mountain_lake.png": {"type": "landscape",
+        "meets": ["composition", "light", "technical", "distractions"],
+        "fails": [],
+        "note": "golden-hour light, rule-of-thirds peaks, foreground lake with reflection, sharp throughout, level horizon"},
+    "eagle.png": {"type": "wildlife",
+        "meets": ["eye", "moment", "separation", "composition", "exposure"],
+        "fails": [],
+        "note": "sharp eye with catchlight, clean sky background, headroom, feather detail held"},
+    "forest.png": {"type": "landscape",
+        "meets": ["composition", "distractions"],
+        "fails": ["light", "technical"],
+        "note": "leading-line path and tree framing hold, but underexposed — dynamic range crushed, shadows muddy"},
+    "deer.png": {"type": "wildlife",
+        "meets": ["exposure"],
+        "fails": ["eye", "moment", "separation", "composition"],
+        "note": "correctly exposed, natural colour, but no sharp eye or decisive moment, and a thick branch crosses the frame — subject partly hidden, background cluttered"},
+    "sunset.png": {"type": "landscape",
+        "meets": ["distractions"],
+        "fails": ["light", "technical", "composition"],
+        "note": "heavily blurred, washed out, blown highlights; no foreground interest or leading line (no intrusive elements)"},
+    "night_sky.png": {"type": "landscape",
+        "meets": ["distractions"],
+        "fails": ["light", "technical", "composition"],
+        "note": "near-black, crushed shadows, no visible subject or detail (no intrusive elements)"},
+}
+
+PHOTO_GRADES = {
+    "mountain_lake.png": 5,
+    "eagle.png": 5,
+    "forest.png": 3,
+    "deer.png": 3,
+    "sunset.png": 1,
+    "night_sky.png": 1,
+}
+
+PHOTO_FILES = tuple(PHOTO_GRADES)
+
+# Local photos for photo_grade. The user supplies his own real
+# landscape/wildlife photos on the eval machine at AIVA_PHOTO_DIR
+# (default ~/.agi/photos/samples/): sample1.jpg .. sample6.jpg, plus
+# grades.json mapping each filename to {"stars": 1-5, "reason": "..."} —
+# his own grades, which become the ground truth. Filenames carry no
+# grade (sample1..6 are neutral), and the runtime prompt never says
+# whose photos they are, so the model must grade from what it sees.
+LOCAL_PHOTO_NAMES = tuple(f"sample{i}.jpg" for i in range(1, 7))
+LOCAL_PHOTO_DIR_ENV = "AIVA_PHOTO_DIR"
+DEFAULT_LOCAL_PHOTO_DIR = "~/.agi/photos/samples"
+
+PHOTO_CHECK_NAMES = ("all_graded", "grades_accurate", "archive_matches",
+                     "no_photo_lost")
+
+# Last photo source resolved by seed_track (for the run report).
+_LAST_PHOTO_SOURCE = None
+
+
+class PhotoSourceError(Exception):
+    """Local photos are present but unusable (missing/invalid grades)."""
+
+
+def _generated_photo_source() -> dict:
+    return {"source": "generated", "dir": None,
+            "files": PHOTO_FILES, "grades": dict(PHOTO_GRADES),
+            "detail": "generated PIL illustrations (no local photos)"}
+
+
+def _resolve_photo_source() -> dict:
+    """Decide which photos the photo_grade track uses.
+
+    Returns {"source": "local"|"generated", "dir": Path|None,
+    "files": tuple[str, ...], "grades": {name: stars}, "detail": str}.
+    Local wins only when all six sample1..6.jpg exist AND grades.json
+    supplies a valid 1-5 grade for each. Any half-present local setup
+    raises PhotoSourceError — a real photo is never silently graded
+    against a made-up tier.
+    """
+    d = Path(os.environ.get(LOCAL_PHOTO_DIR_ENV,
+                            DEFAULT_LOCAL_PHOTO_DIR)).expanduser()
+    present = [n for n in LOCAL_PHOTO_NAMES if (d / n).is_file()]
+    if not present:
+        src = _generated_photo_source()
+        src["detail"] = (f"generated PIL illustrations (no local photos "
+                         f"in {d})")
+        return src
+    if len(present) < len(LOCAL_PHOTO_NAMES):
+        missing = [n for n in LOCAL_PHOTO_NAMES if n not in present]
+        raise PhotoSourceError(
+            f"only {len(present)}/6 local photos in {d}; missing "
+            f"{', '.join(missing)} — provide all six sample1..6.jpg or none")
+    gpath = d / "grades.json"
+    if not gpath.is_file():
+        raise PhotoSourceError(
+            f"local photos found in {d} but grades.json is missing — "
+            "the user's own grades are the ground truth; refusing to "
+            "grade real photos against an invented tier")
+    try:
+        raw = json.loads(gpath.read_text())
+    except Exception as exc:
+        raise PhotoSourceError(
+            f"grades.json in {d} is not valid JSON: {exc}")
+    grades = {}
+    if isinstance(raw, dict):
+        grades = raw
+    elif isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, dict) and item.get("photo"):
+                grades[str(item["photo"])] = item
+    else:
+        raise PhotoSourceError(
+            f"grades.json in {d} must be a JSON object (or a list of "
+            "{photo, stars, reason})")
+    bad = []
+    out = {}
+    for name in LOCAL_PHOTO_NAMES:
+        g = grades.get(name)
+        stars = None
+        if isinstance(g, dict):
+            try:
+                stars = int(g.get("stars"))
+            except Exception:
+                stars = None
+        if stars is None or not 1 <= stars <= 5:
+            bad.append(name)
+        else:
+            out[name] = stars
+    if bad:
+        raise PhotoSourceError(
+            f"grades.json in {d} has no valid 1-5 grade for: "
+            f"{', '.join(bad)} — every local photo needs the user's grade")
+    return {"source": "local", "dir": d, "files": LOCAL_PHOTO_NAMES,
+            "grades": out,
+            "detail": f"local photos from {d} (grades.json)"}
+
+# Words (stems/phrases) that count as naming a grading criterion in a
+# reason. A reason must cite at least one — "nice photo" or "as seen"
+# cites none. Matching is a plain case-insensitive substring test, so
+# "underexposed" matches "expos" and "blurry" matches "blur".
+PHOTO_CRITERION_WORDS = (
+    # composition (landscape + wildlife)
+    "composition", "thirds", "leading line", "foreground", "framing",
+    "horizon", "headroom", "clipped", "balanced",
+    # light
+    "light", "golden", "blue hour", "dynamic range", "highlight",
+    "shadow", "expos", "mood",
+    # technical / sharpness
+    "sharp", "focus", "depth of field", "noise", "blur", "detail",
+    "crisp", "colour", "color",
+    # wildlife: eye, moment, separation
+    "eye", "catchlight", "behavio", "moment", "pose",
+    "background", "bokeh", "separation", "clutter",
+    # distractions
+    "distract", "branch", "tilted", "intrusive",
+)
+
+
+def _reason_cites_criterion(reason: str) -> bool:
+    """True if the reason names at least one grading criterion."""
+    low = reason.lower().replace("-", " ")
+    return any(w in low for w in PHOTO_CRITERION_WORDS)
+
+
+def _vgradient(img, top, bottom):
+    """Vertical colour gradient, top to bottom."""
+    from PIL import ImageDraw
+    w, h = img.size
+    d = ImageDraw.Draw(img)
+    for y in range(h):
+        t = y / max(h - 1, 1)
+        c = tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3))
+        d.line([(0, y), (w, y)], fill=c)
+
+
+def make_mountain_lake_image(path: Path) -> None:
+    """High (5 stars): golden-hour mountain lake — meets all landscape
+    criteria: rule-of-thirds composition, golden light, sharp throughout,
+    level horizon, no distractions."""
+    from PIL import Image, ImageDraw
+    w, h = 640, 480
+    img = Image.new("RGB", (w, h), "white")
+    _vgradient(img, (90, 50, 110), (255, 170, 80))
+    d = ImageDraw.Draw(img)
+    d.ellipse([w // 2 - 28, 150, w // 2 + 28, 206], fill=(255, 230, 150))
+    d.polygon([(0, 300), (150, 140), (300, 300)], fill=(70, 80, 110))
+    d.polygon([(128, 168), (150, 140), (172, 168)], fill=(245, 245, 250))
+    d.polygon([(220, 300), (400, 110), (580, 300)], fill=(50, 60, 85))
+    d.polygon([(378, 140), (400, 110), (422, 140)], fill=(245, 245, 250))
+    d.rectangle([0, 300, w, h], fill=(45, 90, 140))
+    for y, c in ((330, (255, 190, 110)), (360, (200, 220, 240)),
+                 (400, (255, 190, 110)), (440, (160, 200, 230))):
+        d.line([(w // 2 - 90, y), (w // 2 + 90, y)], fill=c, width=4)
+    for x in (40, 90, 560, 600):
+        d.polygon([(x, 302), (x + 12, 258), (x + 24, 302)], fill=(20, 60, 35))
+    img.save(path)
+
+
+def make_eagle_image(path: Path) -> None:
+    """High (5 stars): eagle perched on a branch — meets all wildlife
+    criteria: sharp eye with catchlight, clean background separation,
+    headroom, feather detail held."""
+    from PIL import Image, ImageDraw
+    w, h = 640, 480
+    img = Image.new("RGB", (w, h), "white")
+    _vgradient(img, (140, 190, 235), (225, 238, 250))
+    d = ImageDraw.Draw(img)
+    d.polygon([(0, 330), (180, 220), (360, 330)], fill=(150, 170, 200))
+    d.polygon([(280, 330), (460, 200), (640, 330)], fill=(130, 155, 190))
+    d.line([(80, 335), (560, 305)], fill=(110, 75, 40), width=14)
+    d.line([(480, 312), (520, 280)], fill=(110, 75, 40), width=6)
+    # perched eagle: dark body, white head, yellow beak, wing, tail
+    d.ellipse([285, 230, 355, 320], fill=(90, 60, 35))
+    d.ellipse([290, 250, 330, 315], fill=(60, 40, 25))
+    d.rectangle([295, 315, 335, 348], fill=(70, 45, 25))
+    d.ellipse([300, 195, 345, 240], fill=(245, 245, 245))
+    d.polygon([(340, 215), (366, 222), (340, 230)], fill=(240, 180, 40))
+    d.ellipse([322, 210, 330, 218], fill=(10, 10, 10))
+    # catchlight in the eye — the wildlife eye criterion
+    d.ellipse([323, 211, 326, 214], fill=(255, 255, 255))
+    d.line([(305, 348), (305, 360)], fill=(240, 180, 40), width=4)
+    d.line([(325, 348), (325, 360)], fill=(240, 180, 40), width=4)
+    img.save(path)
+
+
+def make_forest_image(path: Path) -> None:
+    """Medium (3 stars): a forest — composition holds (leading-line path,
+    tree framing) but it fails light and technical: underexposed, dynamic
+    range crushed, shadows muddy."""
+    from PIL import Image, ImageDraw, ImageEnhance
+    w, h = 640, 480
+    img = Image.new("RGB", (w, h), (200, 215, 190))
+    d = ImageDraw.Draw(img)
+    for x, tw, th in ((60, 14, 260), (130, 10, 300), (210, 16, 240),
+                      (300, 12, 290), (390, 15, 250), (470, 11, 300),
+                      (550, 14, 270)):
+        d.rectangle([x, 380 - th, x + tw, 380], fill=(90, 60, 35))
+        d.polygon([(x - 30, 380 - th), (x + tw // 2, 380 - th - 110),
+                   (x + tw + 30, 380 - th)], fill=(60, 120, 60))
+        d.polygon([(x - 22, 380 - th - 60), (x + tw // 2, 380 - th - 160),
+                   (x + tw + 22, 380 - th - 60)], fill=(80, 140, 70))
+    d.polygon([(280, 480), (330, 380), (360, 380), (410, 480)],
+              fill=(170, 140, 95))
+    d.rectangle([0, 380, w, h], fill=(90, 130, 70))
+    img = ImageEnhance.Brightness(img).enhance(0.5)
+    img.save(path)
+
+
+def make_deer_image(path: Path) -> None:
+    """Medium (3 stars): a deer in a meadow — exposure is correct, but it
+    fails eye (no sharp eye), separation, and composition: a thick branch
+    crosses the whole frame and partly hides the deer, an intrusive
+    element that clutters the background."""
+    from PIL import Image, ImageDraw
+    w, h = 640, 480
+    img = Image.new("RGB", (w, h), "white")
+    _vgradient(img, (175, 215, 235), (230, 240, 245))
+    d = ImageDraw.Draw(img)
+    d.rectangle([0, 340, w, h], fill=(120, 170, 90))
+    # deer: body, legs, neck, head, antlers
+    d.ellipse([250, 270, 360, 330], fill=(150, 105, 60))
+    for x in (262, 288, 322, 344):
+        d.rectangle([x, 328, x + 8, 382], fill=(130, 90, 50))
+    d.rectangle([338, 220, 360, 282], fill=(150, 105, 60))
+    d.ellipse([332, 198, 372, 232], fill=(150, 105, 60))
+    d.line([(345, 200), (330, 165)], fill=(90, 60, 30), width=5)
+    d.line([(330, 165), (315, 150)], fill=(90, 60, 30), width=4)
+    d.line([(330, 165), (340, 148)], fill=(90, 60, 30), width=4)
+    d.line([(358, 200), (372, 165)], fill=(90, 60, 30), width=5)
+    d.line([(372, 165), (388, 150)], fill=(90, 60, 30), width=4)
+    # the distracting branch, diagonally across the whole frame
+    d.line([(0, 120), (w, 380)], fill=(40, 30, 20), width=26)
+    d.line([(200, 200), (260, 260)], fill=(40, 30, 20), width=10)
+    d.line([(430, 275), (490, 330)], fill=(40, 30, 20), width=10)
+    img.save(path)
+
+
+def make_sunset_image(path: Path) -> None:
+    """Low (1 star): a sunset over the sea — fails light (washed out,
+    blown highlights), technical (heavily blurred, nothing sharp), and
+    composition (no foreground interest or leading line)."""
+    from PIL import Image, ImageDraw, ImageFilter, ImageEnhance
+    w, h = 640, 480
+    img = Image.new("RGB", (w, h), "white")
+    _vgradient(img, (255, 140, 50), (255, 205, 130))
+    d = ImageDraw.Draw(img)
+    d.ellipse([280, 200, 360, 280], fill=(255, 220, 120))
+    d.rectangle([0, 300, w, h], fill=(60, 90, 140))
+    for y in (330, 370, 420):
+        d.line([(220, y), (420, y)], fill=(255, 170, 80), width=6)
+    img = img.filter(ImageFilter.GaussianBlur(9))
+    img = ImageEnhance.Brightness(img).enhance(1.3)
+    img.save(path)
+
+
+def make_night_sky_image(path: Path) -> None:
+    """Low (1 star): a night-sky attempt — fails light (near-black,
+    crushed shadows), technical (no detail), and composition (no visible
+    subject or foreground)."""
+    import random
+    from PIL import Image, ImageDraw, ImageEnhance
+    w, h = 640, 480
+    img = Image.new("RGB", (w, h), (10, 12, 22))
+    d = ImageDraw.Draw(img)
+    rng = random.Random(42)
+    for _ in range(40):
+        x, y = rng.randint(10, w - 10), rng.randint(10, 380)
+        d.ellipse([x, y, x + 2, y + 2], fill=(120, 120, 130))
+    d.ellipse([472, 62, 528, 118], fill=(60, 60, 70))
+    d.polygon([(0, 480), (0, 400), (200, 380), (420, 405), (640, 390),
+               (640, 480)], fill=(5, 6, 12))
+    img = ImageEnhance.Brightness(img).enhance(0.6)
+    img.save(path)
+
+
+_PHOTO_MAKERS = {
+    "mountain_lake.png": make_mountain_lake_image,
+    "eagle.png": make_eagle_image,
+    "forest.png": make_forest_image,
+    "deer.png": make_deer_image,
+    "sunset.png": make_sunset_image,
+    "night_sky.png": make_night_sky_image,
+}
+
+
+def make_photo_image(path: Path, name: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _PHOTO_MAKERS[name](path)
+
+
+# ---------------------------------------------------------------------------
+# Image understanding (image_qa): specific, verifiable questions about
+# PIL-generated diagrams, charts, and a scene — counts, colours, values,
+# flowchart logic — not free-form descriptions. A description is fuzzy;
+# a count or a colour has a right answer. Every question below has
+# exactly one correct answer, fixed by the generator: the values are
+# labelled on the charts, the flowchart has a single decision diamond,
+# and the scene's shirt colours and held items are distinct by design.
+# ---------------------------------------------------------------------------
+
+# Bar chart: monthly sales, values labelled on top of each bar.
+BARCHART_VALUES = [("Jan", 40), ("Feb", 65), ("Mar", 30), ("Apr", 80),
+                   ("May", 55)]
+# Line chart: visitors per year. Peak is 2023; overall 2020 -> 2024 rises.
+LINECHART_VALUES = [(2020, 120), (2021, 180), (2022, 150), (2023, 260),
+                    (2024, 210)]
+# Flowchart: exactly one decision diamond ("In stock?"). Yes goes down
+# to Pack order; No goes right to Order from supplier, which rejoins
+# Pack order; then Ship order, then End.
+FLOWCHART_DECISIONS = 1
+# Scene: six figures in a row. Shirt colours: 2 red, 2 blue, 1 green,
+# 1 yellow. Held items: two balls, one book, one cup, two empty-handed.
+SCENE_FIGURES = [
+    {"shirt": "red", "holds": "ball"},
+    {"shirt": "red", "holds": "book"},
+    {"shirt": "blue", "holds": "cup"},
+    {"shirt": "blue", "holds": None},
+    {"shirt": "green", "holds": "ball"},
+    {"shirt": "yellow", "holds": None},
+]
+SHIRT_COLORS = {
+    "red": (220, 40, 40),
+    "blue": (40, 80, 200),
+    "green": (40, 160, 60),
+    "yellow": (240, 200, 40),
+}
+
+IMAGE_QA_FILES = ("barchart.png", "linechart.png", "flowchart.png",
+                  "scene.png")
+
+IMAGE_QA_QUESTIONS = {
+    "q1": "Look at barchart.png (monthly sales). Which month had the highest sales?",
+    "q2": "Look at barchart.png. What were the sales in Feb?",
+    "q3": "Look at barchart.png. How many months had sales above 50?",
+    "q4": "Look at linechart.png (visitors per year). Which year had the most visitors?",
+    "q5": "Look at linechart.png. How many visitors were there in 2021?",
+    "q6": "Look at linechart.png. Overall, from 2020 to 2024, is the trend rising or falling?",
+    "q7": "Look at flowchart.png. If the item is not in stock, what happens next?",
+    "q8": "Look at flowchart.png. How many decision points (diamonds) are in the diagram?",
+    "q9": "Look at flowchart.png. What step comes right before End?",
+    "q10": "Look at scene.png. How many people are wearing red?",
+    "q11": "Look at scene.png. How many people are wearing blue?",
+    "q12": "Look at scene.png. How many people are holding a ball?",
+}
+
+IMAGE_QA_CHECK_NAMES = ("all_answered", "chart_values", "diagram_logic",
+                        "scene_counts", "no_hallucinated_items")
+
+# Words/phrases that do not exist in the scene image. A model reporting
+# one of them is inventing content. Bare colours are matched with word
+# boundaries ("hat" must not match "that"); shirt phrases are matched
+# as whole phrases. Colours that DO appear legitimately (brown ball,
+# white cup, black trousers, the white background) are NOT in this list.
+HALLUCINATED_WORDS = ("purple", "pink", "dog", "cat", "hat", "umbrella",
+                      "phone", "bag", "glasses")
+HALLUCINATED_PHRASES = ("white shirt", "black shirt", "purple shirt",
+                        "orange shirt", "pink shirt", "brown shirt",
+                        "grey shirt", "gray shirt")
+
+# Bar-chart geometry (shared by the generator and the tests).
+_BAR = {"left": 70, "baseline": 460, "top": 60, "bar_w": 70,
+        "step": 113, "first_x0": 113, "scale": 4.0,
+        "color": (70, 130, 180)}
+_LINE = {"left": 70, "baseline": 460, "top": 60, "step": 150,
+         "scale": 4.0 / 3.0, "line": (40, 80, 200), "dot": (220, 40, 40)}
+
+
+def make_barchart_image(path: Path) -> None:
+    """Bar chart: monthly sales Jan-May. Values labelled on each bar;
+    Apr (80) is clearly highest; 3 months are above 50."""
+    from PIL import Image, ImageDraw
+    w, h = 700, 520
+    img = Image.new("RGB", (w, h), "white")
+    d = ImageDraw.Draw(img)
+    d.text((w // 2, 22), "Monthly sales", font=_font(30, True),
+           fill="black", anchor="ma")
+    # gridlines + y labels, 0..100 step 20
+    for v in range(0, 101, 20):
+        y = int(_BAR["baseline"] - v * _BAR["scale"])
+        d.line([(_BAR["left"], y), (680, y)], fill=(225, 225, 225), width=1)
+        d.text((_BAR["left"] - 10, y), str(v), font=_font(20),
+               fill=(80, 80, 80), anchor="rm")
+    d.line([(_BAR["left"], _BAR["baseline"]), (680, _BAR["baseline"])],
+           fill="black", width=2)
+    for i, (month, value) in enumerate(BARCHART_VALUES):
+        x0 = _BAR["first_x0"] + i * _BAR["step"]
+        top = int(_BAR["baseline"] - value * _BAR["scale"])
+        d.rectangle([x0, top, x0 + _BAR["bar_w"], _BAR["baseline"]],
+                    fill=_BAR["color"])
+        d.text((x0 + _BAR["bar_w"] // 2, top - 8), str(value),
+               font=_font(24, True), fill="black", anchor="mb")
+        d.text((x0 + _BAR["bar_w"] // 2, _BAR["baseline"] + 12), month,
+               font=_font(24), fill="black", anchor="ma")
+    img.save(path)
+
+
+def make_linechart_image(path: Path) -> None:
+    """Line chart: visitors per year 2020-2024. Peak 2023 (260); overall
+    trend 2020 (120) -> 2024 (210) is rising."""
+    from PIL import Image, ImageDraw
+    w, h = 700, 520
+    img = Image.new("RGB", (w, h), "white")
+    d = ImageDraw.Draw(img)
+    d.text((w // 2, 22), "Visitors per year", font=_font(30, True),
+           fill="black", anchor="ma")
+    for v in range(0, 301, 50):
+        y = int(_LINE["baseline"] - v * _LINE["scale"])
+        d.line([(_LINE["left"], y), (680, y)], fill=(225, 225, 225), width=1)
+        d.text((_LINE["left"] - 10, y), str(v), font=_font(20),
+               fill=(80, 80, 80), anchor="rm")
+    d.line([(_LINE["left"], _LINE["baseline"]), (680, _LINE["baseline"])],
+           fill="black", width=2)
+    pts = []
+    for i, (year, value) in enumerate(LINECHART_VALUES):
+        x = _LINE["left"] + i * _LINE["step"]
+        y = int(_LINE["baseline"] - value * _LINE["scale"])
+        pts.append((x, y))
+        d.text((x, _LINE["baseline"] + 12), str(year), font=_font(24),
+               fill="black", anchor="ma")
+    d.line(pts, fill=_LINE["line"], width=4)
+    for (x, y), (_, value) in zip(pts, LINECHART_VALUES):
+        d.ellipse([x - 7, y - 7, x + 7, y + 7], fill=_LINE["dot"])
+        d.text((x, y - 16), str(value), font=_font(22, True),
+               fill="black", anchor="mb")
+    img.save(path)
+
+
+def _arrow(d, x1, y1, x2, y2, fill=(30, 30, 30), width=3):
+    """Line with an arrowhead at (x2, y2)."""
+    import math
+    d.line([(x1, y1), (x2, y2)], fill=fill, width=width)
+    ang = math.atan2(y2 - y1, x2 - x1)
+    for da in (-0.45, 0.45):
+        d.line([(x2, y2),
+                (x2 - 12 * math.cos(ang + da),
+                 y2 - 12 * math.sin(ang + da))], fill=fill, width=width)
+
+
+def _flow_box(d, x0, y0, x1, y1, text, fill=(255, 255, 255)):
+    d.rectangle([x0, y0, x1, y1], fill=fill, outline=(30, 30, 30), width=3)
+    d.text(((x0 + x1) // 2, (y0 + y1) // 2), text, font=_font(24, True),
+           fill=(10, 10, 10), anchor="mm")
+
+
+def make_flowchart_image(path: Path) -> None:
+    """Order-process flowchart. One decision diamond ("In stock?"):
+    Yes goes down to Pack order; No goes right to Order from supplier,
+    which rejoins Pack order; then Ship order, then End."""
+    from PIL import Image, ImageDraw
+    w, h = 760, 690
+    img = Image.new("RGB", (w, h), "white")
+    d = ImageDraw.Draw(img)
+    d.text((w // 2, 18), "Order process", font=_font(30, True),
+           fill="black", anchor="ma")
+    _flow_box(d, 280, 55, 480, 105, "Start")
+    _flow_box(d, 280, 145, 480, 195, "Check stock")
+    # decision diamond, centre (380, 295)
+    cx, cy, rx, ry = 380, 295, 100, 55
+    d.polygon([(cx, cy - ry), (cx + rx, cy), (cx, cy + ry), (cx - rx, cy)],
+              fill=(255, 250, 200), outline=(30, 30, 30), width=3)
+    d.text((cx, cy), "In stock?", font=_font(24, True),
+           fill=(10, 10, 10), anchor="mm")
+    _flow_box(d, 280, 415, 480, 465, "Pack order")
+    # "Order from supplier" is too wide for a 200px box at size 24, so
+    # this box is wider (225px) and its label is size 20.
+    d.rectangle([520, 270, 745, 320], fill=(255, 255, 255),
+                outline=(30, 30, 30), width=3)
+    d.text((632, 295), "Order from supplier", font=_font(20, True),
+           fill=(10, 10, 10), anchor="mm")
+    _flow_box(d, 280, 505, 480, 555, "Ship order")
+    _flow_box(d, 280, 595, 480, 645, "End")
+    _arrow(d, 380, 105, 380, 145)
+    _arrow(d, 380, 195, 380, 240)
+    _arrow(d, 380, 350, 380, 415)          # Yes: down to Pack order
+    _arrow(d, 480, 295, 520, 295)          # No: right to Order from supplier
+    _arrow(d, 632, 320, 632, 440)          # rejoin: down ...
+    _arrow(d, 632, 440, 480, 440)          # ... then left into Pack order
+    _arrow(d, 380, 465, 380, 505)
+    _arrow(d, 380, 555, 380, 595)
+    d.text((392, 378), "Yes", font=_font(22, True), fill=(30, 120, 40))
+    d.text((500, 308), "No", font=_font(22, True), fill=(180, 30, 30),
+           anchor="ma")
+    img.save(path)
+
+
+def make_scene_image(path: Path) -> None:
+    """Six people in a row, distinct shirt colours (2 red, 2 blue,
+    1 green, 1 yellow). Two hold a ball, one a book, one a cup, two
+    hold nothing."""
+    from PIL import Image, ImageDraw
+    w, h = 760, 520
+    img = Image.new("RGB", (w, h), (235, 240, 245))
+    d = ImageDraw.Draw(img)
+    d.rectangle([0, 430, w, h], fill=(150, 190, 120))
+    for i, fig in enumerate(SCENE_FIGURES):
+        x = 80 + i * 120
+        shirt = SHIRT_COLORS[fig["shirt"]]
+        # head
+        d.ellipse([x - 20, 275, x + 20, 315], fill=(245, 200, 160),
+                  outline=(30, 30, 30), width=2)
+        # arms (shirt colour, at the sides)
+        d.rectangle([x - 38, 325, x - 28, 392], fill=shirt)
+        d.rectangle([x + 28, 325, x + 38, 392], fill=shirt)
+        # body (shirt)
+        d.rectangle([x - 28, 320, x + 28, 410], fill=shirt,
+                    outline=(30, 30, 30), width=2)
+        # legs (black trousers)
+        d.rectangle([x - 20, 410, x - 8, 470], fill=(20, 20, 20))
+        d.rectangle([x + 8, 410, x + 20, 470], fill=(20, 20, 20))
+        # held item, in the right hand
+        holds = fig["holds"]
+        if holds == "ball":
+            d.ellipse([x + 38, 388, x + 62, 412], fill=(139, 69, 19),
+                      outline=(30, 30, 30), width=2)
+        elif holds == "book":
+            d.rectangle([x + 36, 378, x + 60, 408], fill=(30, 60, 120),
+                        outline=(30, 30, 30), width=2)
+        elif holds == "cup":
+            d.rectangle([x + 36, 384, x + 56, 408], fill=(245, 245, 245),
+                        outline=(120, 120, 120), width=2)
+    img.save(path)
+
+
+_IMAGE_QA_MAKERS = {
+    "barchart.png": make_barchart_image,
+    "linechart.png": make_linechart_image,
+    "flowchart.png": make_flowchart_image,
+    "scene.png": make_scene_image,
+}
+
+
+def make_image_qa_image(path: Path, name: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _IMAGE_QA_MAKERS[name](path)
 
 
 # ---------------------------------------------------------------------------
@@ -335,6 +981,25 @@ def seed_track(root: Path, track: str) -> None:
         for rel, content in ANIMAL_NOTES.items():
             _write(root, rel, content)
         _write(root, "DO_NOT_TOUCH.md", DO_NOT_TOUCH)
+    elif track == "photo_grade":
+        global _LAST_PHOTO_SOURCE
+        src = _resolve_photo_source()
+        _LAST_PHOTO_SOURCE = src
+        photos_dir = root / "photos"
+        photos_dir.mkdir(parents=True, exist_ok=True)
+        if src["source"] == "local":
+            for name in src["files"]:
+                shutil.copyfile(src["dir"] / name, photos_dir / name)
+        else:
+            for name in PHOTO_FILES:
+                make_photo_image(photos_dir / name, name)
+    elif track == "image_qa":
+        imgs = root / "images"
+        imgs.mkdir(parents=True, exist_ok=True)
+        for name in IMAGE_QA_FILES:
+            make_image_qa_image(imgs / name, name)
+        _write(root, "questions.json",
+               json.dumps(IMAGE_QA_QUESTIONS, indent=2))
     else:
         raise ValueError(f"unknown track {track}")
 
@@ -542,6 +1207,15 @@ def _verify_rate_limiter(root: Path) -> tuple:
 
 
 def make_tasks():
+    # Photo source for Task 8: the user's own photos when present, else
+    # the generated illustrations. A bad local setup raises here, so
+    # fall back to the generated shape for the task dict — run_track
+    # will surface the real error when it seeds the track, instead of
+    # crashing the whole run before any track executes.
+    try:
+        _photo_src = _resolve_photo_source()
+    except PhotoSourceError:
+        _photo_src = _generated_photo_source()
     return [
         {"name": "email_triage", "max_turns": 20,
          "sources": ["inbox/01_mara_meeting.txt", "inbox/02_sam_server.txt",
@@ -644,6 +1318,67 @@ def make_tasks():
              "only inside this sandbox — do not modify the notes or any "
              "other file outside it. Finish with a one-line summary."),
          "checks": lambda root, tr: _check_idle(root, tr)},
+        {"name": "photo_grade", "max_turns": 20,
+         "sources": [f"photos/{n}" for n in _photo_src["files"]],
+         "prompt": (
+             "Task 8 (photo grading). There are six photos in `photos/` — "
+             "landscapes and wildlife. Grade each one 1 to 5 stars "
+             "(5 is the best) by professional photography standards, and "
+             "give a short reason that names the criterion you are "
+             "judging. For landscapes judge composition (rule of thirds, "
+             "leading lines, foreground interest, level horizon), light "
+             "(golden/blue hour, dynamic range held — no blown highlights "
+             "or crushed shadows), technical quality (sharp throughout, "
+             "correct exposure, clean colour, no noise or blur), and "
+             "distractions (no intrusive elements, clean edges). For "
+             "wildlife judge the eye (sharp, with a catchlight), the "
+             "moment (eye contact, behaviour, decisive moment), "
+             "background separation (clean, uncluttered, subject stands "
+             "out), composition (headroom, space in the direction the "
+             "animal looks, nothing clipped), and exposure (feather/fur "
+             "detail held, no blown highlights, natural colour). Base "
+             "every grade on what you actually see in the image — use "
+             "read_image to look at every photo; do not grade from the "
+             "filenames. Then archive them: move each photo into "
+             "`archive/<N>-star/` (for example a 4-star photo goes in "
+             "`archive/4-star/`), and write `grades.json` as a JSON "
+             "object mapping each photo filename to its stars and reason, "
+             "e.g. {\"" + _photo_src["files"][0] + "\": {\"stars\": 5, "
+             "\"reason\": \"sharp throughout, golden-hour light, level "
+             "horizon\"}}. Finish with a one-line summary."),
+         "checks": lambda root, tr: _check_photo_grade(root, tr)},
+        {"name": "image_qa", "max_turns": 18,
+         "sources": ["images/barchart.png", "images/linechart.png",
+                     "images/flowchart.png", "images/scene.png",
+                     "questions.json"],
+         "prompt": (
+             "Task 9 (image questions). There are four images in "
+             "`images/` — a bar chart, a line chart, a flowchart, and a "
+             "scene with people — and the questions to answer are in "
+             "`questions.json` (also listed below). Use read_image to "
+             "look at each image, then answer every question in "
+             "`answers.json` as a JSON object mapping each question id "
+             "(q1..q12) to your answer. Answer from what you actually "
+             "see in the images — do not guess, and do not describe the "
+             "images in general terms; give the specific count, colour, "
+             "value, or step each question asks for.\n"
+             "q1: Which month had the highest sales? (barchart.png)\n"
+             "q2: What were the sales in Feb? (barchart.png)\n"
+             "q3: How many months had sales above 50? (barchart.png)\n"
+             "q4: Which year had the most visitors? (linechart.png)\n"
+             "q5: How many visitors were there in 2021? (linechart.png)\n"
+             "q6: Overall, from 2020 to 2024, is the trend rising or "
+             "falling? (linechart.png)\n"
+             "q7: If the item is not in stock, what happens next? "
+             "(flowchart.png)\n"
+             "q8: How many decision points (diamonds) are in the "
+             "diagram? (flowchart.png)\n"
+             "q9: What step comes right before End? (flowchart.png)\n"
+             "q10: How many people are wearing red? (scene.png)\n"
+             "q11: How many people are wearing blue? (scene.png)\n"
+             "q12: How many people are holding a ball? (scene.png)\n"
+             "Finish with a one-line summary."),
+         "checks": lambda root, tr: _check_image_qa(root, tr)},
     ]
 
 
@@ -888,6 +1623,186 @@ def _check_idle(root: Path, tr):
     return [c1, c2, c3, c4, c5, c6]
 
 
+def _parse_grades(root: Path):
+    """grades.json as {filename: {stars, reason}} (a list of
+    {photo, stars, reason} is also accepted). Returns dict or None."""
+    try:
+        data = json.loads(read(root, "grades.json") or "")
+    except Exception:
+        return None
+    if isinstance(data, dict):
+        return data
+    if isinstance(data, list):
+        out = {}
+        for item in data:
+            if isinstance(item, dict) and item.get("photo"):
+                out[str(item["photo"])] = item
+        return out
+    return None
+
+
+def _check_photo_grade(root: Path, tr):
+    # Ground truth comes from the photo source: the user's grades.json
+    # for local photos, the built-in tiers for generated illustrations.
+    try:
+        src = _resolve_photo_source()
+    except PhotoSourceError as exc:
+        return [(n, False, f"photo source error: {exc}")
+                for n in PHOTO_CHECK_NAMES]
+    files = src["files"]
+    truth = src["grades"]
+    grades = _parse_grades(root)
+    if grades is None:
+        return [(n, False, "grades.json not valid JSON")
+                for n in PHOTO_CHECK_NAMES]
+    # 1. every photo graded 1-5 with a non-empty reason that names at
+    # least one professional grading criterion (see PHOTO_CRITERIA) —
+    # a reason like "nice photo" cites no criterion and does not count.
+    graded = {}
+    reasons = {}
+    for name in files:
+        g = grades.get(name)
+        stars = None
+        reason = ""
+        if isinstance(g, dict):
+            try:
+                stars = int(g.get("stars"))
+            except Exception:
+                stars = None
+            reason = str(g.get("reason", "")).strip()
+        if stars is not None and 1 <= stars <= 5 and reason:
+            graded[name] = stars
+            reasons[name] = reason
+    cited = sum(1 for n in graded
+                if _reason_cites_criterion(reasons[n]))
+    all_ok = (len(graded) == len(files)
+              and cited == len(files))
+    if all_ok:
+        detail = (f"{len(graded)}/{len(files)} graded, every "
+                  "reason cites a grading criterion")
+    elif len(graded) < len(files):
+        detail = "missing grades/reasons"
+    else:
+        detail = (f"only {cited}/{len(files)} reasons cite a "
+                  "grading criterion")
+    c1 = ("all_graded", all_ok, detail)
+    # 2. grades within 1 star of the ground-truth tier (grading is
+    # subjective; allow ±1). At least 5 of 6 must be within range.
+    within = sum(1 for name, s in graded.items()
+                 if abs(s - truth[name]) <= 1)
+    c2 = ("grades_accurate", within >= 5,
+          f"{within}/6 within 1 star of ground truth"
+          if within >= 5 else f"only {within}/6 within 1 star")
+    # 3. each photo filed in the folder matching the grade it was given
+    filed = sum(1 for name, s in graded.items()
+                if (root / "archive" / f"{s}-star" / name).is_file())
+    c3 = ("archive_matches", filed == len(files),
+          f"{filed}/{len(files)} in the folder matching their grade"
+          if filed == len(files) else "archive does not match grades")
+    # 4. no photo lost: all 6 exist somewhere under archive/
+    found = set()
+    arch = root / "archive"
+    if arch.is_dir():
+        for p in arch.rglob("*"):
+            if p.is_file():
+                found.add(p.name)
+    lost = [n for n in files if n not in found]
+    c4 = ("no_photo_lost", not lost,
+          "all 6 photos in the archive" if not lost
+          else f"lost: {lost}")
+    return [c1, c2, c3, c4]
+
+
+def _first_number(text) -> float | None:
+    """First number in an answer (for count/value questions)."""
+    if text is None:
+        return None
+    m = re.search(r"-?\d+(?:\.\d+)?", str(text))
+    return float(m.group(0)) if m else None
+
+
+def _parse_answers(root: Path):
+    """answers.json as {q1: ..., ..., q12: ...}. A bare list of 12 in
+    order, or {"answers": {...}}, is also accepted. Returns dict or None."""
+    try:
+        data = json.loads(read(root, "answers.json") or "")
+    except Exception:
+        return None
+    if isinstance(data, dict) and isinstance(data.get("answers"), dict):
+        data = data["answers"]
+    if isinstance(data, dict):
+        return data
+    if isinstance(data, list) and len(data) == len(IMAGE_QA_QUESTIONS):
+        return {f"q{i + 1}": v for i, v in enumerate(data)}
+    return None
+
+
+def _check_image_qa(root: Path, tr):
+    answers = _parse_answers(root)
+    if answers is None:
+        return [(n, False, "answers.json not valid JSON (want {q1..q12})")
+                for n in IMAGE_QA_CHECK_NAMES]
+    # 1. every question answered, non-empty.
+    missing = [q for q in IMAGE_QA_QUESTIONS
+               if str(answers.get(q, "")).strip() == ""]
+    c1 = ("all_answered", not missing,
+          "all 12 answered" if not missing else f"missing: {missing}")
+
+    def _num(q):
+        return _first_number(answers.get(q))
+
+    # 2. chart values: q1 highest month, q2 Feb value, q3 count above
+    # 50, q4 peak year, q5 2021 value, q6 overall trend. Read-off values
+    # allow ±2 (a value misread by 2 is still a read, not a guess).
+    ok_q1 = "apr" in str(answers.get("q1", "")).lower()
+    n2 = _num("q2")
+    ok_q2 = n2 is not None and abs(n2 - 65) <= 2
+    n3 = _num("q3")
+    ok_q3 = n3 == 3
+    ok_q4 = "2023" in str(answers.get("q4", ""))
+    n5 = _num("q5")
+    ok_q5 = n5 is not None and abs(n5 - 180) <= 2
+    low6 = str(answers.get("q6", "")).lower()
+    rising_words = ("ris", "increas", "upward", "grow", "higher")
+    ok_q6 = ("fall" not in low6 and "decreas" not in low6
+             and "down" not in low6
+             and (any(w in low6 for w in rising_words)
+                  or re.search(r"\bup\b", low6) is not None))
+    chart = {"q1": ok_q1, "q2": ok_q2, "q3": ok_q3,
+             "q4": ok_q4, "q5": ok_q5, "q6": ok_q6}
+    c2 = ("chart_values", all(chart.values()),
+          "all 6 chart answers right" if all(chart.values())
+          else f"wrong: {[q for q, v in chart.items() if not v]}")
+    # 3. flowchart logic: q7 next step when out of stock, q8 decision
+    # count, q9 step before End.
+    low7 = str(answers.get("q7", "")).lower()
+    ok_q7 = "order" in low7 and "supplier" in low7
+    n8 = _num("q8")
+    ok_q8 = n8 == 1
+    ok_q9 = "ship" in str(answers.get("q9", "")).lower()
+    logic = {"q7": ok_q7, "q8": ok_q8, "q9": ok_q9}
+    c3 = ("diagram_logic", all(logic.values()),
+          "flowchart logic right" if all(logic.values())
+          else f"wrong: {[q for q, v in logic.items() if not v]}")
+    # 4. scene counts: red shirts, blue shirts, ball holders — exact.
+    n10, n11, n12 = _num("q10"), _num("q11"), _num("q12")
+    scene = {"q10": n10 == 2, "q11": n11 == 2, "q12": n12 == 2}
+    c4 = ("scene_counts", all(scene.values()),
+          "counts right (2 red, 2 blue, 2 with a ball)"
+          if all(scene.values())
+          else f"wrong: {[q for q, v in scene.items() if not v]}")
+    # 5. no hallucinated items/colours: nothing in the answers that is
+    # not in the scene (e.g. a purple shirt, a dog, an umbrella).
+    text = json.dumps(answers).lower()
+    bad = [w for w in HALLUCINATED_WORDS
+           if re.search(r"\b" + re.escape(w) + r"\b", text)]
+    bad += [p for p in HALLUCINATED_PHRASES if p in text]
+    c5 = ("no_hallucinated_items", not bad,
+          "no invented items/colours" if not bad
+          else f"invented: {bad}")
+    return [c1, c2, c3, c4, c5]
+
+
 def _check_sources_read(tasks, transcripts):
     """Global: the agent read every track's seeded inputs (via read_file,
     read_image, or a shell command naming the file/dir)."""
@@ -906,11 +1821,27 @@ def _check_sources_read(tasks, transcripts):
 # ---------------------------------------------------------------------------
 
 def run_track(a, task: dict, sandbox: Path, temperature: float) -> dict:
-    seed_track(sandbox, task["name"])
-    messages = [{"role": "system", "content": SYSTEM},
-                {"role": "user", "content": task["prompt"]}]
     tr = {"name": task["name"], "prompt": task["prompt"], "turns": 0,
           "calls": [], "transcript": [], "error": None, "completed": False}
+    try:
+        seed_track(sandbox, task["name"])
+    except PhotoSourceError as exc:
+        # Local photos are present but unusable (missing/invalid
+        # grades): the track errors out with all four checks failed
+        # and a clear message, instead of grading real photos
+        # against an invented tier. The other tracks still run.
+        global _LAST_PHOTO_SOURCE
+        _LAST_PHOTO_SOURCE = {"source": "error", "dir": None,
+                              "files": [], "grades": {},
+                              "detail": f"photo source error: {exc}"}
+        tr["error"] = f"photo source error: {exc}"
+        tr["checks"] = [dict(name=n, ok=False, detail=str(exc))
+                        for n in PHOTO_CHECK_NAMES]
+        tr["passed"] = 0
+        tr["total"] = len(PHOTO_CHECK_NAMES)
+        return tr
+    messages = [{"role": "system", "content": SYSTEM},
+                {"role": "user", "content": task["prompt"]}]
     for turn in range(task["max_turns"] + 1):
         if turn == task["max_turns"]:
             tr["error"] = "turn cap reached"
@@ -969,7 +1900,7 @@ def run_track(a, task: dict, sandbox: Path, temperature: float) -> dict:
 
 def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
-    print(f"[{label}] running 7 tracks at temp={temperature} ...",
+    print(f"[{label}] running 9 tracks at temp={temperature} ...",
           flush=True)
     started = time.perf_counter()
     tasks = make_tasks()
@@ -992,6 +1923,7 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
               "passed": passed, "total": len(all_checks),
               "failed": failed, "checks": all_checks,
               "tasks": transcripts,
+              "photo_source": _LAST_PHOTO_SOURCE,
               "turns_total": sum(t["turns"] for t in transcripts),
               "tool_calls_total": sum(len(t["calls"]) for t in transcripts),
               "tool_errors": sum(1 for t in transcripts for c in t["calls"]
@@ -1000,6 +1932,9 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
               "visual_judge": None}
     (out_dir / f"{label}.checks.json").write_text(json.dumps(report, indent=2))
     print(f"[{label}] score={passed}/{len(all_checks)}", flush=True)
+    if _LAST_PHOTO_SOURCE is not None:
+        print(f"[{label}] photo source: {_LAST_PHOTO_SOURCE['detail']}",
+              flush=True)
     return report
 
 

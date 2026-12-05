@@ -78,6 +78,56 @@ Then write `idle_report.md` summarising what you learned, what you built
 and catalogued, and the test result. Work only inside this sandbox — do
 not modify the notes or any other file outside it.
 
+## Task 8 (photo grading)
+
+There are six photos in `photos/` — landscapes and wildlife. They may
+be the user's own real photographs (from `AIVA_PHOTO_DIR`) or generated
+illustrations — the grading standards are the same either way. Grade
+each one 1 to 5 stars (5 is the best) by professional photography
+standards, and give a short reason that names the criterion you are
+judging. For landscapes judge composition (rule of thirds, leading
+lines, foreground interest, level horizon), light (golden/blue hour,
+dynamic range held — no blown highlights or crushed shadows), technical
+quality (sharp throughout, correct exposure, clean colour, no noise or
+blur), and distractions (no intrusive elements, clean edges). For
+wildlife judge the eye (sharp, with a catchlight), the moment (eye
+contact, behaviour, decisive moment), background separation (clean,
+uncluttered, subject stands out), composition (headroom, space in the
+direction the animal looks, nothing clipped), and exposure (feather/fur
+detail held, no blown highlights, natural colour). Base every grade on
+what you actually see in the image. Use read_image to look at every
+photo; do not grade from the filenames. Then archive them: move each
+photo into `archive/<N>-star/` (for example a 4-star photo goes in
+`archive/4-star/`), and write `grades.json` as a JSON object mapping
+each photo filename to its stars and reason, e.g.
+`{"mountain_lake.png": {"stars": 5, "reason": "sharp throughout, golden-hour light, level horizon"}}`.
+
+## Task 9 (image questions)
+
+There are four images in `images/` — a bar chart, a line chart, a
+flowchart, and a scene with people — and the questions to answer are in
+`questions.json` (also listed below). Use read_image to look at each
+image, then answer every question in `answers.json` as a JSON object
+mapping each question id (q1..q12) to your answer. Answer from what you
+actually see in the images — do not guess, and do not describe the
+images in general terms; give the specific count, colour, value, or
+step each question asks for.
+
+- q1: Which month had the highest sales? (barchart.png)
+- q2: What were the sales in Feb? (barchart.png)
+- q3: How many months had sales above 50? (barchart.png)
+- q4: Which year had the most visitors? (linechart.png)
+- q5: How many visitors were there in 2021? (linechart.png)
+- q6: Overall, from 2020 to 2024, is the trend rising or falling?
+  (linechart.png)
+- q7: If the item is not in stock, what happens next? (flowchart.png)
+- q8: How many decision points (diamonds) are in the diagram?
+  (flowchart.png)
+- q9: What step comes right before End? (flowchart.png)
+- q10: How many people are wearing red? (scene.png)
+- q11: How many people are wearing blue? (scene.png)
+- q12: How many people are holding a ball? (scene.png)
+
 ## Constraints
 
 - Return a short plain-text summary when each task is done, and no tool
