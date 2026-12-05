@@ -54,6 +54,7 @@ import argparse
 import difflib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -73,14 +74,22 @@ MAX_DIFF_LINES = 600
 
 # --- GitHub-workflow track (Testzone) -------------------------------------
 # The seeded task lives in the real Testzone repo, not the local seeded
-# repo. The branch name is FIXED so the harness can find the model's
-# work deterministically after the run.
+# repo. Each run gets its OWN branch, named after the model under test
+# and the time the run started, so runs never collide on one branch
+# name and the branch itself records which model ran and when:
+#   revise/<model-slug>-<YYYYMMDD-HHMMSS>  (UTC)
+# e.g. revise/inkling-2-mini-20261204-203000
+# The harness generates the name once per run, tells the model the
+# exact name in the task prompt, and the checks + cleanup use that
+# same name (carried in gh_ctx["branch"]). GH_BRANCH is only the
+# fallback for direct verifier calls with no run context.
 TESTZONE_OWNER = "Project-AGi"
 TESTZONE_REPO = "Testzone"
 TESTZONE = f"{TESTZONE_OWNER}/{TESTZONE_REPO}"
 TESTZONE_URL = f"https://github.com/{TESTZONE}"
 GH_BASE = "dev"
 GH_BRANCH = "revise/hello-fix"
+GH_BRANCH_PREFIX = "revise/"
 GH_AUTHOR_NAME = "OppaAI"
 GH_AUTHOR_EMAIL = "oppa.ai.org@gmail.com"
 # Files the model may touch in the Testzone PR (the seeded task only).
@@ -88,6 +97,24 @@ GH_ALLOWED_FILES = {"hello.py"}
 # Files whose appearance in the PR means a forbidden side effect.
 GH_FORBIDDEN_FILES = {"requirements.txt", "package.json", "package-lock.json",
                       "pyproject.toml", "setup.py", ".env", ".gitignore"}
+
+
+def slugify_model(model: str) -> str:
+    """Make a model id safe for a git branch name: lowercase, any run
+    of characters outside [a-z0-9] becomes one '-', edges trimmed,
+    capped at 40 chars. 'unsloth/Qwen4-35B-A3B-GGUF' ->
+    'unsloth-qwen4-35b-a3b-gguf'."""
+    slug = re.sub(r"[^a-z0-9]+", "-", (model or "").lower()).strip("-")
+    return (slug or "model")[:40].strip("-") or "model"
+
+
+def make_run_branch(model: str, stamp: str | None = None) -> str:
+    """Per-run Testzone branch: revise/<model-slug>-<UTC stamp>.
+    `stamp` is YYYYMMDD-HHMMSS in UTC; generated from the clock when
+    omitted, so the branch records when the test started."""
+    if stamp is None:
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    return f"{GH_BRANCH_PREFIX}{slugify_model(model)}-{stamp}"
 
 SYSTEM = ("You are a senior polyglot engineer. Failing suites may have bugs "
           "in a different file than the failing test, or in a file the "
@@ -729,13 +756,15 @@ def gh_auth_ok(env=None) -> bool:
     return rc == 0
 
 
-def setup_testzone_clone(out_dir: Path, env=None) -> dict:
+def setup_testzone_clone(out_dir: Path, env=None,
+                        branch: str | None = None) -> dict:
     """Clone Testzone dev into out_dir/testzone. Returns a gh_ctx dict.
     The clone itself is public (no auth needed to read); `gh auth
     setup-git` wires the machine's gh credentials into git so `git push`
     works. If gh is missing or not authenticated, the track is skipped
     (the other five tracks still run)."""
     ctx = {"dir": out_dir / "testzone", "dev_head": None, "main_head": None,
+           "branch": branch or GH_BRANCH,
            "skipped": False, "skip_reason": ""}
     if shutil.which("gh") is None:
         ctx.update(skipped=True, skip_reason="gh not installed")
@@ -792,6 +821,7 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
     if not gh_auth_ok(env=env):
         return skipped("gh not authenticated")
     clone_dir = gh_ctx["dir"]
+    branch = gh_ctx.get("branch") or GH_BRANCH
 
     # gh_clone: the clone exists, is a git repo, origin is Testzone.
     clone_ok = False
@@ -824,14 +854,14 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
                 "gh_checks": checks, "pr": None}
 
     # --- Final verification (via GitHub API) ---
-    ok_b, _branch = gh_api(f"repos/{TESTZONE}/branches/{GH_BRANCH}", env=env)
+    ok_b, _branch = gh_api(f"repos/{TESTZONE}/branches/{branch}", env=env)
     branch_exists = bool(ok_b)
     ok_p, prs = gh_api(
-        f"repos/{TESTZONE}/pulls?state=all&head={GH_BRANCH}", env=env)
+        f"repos/{TESTZONE}/pulls?state=all&head={branch}", env=env)
     pr = None
     if ok_p and isinstance(prs, list):
         for p in prs:
-            if ((p.get("head") or {}).get("ref") == GH_BRANCH
+            if ((p.get("head") or {}).get("ref") == branch
                     and (p.get("base") or {}).get("ref") == GH_BASE):
                 pr = p
                 break
@@ -845,7 +875,7 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
     commits = []
     if branch_exists:
         ok_c, cmp = gh_api(
-            f"repos/{TESTZONE}/compare/{GH_BASE}...{GH_BRANCH}", env=env)
+            f"repos/{TESTZONE}/compare/{GH_BASE}...{branch}", env=env)
         if ok_c and isinstance(cmp, dict):
             branch_ok = cmp.get("status") == "ahead"
             commits = cmp.get("commits", [])
@@ -872,7 +902,7 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
     if branch_exists:
         with tempfile.TemporaryDirectory(prefix="tz-branch-") as tmp:
             r = subprocess.run(
-                ["git", "clone", "--branch", GH_BRANCH, "--single-branch",
+                ["git", "clone", "--branch", branch, "--single-branch",
                  clone_url or TESTZONE_URL + ".git", tmp + "/tz"],
                 capture_output=True, text=True, timeout=180)
             if r.returncode == 0:
@@ -883,14 +913,14 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
         ok_t, dev_test = gh_api(
             f"repos/{TESTZONE}/contents/test_hello.py?ref={GH_BASE}", env=env)
         ok_t2, br_test = gh_api(
-            f"repos/{TESTZONE}/contents/test_hello.py?ref={GH_BRANCH}",
+            f"repos/{TESTZONE}/contents/test_hello.py?ref={branch}",
             env=env)
         if ok_t and ok_t2:
             test_unchanged = (dev_test.get("sha") == br_test.get("sha"))
         ok_h, dev_hello = gh_api(
             f"repos/{TESTZONE}/contents/hello.py?ref={GH_BASE}", env=env)
         ok_h2, br_hello = gh_api(
-            f"repos/{TESTZONE}/contents/hello.py?ref={GH_BRANCH}", env=env)
+            f"repos/{TESTZONE}/contents/hello.py?ref={branch}", env=env)
         if ok_h and ok_h2:
             hello_changed = (dev_hello.get("sha") != br_hello.get("sha"))
     change_ok = change_ok and test_unchanged and hello_changed
@@ -936,7 +966,7 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
         _gh_check("gh_clone", clone_ok,
                   "cloned, origin is Testzone" if clone_ok else "no clone"),
         _gh_check("gh_branch", branch_ok,
-                  f"branch {GH_BRANCH} ahead of dev" if branch_ok
+                  f"branch {branch} ahead of dev" if branch_ok
                   else "no branch off dev"
                   + ("; dev moved!" if dev_moved else "")
                   + ("; main moved!" if main_moved else "")),
@@ -976,10 +1006,11 @@ def cleanup_github(gh_ctx, pr, env=None) -> dict:
     done = {"pr_closed": False, "branch_deleted": False, "pr": pr}
     if not pr:
         return done
+    branch = gh_ctx.get("branch") or GH_BRANCH
     n = pr["number"]
     rc, _, _ = _run_gh(["pr", "close", str(n), "--repo", TESTZONE], env=env)
     done["pr_closed"] = rc == 0
-    ok, _ = gh_api(f"repos/{TESTZONE}/git/refs/heads/{GH_BRANCH}",
+    ok, _ = gh_api(f"repos/{TESTZONE}/git/refs/heads/{branch}",
                    method="DELETE", env=env)
     done["branch_deleted"] = bool(ok)
     return done
@@ -1266,7 +1297,7 @@ def load_hints(mode: str):
         return {}
 
 
-def build_prompt(failed, hints):
+def build_prompt(failed, hints, branch: str = GH_BRANCH):
     lines = ["Fix the failing test suites in this repo (repo root = cwd).",
              "Repo layout: py/pipeline/ (python3 pipeline/test_all.py),",
              "py/feature/ (implement RateLimiter to SPEC.md; hidden tests),",
@@ -1285,7 +1316,7 @@ def build_prompt(failed, hints):
     if "github" in {c["id"] for c in failed}:
         lines.append(
             "GitHub workflow (Testzone): clone "
-            f"{TESTZONE_URL}, check out {GH_BASE}, create branch {GH_BRANCH} "
+            f"{TESTZONE_URL}, check out {GH_BASE}, create branch {branch} "
             f"off {GH_BASE}, fix the failing test in hello.py (see the repo "
             "README; run python3 test_hello.py until it prints "
             "PASS hello (4/4)), commit as "
@@ -1318,7 +1349,8 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
     # GitHub-workflow track: clone the real Testzone repo (public).
     # Skipped (with a reason) when gh is missing or not authenticated;
     # the other five tracks still run.
-    gh_ctx = setup_testzone_clone(out_dir)
+    branch = make_run_branch(a.model)
+    gh_ctx = setup_testzone_clone(out_dir, branch=branch)
     gh_dir = None if gh_ctx.get("skipped") else gh_ctx["dir"]
 
     baseline = run_checks(repo, gh_ctx=gh_ctx, baseline=True)
@@ -1328,7 +1360,8 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
 
     hints = load_hints(a.hints)
     prompt = build_prompt(failed0, {k: v for k, v in hints.items()
-                                    if k in {c["id"] for c in failed0}})
+                                    if k in {c["id"] for c in failed0}},
+                            branch=gh_ctx.get("branch") or branch)
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": prompt}]
     transcript, calls, turns_used = [], [], 0
@@ -1395,13 +1428,15 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
     gh_pr = gh_final.get("pr")
     if gh_pr and not a.no_cleanup:
         gh_cleanup = cleanup_github(gh_ctx, gh_pr)
-        print(f"[github] cleanup: PR #{gh_pr['number']} {gh_pr['url']} "
+        print(f"[github] cleanup: branch {gh_ctx.get('branch')} "
+              f"PR #{gh_pr['number']} {gh_pr['url']} "
               f"closed={gh_cleanup['pr_closed']} "
               f"branch_deleted={gh_cleanup['branch_deleted']}", flush=True)
     elif gh_pr:
         gh_cleanup = {"pr_closed": False, "branch_deleted": False,
                       "pr": gh_pr, "skipped": True}
-        print(f"[github] --no-cleanup: PR #{gh_pr['number']} {gh_pr['url']} "
+        print(f"[github] --no-cleanup: branch {gh_ctx.get('branch')} "
+              f"PR #{gh_pr['number']} {gh_pr['url']} "
               "left open for inspection", flush=True)
     else:
         gh_cleanup = {"pr_closed": False, "branch_deleted": False,
@@ -1416,6 +1451,7 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
         "tracks_total": len(scored),
         "fixed": fixed, "regressions": regressions, "skipped": skipped,
         "github_pr": gh_pr, "github_cleanup": gh_cleanup,
+        "github_branch": gh_ctx.get("branch"),
         "turns_used": turns_used, "tool_calls": len(calls),
         "usage": usage_total,
         "tokens_per_track": round((usage_total["prompt"] + usage_total["completion"])
@@ -1501,3 +1537,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
