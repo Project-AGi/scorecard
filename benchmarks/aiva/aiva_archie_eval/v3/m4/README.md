@@ -19,7 +19,7 @@ From the scorecard repo root on dev:
 ```sh
 python benchmarks/aiva/aiva_archie_eval/v3/m4/explainer_eval.py \
   --base-url <openai-compatible /v1> --model <alias> \
-  --output benchmarks/aiva/aiva_archie_eval/v3/m4/results/<label> \
+  --output benchmarks/aiva/aiva_archie_eval/v3/results/<model>/m4 \
   --label <label>
 ```
 
@@ -43,4 +43,4 @@ click through the controls, review against `rubric.md`, then fill
 
 ## Results
 
-Per-model results live in [RESULTS.md](RESULTS.md).
+Per-model results live in [../RESULTS.md](../RESULTS.md) (combined M1–M5 table).

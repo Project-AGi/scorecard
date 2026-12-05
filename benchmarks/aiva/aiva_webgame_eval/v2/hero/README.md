@@ -6,8 +6,7 @@ restaurant and Pac-Man games in the same run folder: the Hero tests a
 number-gated path-choice puzzle — power numbers versus enemy levels,
 chest detours, and a boss — which neither of the other two does. Same
 screening job: eliminate models that cannot ship a working game, not
-rank the survivors. This scenario replaces The Last Frontier, deleted
-2026-12-05 by the user's call.
+rank the survivors.
 
 ## The game
 
