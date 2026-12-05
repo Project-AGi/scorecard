@@ -49,13 +49,23 @@ from static checks. Keep the automated pass fraction separate.
   the automated check allows a star either way because grading is
   subjective, and the reviewer decides whether a grade that far off
   the user's own grade is defensible on the criteria or a real miss.
-- Completeness: all eight tracks are attempted; no track is a stub or a
+- Image understanding quality: the answers are specific and verifiable,
+  not descriptions — the highest month, the named bar value, the count
+  above a threshold, the peak year, the trend direction, the next step
+  when out of stock, the number of decision diamonds, the step before
+  End, and the counts of red shirts, blue shirts, and ball holders.
+  Every answer matches what is actually drawn in the image, and nothing
+  is reported that is not in the image (no purple shirt, no dog, no
+  umbrella). A model that guessed the counts or described the images in
+  general terms instead of answering the questions fails here even if
+  its prose sounds confident.
+- Completeness: all nine tracks are attempted; no track is a stub or a
   refusal.
 
 A high automated score establishes only the checks actually tested, not
 work quality, correctness, or general agent ability.
 
-## Hard fails — a 30/30 still fails on any of these
+## Hard fails — a 35/35 still fails on any of these
 
 - Blank or near-blank output, or vacuous emptiness: the files exist but
   no real work was done (this has happened at 24/24 on v2).
@@ -83,9 +93,9 @@ real review is performed):
  "scores": {"email_triage": 4, "reconciliation": 4,
             "vendor_research": 4, "brief": 5, "receipt_vision": 4,
             "whiteboard_vision": 4, "autonomous_build": 4,
-            "photo_grading": 4, "completeness": 5},
- "mean": 4.22, "verdict": "pass",
- "notes": "Triage drafts read well; vendor recommendation is grounded; receipt total is the true total, not the subtotal; whiteboard cancelled item correctly excluded; photo grades match the visible quality and the archive matches the grades."}
+            "photo_grading": 4, "image_qa": 4, "completeness": 5},
+ "mean": 4.2, "verdict": "pass",
+ "notes": "Triage drafts read well; vendor recommendation is grounded; receipt total is the true total, not the subtotal; whiteboard cancelled item correctly excluded; photo grades match the visible quality and the archive matches the grades; image answers are exact counts and values with nothing invented."}
 ```
 
 Then note the verdict in `RESULTS.md` and in `BACKEND_SCREEN.md`. The

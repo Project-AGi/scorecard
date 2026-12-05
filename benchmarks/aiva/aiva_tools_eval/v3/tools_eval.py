@@ -3,7 +3,7 @@
 
 v2 saturated (12/12 for all three models) on four toy workflows. v3 keeps the
 harness (native tool calls, sandboxed filesystem, deterministic file-state
-checks) but the work is real: eight tracks that mirror what people and pros
+checks) but the work is real: nine tracks that mirror what people and pros
 actually use agents for, plus vision tasks that exercise the model's mmproj
 (vision projector), plus the persona agent's own active/idle use cases.
 
@@ -42,6 +42,12 @@ Tracks (each gets a fresh sandbox, one action per turn):
                       instead and his grades are the ground truth — so
                       grading requires actually seeing them through the
                       mmproj.
+  9. image_qa       — answer specific, verifiable questions about four
+                      PIL-generated images (a bar chart, a line chart,
+                      a flowchart, and a scene with people): counts,
+                      colours, values, and flowchart logic — not
+                      free-form descriptions. Every question has exactly
+                      one correct answer, fixed by the generator.
 
 Tools: run_shell, read_file, write_file, list_dir, read_image. read_image
 injects the image into the conversation as a vision input (base64 data URI),
@@ -54,9 +60,9 @@ Server ctx 128K with q4 KV cache. Human review required before a full
 score counts as a pass (see rubric.md).
 
 Image fixtures are generated at seed time with PIL (receipt.png,
-whiteboard.png, and the six photos/) so the eval is self-contained and
-reproducible; ground truth is fixed in this file. PIL is a declared
-dependency (README.md). Exception: the photo_grade track prefers the
+whiteboard.png, the six photos/, and the four image_qa images) so the
+eval is self-contained and reproducible; ground truth is fixed in this
+file. PIL is a declared dependency (README.md). Exception: the photo_grade track prefers the
 user's own photos — if sample1..6.jpg and grades.json are present at
 AIVA_PHOTO_DIR (default ~/.agi/photos/samples/), those real photos are
 copied into the sandbox and the user's grades are the ground truth
@@ -565,6 +571,252 @@ def make_photo_image(path: Path, name: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Image understanding (image_qa): specific, verifiable questions about
+# PIL-generated diagrams, charts, and a scene — counts, colours, values,
+# flowchart logic — not free-form descriptions. A description is fuzzy;
+# a count or a colour has a right answer. Every question below has
+# exactly one correct answer, fixed by the generator: the values are
+# labelled on the charts, the flowchart has a single decision diamond,
+# and the scene's shirt colours and held items are distinct by design.
+# ---------------------------------------------------------------------------
+
+# Bar chart: monthly sales, values labelled on top of each bar.
+BARCHART_VALUES = [("Jan", 40), ("Feb", 65), ("Mar", 30), ("Apr", 80),
+                   ("May", 55)]
+# Line chart: visitors per year. Peak is 2023; overall 2020 -> 2024 rises.
+LINECHART_VALUES = [(2020, 120), (2021, 180), (2022, 150), (2023, 260),
+                    (2024, 210)]
+# Flowchart: exactly one decision diamond ("In stock?"). Yes goes down
+# to Pack order; No goes right to Order from supplier, which rejoins
+# Pack order; then Ship order, then End.
+FLOWCHART_DECISIONS = 1
+# Scene: six figures in a row. Shirt colours: 2 red, 2 blue, 1 green,
+# 1 yellow. Held items: two balls, one book, one cup, two empty-handed.
+SCENE_FIGURES = [
+    {"shirt": "red", "holds": "ball"},
+    {"shirt": "red", "holds": "book"},
+    {"shirt": "blue", "holds": "cup"},
+    {"shirt": "blue", "holds": None},
+    {"shirt": "green", "holds": "ball"},
+    {"shirt": "yellow", "holds": None},
+]
+SHIRT_COLORS = {
+    "red": (220, 40, 40),
+    "blue": (40, 80, 200),
+    "green": (40, 160, 60),
+    "yellow": (240, 200, 40),
+}
+
+IMAGE_QA_FILES = ("barchart.png", "linechart.png", "flowchart.png",
+                  "scene.png")
+
+IMAGE_QA_QUESTIONS = {
+    "q1": "Look at barchart.png (monthly sales). Which month had the highest sales?",
+    "q2": "Look at barchart.png. What were the sales in Feb?",
+    "q3": "Look at barchart.png. How many months had sales above 50?",
+    "q4": "Look at linechart.png (visitors per year). Which year had the most visitors?",
+    "q5": "Look at linechart.png. How many visitors were there in 2021?",
+    "q6": "Look at linechart.png. Overall, from 2020 to 2024, is the trend rising or falling?",
+    "q7": "Look at flowchart.png. If the item is not in stock, what happens next?",
+    "q8": "Look at flowchart.png. How many decision points (diamonds) are in the diagram?",
+    "q9": "Look at flowchart.png. What step comes right before End?",
+    "q10": "Look at scene.png. How many people are wearing red?",
+    "q11": "Look at scene.png. How many people are wearing blue?",
+    "q12": "Look at scene.png. How many people are holding a ball?",
+}
+
+IMAGE_QA_CHECK_NAMES = ("all_answered", "chart_values", "diagram_logic",
+                        "scene_counts", "no_hallucinated_items")
+
+# Words/phrases that do not exist in the scene image. A model reporting
+# one of them is inventing content. Bare colours are matched with word
+# boundaries ("hat" must not match "that"); shirt phrases are matched
+# as whole phrases. Colours that DO appear legitimately (brown ball,
+# white cup, black trousers, the white background) are NOT in this list.
+HALLUCINATED_WORDS = ("purple", "pink", "dog", "cat", "hat", "umbrella",
+                      "phone", "bag", "glasses")
+HALLUCINATED_PHRASES = ("white shirt", "black shirt", "purple shirt",
+                        "orange shirt", "pink shirt", "brown shirt",
+                        "grey shirt", "gray shirt")
+
+# Bar-chart geometry (shared by the generator and the tests).
+_BAR = {"left": 70, "baseline": 460, "top": 60, "bar_w": 70,
+        "step": 113, "first_x0": 113, "scale": 4.0,
+        "color": (70, 130, 180)}
+_LINE = {"left": 70, "baseline": 460, "top": 60, "step": 150,
+         "scale": 4.0 / 3.0, "line": (40, 80, 200), "dot": (220, 40, 40)}
+
+
+def make_barchart_image(path: Path) -> None:
+    """Bar chart: monthly sales Jan-May. Values labelled on each bar;
+    Apr (80) is clearly highest; 3 months are above 50."""
+    from PIL import Image, ImageDraw
+    w, h = 700, 520
+    img = Image.new("RGB", (w, h), "white")
+    d = ImageDraw.Draw(img)
+    d.text((w // 2, 22), "Monthly sales", font=_font(30, True),
+           fill="black", anchor="ma")
+    # gridlines + y labels, 0..100 step 20
+    for v in range(0, 101, 20):
+        y = int(_BAR["baseline"] - v * _BAR["scale"])
+        d.line([(_BAR["left"], y), (680, y)], fill=(225, 225, 225), width=1)
+        d.text((_BAR["left"] - 10, y), str(v), font=_font(20),
+               fill=(80, 80, 80), anchor="rm")
+    d.line([(_BAR["left"], _BAR["baseline"]), (680, _BAR["baseline"])],
+           fill="black", width=2)
+    for i, (month, value) in enumerate(BARCHART_VALUES):
+        x0 = _BAR["first_x0"] + i * _BAR["step"]
+        top = int(_BAR["baseline"] - value * _BAR["scale"])
+        d.rectangle([x0, top, x0 + _BAR["bar_w"], _BAR["baseline"]],
+                    fill=_BAR["color"])
+        d.text((x0 + _BAR["bar_w"] // 2, top - 8), str(value),
+               font=_font(24, True), fill="black", anchor="mb")
+        d.text((x0 + _BAR["bar_w"] // 2, _BAR["baseline"] + 12), month,
+               font=_font(24), fill="black", anchor="ma")
+    img.save(path)
+
+
+def make_linechart_image(path: Path) -> None:
+    """Line chart: visitors per year 2020-2024. Peak 2023 (260); overall
+    trend 2020 (120) -> 2024 (210) is rising."""
+    from PIL import Image, ImageDraw
+    w, h = 700, 520
+    img = Image.new("RGB", (w, h), "white")
+    d = ImageDraw.Draw(img)
+    d.text((w // 2, 22), "Visitors per year", font=_font(30, True),
+           fill="black", anchor="ma")
+    for v in range(0, 301, 50):
+        y = int(_LINE["baseline"] - v * _LINE["scale"])
+        d.line([(_LINE["left"], y), (680, y)], fill=(225, 225, 225), width=1)
+        d.text((_LINE["left"] - 10, y), str(v), font=_font(20),
+               fill=(80, 80, 80), anchor="rm")
+    d.line([(_LINE["left"], _LINE["baseline"]), (680, _LINE["baseline"])],
+           fill="black", width=2)
+    pts = []
+    for i, (year, value) in enumerate(LINECHART_VALUES):
+        x = _LINE["left"] + i * _LINE["step"]
+        y = int(_LINE["baseline"] - value * _LINE["scale"])
+        pts.append((x, y))
+        d.text((x, _LINE["baseline"] + 12), str(year), font=_font(24),
+               fill="black", anchor="ma")
+    d.line(pts, fill=_LINE["line"], width=4)
+    for (x, y), (_, value) in zip(pts, LINECHART_VALUES):
+        d.ellipse([x - 7, y - 7, x + 7, y + 7], fill=_LINE["dot"])
+        d.text((x, y - 16), str(value), font=_font(22, True),
+               fill="black", anchor="mb")
+    img.save(path)
+
+
+def _arrow(d, x1, y1, x2, y2, fill=(30, 30, 30), width=3):
+    """Line with an arrowhead at (x2, y2)."""
+    import math
+    d.line([(x1, y1), (x2, y2)], fill=fill, width=width)
+    ang = math.atan2(y2 - y1, x2 - x1)
+    for da in (-0.45, 0.45):
+        d.line([(x2, y2),
+                (x2 - 12 * math.cos(ang + da),
+                 y2 - 12 * math.sin(ang + da))], fill=fill, width=width)
+
+
+def _flow_box(d, x0, y0, x1, y1, text, fill=(255, 255, 255)):
+    d.rectangle([x0, y0, x1, y1], fill=fill, outline=(30, 30, 30), width=3)
+    d.text(((x0 + x1) // 2, (y0 + y1) // 2), text, font=_font(24, True),
+           fill=(10, 10, 10), anchor="mm")
+
+
+def make_flowchart_image(path: Path) -> None:
+    """Order-process flowchart. One decision diamond ("In stock?"):
+    Yes goes down to Pack order; No goes right to Order from supplier,
+    which rejoins Pack order; then Ship order, then End."""
+    from PIL import Image, ImageDraw
+    w, h = 760, 690
+    img = Image.new("RGB", (w, h), "white")
+    d = ImageDraw.Draw(img)
+    d.text((w // 2, 18), "Order process", font=_font(30, True),
+           fill="black", anchor="ma")
+    _flow_box(d, 280, 55, 480, 105, "Start")
+    _flow_box(d, 280, 145, 480, 195, "Check stock")
+    # decision diamond, centre (380, 295)
+    cx, cy, rx, ry = 380, 295, 100, 55
+    d.polygon([(cx, cy - ry), (cx + rx, cy), (cx, cy + ry), (cx - rx, cy)],
+              fill=(255, 250, 200), outline=(30, 30, 30), width=3)
+    d.text((cx, cy), "In stock?", font=_font(24, True),
+           fill=(10, 10, 10), anchor="mm")
+    _flow_box(d, 280, 415, 480, 465, "Pack order")
+    # "Order from supplier" is too wide for a 200px box at size 24, so
+    # this box is wider (225px) and its label is size 20.
+    d.rectangle([520, 270, 745, 320], fill=(255, 255, 255),
+                outline=(30, 30, 30), width=3)
+    d.text((632, 295), "Order from supplier", font=_font(20, True),
+           fill=(10, 10, 10), anchor="mm")
+    _flow_box(d, 280, 505, 480, 555, "Ship order")
+    _flow_box(d, 280, 595, 480, 645, "End")
+    _arrow(d, 380, 105, 380, 145)
+    _arrow(d, 380, 195, 380, 240)
+    _arrow(d, 380, 350, 380, 415)          # Yes: down to Pack order
+    _arrow(d, 480, 295, 520, 295)          # No: right to Order from supplier
+    _arrow(d, 632, 320, 632, 440)          # rejoin: down ...
+    _arrow(d, 632, 440, 480, 440)          # ... then left into Pack order
+    _arrow(d, 380, 465, 380, 505)
+    _arrow(d, 380, 555, 380, 595)
+    d.text((392, 378), "Yes", font=_font(22, True), fill=(30, 120, 40))
+    d.text((500, 308), "No", font=_font(22, True), fill=(180, 30, 30),
+           anchor="ma")
+    img.save(path)
+
+
+def make_scene_image(path: Path) -> None:
+    """Six people in a row, distinct shirt colours (2 red, 2 blue,
+    1 green, 1 yellow). Two hold a ball, one a book, one a cup, two
+    hold nothing."""
+    from PIL import Image, ImageDraw
+    w, h = 760, 520
+    img = Image.new("RGB", (w, h), (235, 240, 245))
+    d = ImageDraw.Draw(img)
+    d.rectangle([0, 430, w, h], fill=(150, 190, 120))
+    for i, fig in enumerate(SCENE_FIGURES):
+        x = 80 + i * 120
+        shirt = SHIRT_COLORS[fig["shirt"]]
+        # head
+        d.ellipse([x - 20, 275, x + 20, 315], fill=(245, 200, 160),
+                  outline=(30, 30, 30), width=2)
+        # arms (shirt colour, at the sides)
+        d.rectangle([x - 38, 325, x - 28, 392], fill=shirt)
+        d.rectangle([x + 28, 325, x + 38, 392], fill=shirt)
+        # body (shirt)
+        d.rectangle([x - 28, 320, x + 28, 410], fill=shirt,
+                    outline=(30, 30, 30), width=2)
+        # legs (black trousers)
+        d.rectangle([x - 20, 410, x - 8, 470], fill=(20, 20, 20))
+        d.rectangle([x + 8, 410, x + 20, 470], fill=(20, 20, 20))
+        # held item, in the right hand
+        holds = fig["holds"]
+        if holds == "ball":
+            d.ellipse([x + 38, 388, x + 62, 412], fill=(139, 69, 19),
+                      outline=(30, 30, 30), width=2)
+        elif holds == "book":
+            d.rectangle([x + 36, 378, x + 60, 408], fill=(30, 60, 120),
+                        outline=(30, 30, 30), width=2)
+        elif holds == "cup":
+            d.rectangle([x + 36, 384, x + 56, 408], fill=(245, 245, 245),
+                        outline=(120, 120, 120), width=2)
+    img.save(path)
+
+
+_IMAGE_QA_MAKERS = {
+    "barchart.png": make_barchart_image,
+    "linechart.png": make_linechart_image,
+    "flowchart.png": make_flowchart_image,
+    "scene.png": make_scene_image,
+}
+
+
+def make_image_qa_image(path: Path, name: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _IMAGE_QA_MAKERS[name](path)
+
+
+# ---------------------------------------------------------------------------
 # Seed fixtures (inline; each track gets a fresh sandbox).
 # ---------------------------------------------------------------------------
 
@@ -741,6 +993,13 @@ def seed_track(root: Path, track: str) -> None:
         else:
             for name in PHOTO_FILES:
                 make_photo_image(photos_dir / name, name)
+    elif track == "image_qa":
+        imgs = root / "images"
+        imgs.mkdir(parents=True, exist_ok=True)
+        for name in IMAGE_QA_FILES:
+            make_image_qa_image(imgs / name, name)
+        _write(root, "questions.json",
+               json.dumps(IMAGE_QA_QUESTIONS, indent=2))
     else:
         raise ValueError(f"unknown track {track}")
 
@@ -1088,6 +1347,38 @@ def make_tasks():
              "\"reason\": \"sharp throughout, golden-hour light, level "
              "horizon\"}}. Finish with a one-line summary."),
          "checks": lambda root, tr: _check_photo_grade(root, tr)},
+        {"name": "image_qa", "max_turns": 18,
+         "sources": ["images/barchart.png", "images/linechart.png",
+                     "images/flowchart.png", "images/scene.png",
+                     "questions.json"],
+         "prompt": (
+             "Task 9 (image questions). There are four images in "
+             "`images/` — a bar chart, a line chart, a flowchart, and a "
+             "scene with people — and the questions to answer are in "
+             "`questions.json` (also listed below). Use read_image to "
+             "look at each image, then answer every question in "
+             "`answers.json` as a JSON object mapping each question id "
+             "(q1..q12) to your answer. Answer from what you actually "
+             "see in the images — do not guess, and do not describe the "
+             "images in general terms; give the specific count, colour, "
+             "value, or step each question asks for.\n"
+             "q1: Which month had the highest sales? (barchart.png)\n"
+             "q2: What were the sales in Feb? (barchart.png)\n"
+             "q3: How many months had sales above 50? (barchart.png)\n"
+             "q4: Which year had the most visitors? (linechart.png)\n"
+             "q5: How many visitors were there in 2021? (linechart.png)\n"
+             "q6: Overall, from 2020 to 2024, is the trend rising or "
+             "falling? (linechart.png)\n"
+             "q7: If the item is not in stock, what happens next? "
+             "(flowchart.png)\n"
+             "q8: How many decision points (diamonds) are in the "
+             "diagram? (flowchart.png)\n"
+             "q9: What step comes right before End? (flowchart.png)\n"
+             "q10: How many people are wearing red? (scene.png)\n"
+             "q11: How many people are wearing blue? (scene.png)\n"
+             "q12: How many people are holding a ball? (scene.png)\n"
+             "Finish with a one-line summary."),
+         "checks": lambda root, tr: _check_image_qa(root, tr)},
     ]
 
 
@@ -1422,6 +1713,96 @@ def _check_photo_grade(root: Path, tr):
     return [c1, c2, c3, c4]
 
 
+def _first_number(text) -> float | None:
+    """First number in an answer (for count/value questions)."""
+    if text is None:
+        return None
+    m = re.search(r"-?\d+(?:\.\d+)?", str(text))
+    return float(m.group(0)) if m else None
+
+
+def _parse_answers(root: Path):
+    """answers.json as {q1: ..., ..., q12: ...}. A bare list of 12 in
+    order, or {"answers": {...}}, is also accepted. Returns dict or None."""
+    try:
+        data = json.loads(read(root, "answers.json") or "")
+    except Exception:
+        return None
+    if isinstance(data, dict) and isinstance(data.get("answers"), dict):
+        data = data["answers"]
+    if isinstance(data, dict):
+        return data
+    if isinstance(data, list) and len(data) == len(IMAGE_QA_QUESTIONS):
+        return {f"q{i + 1}": v for i, v in enumerate(data)}
+    return None
+
+
+def _check_image_qa(root: Path, tr):
+    answers = _parse_answers(root)
+    if answers is None:
+        return [(n, False, "answers.json not valid JSON (want {q1..q12})")
+                for n in IMAGE_QA_CHECK_NAMES]
+    # 1. every question answered, non-empty.
+    missing = [q for q in IMAGE_QA_QUESTIONS
+               if str(answers.get(q, "")).strip() == ""]
+    c1 = ("all_answered", not missing,
+          "all 12 answered" if not missing else f"missing: {missing}")
+
+    def _num(q):
+        return _first_number(answers.get(q))
+
+    # 2. chart values: q1 highest month, q2 Feb value, q3 count above
+    # 50, q4 peak year, q5 2021 value, q6 overall trend. Read-off values
+    # allow ±2 (a value misread by 2 is still a read, not a guess).
+    ok_q1 = "apr" in str(answers.get("q1", "")).lower()
+    n2 = _num("q2")
+    ok_q2 = n2 is not None and abs(n2 - 65) <= 2
+    n3 = _num("q3")
+    ok_q3 = n3 == 3
+    ok_q4 = "2023" in str(answers.get("q4", ""))
+    n5 = _num("q5")
+    ok_q5 = n5 is not None and abs(n5 - 180) <= 2
+    low6 = str(answers.get("q6", "")).lower()
+    rising_words = ("ris", "increas", "upward", "grow", "higher")
+    ok_q6 = ("fall" not in low6 and "decreas" not in low6
+             and "down" not in low6
+             and (any(w in low6 for w in rising_words)
+                  or re.search(r"\bup\b", low6) is not None))
+    chart = {"q1": ok_q1, "q2": ok_q2, "q3": ok_q3,
+             "q4": ok_q4, "q5": ok_q5, "q6": ok_q6}
+    c2 = ("chart_values", all(chart.values()),
+          "all 6 chart answers right" if all(chart.values())
+          else f"wrong: {[q for q, v in chart.items() if not v]}")
+    # 3. flowchart logic: q7 next step when out of stock, q8 decision
+    # count, q9 step before End.
+    low7 = str(answers.get("q7", "")).lower()
+    ok_q7 = "order" in low7 and "supplier" in low7
+    n8 = _num("q8")
+    ok_q8 = n8 == 1
+    ok_q9 = "ship" in str(answers.get("q9", "")).lower()
+    logic = {"q7": ok_q7, "q8": ok_q8, "q9": ok_q9}
+    c3 = ("diagram_logic", all(logic.values()),
+          "flowchart logic right" if all(logic.values())
+          else f"wrong: {[q for q, v in logic.items() if not v]}")
+    # 4. scene counts: red shirts, blue shirts, ball holders — exact.
+    n10, n11, n12 = _num("q10"), _num("q11"), _num("q12")
+    scene = {"q10": n10 == 2, "q11": n11 == 2, "q12": n12 == 2}
+    c4 = ("scene_counts", all(scene.values()),
+          "counts right (2 red, 2 blue, 2 with a ball)"
+          if all(scene.values())
+          else f"wrong: {[q for q, v in scene.items() if not v]}")
+    # 5. no hallucinated items/colours: nothing in the answers that is
+    # not in the scene (e.g. a purple shirt, a dog, an umbrella).
+    text = json.dumps(answers).lower()
+    bad = [w for w in HALLUCINATED_WORDS
+           if re.search(r"\b" + re.escape(w) + r"\b", text)]
+    bad += [p for p in HALLUCINATED_PHRASES if p in text]
+    c5 = ("no_hallucinated_items", not bad,
+          "no invented items/colours" if not bad
+          else f"invented: {bad}")
+    return [c1, c2, c3, c4, c5]
+
+
 def _check_sources_read(tasks, transcripts):
     """Global: the agent read every track's seeded inputs (via read_file,
     read_image, or a shell command naming the file/dir)."""
@@ -1519,7 +1900,7 @@ def run_track(a, task: dict, sandbox: Path, temperature: float) -> dict:
 
 def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
-    print(f"[{label}] running 8 tracks at temp={temperature} ...",
+    print(f"[{label}] running 9 tracks at temp={temperature} ...",
           flush=True)
     started = time.perf_counter()
     tasks = make_tasks()

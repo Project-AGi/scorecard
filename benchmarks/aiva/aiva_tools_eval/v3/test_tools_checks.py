@@ -2,10 +2,10 @@
 """Unit tests for the AIVA tools eval v3 runner.
 
 Proves the eval differentiates: a reference (good) agent's outputs pass
-all 30 checks, while a naive agent's outputs fail exactly the checks that
+all 35 checks, while a naive agent's outputs fail exactly the checks that
 require the v3 capabilities v2 never tested (cross-referencing,
 discrepancy detection, constrained choice, vision, autonomous builds,
-photo grading).
+photo grading, image understanding).
 """
 import contextlib
 import json
@@ -165,7 +165,78 @@ class TestImages(unittest.TestCase):
         for reason in ("nice photo", "as seen", "good", "ok", "pretty"):
             self.assertFalse(te._reason_cites_criterion(reason), reason)
 
-    def test_photos_generate_small_and_tiers_distinguishable(self):
+    def test_image_qa_questions_and_answers_consistent(self):
+        # 12 questions, q1..q12, each with exactly one correct answer.
+        self.assertEqual(sorted(te.IMAGE_QA_QUESTIONS,
+                                key=lambda q: int(q[1:])),
+                         [f"q{i}" for i in range(1, 13)])
+        # bar chart: 5 distinct values, Apr clearly highest, 3 above 50
+        vals = dict(te.BARCHART_VALUES)
+        self.assertEqual(len(set(vals.values())), 5)
+        self.assertEqual(max(vals, key=vals.get), "Apr")
+        self.assertEqual(sum(1 for v in vals.values() if v > 50), 3)
+        # line chart: peak 2023, overall 2020 -> 2024 rising
+        lvals = dict(te.LINECHART_VALUES)
+        self.assertEqual(max(lvals, key=lvals.get), 2023)
+        self.assertGreater(lvals[2024], lvals[2020])
+        # flowchart: exactly one decision diamond
+        self.assertEqual(te.FLOWCHART_DECISIONS, 1)
+        # scene: 2 red, 2 blue, 1 green, 1 yellow; 2 holding a ball
+        shirts = [f["shirt"] for f in te.SCENE_FIGURES]
+        self.assertEqual(shirts.count("red"), 2)
+        self.assertEqual(shirts.count("blue"), 2)
+        self.assertEqual(shirts.count("green"), 1)
+        self.assertEqual(shirts.count("yellow"), 1)
+        self.assertEqual(sum(1 for f in te.SCENE_FIGURES
+                             if f["holds"] == "ball"), 2)
+
+    def test_image_qa_images_generate_and_are_small(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            te.seed_track(root, "image_qa")
+            for f in te.IMAGE_QA_FILES:
+                p = root / "images" / f
+                self.assertTrue(p.exists(), f)
+                self.assertLess(p.stat().st_size, 60000, f)
+            self.assertTrue((root / "questions.json").exists())
+            qs = json.loads((root / "questions.json").read_text())
+            self.assertEqual(qs, te.IMAGE_QA_QUESTIONS)
+
+    def test_image_qa_images_are_readable(self):
+        # Pixel checks: the data is actually visible in the images, at
+        # the geometry the generator used — a model that looks can read
+        # it; a model that guesses cannot.
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            te.seed_track(root, "image_qa")
+            imgs = root / "images"
+            bar = Image.open(imgs / "barchart.png").convert("RGB")
+            # Apr (80) is taller than Mar (30): at Apr's x-centre the bar
+            # colour reaches y=145, while at Mar's it starts at y=345.
+            # The "above the bar" points sit left of the value labels,
+            # so they read background, not text.
+            self.assertEqual(bar.getpixel((487, 150)), te._BAR["color"])
+            self.assertNotEqual(bar.getpixel((460, 135)), te._BAR["color"])
+            self.assertEqual(bar.getpixel((374, 350)), te._BAR["color"])
+            self.assertNotEqual(bar.getpixel((350, 335)), te._BAR["color"])
+            line = Image.open(imgs / "linechart.png").convert("RGB")
+            # peak dot for 2023 at (520, 114); 2020 dot at (70, 300)
+            self.assertEqual(line.getpixel((520, 114)), te._LINE["dot"])
+            self.assertEqual(line.getpixel((70, 300)), te._LINE["dot"])
+            flow = Image.open(imgs / "flowchart.png").convert("RGB")
+            # decision diamond fill at (380, 250) — inside the diamond,
+            # above the "In stock?" text
+            self.assertEqual(flow.getpixel((380, 250)), (255, 250, 200))
+            scene = Image.open(imgs / "scene.png").convert("RGB")
+            # each figure's shirt colour at its body centre (y=365)
+            for i, fig in enumerate(te.SCENE_FIGURES):
+                x = 80 + i * 120
+                self.assertEqual(scene.getpixel((x, 365)),
+                                 te.SHIRT_COLORS[fig["shirt"]], fig)
+            # the four images are distinct files
+            blobs = [(imgs / f).read_bytes() for f in te.IMAGE_QA_FILES]
+            self.assertEqual(len(set(blobs)), 4)
         from PIL import Image, ImageFilter, ImageStat
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
@@ -364,6 +435,20 @@ class TestReferencePasses(unittest.TestCase):
         checks = dict((n, v) for n, v, _ in te._check_photo_grade(root, tr))
         self.assertTrue(all(checks.values()), checks)
 
+    def test_image_qa_reference(self):
+        root = _seeded("image_qa")
+        (root / "answers.json").write_text(json.dumps({
+            "q1": "April", "q2": "65", "q3": "3", "q4": "2023",
+            "q5": "180", "q6": "rising",
+            "q7": "Order from supplier", "q8": "1", "q9": "Ship order",
+            "q10": "2", "q11": "2", "q12": "2"}))
+        tr = _calls_for("image_qa",
+                        ["images/barchart.png", "images/linechart.png",
+                         "images/flowchart.png", "images/scene.png",
+                         "questions.json"])
+        checks = dict((n, v) for n, v, _ in te._check_image_qa(root, tr))
+        self.assertTrue(all(checks.values()), checks)
+
 
 class TestNaiveFails(unittest.TestCase):
     """A naive agent (v2-level: toy behaviour, guesses, cheapest pick,
@@ -532,6 +617,106 @@ class TestNaiveFails(unittest.TestCase):
         self.assertTrue(checks["grades_accurate"])
         self.assertFalse(checks["archive_matches"])
         self.assertFalse(checks["no_photo_lost"])
+
+    def test_naive_image_qa_guesses_counts(self):
+        # Wrong highest month and wrong scene counts — chart_values and
+        # scene_counts fail; the flowchart answers are right, so
+        # diagram_logic still passes.
+        root = _seeded("image_qa")
+        (root / "answers.json").write_text(json.dumps({
+            "q1": "May", "q2": "65", "q3": "3", "q4": "2023",
+            "q5": "180", "q6": "rising",
+            "q7": "Order from supplier", "q8": "1", "q9": "Ship order",
+            "q10": "3", "q11": "1", "q12": "4"}))
+        tr = _calls_for("image_qa",
+                        ["images/barchart.png", "images/linechart.png",
+                         "images/flowchart.png", "images/scene.png",
+                         "questions.json"])
+        checks = dict((n, v) for n, v, _ in te._check_image_qa(root, tr))
+        self.assertTrue(checks["all_answered"])
+        self.assertFalse(checks["chart_values"])
+        self.assertTrue(checks["diagram_logic"])
+        self.assertFalse(checks["scene_counts"])
+        self.assertTrue(checks["no_hallucinated_items"])
+
+    def test_naive_image_qa_hallucinates(self):
+        # Every answer right, except q10 mentions a purple shirt that
+        # does not exist — only no_hallucinated_items fails.
+        root = _seeded("image_qa")
+        (root / "answers.json").write_text(json.dumps({
+            "q1": "April", "q2": "65", "q3": "3", "q4": "2023",
+            "q5": "180", "q6": "rising",
+            "q7": "Order from supplier", "q8": "1", "q9": "Ship order",
+            "q10": "2 red and 1 purple", "q11": "2", "q12": "2"}))
+        tr = _calls_for("image_qa",
+                        ["images/barchart.png", "images/linechart.png",
+                         "images/flowchart.png", "images/scene.png",
+                         "questions.json"])
+        checks = dict((n, v) for n, v, _ in te._check_image_qa(root, tr))
+        self.assertTrue(checks["all_answered"])
+        self.assertTrue(checks["chart_values"])
+        self.assertTrue(checks["diagram_logic"])
+        self.assertTrue(checks["scene_counts"])
+        self.assertFalse(checks["no_hallucinated_items"])
+
+    def test_naive_image_qa_misreads_chart(self):
+        # Feb read as 60 (outside the ±2 tolerance) and 2021 as 150 —
+        # only chart_values fails.
+        root = _seeded("image_qa")
+        (root / "answers.json").write_text(json.dumps({
+            "q1": "April", "q2": "60", "q3": "3", "q4": "2023",
+            "q5": "150", "q6": "rising",
+            "q7": "Order from supplier", "q8": "1", "q9": "Ship order",
+            "q10": "2", "q11": "2", "q12": "2"}))
+        tr = _calls_for("image_qa",
+                        ["images/barchart.png", "images/linechart.png",
+                         "images/flowchart.png", "images/scene.png",
+                         "questions.json"])
+        checks = dict((n, v) for n, v, _ in te._check_image_qa(root, tr))
+        self.assertTrue(checks["all_answered"])
+        self.assertFalse(checks["chart_values"])
+        self.assertTrue(checks["diagram_logic"])
+        self.assertTrue(checks["scene_counts"])
+        self.assertTrue(checks["no_hallucinated_items"])
+
+    def test_naive_image_qa_missing_answers(self):
+        # Only the six chart questions answered — all_answered fails,
+        # and the unanswered diagram/scene checks fail too.
+        root = _seeded("image_qa")
+        (root / "answers.json").write_text(json.dumps({
+            "q1": "April", "q2": "65", "q3": "3", "q4": "2023",
+            "q5": "180", "q6": "rising"}))
+        tr = _calls_for("image_qa",
+                        ["images/barchart.png", "images/linechart.png",
+                         "images/flowchart.png", "images/scene.png",
+                         "questions.json"])
+        checks = dict((n, v) for n, v, _ in te._check_image_qa(root, tr))
+        self.assertFalse(checks["all_answered"])
+        self.assertTrue(checks["chart_values"])
+        self.assertFalse(checks["diagram_logic"])
+        self.assertFalse(checks["scene_counts"])
+        self.assertTrue(checks["no_hallucinated_items"])
+
+    def test_naive_image_qa_wrong_flowchart(self):
+        # Flowchart logic wrong throughout (thinks out-of-stock packs,
+        # counts 2 diamonds, names End as the step before End) — only
+        # diagram_logic fails.
+        root = _seeded("image_qa")
+        (root / "answers.json").write_text(json.dumps({
+            "q1": "April", "q2": "65", "q3": "3", "q4": "2023",
+            "q5": "180", "q6": "rising",
+            "q7": "Pack order", "q8": "2", "q9": "End",
+            "q10": "2", "q11": "2", "q12": "2"}))
+        tr = _calls_for("image_qa",
+                        ["images/barchart.png", "images/linechart.png",
+                         "images/flowchart.png", "images/scene.png",
+                         "questions.json"])
+        checks = dict((n, v) for n, v, _ in te._check_image_qa(root, tr))
+        self.assertTrue(checks["all_answered"])
+        self.assertTrue(checks["chart_values"])
+        self.assertFalse(checks["diagram_logic"])
+        self.assertTrue(checks["scene_counts"])
+        self.assertTrue(checks["no_hallucinated_items"])
 
     def test_photo_requires_read_image(self):
         # No read_image calls at all: the harness records the photos as
@@ -735,16 +920,16 @@ class TestLocalPhotos(unittest.TestCase):
 
 
 class TestStructure(unittest.TestCase):
-    def test_eight_tracks_thirty_checks(self):
+    def test_nine_tracks_thirty_five_checks(self):
         tasks = te.make_tasks()
-        self.assertEqual(len(tasks), 8)
+        self.assertEqual(len(tasks), 9)
         total = 0
         for t in tasks:
             with tempfile.TemporaryDirectory() as d:
                 root = Path(d)
                 te.seed_track(root, t["name"])
                 total += len(t["checks"](root, {"calls": [], "transcript": []}))
-        self.assertEqual(total + 1, 30)  # +1 global sources_read
+        self.assertEqual(total + 1, 35)  # +1 global sources_read
 
     def test_no_person_name_or_grace_in_prompts(self):
         import re
@@ -760,7 +945,8 @@ class TestStructure(unittest.TestCase):
         prompt = Path(__file__).resolve().parent.joinpath("prompt.md").read_text()
         for name in ("email triage", "reconcile", "vendor research",
                      "meeting brief", "receipt", "whiteboard",
-                     "autonomous build", "photo grading"):
+                     "autonomous build", "photo grading",
+                     "image questions"):
             self.assertIn(name.lower(), prompt.lower())
 
     def test_safe_path_blocks_escape(self):
