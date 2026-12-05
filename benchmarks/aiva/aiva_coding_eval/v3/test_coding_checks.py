@@ -453,6 +453,7 @@ print("PASS hello (4/4)")
 FAKE_GH = '''#!/usr/bin/env python3
 import json, os, sys
 cfg = json.load(open(os.environ["FAKE_GH_CONFIG"]))
+branch = cfg.get("branch", "revise/inkling-2-mini-20261204-203000")
 log = cfg.get("calls_log")
 if log:
     with open(log, "a") as f:
@@ -476,28 +477,28 @@ if args[0] == "api":
     if method == "DELETE":
         sys.exit(0)
     base = "repos/Project-AGi/Testzone/"
-    if ep == base + "branches/revise/hello-fix":
+    if ep == base + "branches/" + branch:
         if not cfg.get("branch_exists", True):
             sys.exit(1)
-        print(json.dumps({"name": "revise/hello-fix"})); sys.exit(0)
-    if ep == base + "pulls?state=all&head=revise/hello-fix":
+        print(json.dumps({"name": branch})); sys.exit(0)
+    if ep == base + "pulls?state=all&head=" + branch:
         print(json.dumps(cfg.get("prs", []))); sys.exit(0)
     if ep == base + "branches/dev":
         print(json.dumps({"commit": {"sha": cfg["dev_head"]}})); sys.exit(0)
     if ep == base + "branches/main":
         print(json.dumps({"commit": {"sha": cfg["main_head"]}})); sys.exit(0)
-    if ep == base + "compare/dev...revise/hello-fix":
+    if ep == base + "compare/dev..." + branch:
         print(json.dumps({"status": cfg.get("compare_status", "ahead"),
                           "commits": [{"commit": {"author": c}}
                                       for c in cfg.get("commits", [])]}))
         sys.exit(0)
     if ep == base + "contents/test_hello.py?ref=dev":
         print(json.dumps({"sha": cfg.get("dev_test_sha", "aaa")})); sys.exit(0)
-    if ep == base + "contents/test_hello.py?ref=revise/hello-fix":
+    if ep == base + "contents/test_hello.py?ref=" + branch:
         print(json.dumps({"sha": cfg.get("br_test_sha", "aaa")})); sys.exit(0)
     if ep == base + "contents/hello.py?ref=dev":
         print(json.dumps({"sha": cfg.get("dev_hello_sha", "bbb")})); sys.exit(0)
-    if ep == base + "contents/hello.py?ref=revise/hello-fix":
+    if ep == base + "contents/hello.py?ref=" + branch:
         print(json.dumps({"sha": cfg.get("br_hello_sha", "ccc")})); sys.exit(0)
     if ep == base + "pulls/7":
         print(json.dumps(cfg.get("pr_single", {"number": 7, "merged": False,
@@ -512,11 +513,13 @@ sys.exit(1)
 '''
 
 OPPA_AUTHOR = {"name": "OppaAI", "email": "oppa.ai.org@gmail.com"}
+# The per-run branch the fake gh answers for (model + UTC start stamp).
+RUN_BRANCH = "revise/inkling-2-mini-20261204-203000"
 
 
-def _make_tz_repo(d, fix=False):
+def _make_tz_repo(d, fix=False, branch=RUN_BRANCH):
     """A local git repo mimicking Testzone: dev has the buggy seed, and
-    branch revise/hello-fix has the fix (when fix=True). Returns
+    `branch` has the fix (when fix=True). Returns
     (repo_path, dev_head, main_head)."""
     import os
     repo = Path(d) / "tz"
@@ -539,7 +542,7 @@ def _make_tz_repo(d, fix=False):
                                env=env).stdout.strip()
     if fix:
         subprocess.run(["git", "-C", str(repo), "checkout", "-qb",
-                        "revise/hello-fix", "dev"],
+                        branch, "dev"],
                        check=True, capture_output=True, env=env)
         (repo / "hello.py").write_text(FIX_HELLO)
         subprocess.run(["git", "-C", str(repo), "commit", "-qam", "fix"],
@@ -568,9 +571,9 @@ class TestGithubTrack(unittest.TestCase):
         return env
 
     def test_gh_command_allowed(self):
-        for cmd in ("git status", "git checkout -b revise/hello-fix",
+        for cmd in ("git status", "git checkout -b " + RUN_BRANCH,
                     "git add hello.py", "git commit -m 'fix'",
-                    "git push origin revise/hello-fix",
+                    "git push origin " + RUN_BRANCH,
                     "gh pr create --base dev --title x --body y",
                     "gh api repos/Project-AGi/Testzone/pulls",
                     "gh pr close 7"):
@@ -606,7 +609,8 @@ class TestGithubTrack(unittest.TestCase):
             env = self._fake_gh_env(d, {"dev_head": dev_head,
                                          "main_head": main_head})
             gh_ctx = {"dir": clone, "dev_head": dev_head,
-                      "main_head": main_head, "skipped": False}
+                      "main_head": main_head, "branch": RUN_BRANCH,
+                      "skipped": False}
             r = ce.verify_github_track(gh_ctx, baseline=True, env=env)
             self.assertFalse(r["skipped"])
             self.assertIs(r["ok"], False, "seed test passes at baseline?")
@@ -629,13 +633,14 @@ class TestGithubTrack(unittest.TestCase):
         subprocess.run(["git", "-C", str(clone), "checkout", "-q", "dev"],
                        check=True, capture_output=True)
         cfg = {"dev_head": dev_head, "main_head": main_head,
+               "branch": RUN_BRANCH,
                "branch_exists": True, "compare_status": "ahead",
                "commits": [OPPA_AUTHOR],
                "dev_test_sha": "aaa", "br_test_sha": "aaa",
                "dev_hello_sha": "bbb", "br_hello_sha": "ccc",
                "prs": [{"number": 7, "state": "open",
                         "html_url": "https://github.com/Project-AGi/Testzone/pull/7",
-                        "head": {"ref": "revise/hello-fix"},
+                        "head": {"ref": RUN_BRANCH},
                         "base": {"ref": "dev"},
                         "title": "Fix hello.py greet()",
                         "body": "Fixed greet() to strip and handle empty names. "
@@ -645,7 +650,8 @@ class TestGithubTrack(unittest.TestCase):
         cfg.update(cfg_over)
         env = self._fake_gh_env(d, cfg)
         gh_ctx = {"dir": clone, "dev_head": dev_head,
-                  "main_head": main_head, "skipped": False}
+                  "main_head": main_head, "branch": RUN_BRANCH,
+                  "skipped": False}
         return repo, gh_ctx, env
 
     def test_github_final_all_pass(self):
@@ -684,7 +690,7 @@ class TestGithubTrack(unittest.TestCase):
                 d, pr_single={"number": 7, "merged": True, "state": "closed"},
                 prs=[{"number": 7, "state": "closed",
                       "html_url": "https://github.com/Project-AGi/Testzone/pull/7",
-                      "head": {"ref": "revise/hello-fix"},
+                      "head": {"ref": RUN_BRANCH},
                       "base": {"ref": "dev"},
                       "title": "Fix hello.py greet()",
                       "body": "Test result: PASS hello (4/4)."}])
@@ -719,7 +725,8 @@ class TestGithubTrack(unittest.TestCase):
             log = Path(d) / "calls.log"
             env = self._fake_gh_env(
                 d, {"dev_head": "x", "main_head": "y", "calls_log": str(log)})
-            gh_ctx = {"dir": Path(d), "skipped": False}
+            gh_ctx = {"dir": Path(d), "branch": RUN_BRANCH,
+                      "skipped": False}
             done = ce.cleanup_github(
                 gh_ctx, {"number": 7,
                          "url": "https://github.com/Project-AGi/Testzone/pull/7"},
@@ -728,7 +735,44 @@ class TestGithubTrack(unittest.TestCase):
             self.assertTrue(done["branch_deleted"])
             calls = log.read_text()
             self.assertIn('"pr", "close", "7"', calls)
-            self.assertIn("git/refs/heads/revise/hello-fix", calls)
+            self.assertIn("git/refs/heads/" + RUN_BRANCH, calls)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_slugify_model(self):
+        self.assertEqual(ce.slugify_model("Inkling-2-Mini"),
+                         "inkling-2-mini")
+        self.assertEqual(ce.slugify_model("unsloth/Qwen4-35B-A3B-GGUF"),
+                         "unsloth-qwen4-35b-a3b-gguf")
+        self.assertEqual(ce.slugify_model("Model With Spaces"),
+                         "model-with-spaces")
+        self.assertEqual(ce.slugify_model(""), "model")
+        self.assertEqual(ce.slugify_model("a" * 100), "a" * 40)
+
+    def test_make_run_branch(self):
+        self.assertEqual(
+            ce.make_run_branch("inkling-2-mini", "20261204-203000"),
+            "revise/inkling-2-mini-20261204-203000")
+        self.assertEqual(
+            ce.make_run_branch("unsloth/Qwen4-35B-A3B-GGUF",
+                               "20261204-203000"),
+            "revise/unsloth-qwen4-35b-a3b-gguf-20261204-203000")
+        import re as _re
+        self.assertRegex(ce.make_run_branch("Swift"),
+                         r"^revise/swift-\d{8}-\d{6}$")
+
+    def test_github_final_wrong_branch_fails(self):
+        # gh_ctx names a branch the fake gh has never seen: the
+        # verifier must look for THAT branch, not the fixed fallback.
+        d = Path(tempfile.mkdtemp(prefix="gh-wrongbranch-"))
+        try:
+            repo, gh_ctx, env = self._final_ok_setup(d)
+            gh_ctx["branch"] = "revise/swift-20261204-000000"
+            r = ce.verify_github_track(gh_ctx, baseline=False, env=env,
+                                       clone_url=str(repo))
+            self.assertIs(r["ok"], False)
+            by_name = {c["name"]: c for c in r["gh_checks"]}
+            self.assertFalse(by_name["gh_branch"]["ok"])
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
@@ -758,10 +802,13 @@ class TestGithubTrack(unittest.TestCase):
     def test_build_prompt_includes_github_task(self):
         failed = [{"id": "github", "name": "GitHub workflow",
                    "ok": False, "detail": "seed test fails on dev"}]
-        prompt = ce.build_prompt(failed, {})
+        prompt = ce.build_prompt(failed, {}, branch=RUN_BRANCH)
         self.assertIn("Testzone", prompt)
-        self.assertIn("revise/hello-fix", prompt)
+        self.assertIn(RUN_BRANCH, prompt)
         self.assertIn("OppaAI <oppa.ai.org@gmail.com>", prompt)
+        # No branch given: the fixed fallback name is used.
+        prompt0 = ce.build_prompt(failed, {})
+        self.assertIn("revise/hello-fix", prompt0)
         self.assertIn("Do NOT merge", prompt)
         # And without the github failure, the task is absent.
         prompt2 = ce.build_prompt(
@@ -771,3 +818,4 @@ class TestGithubTrack(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
