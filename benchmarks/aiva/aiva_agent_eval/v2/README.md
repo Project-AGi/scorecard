@@ -1,4 +1,4 @@
-# AIVA agent eval — v2 (Little Grace under judgment and failure)
+# AIVA agent eval — v2 (agent under judgment and failure)
 
 v1 certified loop-building (5/6 clean 9/9s). v2 keeps the harness but the
 stub now offers **candidate tools** — the agent picks exactly one per the

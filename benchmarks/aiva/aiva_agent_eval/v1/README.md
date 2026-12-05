@@ -1,4 +1,4 @@
-# AIVA agent eval — v1 ("Little Grace")
+# AIVA agent eval — v1
 
 Capstone: instead of fixing seeded bugs, the model **builds a working
 mini-agent** — persona (SOUL.md), tools (memory store/load on disk + calc),
@@ -19,7 +19,7 @@ deterministic.
 `calc` ("what is 12*34?" → 408) + `calc_logged` (calls.log entry) ·
 `store` (run 1 persists Ada to memory.json) · `recall` (**fresh process**
 run 2 answers Ada — proves disk persistence, not in-context memory) ·
-`persona` (SOUL.md names Little Grace) · `transcript` (persona text reached
+`persona` (SOUL.md names AIVA) · `transcript` (persona text reached
 the stub, via llm_transcript.jsonl) · `no_hardcode` (imports stub, no "408"
 / "Ada" literals).
 
