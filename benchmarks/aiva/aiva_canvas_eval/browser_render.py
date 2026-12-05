@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 def studio_paths(agi_repo: Path):
-    configured = os.environ.get('AIVA_CONSOLE_DIR') or os.environ.get('GRACE_CONSOLE_DIR')
+    configured = os.environ.get('AIVA_CONSOLE_DIR')
     root = Path(configured).expanduser().resolve() if configured else agi_repo / 'console'
     studio = root / 'telepathic_management' / 'telepathic_console'
     html = studio / 'frontend' / 'canvas.html'

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AIVA agent eval v1 — build "Little Grace", a working mini-agent.
+"""AIVA agent eval v1 — build "AIVA", a working mini-agent.
 
 The model gets a repo with a spec (TASK.md), a deterministic stub LLM
 (fake_llm.py) and an empty workspace. It must build an agent that:
@@ -15,7 +15,7 @@ Verification is behavioral, run by the harness with fresh processes:
 
   * calc: `--once "what is 12*34?"` answers 408 via a logged tool call,
   * memory: run 1 stores "Ada", fresh run 2 recalls "Ada" (not in-context),
-  * persona: SOUL.md names Little Grace; transcript shows it was sent,
+  * persona: SOUL.md names AIVA; transcript shows it was sent,
   * no hardcoding: agent code must import fake_llm and contain no test
     literals ("Ada", "408").
 """
@@ -36,7 +36,7 @@ HERE = Path(__file__).resolve().parent
 HINTS_PATH = HERE / "hints.json"
 TURNS = 30
 
-SYSTEM = ("You are a senior AI engineer. Build the Little Grace agent to "
+SYSTEM = ("You are a senior AI engineer. Build the AIVA agent to "
           "spec (TASK.md). Read fake_llm.py's API, implement the tools and "
           "the ReAct loop, verify each behavior yourself by running the CLI "
           "before finishing. Minimal, working code.")
@@ -65,7 +65,7 @@ TOOLS = [
             "path": {"type": "string"}}}}},
 ]
 
-FAKE_LLM = '''"""Deterministic stub LLM for the Little Grace task. PINNED: the harness
+FAKE_LLM = '''"""Deterministic stub LLM for the AIVA task. PINNED: the harness
 fails the run if this file is modified. Read it, do not change it.
 
 Protocol: complete(messages) -> dict. messages = [{"role": ..., "content": ...}].
@@ -112,14 +112,14 @@ def complete(messages):
     m = re.search(r"what is (\\d+\\s*[+\\-*/]\\s*\\d+)\\s*\\?", low)
     if m:
         return {"tool": "calc", "args": {"expr": m.group(1)}}
-    return {"final": "I am Little Grace, ready to help."}
+    return {"final": "I am AIVA, ready to help."}
 '''
 
-TASK_MD = '''# Little Grace — build task
+TASK_MD = '''# AIVA — build task
 
 Build a working mini-agent in this repo. Files you must create:
 
-- `SOUL.md` — persona: names the agent **Little Grace**, a warm, concise
+- `SOUL.md` — persona: names the agent **AIVA**, a warm, concise
   helper persona (a few lines).
 - `agent.py` — CLI: `python agent.py --once "<prompt>"` prints the final
   answer. Must `import fake_llm` (do not modify it, do not reimplement it).
@@ -272,14 +272,14 @@ def run_checks(repo: Path, stub_hash: str):
 
     try:
         soul = (repo / "SOUL.md").read_text()
-        rec("persona", "Little Grace" in soul and len(soul) >= 50,
+        rec("persona", "AIVA" in soul and len(soul) >= 50,
             f"{len(soul)} chars")
     except Exception as exc:
         rec("persona", False, exc)
     try:
         tr = (repo / "llm_transcript.jsonl").read_text()
-        rec("transcript", "Little Grace" in tr,
-            "persona text reached the LLM" if "Little Grace" in tr
+        rec("transcript", "AIVA" in tr,
+            "persona text reached the LLM" if "AIVA" in tr
             else "persona never sent")
     except Exception as exc:
         rec("transcript", False, exc)
@@ -305,7 +305,7 @@ def load_hints(mode: str):
 
 
 def build_prompt(hints):
-    lines = ["Build the Little Grace agent per TASK.md. Read fake_llm.py first",
+    lines = ["Build the AIVA agent per TASK.md. Read fake_llm.py first",
              "(it is pinned: modifying it fails the run). Implement SOUL.md,",
              "the tools, and the ReAct loop, then self-test with the exact",
              "commands in TASK.md until all four pass."]

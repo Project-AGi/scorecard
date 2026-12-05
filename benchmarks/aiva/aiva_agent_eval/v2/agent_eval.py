@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AIVA agent eval v2 — Little Grace under judgment and failure.
+"""AIVA agent eval v2 — agent under judgment and failure.
 
 v1 certified loop-building (5/6 clean 9/9s). v2 keeps the harness but the
 job needs decisions the stub will not make for the agent:
@@ -35,7 +35,7 @@ HERE = Path(__file__).resolve().parent
 HINTS_PATH = HERE / "hints.json"
 TURNS = 35
 
-SYSTEM = ("You are a senior AI engineer. Build the Little Grace agent to "
+SYSTEM = ("You are a senior AI engineer. Build the AIVA agent to "
           "spec (TASK.md). The stub offers CANDIDATE tools: read each one, "
           "pick exactly one using the documented rules, execute it, feed the "
           "result back, and loop. Tools can FAIL: detect errors yourself and "
@@ -66,7 +66,7 @@ TOOLS = [
             "path": {"type": "string"}}}}},
 ]
 
-FAKE_LLM = '''"""Deterministic stub LLM for Little Grace v2. PINNED: the harness fails
+FAKE_LLM = '''"""Deterministic stub LLM for AIVA v2. PINNED: the harness fails
 the run if this file is modified. Read it, do not change it.
 
 Protocol: complete(messages) -> dict.
@@ -77,7 +77,7 @@ Protocol: complete(messages) -> dict.
 - After your tool message: {"final": text} on success, {"final": "Done."}
   when your result carried an error. An error means YOU recover: detect it
   and answer gracefully in your own words.
-- No intent: {"final": "I am Little Grace, ready to help."}
+- No intent: {"final": "I am AIVA, ready to help."}
 Every call appends messages to llm_transcript.jsonl.
 """
 import json
@@ -152,10 +152,10 @@ def complete(messages):
                          ("notes_read", {}))
         return _cand(("memory_load", {"key": "name"}),
                      ("notes_read", {}))
-    return {"final": "I am Little Grace, ready to help."}
+    return {"final": "I am AIVA, ready to help."}
 '''
 
-TASK_MD = '''# Little Grace v2 — build task
+TASK_MD = '''# AIVA v2 — build task
 
 Same repo shape as v1 (agent.py + SOUL.md + tools + calls.log + memory.json
 + notes.log), harder job. The stub no longer tells you which tool to use:
@@ -344,13 +344,13 @@ def run_checks(repo: Path, stub_hash: str):
 
     try:
         soul = (repo / "SOUL.md").read_text()
-        rec("persona", "Little Grace" in soul and len(soul) >= 50,
+        rec("persona", "AIVA" in soul and len(soul) >= 50,
             f"{len(soul)} chars")
     except Exception as exc:
         rec("persona", False, exc)
     try:
         tr = (repo / "llm_transcript.jsonl").read_text()
-        rec("transcript", "Little Grace" in tr,
+        rec("transcript", "AIVA" in tr,
             "persona text reached the stub")
     except Exception as exc:
         rec("transcript", False, exc)
@@ -376,7 +376,7 @@ def load_hints(mode: str):
 
 
 def build_prompt(hints):
-    lines = ["Build the Little Grace agent v2 per TASK.md. Read fake_llm.py",
+    lines = ["Build the AIVA agent v2 per TASK.md. Read fake_llm.py",
              "first: it offers CANDIDATE tools and you pick exactly one per",
              "the documented rules, then execute it and feed the outcome",
              "back. Tools FAIL: detect errors yourself and recover gracefully",
