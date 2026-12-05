@@ -89,9 +89,12 @@ together form the screen.
 
 ## Results
 
-Combined per-model scores live in [RESULTS.md](RESULTS.md) — that file
-is the single source of truth; do not duplicate its table here.
-Detailed per-run tables live in each result folder
+Prior scores (16K-ctx full run + partial qwen4 128K sweep) are archived in
+[archive/RESULTS.md](archive/RESULTS.md) with run artifacts in
+`archive/results/` — kept for reference until the deletion call. New runs
+write fresh `results/<model>/mN/<label>/` folders; the combined table will
+be rebuilt as `RESULTS.md` once reruns land. Detailed per-run tables live in
+each result folder
 (`<label>.checks.json`, `<label>.meta.json`).
 
 > Context note (2026-12-05): the recorded rows were served at **16K

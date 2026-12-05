@@ -73,5 +73,5 @@ pellet) is rarely reached by the scripted run — verify it by playing.
 
 ## Results
 
-Per-model results live in [RESULTS.md](RESULTS.md) — that file is the
+Per-model results are archived in [../archive/pacman_RESULTS.md](../archive/pacman_RESULTS.md) — that file is the
 single source of truth; do not duplicate its table here.
