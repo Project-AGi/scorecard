@@ -14,6 +14,14 @@ Server backend: Docker by default (one `docker run` per config, image
 `rustingstrata`, same mounts as AIVA/setup.sh). Set
 STRATA_CALIB_BACKEND=native to use ~/RustingStrata's built binary.
 
+Speed: a restart per candidate is mandatory (every swept knob is a
+`serve` startup flag: KV layout, expert placement, graphs, MTP heads
+are fixed at load; there is no reload API). The dominant cost is the
+perf requests themselves, so screen cheaply: run stages with
+`--targets 8192 --repeats 2 --warmup 0` (the winner rule only uses
+median@8192), then re-measure baseline + winner with the full
+`--targets 512 2048 8192 --repeats 3` for the prefill/VRAM table.
+
 Examples:
   calibrate.py --preset models/rustingstrata/cyber-tiel.toml
   calibrate.py --preset models/rustingstrata/caveling-2-mini.toml \\
@@ -100,14 +108,23 @@ def port_busy() -> bool:
 
 def kill_server() -> None:
     if BACKEND_MODE == "docker":
+        subprocess.run(["docker", "kill", CONTAINER], capture_output=True)
         subprocess.run(["docker", "rm", "-f", CONTAINER], capture_output=True)
-        # Sweep containers left by an interrupted earlier sweep (same name
-        # prefix, possibly another pid).
-        orphans = subprocess.run(
-            ["docker", "ps", "-aq", "--filter", "name=strata-calib-"],
-            capture_output=True, text=True).stdout.split()
-        if orphans:
-            subprocess.run(["docker", "rm", "-f", *orphans], capture_output=True)
+        # Only scan for orphans from interrupted earlier sweeps when the
+        # port is still held; in the clean case this saves a docker ps/rm
+        # round-trip per label.
+        try:
+            busy = port_busy()
+        except Exception:
+            busy = True
+        if busy:
+            # Sweep containers left by an interrupted earlier sweep (same name
+            # prefix, possibly another pid).
+            orphans = subprocess.run(
+                ["docker", "ps", "-aq", "--filter", "name=strata-calib-"],
+                capture_output=True, text=True).stdout.split()
+            if orphans:
+                subprocess.run(["docker", "rm", "-f", *orphans], capture_output=True)
     else:
         subprocess.run(["pkill", "-x", "rustingstrata"], capture_output=True)
         subprocess.run(["pkill", "-f", "rustingstrata serve"], capture_output=True)
@@ -196,13 +213,13 @@ def start_server(preset: str, alias: str, flags: list[str]):
                             "max_tokens": 1, "stream": False},
                             timeout=SMOKE_TIMEOUT)
                         log(f"loaded {alias}")
-                        time.sleep(3)
+                        time.sleep(2)
                         return proc
                     except Exception as exc:
                         log(f"smoke not ready: {type(exc).__name__}: {exc}")
             except Exception:
                 pass
-            time.sleep(5)
+            time.sleep(2)
         else:
             log(f"load timeout (attempt {attempt})")
             if BACKEND_MODE == "docker":
@@ -227,7 +244,8 @@ def read_summary(label: str):
     return {"median": None, "mean": None, "successful": None, "failed": None}
 
 
-def run_perf(alias: str, label: str, targets: list[int]):
+def run_perf(alias: str, label: str, targets: list[int],
+             repeats: int = 3, warmup: int = 1):
     out = RESULTS / label
     if (out / "summary.json").exists():
         log(f"SKIP {label} (complete)")
@@ -235,12 +253,13 @@ def run_perf(alias: str, label: str, targets: list[int]):
     if out.exists():
         log(f"SKIP {label} (incomplete dir, not overwriting)")
         return read_summary(label)
-    log(f"perf {label} targets={targets}")
+    log(f"perf {label} targets={targets} repeats={repeats} warmup={warmup}")
     cmd = [PY, str(Path(__file__).resolve().parent / "inference_perf.py"),
            "--base-url", BASE, "--model", alias,
            "--backend", BACKEND, "--label", label,
            "--prompt-tokens", *[str(t) for t in targets],
-           "--output-tokens", "256", "--repeats", "3", "--warmup", "1"]
+           "--output-tokens", "256", "--repeats", str(repeats),
+           "--warmup", str(warmup)]
     with open(LOG, "a") as fh:
         rc = subprocess.run(cmd, stdout=fh, stderr=subprocess.STDOUT).returncode
     log(f"perf {label} rc={rc}")
@@ -276,7 +295,8 @@ def plan_only(preset: str, alias: str, inc: dict, stages: list[tuple]) -> None:
 
 def stage(preset: str, model_alias: str, label_prefix: str, inc: dict,
           inc_label: str, prefix: str, key: str, candidates: list[tuple],
-          targets: list[int], compare: bool = True, dry: bool = False):
+          targets: list[int], compare: bool = True, dry: bool = False,
+          repeats: int = 3, warmup: int = 1):
     base = read_summary(inc_label)
     best_med = base["median"] if base else None
     best_val = inc[key]
@@ -305,7 +325,8 @@ def stage(preset: str, model_alias: str, label_prefix: str, inc: dict,
                 med = None
             else:
                 try:
-                    r = run_perf(model_alias, label, targets)
+                    r = run_perf(model_alias, label, targets,
+                                 repeats=repeats, warmup=warmup)
                     med = r["median"] if r else None
                     log(f"   {label}: median@8192={med}")
                 finally:
@@ -333,6 +354,10 @@ def main() -> None:
                     help="default: alias from the preset")
     ap.add_argument("--targets", type=int, nargs="+",
                     default=[512, 2048, 8192])
+    ap.add_argument("--repeats", type=int, default=3,
+                    help="measured repeats per prompt length (default: 3; use 2 to screen faster)")
+    ap.add_argument("--warmup", type=int, default=1,
+                    help="warmup requests per length, excluded from medians (default: 1; use 0 to screen faster)")
     ap.add_argument("--dev0-targets", type=int, nargs="+", default=[512, 2048])
     ap.add_argument("--device", default="0,1",
                     help="GPU device list for every sweep stage (default: 0,1)")
@@ -378,7 +403,8 @@ def main() -> None:
             kill_server()
             return
         try:
-            base = run_perf(model_alias, inc_label, args.targets)
+            base = run_perf(model_alias, inc_label, args.targets,
+                            repeats=args.repeats, warmup=args.warmup)
         finally:
             kill_server()
         if base is None:
@@ -389,45 +415,48 @@ def main() -> None:
 
     inc, inc_label = stage(args.preset, model_alias, label_prefix, inc, inc_label, "chunk",
                            "chunk", [(v, str(v)) for v in args.chunk_values],
-                           args.targets)
+                           args.targets, repeats=args.repeats, warmup=args.warmup)
     inc, inc_label = stage(args.preset, model_alias, label_prefix, inc, inc_label, "short",
                            "short", [(v, str(v)) for v in SHORT_VALUES],
-                           args.targets)
+                           args.targets, repeats=args.repeats, warmup=args.warmup)
     inc, inc_label = stage(args.preset, model_alias, label_prefix, inc, inc_label, "spec-",
                            "spec_type", [(v, v) for v in SPEC_VALUES],
-                           args.targets)
+                           args.targets, repeats=args.repeats, warmup=args.warmup)
 
     if inc["spec_type"] == "ngram-mod":
         inc, inc_label = stage(args.preset, model_alias, label_prefix, inc, inc_label, "sp-n",
                                "spec_ngram_size_n",
-                               [(v, str(v)) for v in SPN_VALUES], args.targets)
+                               [(v, str(v)) for v in SPN_VALUES], args.targets,
+                               repeats=args.repeats, warmup=args.warmup)
     else:
         log("skip sp-n: ngram-mod is not the incumbent spec type")
 
     if not args.no_mtp:
         inc, inc_label = stage(args.preset, model_alias, label_prefix, inc, inc_label, "mtp",
                                "mtp", [(v, str(v)) for v in MTP_VALUES],
-                               args.targets)
+                               args.targets, repeats=args.repeats, warmup=args.warmup)
     else:
         log("skip mtp stage (--no-mtp)")
 
     if args.draft_model:
         inc, inc_label = stage(args.preset, model_alias, label_prefix, inc, inc_label, "draft",
                                "draft_model", [(args.draft_model, "on")],
-                               args.targets)
+                               args.targets, repeats=args.repeats, warmup=args.warmup)
 
     inc, inc_label = stage(args.preset, model_alias, label_prefix, inc, inc_label, "vrm",
                            "vram_margin", [(v, str(v)) for v in args.vram_values],
-                           args.targets)
+                           args.targets, repeats=args.repeats, warmup=args.warmup)
 
     if inc["device"] == "0":
         log("skip dev probe: already single-GPU")
     else:
         stage(args.preset, model_alias, label_prefix, inc, inc_label, "dev", "device",
-              [("0", "0")], targets=args.dev0_targets, compare=False)
+              [("0", "0")], targets=args.dev0_targets, compare=False,
+              repeats=args.repeats, warmup=args.warmup)
 
     inc, inc_label = stage(args.preset, model_alias, label_prefix, inc, inc_label, "kv", "kv",
-                           [("q8", "q8")], args.targets)
+                           [("q8", "q8")], args.targets,
+                           repeats=args.repeats, warmup=args.warmup)
 
     if not args.skip_ctx32k:
         ctx_cfg = dict(inc)
@@ -437,7 +466,8 @@ def main() -> None:
             proc = start_server(args.preset, model_alias, build_flags(ctx_cfg))
             if proc is not None:
                 try:
-                    run_perf(model_alias, label, args.targets)
+                    run_perf(model_alias, label, args.targets,
+                             repeats=args.repeats, warmup=args.warmup)
                 finally:
                     kill_server()
 
