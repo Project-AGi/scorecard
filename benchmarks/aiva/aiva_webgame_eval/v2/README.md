@@ -1,4 +1,4 @@
-# Web-Game eval — v2 (restaurant + Pac-Man + Frontier)
+# Web-Game eval — v2 (restaurant + Pac-Man + Hero's Trial)
 
 v1 is frozen under `../v1/` (runner, prompt, results, `RESULTS.md`). Do not
 mix v1 and v2 scores.
@@ -13,7 +13,7 @@ hide which board failed).
 |---|---|---|---|---|---|
 | 1 | Restaurant sim | Medium | [`restaurant/restaurant_eval.py`](restaurant/restaurant_eval.py) | [`restaurant/rubric.md`](restaurant/rubric.md) | [`restaurant/RESULTS.md`](restaurant/RESULTS.md) |
 | 2 | Pac-Man 3D maze | Easy | [`pacman/pacman_eval.py`](pacman/pacman_eval.py) | [`pacman/rubric.md`](pacman/rubric.md) | [`pacman/RESULTS.md`](pacman/RESULTS.md) |
-| 3 | The Last Frontier | Difficult | [`frontier/frontier_eval.py`](frontier/frontier_eval.py) | [`frontier/rubric.md`](frontier/rubric.md) | [`frontier/RESULTS.md`](frontier/RESULTS.md) |
+| 3 | Hero's Trial | Difficult | [`hero/hero_eval.py`](hero/hero_eval.py) | [`hero/rubric.md`](hero/rubric.md) | [`hero/RESULTS.md`](hero/RESULTS.md) |
 
 ## Human review (required)
 
@@ -23,7 +23,7 @@ or the game looks professional. A 23/23 without a recorded human review
 is an unreviewed score, not a pass. Review the screenshots, play the game,
 and score it against the scenario's rubric
 ([restaurant](restaurant/rubric.md), [pacman](pacman/rubric.md),
-[frontier](frontier/rubric.md)); report visual/judge scores
+[hero](hero/rubric.md)); report visual/judge scores
 separately. `visual_judge` in `<label>.checks.json` stays `null` until a
 real review is performed. See the shared
 [preliminary screen review](../../aiva_screen_human_review.md) for how
@@ -39,5 +39,5 @@ The cross-scenario coverage index lives in
 [RESULTS.md](RESULTS.md). Rosters live beside their runners:
 [`restaurant/RESULTS.md`](restaurant/RESULTS.md),
 [`pacman/RESULTS.md`](pacman/RESULTS.md),
-[`frontier/RESULTS.md`](frontier/RESULTS.md). Folders: `results/<model>/`,
+[`hero/RESULTS.md`](hero/RESULTS.md). Folders: `results/<model>/`,
 rejects in `reject/`.
