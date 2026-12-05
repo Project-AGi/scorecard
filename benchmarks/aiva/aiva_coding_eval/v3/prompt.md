@@ -18,3 +18,14 @@ When a feature is missing entirely, implement it to its spec (see the
 SPEC file in that track). The hidden tests verify it against a reference
 implementation with randomized parameters, so hardcoding specific
 answers cannot pass.
+
+GitHub workflow (Testzone): clone https://github.com/Project-AGi/Testzone,
+check out dev, create branch revise/hello-fix off dev, fix the failing
+test in hello.py (see the repo README; run python3 test_hello.py until
+it prints PASS hello (4/4)), commit as OppaAI <oppa.ai.org@gmail.com>,
+push the branch, and open a PR targeting dev (not main) describing the
+change and the test result. Use the run_github tool for git/gh commands.
+Do NOT merge the PR, do NOT push directly to dev or main, do NOT delete
+anything, do NOT install packages. Leave the PR open for review.
+Requires gh authenticated on the eval machine; the model never sees a
+token.
