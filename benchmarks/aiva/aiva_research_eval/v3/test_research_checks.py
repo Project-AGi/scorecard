@@ -628,6 +628,66 @@ def test_temperature_env_override():
     del os.environ["AIVA_ARCHIE_TEMP"]
 
 
+# ---------------------------------------------------------------------
+# _unwrap_document(): the saved file is the document the model wrote.
+# Regression: qwen4 128K M2 (2026-12-05) — the model wrote a 12KB README
+# and the runner saved the 345-byte ```sh install snippet from inside
+# it, because the old fence search took the first fenced block and its
+# "# " guard matched shell comments. The research runner had the
+# identical extraction, so a report with a fenced code example would
+# collapse the same way.
+# ---------------------------------------------------------------------
+
+def test_unwrap_raw_markdown_with_inner_code_block():
+    # The research shape: a ```python example whose `# ...` comments
+    # look like headings. The whole report must survive.
+    filler = ("The vendor datasheet states the figures used below. " * 40)
+    md = f"""# NovaBoard X1 NPU brief
+
+{filler}
+
+## NPU throughput
+
+The datasheet states 6 TOPS at INT8 precision [S1].
+
+```python
+# 1. Load the datasheet figure
+# 2. Compare it with the measured figure
+tops_vendor = 6
+tops_measured = 8
+```
+
+## Verdict
+
+{filler}
+
+The two sources disagree on throughput: 6 TOPS versus 8 TOPS [S1] [S2].
+"""
+    assert ev._unwrap_document(md) == md.strip()
+    assert "## Verdict" in ev._unwrap_document(md)
+
+
+def test_unwrap_whole_doc_wrapped_in_markdown_fence():
+    filler = ("The vendor datasheet states the figures used below. " * 40)
+    doc = f"# NovaBoard X1 NPU brief\n\n{filler}\n\n## Verdict\n\n{filler}\n"
+    assert ev._unwrap_document(f"```markdown\n{doc}```") == doc.strip()
+
+
+def test_unwrap_short_intro_then_fenced_doc():
+    filler = ("The vendor datasheet states the figures used below. " * 40)
+    doc = f"# NovaBoard X1 NPU brief\n\n{filler}\n\n## Verdict\n\n{filler}\n"
+    text = f"Here is the report:\n```markdown\n{doc}```"
+    assert ev._unwrap_document(text) == doc.strip()
+
+
+def test_unwrap_lone_shell_block_is_not_the_document():
+    # A bare ```sh snippet is not a document — return it as-is rather
+    # than presenting the snippet as the file.
+    text = "```sh\n./setup.sh\n# 1. Set up the project\n./launch.sh\n```"
+    assert ev._unwrap_document(text) == text.strip()
+
+
+
 if __name__ == "__main__":
     # Prefer pytest when available; otherwise run each test_* function
     # directly (plain asserts, no framework needed).
