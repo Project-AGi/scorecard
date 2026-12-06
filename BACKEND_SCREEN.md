@@ -197,7 +197,6 @@ Rejected (kept for the record; full detail in the Web-Game v2 `RESULTS.md` and `
 |---|---|---|---|---|---|
 | `ornith-1.5-35b-a3b-heretic` | v1 | 17/21 | 5/7 | — / — | Benchmaxxed: prose instead of HTML |
 | `joyfox-qwen3.6-35b-a3b-rp` | v1 | 19/15/17 | 3/8 | — / 259–286s | Truncated, lowest performer |
-| `qwen4` censored (official Q4_K_M) | v3 / v2 | 14/13/15/16/12 (70→73) | 7/8 | 152/112/180/289/283s / — | Replaced by ablit build (uncensored successor not needed) |
 | `qwen4-uncensored` (AD-Q4_K_M, no LoRA) | v3 / v2 | 12→14/13→12/14→12/12→12/13→13 (64→63) | 3/5 | 143/128/196/289/307s / — | Replaced by full ablit GGUF (Unsloth UD-Q4_K_XL) |
 | `agents-a1-abliterated-35b` (Huihui Q4_K) | v2 | 24/23/21 | 4/5 | 1.7m / — | Fails standalone: vacuous 24; run2 dead; official sibling dominates |
 | `bonsai-2.5` | v2 | 24/23/22 scr, 24×3 locked | 3/5 | 7.7m / — | Byte-identical replay artifacts; dead before game start + JS bug |
