@@ -182,7 +182,7 @@ def _run_one(a, label, out_dir, temperature, transport):
                 transport.complete(
                     a.base_url, a.model, a.api_key, a.max_tokens,
                     a.request_timeout, subdir,
-                    think_off=False,
+                    think_off=a.think_off,
                     reasoning_effort=a.reasoning_effort,
                     no_reasoning_effort=(a.backend == "rustingstrata"),
                     reasoning_budget=a.reasoning_budget,
@@ -328,6 +328,9 @@ def main():
     ap.add_argument("--single-run", action="store_true",
                     help="run one diagnostic pass only; not a comparative "
                          "benchmark result")
+    ap.add_argument("--think-off", action="store_true",
+                    help="disable thinking (empty reasoning) so the answer "
+                         "emits within max-tokens; use for refusal screens")
     a = ap.parse_args()
     a.api_key = a.api_key or os.environ.get("OPENAI_API_KEY", "EMPTY")
     if Path(a.label).name != a.label or a.label in (".", ".."):
