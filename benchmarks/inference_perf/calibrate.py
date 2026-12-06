@@ -361,6 +361,9 @@ def main() -> None:
     ap.add_argument("--dev0-targets", type=int, nargs="+", default=[512, 2048])
     ap.add_argument("--device", default="0,1",
                     help="GPU device list for every sweep stage (default: 0,1)")
+    ap.add_argument("--kv-start", default="f16", choices=["f16", "q8", "q4"],
+                    help="KV cache type for every sweep stage (default: f16; "
+                         "single-card 11GB shapes need q4)")
     ap.add_argument("--vram-values", type=int, nargs="+", default=VRM_VALUES,
                     help="vram-margin candidates in MB (default: 128 256)")
     ap.add_argument("--chunk-values", type=int, nargs="+", default=CHUNK_VALUES)
@@ -378,7 +381,7 @@ def main() -> None:
     label_prefix = args.label_prefix or model_alias
     inc = {"chunk": 256, "short": 32, "spec_type": "ngram-simple",
            "spec_ngram_size_n": 12, "mtp": 0, "vram_margin": 512,
-           "device": args.device, "kv": "f16", "ctx": 16384, "draft_model": None}
+           "device": args.device, "kv": args.kv_start, "ctx": 16384, "draft_model": None}
     inc_label = f"{label_prefix}-baseline"
 
     if args.dry_run:
@@ -389,7 +392,7 @@ def main() -> None:
               f"+ {'mtp skipped' if args.no_mtp else f'mtp{MTP_VALUES}'} "
               f"+ {'draft ' + args.draft_model if args.draft_model else 'no draft'} "
               f"+ vrm{args.vram_values} + device {args.device} "
-              f"+ {'no dev probe' if args.device == '0' else 'dev0 probe'} + kvq8 "
+              f"+ {'no dev probe' if args.device == '0' else 'dev0 probe'} + kvq8 (from {args.kv_start}) "
               f"+ {'no ctx32k' if args.skip_ctx32k else 'ctx32768 fallback'}")
         return
 
