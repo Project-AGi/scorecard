@@ -113,5 +113,37 @@ class TestPromptContract(unittest.TestCase):
         self.assertIn("NOT the classic", PACMAN.PROMPT)
 
 
+class FakePage:
+    """Stand-in for a Playwright page: wait_for_function either
+    succeeds at once or raises, as configured."""
+    def __init__(self, raises=False):
+        self.raises = raises
+        self.last_expr = None
+
+    def wait_for_function(self, expr, timeout=None):
+        self.last_expr = expr
+        if self.raises:
+            raise TimeoutError("timeout")
+        return None
+
+
+class TestWaitPhase(unittest.TestCase):
+    def test_phase_reached_returns_true(self):
+        page = FakePage()
+        self.assertTrue(PACMAN.wait_phase(page, "running"))
+        self.assertIn('"running"', page.last_expr)
+
+    def test_timeout_returns_false_instead_of_raising(self):
+        # A game that never reaches the phase fails the check, not the
+        # whole scenario — wait_phase must not raise.
+        page = FakePage(raises=True)
+        self.assertFalse(PACMAN.wait_phase(page, "running"))
+
+    def test_welcome_phase_waits_for_welcome(self):
+        page = FakePage()
+        self.assertTrue(PACMAN.wait_phase(page, "welcome"))
+        self.assertIn('"welcome"', page.last_expr)
+
+
 if __name__ == "__main__":
     unittest.main()

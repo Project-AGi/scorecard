@@ -34,6 +34,24 @@ def patience_timeout_ms(patience_s, margin_s=15, floor_ms=30000, cap_ms=75000):
         patience_ms = 0
     return int(min(max(patience_ms + margin_s * 1000, floor_ms), cap_ms))
 
+def wait_phase(page, phase, timeout=5000):
+    """Wait until #game-status reports `phase`; False on timeout.
+
+    A phase change is not always synchronous with the click that
+    causes it — a game that flips to 'running' a beat after Start
+    must not fail its start check for being slow. Returns False
+    instead of raising, so a game that never reaches the phase fails
+    the check, not the whole scenario (inkling restaurant start_day,
+    2026-12-05: the game was running, the check read too early).
+    """
+    try:
+        page.wait_for_function(
+            'document.querySelector("#game-status").dataset.phase === "%s"' % phase,
+            timeout=timeout)
+        return True
+    except Exception:
+        return False
+
 def browser_checks(path):
     from playwright.sync_api import sync_playwright
     checks, errors, network = [], [], []
@@ -66,7 +84,7 @@ def browser_checks(path):
             record('four_tables_three_dishes', page.locator('[data-table]').count() >= 4 and
                    all(page.locator(f'[data-dish="{d}"]').count() for d in ('soup','pasta','salad')))
             page.locator('#start-day').click()
-            record('start_day', state().get('phase') == 'running')
+            record('start_day', wait_phase(page, 'running'))
             page.screenshot(path=str(path.with_suffix('.desktop.png')))
             table = page.locator('[data-table="1"]')
             table.click()
@@ -91,7 +109,7 @@ def browser_checks(path):
                    table.get_attribute('data-patience') == patience and
                    table.get_attribute('data-state') == 'cooking')
             page.locator('#pause-game').click()
-            record('resume', state().get('phase') == 'running')
+            record('resume', wait_phase(page, 'running'))
             wait_state('document.querySelector(\'[data-table="1"]\').dataset.state === "ready"', 8000)
             record('cooking_finishes', True)
             page.locator('#serve-order').click()
@@ -139,6 +157,7 @@ def browser_checks(path):
             record('day_ends', True)
             page.screenshot(path=str(path.with_suffix('.ended.png')))
             page.locator('#restart-game').click()
+            wait_phase(page, 'welcome')
             reset = state()
             record('restart_resets', reset.get('phase') == 'welcome' and number(reset,'cash') == 100 and
                    number(reset,'served') == 0 and number(reset,'lost') == 0 and number(reset,'clock') == 0)
