@@ -1,0 +1,238 @@
+Build a single HTML file containing a canvas-based arena game. Requirements: welcome screen, HUD, DOM elements with IDs and data attributes, keyboard + touch controls, combat, chests, stages... wait, "stage" — the layout is fixed, but the spec says stage 1, and "open stage 3 (or the boss fight) with a full-width comic banner naming Bone King." Hmm, the layout is fixed with 7 enemies remaining... actually, the listed enemies are: skeleton-1..4, mage-1, mage-2, gatekeeper, bone-king = 8 enemies, but "7 enemies remaining" at start. The gatekeeper is... hmm. 7 enemies remaining — probably the gatekeeper isn't counted? Enemies: sk1, sk2, sk3, m1, sk4, m2, bone-king = 7. The gatekeeper is a gatekeeper, not counted. But the test contract requires exposing the gatekeeper as an enemy element. OK — data-enemies counts the 7 (excluding the gatekeeper).
+
+Stage: the spec says start at stage 1, and "open stage 3 (or the boss fight) with a full-width comic banner naming Bone King." Simplest: stage increases... maybe stage = 1 + number of enemies defeated? Or stage advances as the hero progresses. Let's do this: stage increases when the hero moves to a new column? More simply: stage = 1 + floor(enemiesDefeated/3)? Hmm. Let's do this: stage advances when the hero crosses x>=5 (stage 2), and when the boss is engaged (x>=9 or boss adjacent) → stage 3 with Bone King banner. Actually, the simplest and most robust: stage = 1 initially; when the hero first reaches x>=6, stage 2; when the hero first reaches x>=9 or attacks the boss, stage 3 with banner. That works.
+
+Design: canvas rendering of the arena, DOM overlay for HUD and status. Grid 12x12, boundary cells are cliffs. Cell size responsive. Canvas draws: sky, clouds, god rays, waterfall cliffs at boundaries, stone platform with grass edges, torches with flicker, hero (red armor, big sword), skeletons, mages, chests, particles, damage numbers, slash arcs, screen shake, level-up rings.
+
+DOM elements: #game-status with data attributes; #hero with data-x, data-y, data-power; enemy elements with data-enemy, data-level, data-hp; chest elements with data-chest, data-opened. These can be hidden divs (but "visible DOM" — should be visible elements; can be placed off-screen or as part of the HUD). "Use real keyboard-accessible buttons" — buttons are visible. For hero/enemies/chests, "visible elements" — make them small absolutely-positioned elements, or just place them in a hidden container? The contract says "visible DOM" — probably means present in the DOM and queryable. To be safe, make them actual elements positioned over the canvas? That's complex. Simpler: place them in a visually hidden but present container (aria-hidden false). Many test contracts accept display:none? "Visible DOM" suggests not display:none. Use a container with opacity 0 / pointer-events none but not display:none... actually, opacity:0 elements are still "visible" in the DOM sense. Hmm, risky. Alternative: render enemy/chest/hero info as small badges — but the spec says badges are drawn on the canvas. Could also make DOM badges positioned over the canvas via JS. That's feasible: compute cell positions and absolutely position small badge divs. But the canvas is scaled; need to sync. Simpler approach: use a fixed-aspect container, position DOM badges with percentages. Let's do that: game area container with position:relative; canvas fills it; badge divs positioned with left/top percentages based on grid coordinates. Badges show level numbers — actually, we can use these DOM badges as the level badges themselves! Draw the hero's power badge as a DOM element too. That satisfies "visible."
+
+Plan: container #arena-wrap with aspect ratio; canvas inside; overlay div #entities with absolutely positioned badges for hero, enemies, chests. Update positions on resize (use percentages so no JS needed for resize — left: (x+0.5)/12*100%, top: (y+0.5)/12*100%).
+
+Canvas rendering: draw everything else (terrain, characters, effects). Badges are DOM overlays showing level/power numbers.
+
+Game state: hero {x,y,power,hp,gold}, enemies array with id, type, x, y, level, hp, alive. Chests with id, x, y, power, gold, opened.
+
+Movement: arrow keys/WASD, direction buttons. Bump into enemy → attack. Attack button/space attacks adjacent enemy (check 4 neighbors, prioritize... any adjacent enemy; pick the first one found in order up/down/left/right? Or the one with the lowest level? Just pick the first alive adjacent enemy).
+
+Combat: if enemy.level < hero.power: enemy.hp -= hero.power → dies (one-shot). Grant +10 power, +level gold. Coin burst particles, damage numbers, slash arc, screen shake, level-up ring. Otherwise: hero takes 10 damage, damage number "-10" over hero, shake.
+
+Chest: moving onto it opens it, +power +gold, sparkle.
+
+Victory: bone-king defeated → victory banner. Defeat: hp<=0 → defeat banner.
+
+Pause: freeze timers — use requestAnimationFrame with a paused flag; effects use dt accumulation only when running. Pause button toggles. Restart returns to welcome.
+
+Banners: stage 3 banner "BONE KING" comic-style full-width; victory banner "VICTORY!"; defeat banner "DEFEATED."
+
+HUD: power, HP bar, gold with coin icon (inline SVG), enemies remaining, stage.
+
+Controls: on-screen D-pad buttons with data-dir, attack button, pause, restart, start.
+
+Layout: arena dominant, HUD on top, controls at bottom. Responsive: max-width, flex.
+
+Let's write the code.
+
+Grid: 12x12. Boundary cells (x==0||x==11||y==0||y==11) are cliffs. Pillars: decorative, block movement, placed at cells not on the main path/chests: e.g., (3,4), (5,8), (4,3)? Must not block main path or chest cells. Main path cells: (1,6),(2,6),(4,6),(6,6),(8,6),(9,5),(10,6),(9,7),(10,7),(7,5),(8,7),(1,5). Pillars at (3,3),(5,4),(6,8),(3,8),(10,3)? Wait, (10,3) is fine. Keep a few: (3,4),(5,8),(6,3),(4,9)? (4,9) is fine. Pillars block movement.
+
+Torches: decorative on some boundary cells, animated flicker.
+
+Canvas drawing details:
+- Sky gradient, god rays (semi-transparent rotating polygons), drifting clouds (parallax).
+- Waterfall cliffs at boundaries: draw cliff walls with animated waterfall stripes on the left/right boundaries.
+- Platform: stone tiles with grass edges on the inner boundary.
+- Pillars: stone columns.
+- Hero: chunky red-armor cartoon — draw with canvas shapes: torso, helmet, big sword. Simple but bold.
+- Skeleton: white skull + body, glowing eyes.
+- Mage: purple robe, glowing eyes, hat.
+- Bone King: bigger skeleton with crown.
+- Chest: red with gold seams, glow, sparkle particles.
+- Effects: slash arcs (white arcs that fade), damage numbers (floating text), coin particles, level-up rings, screen shake (translate canvas).
+
+Animation loop: rAF, dt; update effects only when phase==='running' (clouds can drift during welcome too? Pause freezes all game timers — clouds are ambient; freeze them too when paused for safety).
+
+Welcome screen: overlay div with title, description, start button (#start-game).
+
+Banners: div overlay, shown temporarily (stage banner auto-hides after ~2.5s; victory/defeat persist with restart hint).
+
+Status update function syncs DOM data attributes.
+
+Enemy DOM badges: create for each enemy; hide when dead (display:none? or keep with data-hp=0). Keep visible? Better to hide dead enemies' badges. Set style.display.
+
+Hero badge shows power number.
+
+Chest badges: maybe show "+10" label; data-opened toggles; hide or mark opened.
+
+Let's write compact but complete code.
+
+Key handling: keydown; preventDefault for arrows/space. If phase is welcome, Enter/Space to start? Not required.
+
+Attack: find adjacent alive enemy; if none, do a whiff slash animation? Just slash effect. Fine.
+
+Screen shake: shakeTime, shakeMag; apply translate.
+
+Damage numbers: array {x,y,txt,color,t}.
+
+Particles: coins {x,y,vx,vy,t}.
+
+Level-up ring: {x,y,t}.
+
+Slash: {x,y,angle,t}.
+
+Chest sparkle: ambient particles near unopened chests.
+
+Torch flicker: time-based sin/noise.
+
+Clouds: array with x positions drifting, wrap.
+
+Now sizing: canvas internal resolution fixed, e.g., 960x960 (12 cells * 80). Scale via CSS. Use devicePixel? Keep it simple: canvas width=960 height=960, CSS width 100%.
+
+Cell size 80px. Grid coordinates → pixels: px = x*80+40 center.
+
+Draw order: sky, rays, clouds, cliffs/waterfalls, platform tiles, grass, torches, pillars, chests, enemies, hero, effects, badges are DOM.
+
+Actually, the platform covers the whole 12x12; boundaries are cliffs with waterfalls. Draw platform inside cells 1..10, boundary cells are cliff/waterfall.
+
+Let's write the drawing functions.
+
+Hero drawing (center cx,cy, size s): red armor body (rounded rect), helmet with plume, eyes, big sword held up. Keep it cartoonish.
+
+Skeleton: white round skull, dark eye sockets with glowing dots, ribcage lines.
+
+Mage: purple cone hat, robe, glowing eyes.
+
+Bone King: bigger skeleton + gold crown, red cape.
+
+Chest: red rounded box, gold bands, lock, glow (radial gradient), sparkle.
+
+Pillar: gray column with capital.
+
+Torch: on boundary cells at specific positions, e.g., (0,3),(0,8),(11,3),(11,8),(5,0),(6,0)? Draw bracket + flame (flickering) + radial glow.
+
+Waterfalls: on left/right boundary columns, animated vertical light stripes.
+
+OK, code.
+
+HTML structure:
+
+<body>
+ <div id="app">
+  <header HUD: title, status items (power, HP bar, gold, enemies, stage), buttons pause/restart>
+  <div id="arena-wrap">
+    <canvas id="game"></canvas>
+    <div id="entities"> badges </div>
+    <div id="banner"></div>
+    <div id="welcome"> ... start-game button ...</div>
+  </div>
+  <div id="controls"> D-pad + attack </div>
+  <div id="game-status" data-...></div> (can be the HUD itself; make the HUD element the #game-status with data attributes)
+ </div>
+
+Make #game-status the HUD container with data attributes. Good.
+
+Buttons: #start-game, #pause-game, #restart-game, #attack-enemy, direction buttons with data-dir.
+
+CSS: dark background, gradient, chunky buttons, responsive. At 390px, controls big enough (min 56px).
+
+JS:
+
+const GRID=12, CELL=80;
+state: phase, hero, enemies, chests, pillars, effects arrays, time, shake, stage, stageFlags.
+
+Enemy list:
+gatekeeper lvl50 (1,5)
+skeleton-1 lvl5 (4,6)
+skeleton-2 lvl12 (6,6)
+skeleton-3 lvl20 (8,6)
+mage-1 lvl30 (9,5)
+skeleton-4 lvl45 (10,6)
+mage-2 lvl60 (9,7)
+bone-king lvl100 (10,7)
+
+Chests: chest-1 (2,6) +10/+10; chest-2 (7,5) +15/+25; chest-3 (8,7) +20/+50.
+
+Pillars: (3,3),(5,3),(6,9),(3,9),(5,8)? Check not on path: path cells include (4,6),(6,6),(8,6),(9,5),(10,6),(9,7),(10,7),(7,5),(8,7),(2,6),(1,6),(1,5). Pillars (3,3),(5,3),(6,9),(3,9),(4,4)? Fine. Use (3,3),(5,3),(6,9),(3,9),(5,8)? (5,8) is fine. OK.
+
+enemiesRemaining = alive count excluding gatekeeper? Spec: start with 7 enemies remaining. Total 8 including gatekeeper. So count = alive enemies excluding gatekeeper. When gatekeeper dies, remaining stays the same. Victory when bone-king dies.
+
+Stage logic: stage=1. When hero.x>=6 first time → stage 2. When hero.x>=9 first time → stage 3 + Bone King banner. Also when attacking bone-king. Implement checkStage() after movement.
+
+Banner: showBanner(title, sub, duration). Stage banner auto-hides; victory/defeat persist.
+
+Pause: toggle phase running<->paused; button text.
+
+Restart: reset state, phase='welcome', show welcome overlay.
+
+Update DOM sync function: set data attributes on #game-status, #hero, enemy elements, chest elements; HP bar width; gold text; etc.
+
+Movement function move(dx,dy): if phase!=='running' return. nx,ny. If out of bounds or boundary → do nothing (maybe bump animation). If pillar → do nothing. If alive enemy at cell → attack(enemy). Else move hero; check chest.
+
+attack(enemy): if enemy.level < hero.power: slash effect at enemy position, damage number = power, enemy.hp=0, alive=false, hero.power+=10, gold+=level, coin burst, level-up ring on hero, shake. Check victory if bone-king. Else: hero.hp-=10, damage number "-10" red on hero, shake, slash on enemy? Small. If hp<=0 → defeat.
+
+attackAdjacent(): find first alive enemy in 4 neighbors; if found attack, else whiff slash in facing direction? Track hero facing. Simple: slash effect in facing direction.
+
+Effects update in loop with dt when phase==='running'. Clouds also drift only when running (freeze all timers when paused). Welcome: run loop for ambient? Welcome overlay covers arena; can animate ambient behind. But "pause freezes all game timers" — welcome isn't paused; ambient can run. Fine: ambient (clouds, torches) always animates except when paused. Effects update only when running.
+
+Actually simpler: always animate ambient unless paused; effects update only when running.
+
+Let's write the code carefully.
+
+Canvas drawing code — write functions:
+
+drawScene(t):
+ ctx.save(); apply shake translate.
+ Sky gradient across whole canvas.
+ God rays: a few rotating semi-transparent white polygons from top.
+ Clouds: white ellipse clusters.
+ Platform: for cells 1..10: stone tile color with slight variation (deterministic by (x*7+y*13)%), grass edges on cells adjacent to boundary (y==1 or y==10 or x==1 or x==10 → draw grass fringe on edge facing boundary).
+ Boundary cells: cliff rock color; waterfalls on x==0 and x==11 columns: animated stripes; top/bottom boundaries are dark rock.
+ Torches at fixed positions on boundary cells.
+ Pillars.
+ Chests (draw closed/open).
+ Enemies (skip dead).
+ Hero.
+ Effects: slashes, rings, particles, damage numbers.
+ ctx.restore();
+
+Hero drawing: let's make a decent cartoon:
+- Shadow ellipse.
+- Body: red rounded rect with darker outline, belt.
+- Head: helmet (red/steel) with visor slit, glowing eyes? Chunky: draw helmet dome, white eye slit.
+- Arms, big sword: silver blade with shine, gold crossguard, held diagonally.
+- Cape maybe.
+
+Keep each ~30 lines.
+
+Skeleton: shadow, white skull circle, jaw, glowing cyan eyes, ribcage (arcs), arm bones.
+
+Mage: shadow, purple robe (triangle-ish), hat with star, glowing eyes, staff.
+
+Bone King: bigger skeleton, crown, cape, glowing red eyes.
+
+Chest: shadow, glow radial, red box, gold bands, lid, lock; if opened: lid open, darker, no glow.
+
+Torch: wall bracket, stick, flame (layered flickering ellipses using sin(t*speed+phase)), radial glow.
+
+Waterfall: on boundary columns, light blue vertical gradient + moving white streaks (offset by t).
+
+Grass: green fringe with small triangles.
+
+OK. Damage numbers float up and fade.
+
+Coin particles: gold circles with gravity.
+
+Level-up ring: expanding gold circle stroke, fade.
+
+Slash: white arc stroke, rotate/scale, fade.
+
+Now DOM badges: create in JS on init:
+For hero: div.badge.hero-badge with textContent = power; positioned.
+Enemies: div.enemy-badge with level text; hidden when dead.
+Chests: div.chest-badge with "+10⚡" text? Use "+10" text; hide when opened? Keep with data-opened true and fade.
+
+Positioning: left = ((x+0.5)/12*100)+'%', top = ((y+0.2)/12*100)+'%', transform translate(-50%,-100%).
+
+Update in syncDOM().
+
+Also #hero element: make the hero badge itself the #hero element with data-x, data-y, data-power. Good — satisfies "visible #hero element."
+
+Enemy elements: data-enemy, data-level, data-hp
