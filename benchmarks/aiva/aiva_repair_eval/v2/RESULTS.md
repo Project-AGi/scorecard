@@ -20,9 +20,11 @@ below and the rerun queue; blobs remain recoverable from git history.
 
 ### m4 usability votes (human, final-product basis — not repair delta)
 
-| 1 (m4 repair) | 2 (m4 repair) | 3 (m4 repair) | Restaurant repair Top 3 | Repair Eval (overall) |
-|---|---|---|---|---|
-| `qwen4-ablit-128k-t00` | `cyber-tiel-128k-t00` | `agents-a1-apex-128k-t00` | pending rerun | pending restaurant |
+| Rank | M4 Repair | Restaurant Repair | Repair Eval (overall) |
+|---|---|---|---|
+| 1 | `qwen4-ablit-128k-t00` | pending rerun | pending restaurant |
+| 2 | `cyber-tiel-128k-t00` | pending rerun | pending restaurant |
+| 3 | `agents-a1-apex-128k-t00` | pending rerun | pending restaurant |
 
 | Model | Suite | Orig | Final | Turns | Recovered | Ship | Notes |
 |---|---|---|---|---:|---:|---|---|
