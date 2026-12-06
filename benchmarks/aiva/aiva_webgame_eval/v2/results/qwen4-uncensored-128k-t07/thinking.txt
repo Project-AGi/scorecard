@@ -1,0 +1,166 @@
+Let me plan the game carefully.
+
+Core state:
+- phase: welcome|running|paused|ended
+- cash=100, day=1, served=0, lost=0, reputation=100 (out of 100?), clock=0 (elapsed seconds), waiting queue
+- dayLength=90 seconds
+- tables: 4, each {state, order, patience, cookTimer, eatTimer, customer}
+- dishes: soup (price 12, cook 2s), pasta (price 20, cook 4s), salad (price 16, cook 3s)
+- customer patience: 30 seconds, decreases while waiting (in queue) and while seated before being served. After being served, eating is about 3 seconds, then pays and leaves.
+
+Selection: table selection (selectedTable), dish selection via menu buttons; serve-order button serves the selected table when ready.
+
+Flow: click table button → select it; if free, seat the next waiting customer (if queue non-empty). Order bubble shows dish. Then click menu dish button → sets selected dish (highlight). If selected dish matches order and table state is "ordered" → start cooking (state "cooking"). Actually the spec says: "Choosing the matching dish starts cooking." So clicking a dish button while a table is selected in "ordered" state starts cooking with that dish. Wrong dish must not satisfy the order — so clicking a wrong dish either does nothing or shows a shake. Simplest: only start cooking if it matches.
+
+Once cooking completes → state "ready". Pressing Serve button (serve-order) serves the selected table → "eating" for about 3 seconds → pays, leaves → table free, served++, cash += price, reputation up.
+
+Patience: while waiting in queue and while table is ordered/cooking/ready (before being served) → decreases. If patience ≤ 0 → customer leaves, lost++, reputation down, table freed. Patience freezes during eating.
+
+Reputation: 0–100, start at 80? Spec: "customers who run out of patience leave, increasing lost count and reducing reputation. Correct service improves reputation." Start at 75, +4 per serve, -6 per loss, clamp to 0–100.
+
+Spawn: while running, spawn customers on interval. Start: one waiting customer available immediately when day starts. Then spawn about every 7–9 seconds, with slight randomness. Cap on queue? Queue can be any length; show up to N customers at door.
+
+Clock: elapsed seconds (floating point or integer). data-clock = elapsed seconds. Display as MM:SS or countdown of remaining time. Day is 90 seconds; when clock >= 90 → ended phase, show summary.
+
+Pause: freezes timers — use requestAnimationFrame with delta time, only accumulate when phase==="running".
+
+Restart: reset state, phase = welcome.
+
+Rendering: SVG scene. Isometric-ish cutaway bistro. This is the big job. Let me design the SVG:
+
+- viewBox 0 0 1200 700 or so.
+- Background: warm stucco wall (gradient), terracotta trim strip, tiled floor (pattern), windows with shutters, hanging plants, shelf with jars, kitchen counter with stove/pots on the left, espresso machine.
+- Four dining tables: round tables with cloth, chairs, plates. Each table has a status label, order bubble (speech bubble with dish icon), patience bar.
+- Customers: simple round-headed characters with different colors, standing in queue near door on the right; seated at table.
+- Chef character behind kitchen counter, server carrying plates.
+- Cooking animation: steam rising from pot when cooking.
+
+For manageability, make customers SVG groups positioned by JS (transform translate). Seated customers positioned at table.
+
+Table layout (floor area): 2x2 grid? Or 4 tables in a row with 2 in foreground. Let's do: kitchen counter on the left side, door on the right, tables scattered: table 1 (x~380,y~430), table 2 (x~580,y~430), table 3 (x~480,y~580), table 4 (x~700,y~580). Hmm, with viewBox 1200x700.
+
+Actually let me think of a layout:
+- Wall occupies top ~55% (y 0–380), floor y 380–700.
+- Kitchen counter left: x 40–330, y 250–420, chef behind.
+- Door right: x 1080–1180.
+- Queue area: near door, customers line up at x ~ 950–1050, y ~ 480.
+- Tables: 4 round tables:
+  - T1: (430, 470)
+  - T2: (650, 470)
+  - T3: (430, 620)
+  - T4: (650, 620)
+  Might stagger them for depth. Each table button overlays? Simpler: make table buttons be HTML buttons absolutely positioned over the SVG scene, or just buttons within a control panel? Requirement: "every table button must show its state" — visible state. Can make the SVG table itself clickable with role button? Better: HTML buttons positioned over the scene (absolute positioning, transparent or styled chip) with data-table, data-state, data-order, data-patience. Show state text in the button chip below each table: e.g., "Free", "Soup · orders", "Cooking…", "Ready! Serve", "Eating".
+
+Approach: container div .scene with SVG (viewBox, width 100%) and button overlays positioned in percentages matching table positions. Scene aspect ratio via aspect-ratio CSS.
+
+Simpler and robust: fixed-size scene with SVG width 100%, height auto (aspect ratio 1200/700). Overlay buttons positioned in % of container. Container position relative; buttons absolute, left/top in %, transform translate(-50%,-50%).
+
+Customer sprites: draw them once per table in SVG and hide/show? Customers vary in appearance. Let me pre-generate a customer pool: define a function that creates SVG group markup with random palette. When customer spawns, create SVG node added to a #customers group with a random body color, hat sometimes. Position updated each frame: queue slots, seated at table, leaving animation (walk to door and fade).
+
+Simplification: customers move between target positions with lerp. Each customer object: {id, el, palette, x, y, targetX, targetY, state: 'queue'|'walkIn'|'seated'|'eating'|'leaving'|'gone', table, patience, order}.
+
+Positions:
+- Queue slots: index i → x = 980 - i*70? Actually door on right: queue extends left from door: slot0 x=1000,y=520; slot1 x=930,y=530; etc. Bounce animation (translateY sin).
+- Seated: at table position offset (behind table, i.e., y - 40), draw the customer first, then table in front? Z-order: SVG group order. Customers group is after floor but before tables for back tables? Complicated. Let me put customers group after tables (frontmost) and position the seated customer slightly above/behind the table's top edge so the table overlaps? Tables are drawn in the tables group; customers group is on top → seated customer would overlap the table. Position seated customer so their body is behind the table: y = tableY - 55, table drawn... hmm, customer on top of table looks weird but is acceptable in cartoon style — actually place customer above table (further back) and table cloth drawn in front will hide lower body if customer is behind. To achieve this with separate groups, need per-table interleaving: customer at table i needs to be below table i. Solution: give each table its own group with table-back (chairs + customer anchor) and table-front (tabletop + cloth). Simpler: draw tables as flat-ish top-down round tables (ellipses) — an isometric view table is an ellipse; a customer seated at the back of the table can be drawn as head + torso above (behind) the table ellipse. If the customer group is drawn in front of the table group, the table ellipse overlaps the lower body = looks seated. But queue customers also need to be in front... queue customers are on the right, not overlapping tables, so drawing them behind tables is fine as long as they don't visually overlap tables. Queue is at x 900–1050, tables at 380–750. OK.
+
+Z-order plan:
+1. Background (walls, floor, decor, kitchen, kitchen counter)
+2. Customers group (all customers, sorted? just document order)
+3. Tables group (4 tables with tabletop, plate, status chip? Status chip is HTML overlay anyway)
+4. Order bubbles group (topmost)
+
+Seated customer at table (tx, ty): customer y = ty - 45 (behind table), table ellipse at ty covers lower body. Chair backs behind customer.
+
+Walking to seat: customer lerps from queue slot to seat position. While state 'seated', patience decreases.
+
+Eating: after served, eating for 3s, plate appears on table, customer bobs slightly, maybe fork animation. Then pays: "+$X" float, customer walks to door, fades, removed.
+
+Leaving (angry): maybe red tint / "!" bubble, walk to door.
+
+Order bubbles: SVG group above each table with customer: bubble with dish icon (soup bowl, pasta plate, salad bowl). Shown while seated and before served (order/cooking/ready). During cooking show pot with steam? Bubble can show dish + small timer ring. Keep bubble with dish icon.
+
+Cooking visual: chef at stove, steam particles from pot on counter when any table is cooking. Steam could be CSS animated circles within SVG.
+
+HUD: top bar with title, cash, day, clock, reputation, served/lost, waiting count. Buttons: Pause, Restart. Bottom control panel: 4 table buttons (with data-table), 3 menu buttons (data-dish), Serve button (#serve-order). Table buttons show mini state text.
+
+#game-status element with data attributes — can be the HUD container or a separate hidden-ish element; make it a visible status strip.
+
+Dish icons: small inline SVGs reused via <defs><symbol>? Bubbles need them — use <use href="#dish-soup">. Also menu buttons can contain small inline SVGs.
+
+DISHES:
+- soup: price 12, cook 2.0s
+- pasta: price 20, cook 4.0s
+- salad: price 16, cook 3.0s
+
+Full cycle under 15s: seat (instant) + dish click + cook 2–4s + serve + eat 3s ≈ fine.
+
+Patience: 30s. During queue also decrease. Data-patience per table: remaining patience of seated customer (0 if empty). Queue customers' patience — spec says patience decreases "while waiting/seated before being served". So queue patience counts down too. Table data-patience is 0 for empty table.
+
+Reputation: start 75. Serve: +5 (clamp 100). Loss: -7 (clamp 0). Maybe also show a star meter.
+
+Day end: clock >= 90 → phase ended, show summary overlay: day number, served, lost, cash, earnings for the day, reputation. "Next day" button? Requirement: end-of-day summary + Restart returns to welcome. Should include "Next Day" button that advances day and keeps cash? Spec says restart resets and goes to welcome. Add "Start Next Day" button on summary that resets day state (clock 0, tables cleared, queue cleared, day++) and runs. This is an addition; fine.
+
+Pause: pause-game toggles; while paused, show overlay "Paused" and freeze rAF accumulation. Also disable buttons? Just guard actions when phase!=='running'.
+
+Selection model:
+- selectedTable: index 0–3 or null.
+- Click table button:
+  - If phase running: select table (highlight). If table free: if queue non-empty → seat first queue customer (state walkIn→seated; assign order random; table state 'ordered'). If queue empty → just select free table.
+  - If table occupied: just select.
+- Click dish button: select dish; if selectedTable is 'ordered' state: if dish matches order → start cooking (table.state='cooking', cookLeft=dish.cook). If doesn't match → flash "wrong dish" hint. Hmm "Choosing the matching dish starts cooking. Wrong dishes must not satisfy an order." So mismatch just doesn't start cooking; also sets selection for display. Actually dish selection is only meaningful at cook start. Implementation: dish click → if selectedTable ordered: start cooking if match, else shake + hint "That's not their order!". Dish button also has a selected style.
+
+Serve button: if selectedTable state === 'ready' → serve: state 'eating', eatTimer=3, customer state 'eating', plate on table. Else hint message.
+
+Serve pays at end of eating: cash += price, served++, rep+5, customer walks out, table freed.
+
+Alternatively pay immediately on serve. Let's pay when they finish eating (feels better). Both fine; spec: "customer then eats, pays and leaves; payment increases cash".
+
+rAF loop: dt capped at 0.05. When phase==='running': clock += dt; spawn timer; update customers (movement lerp, patience); update tables (cook, eat); check day end.
+
+DOM updates: update HUD + button data attributes each frame (cheap enough) or throttled to ~10Hz. Every frame is fine.
+
+Table button text: state label + dish + patience seconds. E.g., "Table 1 — Soup · 18s". Update innerText each frame (only when changed to avoid layout thrash — use cached string).
+
+Patience bar: draw on table (SVG rect width) or on button. Draw a small arc/bar below table in SVG plus on button. SVG bar: below each table, width 70, red→green fill.
+
+Layout & responsive:
+- ≥900px: scene left/top, controls below. 1440x900: HUD top, scene centered large, controls bottom.
+- 390x844: stack, scene scales to width, buttons wrap, touch targets ≥44px.
+
+CSS: scene container max-width 1100px, aspect-ratio 12/7. Controls grid: table buttons grid 2x2 or 4 columns; menu row; serve big.
+
+Overlays: welcome screen and end summary and paused — absolute over scene, or full modal. Welcome: cover scene with a card.
+
+Now let me write the SVG scene. Let me draft coordinates (viewBox 0 0 1200 700):
+
+Wall: rect 0,0,1200,400 fill warm stucco (#f3e2c7 gradient). Wainscot/trim: terracotta band at y 340–400? Floor: y 380–700, tile pattern (checker terracotta/cream). Trim line at floor/wall junction y=380.
+
+Wall decor:
+- Two windows: x 420–560 and 640–780, y 60–260: arched windows, blue sky, shutters.
+- Hanging plants between windows.
+- Wall shelf on right x 860–1040, y 120: jars, plates.
+- Menu board on left x 90–300? Kitchen on left: counter x 30–320, y 300–460 (counter front), chef behind at (170, 300). Back counter/shelf with pots at y 150–260.
+
+Door right: x 1090–1190, y 120–380, arched, terracotta frame.
+
+Floor tables:
+- T1: (450, 480)
+- T2: (680, 480)
+- T3: (450, 630)
+- T4: (680, 630)
+Each table: pedestal round table, ellipse rx 70 ry 26 at (tx, ty), wood top + cloth? Cozy: white cloth ellipse with terracotta rim, small plate, maybe a vase. Chair: two chairs at left and right? Seat position (behind): (tx, ty-48).
+
+Hmm wait, table at (450,480) and (450,630) is 150 apart vertically, ellipse ry 26 — fine.
+
+HTML overlay buttons for tables: positioned at (tx/1200*100%, ty/700*100%) as chips below the table (ty+40). Chip shows "T1 · Free" etc. Clickable.
+
+Order bubbles: above seated customer: (tx+40, ty-150) area. SVG group per table with bubble path + <use> dish icon + patience ring? Bubble white with tail.
+
+Kitchen: counter rect x 30–330 y 330–470: front is wood panels, top is terracotta tile. Chef: (165, 315) — head, white hat, body. Pot on counter, steam group when cooking: 3 circles animated with CSS keyframes (opacity/translateY). Stove with flame too?
+
+Plants: big potted olive trees at left corner (x 20, y 560) and right (x 1140, y 600). Hanging vines from top.
+
+Customers: body = rounded rect / capsule, head circle, simple face (two eyes, mouth), random palette from list: {body colors}, skin tones, hair/hat. SVG group ~40x70. Queue bounce: CSS? Update y offset with sin in JS — JS animation, fine.
+
+Customer SVG (local coords, foot at 0,0):
+- Shadow
