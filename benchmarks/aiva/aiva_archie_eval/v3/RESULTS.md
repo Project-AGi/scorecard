@@ -1,7 +1,6 @@
 # AIVA-AAA-V3 — finals results (128K ctx, q4 KV)
 
 Protocol: `v3/README.md`. Singles at each model's optimum temp; t1.0 verification for top candidates.
-16K/archived rows live in `archive/RESULTS.md` — do not compare across ctx.
 
 ## 128K finals (rescored M1–M4 with fixed extractors; M5 unchanged)
 
@@ -25,7 +24,7 @@ Protocol: `v3/README.md`. Singles at each model's optimum temp; t1.0 verificatio
 
 - **qwen4:** t10 is a NO-GO. 66/79 vs 70/79 at t00; M4 drops 16→12, others tied. t00 stays optimum (official t1.0 claim not supported on this harness).
 - **qwen4-uncensored:** t10 is a NO-GO vs t07. 63/79 tie on total but worse agentic shape (M4 10 vs 12, M5 11 vs 12, M4 403s) despite +1 on M1–M3. t07 stays baseline; t00 head-to-head queued to separate temp from censorship/quant (AD-Q4_K_M vs UD-Q4_K_XL confound noted).
-- **M2/M1-M4 rescore:** fixed extractors recovered M2 to 12–14 across archive+finals (was 1/14 everywhere) — rescored from saved `generation.json`/artifacts, no regeneration. M4 browser checks rerun (real scores).
+- **M2/M1-M4 rescore:** fixed extractors recovered M2 to 12–14 across finals (was 1/14 everywhere) — rescored from saved `generation.json`/artifacts, no regeneration. M4 browser checks rerun (real scores).
 
 ## Pending
 - uncensored-t00 128K Archie (queued after t10-duet).

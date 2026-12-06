@@ -8,7 +8,7 @@ architecture. Same task shape as the v2 Archie HTML explainer, new subject
 Usage (from the scorecard repo root on dev):
   python benchmarks/aiva/aiva_archie_eval/v3/m4/explainer_eval.py \
     --base-url <openai-compatible /v1> --model <alias> \
-    --output benchmarks/aiva/aiva_archie_eval/v3/results/<model>/m4 --label <label>
+    --output benchmarks/aiva/aiva_archie_eval/v3/results/m4 --label <label>
 
 The prompt is prompt.md plus the pinned snapshot (README.md, TREE.md,
 STRUCTURE.md from v3/snapshot/). Server ctx 128K with q4 KV cache

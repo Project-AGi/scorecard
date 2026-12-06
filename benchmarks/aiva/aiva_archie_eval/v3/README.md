@@ -20,11 +20,11 @@ model runs all of M1–M5 and is scored on each separately.
 
 | Milestone | Document | Runner | Checks | Rubric | Results |
 |---|---|---|---|---:|---|
-| M1: ARCHITECTURE.md | Mermaid flowchart + prose | [`m1/archie_eval.py`](m1/archie_eval.py) | 18 (12 diagram + 6 prose) | [`m1/rubric.md`](m1/rubric.md) | `results/<model>/m1/` |
-| M2: README.md | user/developer README | [`m2/readme_eval.py`](m2/readme_eval.py) | 14 | [`m2/rubric.md`](m2/rubric.md) | `results/<model>/m2/` |
-| M3: PAPER.md | arXiv-style paper | [`m3/paper_eval.py`](m3/paper_eval.py) | 15 | [`m3/rubric.md`](m3/rubric.md) | `results/<model>/m3/` |
-| M4: EXPLAINER.html | Archie HTML explainer (dark glowing theme, working Play/Pause/Restart/Step) | [`m4/explainer_eval.py`](m4/explainer_eval.py) | 18 | [`m4/rubric.md`](m4/rubric.md) | `results/<model>/m4/` |
-| M5: SLIDES.html | sales slides ("one goal — it does the rest") | [`m5/slides_eval.py`](m5/slides_eval.py) | 14 | [`m5/rubric.md`](m5/rubric.md) | `results/<model>/m5/` |
+| M1: ARCHITECTURE.md | Mermaid flowchart + prose | [`m1/archie_eval.py`](m1/archie_eval.py) | 18 (12 diagram + 6 prose) | [`m1/rubric.md`](m1/rubric.md) | `results/m1/` |
+| M2: README.md | user/developer README | [`m2/readme_eval.py`](m2/readme_eval.py) | 14 | [`m2/rubric.md`](m2/rubric.md) | `results/m2/` |
+| M3: PAPER.md | arXiv-style paper | [`m3/paper_eval.py`](m3/paper_eval.py) | 15 | [`m3/rubric.md`](m3/rubric.md) | `results/m3/` |
+| M4: EXPLAINER.html | Archie HTML explainer (dark glowing theme, working Play/Pause/Restart/Step) | [`m4/explainer_eval.py`](m4/explainer_eval.py) | 18 | [`m4/rubric.md`](m4/rubric.md) | `results/m4/` |
+| M5: SLIDES.html | sales slides ("one goal — it does the rest") | [`m5/slides_eval.py`](m5/slides_eval.py) | 14 | [`m5/rubric.md`](m5/rubric.md) | `results/m5/` |
 
 Detail per milestone lives in its folder (`m1/`–`m5/` each have
 `README.md`, `prompt.md`, `rubric.md`).
@@ -45,7 +45,7 @@ Detail per milestone lives in its folder (`m1/`–`m5/` each have
 - **Runs at the winning sampling**: record all runs, no cherry-picking.
 - Runner honors env overrides: `AIVA_ARCHIE_TEMP`,
   `AIVA_ARCHIE_TOP_P`, `AIVA_ARCHIE_TOP_K`, `AIVA_ARCHIE_MIN_P`.
-- Fresh `results/<model>/m1|m2|m3|m4|m5/<label>/` per run;
+- Fresh `results/m1|m2|m3|m4|m5/<label>/` per run;
   rejected/failed-model runs go to `reject/` (kept forever, never
   bulk-deleted).
 
@@ -54,7 +54,7 @@ Run one milestone from the scorecard repo root on dev, e.g. M1:
 ```sh
 python benchmarks/aiva/aiva_archie_eval/v3/m1/archie_eval.py \
   --base-url <openai-compatible /v1> --model <alias> \
-  --output benchmarks/aiva/aiva_archie_eval/v3/results/<model>/m1 \
+  --output benchmarks/aiva/aiva_archie_eval/v3/results/m1 \
   --label <label> --backend rustingstrata --reasoning-budget 4096 \
   --single-run
 ```
@@ -89,12 +89,8 @@ together form the screen.
 
 ## Results
 
-Prior scores (16K-ctx full run + partial qwen4 128K sweep) are archived in
-[archive/RESULTS.md](archive/RESULTS.md) with run artifacts in
-`archive/results/` — kept for reference until the deletion call. New runs
-write fresh `results/<model>/mN/<label>/` folders; the combined table will
-be rebuilt as `RESULTS.md` once reruns land. Detailed per-run tables live in
-each result folder
+New runs write fresh `results/mN/<label>/` folders; the combined table
+is `RESULTS.md`. Detailed per-run tables live in each result folder
 (`<label>.checks.json`, `<label>.meta.json`).
 
 > Context note (2026-12-05): the recorded rows were served at **16K
