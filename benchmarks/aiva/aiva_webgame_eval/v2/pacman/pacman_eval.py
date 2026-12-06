@@ -45,6 +45,24 @@ def maze_contract_ok(maze):
         return False
 
 
+def wait_phase(page, phase, timeout=5000):
+    """Wait until #game-status reports `phase`; False on timeout.
+
+    A phase change is not always synchronous with the click that
+    causes it — a game that flips to 'running' a beat after Start
+    must not fail its start check for being slow. Returns False
+    instead of raising, so a game that never reaches the phase fails
+    the check, not the whole scenario (inkling restaurant start_day,
+    2026-12-05: the game was running, the check read too early).
+    """
+    try:
+        page.wait_for_function(
+            'document.querySelector("#game-status").dataset.phase === "%s"' % phase,
+            timeout=timeout)
+        return True
+    except Exception:
+        return False
+
 def static_checks(html):
     return [
         {'name': 'html_only', 'ok': bool(re.fullmatch(r'\s*<!doctype html[^>]*>.*</html>\s*', html, re.I | re.S))},
@@ -95,7 +113,7 @@ def browser_checks(path):
                    all(page.locator(f'[data-dir="{d}"]').count() for d in ('up', 'down', 'left', 'right')) and
                    maze_contract_ok(maze_attrs()))
             page.locator('#start-game').click()
-            record('start_game', state().get('phase') == 'running')
+            record('start_game', wait_phase(page, 'running'))
             page.screenshot(path=str(path.with_suffix('.desktop.png')))
             score_before = number(state(), 'score')
             pellets_before = number(state(), 'pellets')
@@ -118,8 +136,9 @@ def browser_checks(path):
             # the current cell is not wall-safe, so verify against a fresh
             # restart instead: restart, start, press up once.
             page.locator('#restart-game').click()
+            wait_phase(page, 'welcome')
             page.locator('#start-game').click()
-            page.wait_for_timeout(300)
+            wait_phase(page, 'running')
             spawn = pac()
             page.keyboard.press('ArrowUp')
             page.wait_for_timeout(350)
@@ -145,7 +164,7 @@ def browser_checks(path):
             record('pause_freezes_timers', paused.get('phase') == 'paused' and
                    state().get('score') == paused.get('score') and pac() == paused_pos)
             page.locator('#pause-game').click()
-            record('resume', state().get('phase') == 'running')
+            record('resume', wait_phase(page, 'running'))
             # Ghosts chase per the contract, so contact should cost a life
             # within the wait. Same flakiness trade-off as the webgame
             # patience step: a model whose ghosts never catch the hero
@@ -177,6 +196,7 @@ def browser_checks(path):
                        f'no game end in 180s (lives={number(state(), "lives")}, '
                        f'pellets={number(state(), "pellets")}): {str(exc)[:200]}')
             page.locator('#restart-game').click()
+            wait_phase(page, 'welcome')
             reset = state()
             record('restart_resets', reset.get('phase') == 'welcome' and number(reset, 'score') == 0 and
                    number(reset, 'lives') == 3 and number(reset, 'pellets') == pellets_before and
