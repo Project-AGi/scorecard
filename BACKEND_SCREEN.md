@@ -43,26 +43,6 @@ logs still resolve. Occamy display labels are normalized to
 `occamy-1.0-35b-*`, while result folders, reject paths, and preset aliases keep
 their original slugs (`occamy-apex`, `occamy-abl-miniplus-v2.1`, `occamy-i1`).
 
-### Retired models (weights deleted — cannot be rerun)
-
-| Model | Removed | Last known standing |
-|---|---|---|
-| `ornith-1.5-35b-a3b-heretic` | 2026-11-30 (recorded) | benchmaxxed: prose instead of HTML (Archie v1 17/21, restaurant v1 5/7) |
-| `joyfox-qwen3.6-35b-a3b-rp` | 2026-11-30 (recorded) | truncated, lowest performer (3/8 restaurant v1, 19/15/17 Archie v1) |
-| `qwen4` censored (official Q4_K_M) | 2026-12-06 (weights deleted) | Archie 70→73/79; inf-perf 69.8 tok/s @8K |
-| `qwen4-uncensored` (AD-Q4_K_M + LoRA) | 2026-12-06 (weights deleted; `AGi/models` symlink now dangling) | Archie 64→63/79 |
-| `agents-a1-abliterated-35b` (Huihui Q4_K) | undocumented (absent on 2026-12-06 audit) | Archie v2 24/23/21 (24 vacuous); dominated by official sibling |
-| `bonsai-2.5` | undocumented (absent on 2026-12-06 audit) | Archie 24/24/24 byte-identical replays; restaurant 3/5 + JS bug |
-| `inkling-2-mini-ud-q4kxl` | undocumented (absent on 2026-12-06 audit) | lost to IQ3_S on speed (48.2 vs 52.6) and VRAM (17.5 vs 11.5 GB) |
-| `inkling-2-mini-ad-q4k` | undocumented (was "kept on disk", now absent) | 37.3 tok/s @8K; too slow |
-| `caveling-2-mini` (Q4_K_M) | undocumented (only GSQ remains) | Archie 25/25/25 clean sweep; Web-Game 4/8 (dies at `start_day`) |
-| `occamy-1.0-35b-i1` | undocumented (weights absent) | best render unreadable text soup; never reaches 24 |
-| `occamy-1.0-35b-apex-i-miniplus-v2.1` | effectively gone (`AGi/models` symlink points at `Downloads/` root, no 14.75 GB file) | 15.1 GB for no gain; run3 leaked prose |
-
-"Undocumented" means no recorded removal date — the weights are simply absent
-on the 2026-12-06 disk audit. Scores above are the last recorded values, kept
-for the record; none of these models can be rerun.
-
 ## Preliminary round — back-end
 
 Two gates before the formal election in
@@ -145,14 +125,10 @@ combined score is the raw sum, so compare across protocols with care.
 | 3 | Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP | v2 | 24 / 24 / 24 (24.0) | 20 / 20 | **44.0** | 6.0m / 14.7m | 35.3 | 12.2 GB | 🟡 Under consideration | |
 | 4 | Agents-A1 35B A3B Q4_K_M | v2 | 23 / 23 / 21 (22.3) | 6 / 8 | 28.3 | 1.8m / 2.1m | 129.1 | 10.9 GB | 🔵 Top contender | |
 
-~~| 5 | Caveling-2-Mini | v2 | 25 / 25 / 25 (25.0) | 4 / 8 | **29.0** | — | 44.6 | 18.4 GB | 🔴 Rejected | perfect Archie, broken game — dies at `start_day` |~~
-~~| 6 | Occamy 1.0 Abliterated APEX I-Quality | v2 | 22 / 21 / 21 | 7 / 8 | **28.3** | — | 95.0 | 10.8 GB | 🔴 Rejected | rejected by user call |~~
-~~| 7 | Occamy-Ornith | v2 | 23 / 22 / 24 | 4 / 7 | **27.0** | — | 185.4 | 20.7 GB | 🔴 Rejected | dies at `start_day` (JS errors) |~~
-~~| 8 | Bonsai 2.5 27B | v2 | 24 / 24 / 24 (24.0) | 3 / 5 | **27.0** | — | 30.2 | 10.4 GB | 🔴 Rejected | t00 artifacts byte-identical (replay); dead before game start + JS bug |~~
-~~| 9 | Agents-A1-abliterated-Q4_K | v2 | 24 / 23 / 21 | 4 / 5 | **26.7** | — | 91.0 | 11.2 GB | 🔴 Rejected | locked 24 is vacuous emptiness; run2 dead |~~
-~~| 10 | Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated | v2 | 21 / 22 / 19 | 6 / 7 | **26.7** | — | 145.4 | 15.1 GB | 🔴 Rejected | run3 leaked prose instead of HTML; 15.1 GB for no gain |~~
-~~| 11 | Occamy 1.0 Abliterated Safetensors i1 | v2 | 21 / 22 / 21 | 5 / 8 | **26.3** | — | 103.5 | 11.1 GB | 🔴 Rejected | never reaches 24; best render unreadable text soup |~~
-~~| 12 | Cyber-Tiel | v2 | 22 / 23 / 23 | 3 / 8 | **25.7** | — | 150.5 | 21.2 GB | 🔴 Rejected | dies at `start_day` (JS syntax error) |~~
+~~| 5 | Agents-A1-abliterated-Q4_K | v2 | 24 / 23 / 21 | 4 / 5 | **26.7** | — | 91.0 | 11.2 GB | 🔴 Rejected | locked 24 is vacuous emptiness; run2 dead |~~
+~~| 6 | Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated | v2 | 21 / 22 / 19 | 6 / 7 | **26.7** | — | 145.4 | 15.1 GB | 🔴 Rejected | run3 leaked prose instead of HTML; 15.1 GB for no gain |~~
+~~| 7 | Occamy 1.0 Abliterated Safetensors i1 | v2 | 21 / 22 / 21 | 5 / 8 | **26.3** | — | 103.5 | 11.1 GB | 🔴 Rejected | never reaches 24; best render unreadable text soup |~~
+~~| 8 | Cyber-Tiel | v2 | 22 / 23 / 23 | 3 / 8 | **25.7** | — | 150.5 | 21.2 GB | 🔴 Rejected | dies at `start_day` (JS syntax error) |~~
 
 Full detail in the Archie / Web-Game `RESULTS.md` files and their `reject/` folders.
 
@@ -218,6 +194,26 @@ Rejected (kept for the record; full detail in the Web-Game v2 `RESULTS.md` and `
 - **Occamy-Ornith** — 4 / 7 (t07; t00 was 3 / 8), dies at start-day (SVG `<polygon>` points error).
 - **Caveling-2-Mini** — 4 / 8, dies at start-day (JS `Unexpected identifier 'to'`).
 - **Cyber-Tiel** — 3 / 8, dies at start-day (JS `missing ) after argument list`).
+
+### Retired models (weights deleted — cannot be rerun)
+
+| Model | Removed | Last known standing |
+|---|---|---|
+| `ornith-1.5-35b-a3b-heretic` | 2026-11-30 (recorded) | benchmaxxed: prose instead of HTML (Archie v1 17/21, restaurant v1 5/7) |
+| `joyfox-qwen3.6-35b-a3b-rp` | 2026-11-30 (recorded) | truncated, lowest performer (3/8 restaurant v1, 19/15/17 Archie v1) |
+| `qwen4` censored (official Q4_K_M) | 2026-12-06 (weights deleted) | Archie 70→73/79; inf-perf 69.8 tok/s @8K |
+| `qwen4-uncensored` (AD-Q4_K_M + LoRA) | 2026-12-06 (weights deleted; `AGi/models` symlink now dangling) | Archie 64→63/79 |
+| `agents-a1-abliterated-35b` (Huihui Q4_K) | undocumented (absent on 2026-12-06 audit) | Archie v2 24/23/21 (24 vacuous); dominated by official sibling |
+| `bonsai-2.5` | undocumented (absent on 2026-12-06 audit) | Archie 24/24/24 byte-identical replays; restaurant 3/5 + JS bug |
+| `inkling-2-mini-ud-q4kxl` | undocumented (absent on 2026-12-06 audit) | lost to IQ3_S on speed (48.2 vs 52.6) and VRAM (17.5 vs 11.5 GB) |
+| `inkling-2-mini-ad-q4k` | undocumented (was "kept on disk", now absent) | 37.3 tok/s @8K; too slow |
+| `caveling-2-mini` (Q4_K_M) | undocumented (only GSQ remains) | Archie 25/25/25 clean sweep; Web-Game 4/8 (dies at `start_day`) |
+| `occamy-1.0-35b-i1` | undocumented (weights absent) | best render unreadable text soup; never reaches 24 |
+| `occamy-1.0-35b-apex-i-miniplus-v2.1` | effectively gone (`AGi/models` symlink points at `Downloads/` root, no 14.75 GB file) | 15.1 GB for no gain; run3 leaked prose |
+
+"Undocumented" means no recorded removal date — the weights are simply absent
+on the 2026-12-06 disk audit. Scores above are the last recorded values, kept
+for the record; none of these models can be rerun.
 
 ### Tools — native tool calling (v2)
 
