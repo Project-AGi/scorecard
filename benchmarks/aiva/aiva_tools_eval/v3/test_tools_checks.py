@@ -983,6 +983,30 @@ class TestStructure(unittest.TestCase):
             self.assertNotIn("base64", json.dumps(res))
             self.assertGreater(len(images[0][2]), 1000)
 
+    def test_relative_root_write_and_image(self):
+        # Regression: production passes a *relative* sandbox root. Absolute
+        # tool paths must still succeed (used to raise "not in the subpath
+        # of" on Python 3.12+, zeroing ocr/photo/image tracks).
+        with tempfile.TemporaryDirectory() as d:
+            cwd = os.getcwd()
+            os.chdir(d)
+            try:
+                root = Path("sandbox/task")
+                root.mkdir(parents=True)
+                te.make_receipt_image(root / "receipt.png")
+                images = []
+                res = te.run_tool(root, "write_file",
+                                  {"path": "note.txt",
+                                   "content": "hello"}, images)
+                self.assertTrue(res["ok"], res)
+                res = te.run_tool(root, "read_image",
+                                  {"path": "receipt.png"}, images)
+                self.assertTrue(res["ok"], res)
+                self.assertTrue(res["image_attached"])
+                self.assertEqual(len(images), 1)
+            finally:
+                os.chdir(cwd)
+
 
 if __name__ == "__main__":
     unittest.main()

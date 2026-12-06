@@ -1058,6 +1058,11 @@ def run_tool(root: Path, name: str, args: dict, images: list) -> dict:
     """Execute one tool call. For read_image, the image bytes are appended
     to `images` as (path, base64) — the caller injects them into the
     conversation. The base64 never lands in the checks transcript."""
+    # Resolve once: safe_path() returns absolute paths, and relative_to()
+    # below needs both sides absolute. Production passes a relative sandbox
+    # root (CLI --output), which used to make every write_file/read_image
+    # fail with "not in the subpath of" on Python 3.12+.
+    root = Path(root).resolve()
     try:
         if name == "run_shell":
             cmd = str(args.get("command", ""))
