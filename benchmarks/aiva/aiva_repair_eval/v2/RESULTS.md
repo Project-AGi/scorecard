@@ -25,7 +25,7 @@ below and the rerun queue; blobs remain recoverable from git history.
 | `occamy-1.0-apex-128k-t00` | restaurant | — | wrong-input artifact (repaired hero 16/18 build); rerun queued | — | — | — | t0.0; orig was hero, not restaurant |
 | `occamy-1.0-apex-128k-t00` | archie (m4) | 18/25 | 18/25 | 2 | No | — | t0.0; repair changed nothing (filed 14/18) |
 | `occamy-ornith-128k-t07` | restaurant | — | wrong-input artifact; rerun queued | — | — | — | t0.7; orig was hero 16/18, not restaurant |
-| `occamy-ornith-128k-t07` | archie (m4) | 18/25 | 9/25 | 2 | No | — | t0.7; repair regressed −9 (filed 13/18) |
+| `occamy-ornith-128k-t07` | archie (m4) | 18/25 | 9/25 | 2 | No | — | t0.7; turn 1 genuinely repaired 18→24/25 (clean 35KB HTML, only browser_zero_errors left); turn 2 emitted prose instead of HTML and the harness saved it — keep-last-good would bank 24/25 |
 | `cyber-tiel-128k-t00` | restaurant | — | wrong-input artifact; rerun queued | — | — | — | t0.0; orig was hero 4/6, not restaurant |
 | `cyber-tiel-128k-t00` | archie (m4) | 16/25 | 25/25* | 1 | Yes | — | t0.0; full recovery in 1 turn (filed 13/18); *valid page wrapped in ~1,390 lines of model prose, see hygiene note |
 | `agents-a1-128k-t07` | restaurant | 8/11 | 4/5 | 2 | No | — | t0.7 |
