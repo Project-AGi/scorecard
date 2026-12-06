@@ -1,0 +1,180 @@
+We need to write ARCHITECTURE.md documenting Aidon's goal execution architecture based on the pinned snapshot. Need a Mermaid flowchart TD, prose >= 150 words, headings # Architecture, ## Diagram, ## How it works. No invented components.
+
+Let me build the flow from the snapshot:
+
+Entry: `src/system/main.py` main(argv) → loads Config (`src/system/config.py`), builds parser cli_parser, may run webui, or run goal. Uses runtime.py helpers: _make_governor, _make_memory, _make_web_researcher, _cli_gate, _run_sandbox, _run_workspace, _LazyMemory. Then constructs GoalRunner from `src/agentic/loop.py`.
+
+Flow:
+1. User goal → `main.py` → Config.load, runtime helpers (governor, memory, sandbatory, approval gate).
+2. Mode choice: Plan / Ask / Execute / spec sheet — modes handled in loop (`mode`, `question_ask`), InterviewRunner (`src/agentic/interview.py`) for ask mode → Spec (`src/agentic/spec.py`) verify(). Attached spec via load_attached_spec / parse_spec_sheet.
+3. Memory recall: Memory (`src/memory/memory.py`) recall/recall_both, stores.py backends (SQLiteFaissStore, QdrantStore, SQLiteStore, InMemoryStore).
+4. Research: Researcher (`src/agentic/research.py`) research → ResearchReport. Deep researcher make_deep_researcher.
+5. Plan: PlanningMixin._plan (planning.py) using ModelClient (model_client.py: HttpModelClient / NativeModelClient / MetaModelAPIClient) → Plan/Step in run_types.py. Possibly DAG (dag.py) — DAG.to_plan_steps, dag_store learn.
+6. Execute in sandbox: PlanExecutionMixin / PlanRunMixin._execute_plan → Sandbox (`capabilities/sandbox.py`) run, ToolRegistry (`capabilities/tools.py`) call. DAGExecutor (`dag_executor.py`) with checkpoints.
+7. Verify: verify.py verify_plan (code check) + optional model verifier (verifier_model.py — note not in snapshot signatures but listed in tree; better to avoid since only signatures given... the layout lists verify.py and loop imports verify_plan. Model verifier mentioned in run_types `_model_verifier_wanted`. I can mention optional model second opinion off by default but tie to verify? Careful: don't invent connections. I'll mention plan verification by code via verify_plan; the optional model verifier flag exists in run_types/_resolve_model_verifier_mode. Hmm, that's in loop imports and run_types signatures. I can say "model verifier mode resolution lives in run_types.py" — maybe keep minimal.
+8. Repair loop: only failed steps, at most 3 attempts (MAX_ATTEMPTS), MAX_PLAN_REPAIRS, replanning MAX_REPLANS in planning.py. Loop back: repair → re-execute → re-verify.
+9. Approve: ApprovalGate.ask (`interface/approval.py`) → Decision → decision card fail-closed on timeout. Decision approve → live execution of approved actions; reject → stop.
+10. Live execution: execution.py (`capabilities/execution.py`) — signature not given but file in tree with directory listing. loop.run(goal, spec, research_report, live_actions). Hmm, careful with invented connections. The layout lists src/capabilities/execution.py "sandbox and execution". The README describes Live: execute only what was approved, verify, rollback on failure. I could draw "live execution" node referencing capabilities/execution.py. That's plausible but the snapshot says signatures of 24 flow-critical files; execution.py isn't among them. Risky but README explicitly mentions execution backend. I'd rather use names present: loop.run takes `live_actions`; run_types has plan_is_reversible; runtime._run_sandbox / _run_workspace configure backends. Maybe describe live execution as "the run's approved live actions executed through the configured execution backend selected by runtime.py (_run_sandbox / _run_workspace)". That's grounded.
+11. Learn: DagStore.learn / memory experience; learn_cycle.py; skill_lifecycle LifecycleStore; plugin adoption (plugins.py plugin_generation, plugin_scan, plugin_acceptance — only plugins.py signature given, which imports plugin_scan). Loop: if goal succeeded → DagStore.learn(goal, nodes) and Memory.record; next similar goal → recall → adapt_dag / adapt_experience (adapt.py) → replan reusing DAG.
+12. Report: RunReport (run_types), delivery_summary.py, result_delivery.py, report.py. Terminal state: delivery summary → done.
+13. Governor checks: Governor.check/record — budget caps fail closed; check between phases.
+
+Also trace.py, budgets.py.
+
+Now build Mermaid. Must be valid syntax. Use flowchart TD with decision diamonds {} and loops.
+
+Avoid parentheses and special chars in labels that break Mermaid; use quotes around labels with special characters. Use `A["text"]` style.
+
+Let me draft:
+
+```mermaid
+flowchart TD
+    U["User goal (chat, WhatsApp/Slack, CLI)"] --> M["src/system/main.py: main()"]
+    M --> C["src/system/config.py: Config.load()"]
+    C --> R["src/system/runtime.py: _make_governor, _make_memory, _cli_gate, _run_sandbox"]
+    R --> G["src/agentic/loop.py: GoalRunner"]
+    G --> M2["Mode selection: Plan (default), Ask, Execute, attached spec sheet"]
+    M2 -->|Ask mode| I["src/agentic/interview.py: InterviewRunner"]
+    I --> S["src/agentic/spec.py: Spec.verify()"]
+    M2 -->|attached spec| SP["src/agentic/spec.py: parse_spec_sheet()"]
+    M2 -->|Plan / Execute| MEM
+    SP --> S
+    S --> MEM
+    MEM["src/memory/memory.py: Memory.recall_both()"]
+    MEM --> ST["src/memory/stores.py: SQLiteFaissStore / QdrantStore / SQLiteStore"]
+    ST --> RES
+    MEM --> RES
+    RES["src/agentic/research.py: Researcher.research() -> ResearchReport"]
+```
+Hmm, need edge definitions order fine in Mermaid (can define node with label later). Let's carefully write linear-ish with branches.
+
+Governor check node: GOV["src/agentic/governor.py: Governor.check() fail-closed"] — where does it fit? runtime _make_governor creates it; loop uses budget. I'll place: after runtime → Governor; and a decision "within budget?" that on No → stop with report. Careful about invented connections: Governor.check(conversation_id, calls, tokens, learns) — it's plausible loop calls it; README mentions budgets. I'll connect Governor as a checkpoint in the run: "Governor.check()" before running and Governor.record() at finalization. That's a mild inference but supported by signatures. Keep it.
+
+Let me structure the diagram:
+
+Nodes:
+1. U["User goal — chat, WhatsApp/Slack, or CLI"]
+2. MAIN["main.py: main() parses args (cli_parser)"]
+3. CFG["config.py: Config.load()"]
+4. ENV["runtime.py: _make_governor, _make_memory (_LazyMemory), _cli_gate (ApprovalGate), _run_sandbox (Sandbox)"]
+5. GR["loop.py: GoalRunner(...)"]
+6. MODE{"Mode?"}
+7. INT["interview.py: InterviewRunner.start_from_message()"]
+8. SPEC["spec.py: Spec.verify()"]
+9. SHEET["spec.py: parse_spec_sheet() / load_attached_spec()"]
+10. GOV{"budget ok? Governor.check()"}
+11. MEM["memory.py: Memory.recall_both() + Memory.conversation_context()"]
+12. STORE["stores.py: SQLiteFaissStore / QdrantStore / SQLiteStore"]
+13. RES["research.py: Researcher.research() → ResearchReport"]
+14. PLAN["planning.py: PlanningMixin._plan() via ModelClient"]
+15. DAGQ{"Reused DAG?"}
+16. ADAPT["adapt.py / dag.py: adapt_experience() / compose_dags()"]
+17. DAGNODE["dag.py: DAG.validate() → to_plan_steps()"]
+18. EXEC["plan_run.py: PlanRunMixin._execute_plan()"]
+19. SANDBOX["sandbox.py: Sandbox.run() + tools.py: ToolRegistry.call()"]
+20. V{"verify.py: verify_plan() passes?"}
+21. REPAIR{"attempts < MAX_ATTEMPTS / MAX_PLAN_REPAIRS?"}
+22. REPLAN["planning.py: _research_and_replan()"] — replan cycle
+23. FAIL["run_types.py: RunReport (failed)"]
+24. GATE["approval.py: ApprovalGate.ask() → Decision"]
+25. LIVE{"Decision == approve?"}
+26. LIVEEXEC["live actions via execution backend from runtime,_run_sandbox/_run_workspace"]
+27. VERIFY2["verify.py: verify_plan() on live deliverables"]
+28. ROLLBACK? "rollback on failure" mentioned in README — file? Not in signature snapshot. Avoid a dedicated rollback node? README says "rollback on failure". I could mention in prose but not draw. Hmm, prose should only describe architecture in the snapshot... README is part of snapshot, so mentioning rollback is fine as documented behavior, but the constraint says don't draw connections not in the snapshot. Prose: I'll keep it minimal or attribute to README. Safer: skip rollback in diagram; in prose, not mention or mention lightly. I'll avoid.
+29. LEARN["dag_store.py: DagStore.learn() ; memory.py: Memory.record()"]
+30. SKILL["skill_lifecycle.py: LifecycleStore.record_success() / record_learn()"]
+31. REPORT["run_finalization.py / delivery_summary.py → RunReport + format_run_stats"]
+
+Hmm run_finalization is a mixin imported by loop; delivery_summary.py in layout (no signature). Use loop.py format_run_stats + run_types.RunReport — grounded.
+
+Also tool/skill creation: User goal may trigger capability interview (capability_interview.py mixin in loop) and plugin adoption: plugins.py preflight_plugin → scan_plugin → adoption_gate → ask_plugin_approval → commit_plugin. That's in the snapshot with signatures. Should I include? It's part of goal execution flow (capability acquisition). It's flow-critical: plugins.PluginRegistry.adopt. I'd include a small branch: if plan needs a missing capability → PluginRegistry (adopt → preflight → scan → approval → commit). Keep it but accurate: adopt(gate...) uses preflight_plugin, scan_plugin, adoption_gate, ask_plugin_approval, commit_plugin. Good.
+
+Also idle learn cycle (learn_cycle.py run_learn_cycle) — not goal execution; skip or mention? It's over skill library, idle. Could mention in prose as separate. Keep diagram to goal execution.
+
+Now the repair cycle: MAX_ATTEMPTS=3 per README "repair only failed steps, at most 3 attempts"; MAX_PLAN_REPAIRS loop with replanning (MAX_REPLANS). Draw: verify fail → decide retry? yes → repair failed steps → back to execute. And plan repair loop back to plan (planning._plan with failure_context) — _plan takes failure_context param. Good grounding: `_plan(self, goal, failure_context, ...)`.
+
+Also research replan: `_research_and_replan(plan, goal, spec)` — loop back from plan to research. Draw a cycle: PLAN → RES (replan) maybe. Keep: plan → runs research_and_replan → back to execute. Hmm. I'll draw PLAN --> RR["planning.py: _research_and_replan()"] --> EXEC as part of planning. Actually simpler: PLAN --> EXEC, and a cycle edge from V(no) --> REPLAN --> EXEC.
+
+Timeout on approval: ApprovalGate fail-closed on timeout → Decision; draw decision "timeout → fail closed (no live action)". I'll make it a labeled edge from GATE to a node "Denied / timeout: run ends fail-closed"? Merge into LIVE{approve?} No → fail report. Use edge label "timeout (fail-closed)" and "reject".
+
+Memory write on failure: Memory + failure_lessons? There is failure_lessons.py, but I only have _failure_lessons_note in planning mixin. Could add: PlanningMixin._failure_lessons_note(goal). Fine to include in plan node description.
+
+Let me draw carefully and keep readable. Aim ~28 nodes.
+
+I'll write the Mermaid:
+
+```mermaid
+flowchart TD
+    U["User goal: chat, WhatsApp, Slack, or CLI"] --> MAIN["src/system/main.py: main(argv) + cli_parser"]
+    MAIN --> CFG["src/system/config.py: Config.load"]
+    CFG --> RT["src/system/runtime.py: _make_governor, _make_memory, _cli_gate, _run_sandbox, _run_workspace"]
+    RT --> GR["src/agentic/loop.py: GoalRunner.run(goal, spec, research_report, live_actions)"]
+    GR --> GOV{"src/agentic/governor.py: Governor.check within caps?"}
+    GOV -- "no" --> STOP1["RunReport: blocked by governor (fail closed)"]
+    GOV -- "yes" --> MODE{"Mode?"}
+    MODE -- "Ask" --> IV["src/agentic/interview.py: InterviewRunner"]
+    IV --> SPEC["src/agentic/spec.py: Spec.verify"]
+    MODE -- "attached spec sheet" --> PSH["src/agentic/spec.py: parse_spec_sheet"]
+    PSH --> SPEC
+    MODE -- "Plan (default)" --> MEM
+    MODE -- "Execute" --> MEM
+    SPEC --> MEM["src/memory/memory.py: Memory.recall_both + conversation_context"]
+    MEM --> ST["src/memory/stores.py: SQLiteFaissStore / QdrantStore / SQLiteStore"]
+    ST --> RES
+    MEM --> RES["src/agentic/research.py: Researcher.research -> ResearchReport (optional: make_deep_researcher)"]
+    RES --> SQ{"Missing capability needed?"}
+    SQ -- yes --> PLG["src/capabilities/plugins.py: PluginRegistry.adopt -> preflight_plugin, scan_plugin, ask_plugin_approval, commit_plugin"]
+    PLG --> PLAN
+    SQ -- no --> PLAN["src/agentic/planning.py: PlanningMixin._plan via ModelClient (planning + failure_lessons_note)"]
+```
+Hmm PLAN defined twice (once as reference in PLG --> PLAN and once with label). That's okay in Mermaid? First occurrence `PLG --> PLAN` creates node PLAN with id label; then later `PLAN["..."]` assigns label. Mermaid allows applying label later. Yes, that's valid.
+
+Continue:
+
+```
+    PLAN --> DQ{"Similar saved DAG found?"}
+    DQ -- yes --> AD["src/agentic/adapt.py: adapt_experience / dag.adapt_dag"]
+    AD --> DV["src/agentic/dag.py: DAG.validate + compose_dags -> to_plan_steps"]
+    DQ -- no --> PR["src/agentic/run_types.py: Plan / Step list"]
+    DV --> PR
+    PR --> EX["src/agentic/plan_run.py: PlanRunMixin._execute_plan (or dag_executor.DAGExecutor)"]
+    EX --> SB["src/capabilities/sandbox.py: Sandbox.run + tools.py: ToolRegistry.call (sandboxed)"]
+    SB --> V{"src/agentic/verify.py: verify_plan criteria met?"}
+    V -- yes --> AG
+    V -- no --> AT{"attempts <= MAX_ATTEMPTS / MAX_PLAN_REPAIRS?"}
+    AT -- yes --> FX["repair only failed steps: plan_run / repair steps"]
+    FX --> SB
+    AT -- "no" --> PLRE{"replan budget (MAX_REPLANS) left?"}
+    PLRE -- yes --> RES
+    PLRE -- no --> STOP2["RunReport: failed, deliverables unverified"]
+```
+Hmm: connect PLRE yes → PLAN (replan) better than RES? `_research_and_replan` exists in planning. Let's do: PLRE -- yes --> RR["planning.py: _research_and_replan"] --> PLAN. Good cycle.
+
+Then:
+
+```
+    AG["interface/approval.py: ApprovalGate.ask(live action card)"] --> DEC{"Decision"}
+    DEC -- approve --> LV["live execution of approved actions only (execution backend from runtime._run_sandbox / _run_workspace)"]
+    DEC -- "reject or timeout (fail closed)" --> STOP3["RunReport: not executed live"]
+    LV --> V2{"verify.py: verify_plan on live deliverables"}
+    V2 -- pass --> FIN
+    V2 -- fail --> STOP4["RunReport: live step failed"]
+    FIN["Governor.record + run_finalization: RunReport + format_run_stats"]
+    FIN --> LN["dag_store.py: DagStore.learn + memory.py: Memory.record_episodic"]
+    LN --> SL["skill_lifecycle.py: LifecycleStore.record_success / record_learn"]
+    SL --> done["Workflow saved: next similar goal recalls and adapts it"]
+    done -.-> DQ (recall path) -> to MEM/AD? 
+```
+Dotted cycle: `SL -. "reused on a later goal" .-> DQ`. Fine — dashed arrow with label: `SL -. reused on the next similar goal .-> DQ`.
+
+Also STOP1..STOP4 — could converge to a single terminal "done/stop" node. Simplify: make them separate terminal nodes but that bloats. Maybe use one terminal node TERM["Goal execution ends: RunReport + format_run_stats"] and edges from each stop and FIN. Let's do that for cleanliness.
+
+But failure lessons: memory records failure lessons for later plans — optional; skip to stay safe.
+
+Now check Mermaid label rules: labels in quotes; avoid `-->` inside labels; avoid parentheses inside quoted labels — parentheses inside quoted strings are fine in Mermaid? Generally yes, quoted strings allow special chars, though some characters like `"` break. Parentheses and `/` inside quotes are OK. To be safe I'll avoid `()` inside labels? I think it's fine; many mermaid examples include parentheses in quoted labels. Yes, quoted labels support parentheses. But avoid `{`/`}` inside quotes in diamonds — avoid.
+
+Avoid using `-->` text inside label. Also avoid `;`. I'll avoid semicolons in labels; use commas.
+
+Edge labels: `-- "text" -->` valid. Use `-->|"text"|` too. I'll use `-- text -->` with quotes: `GOV --|"no"| STOP1`. Use the pipe form consistently for reliability.
+
+Also diamonds with ids:
