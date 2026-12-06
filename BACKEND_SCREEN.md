@@ -56,23 +56,23 @@ not elimination gates.
 ### Inference performance (speed and VRAM usage)
 
 **Calibrated settings (RustingStrata, ctx 16384, thinking-budget 2048):**
+- **Occamy Ornith 35B A3B MTP Q4_K_M**: `ngram-mod n16, vrm512, chunk128, mtp0, short32, dev0,1, kv f16` — `occamy-ornith.toml` (185.4 tok/s @8K; mtp2 172.3, kvq8 169.1, spec-none 103.5 rejected)
+- **Cyber-Tiel Coder 35B A3B MTP UD-Q4_K_XL**: `ngram-mod n6, vrm512, chunk512, mtp0, short64, dev0,1, kv f16` — `cyber-tiel.toml` (150.5 tok/s @8K; MTP mtp1/mtp2 116.9/129.0, spec-none 82.1, kvq8 126.5 rejected)
+- **Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated**: `ngram-mod, vrm256, chunk2048, mtp0, short32, dev0,1, kv f16` — `occamy-abl-miniplus-v2.1` (145.4 tok/s @8K; ngram-simple/MTP-draft rejected)
+- **Agents-A1 35B A3B Q4_K_M**: `ngram-mod n12 d8, vrm6144,6144, chunk2048, mtp0, short32, dev0,1, kv q8` — `agents-a1` (129.1 tok/s @8K; n6/n16/chunk-variants rejected)
 - **Ornith 1.5 35B A3B Heretic MTP APEX GSQ-RCO IQ3_S**: `MTP+ngram, vrm512, chunk4096, mtp1, short32` — `strata-Ornith-1.5-35B-A3B-Heretic-MTP-APEX-GSQ-RCO-IQ3_S.json`
 - **Occamy 1.0 Abliterated Safetensors i1 Q4_K_M**: `ngram, vrm256, chunk2048, mtp0, short32`
 - **Occamy 1.0 Abliterated APEX I-Quality Q6_K**: `ngram, vrm512, chunk2048, mtp0, short32`
-- **Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated**: `ngram-mod, vrm256, chunk2048, mtp0, short32, dev0,1, kv f16` — `occamy-abl-miniplus-v2.1` (145.4 tok/s @8K; ngram-simple/MTP-draft rejected)
-- **JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K**: `MTP+ngram, vrm512, chunk4096, mtp2, short32` — `strata-JoyFox-Qwen3.6-35B-A3B-RP-Aggressive.i1-Q6_K.json`
-- **Inkling-2-Mini-Uncensored-AD-Q4_K**: `ngram-simple, vrm128, chunk256, mtp0, short32` — `strata-Inkling-2-Mini-Uncensored-AD-Q4_K.json`
-- **Inkling-2-Mini-UD-Q4_K_XL**: `ngram-simple n12 d16, vrm128, chunk256 (engine-capped), mtp0, short32, dev0,1, kv f16` — `inkling-2-mini-ud-q4kxl` (48.2 tok/s @8K; ngram-mod/draft-max8/kvq8/DSpark-draft rejected; chunk inert above 256)
-- **Inkling-2-Mini-GSQ-RCO-IQ3_S (Unbound Uncensored v3.1)**: `ngram-simple, vrm128, chunk256 (engine-capped), mtp0, short32, dev0,1, kv f16` — `inkling-2-mini-gsq-iqs3` (52.6 tok/s @8K; DSpark-draft rejected 28.5; single-GPU 43.5 @8K)
-- **Agents-A1 35B A3B Q4_K_M**: `ngram-mod n12 d8, vrm6144,6144, chunk2048, mtp0, short32, dev0,1, kv q8` — `agents-a1` (129.1 tok/s @8K; n6/n16/chunk-variants rejected)
-- **Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP-UD-IQ3_S**: `ngram-mod d4 n12, vrm512, chunk256, mtp0, short32, kv q8, dev0,1` — `strata-Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP-UD-IQ3_S-dev0-1.json`
 - **Agents-A1-abliterated-Q4_K (35B, Huihui)**: `ngram-simple d8 n12, vrm6144, chunk4096, mtp0, short32, kv q8, dev0,1` — `strata-Agents-A1-abliterated-Q4_K-dev0-1.json`
-- **Occamy Ornith 35B A3B MTP Q4_K_M**: `ngram-mod n16, vrm512, chunk128, mtp0, short32, dev0,1, kv f16` — `occamy-ornith.toml` (185.4 tok/s @8K; mtp2 172.3, kvq8 169.1, spec-none 103.5 rejected)
-- **Cyber-Tiel Coder 35B A3B MTP UD-Q4_K_XL**: `ngram-mod n6, vrm512, chunk512, mtp0, short64, dev0,1, kv f16` — `cyber-tiel.toml` (150.5 tok/s @8K; MTP mtp1/mtp2 116.9/129.0, spec-none 82.1, kvq8 126.5 rejected)
-- **Caveling 2 Mini GSQ-RCO IQ3_S**: `ngram-mod n6, vrm512, chunk2048, mtp0, short32, dev0,1, kv f16` — `caveling-gsq-rco.toml` (65.5 tok/s @8K; ngram-simple 52.3, vrm256 62.2, n8/n16 59.4/54.1, kvq8 51.4, DSpark 42.7 rejected)
-- ~~**Caveling 2 Mini Q4_K_M**~~ — rejected (Web-Game 4/8, dies at start_day). Was: `ngram-simple, vrm512, chunk1024, mtp0, short32, dev0,1, kv f16` — `caveling-2-mini.toml` (44.6 tok/s @8K; DSpark 29.0, kvq8 35.9, ctx32768 41.8 rejected)
-- **Qwen4-35B-A3B**: `ngram-mod n8, vrm512, chunk4096, mtp1, short32, dev 0, kv q4` — 69.8 tok/s @8K (1244 prefill, 6.7s TTFT, ~10.9GB)
 - **Qwen4-35B-A3B uncensored (AD-Q4_K)**: `ngram-mod n8, vrm512, chunk4096, mtp1, short32, dev 0, kv q4` — 89.5 tok/s @8K (1325 prefill, 6.2s TTFT, ~11.2GB)
+- **JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K**: `MTP+ngram, vrm512, chunk4096, mtp2, short32` — `strata-JoyFox-Qwen3.6-35B-A3B-RP-Aggressive.i1-Q6_K.json`
+- **Qwen4-35B-A3B**: `ngram-mod n8, vrm512, chunk4096, mtp1, short32, dev 0, kv q4` — 69.8 tok/s @8K (1244 prefill, 6.7s TTFT, ~10.9GB)
+- **Caveling 2 Mini GSQ-RCO IQ3_S**: `ngram-mod n6, vrm512, chunk2048, mtp0, short32, dev0,1, kv f16` — `caveling-gsq-rco.toml` (65.5 tok/s @8K; ngram-simple 52.3, vrm256 62.2, n8/n16 59.4/54.1, kvq8 51.4, DSpark 42.7 rejected)
+- **Inkling-2-Mini-GSQ-RCO-IQ3_S (Unbound Uncensored v3.1)**: `ngram-simple, vrm128, chunk256 (engine-capped), mtp0, short32, dev0,1, kv f16` — `inkling-2-mini-gsq-iqs3` (52.6 tok/s @8K; DSpark-draft rejected 28.5; single-GPU 43.5 @8K)
+- **Inkling-2-Mini-UD-Q4_K_XL**: `ngram-simple n12 d16, vrm128, chunk256 (engine-capped), mtp0, short32, dev0,1, kv f16` — `inkling-2-mini-ud-q4kxl` (48.2 tok/s @8K; ngram-mod/draft-max8/kvq8/DSpark-draft rejected; chunk inert above 256)
+- ~~**Caveling 2 Mini Q4_K_M**~~ — rejected (Web-Game 4/8, dies at start_day). Was: `ngram-simple, vrm512, chunk1024, mtp0, short32, dev0,1, kv f16` — `caveling-2-mini.toml` (44.6 tok/s @8K; DSpark 29.0, kvq8 35.9, ctx32768 41.8 rejected)
+- **Inkling-2-Mini-Uncensored-AD-Q4_K**: `ngram-simple, vrm128, chunk256, mtp0, short32` — `strata-Inkling-2-Mini-Uncensored-AD-Q4_K.json`
+- **Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP-UD-IQ3_S**: `ngram-mod d4 n12, vrm512, chunk256, mtp0, short32, kv q8, dev0,1` — `strata-Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP-UD-IQ3_S-dev0-1.json`
 
 All agentic models tested so far, ranked by decode @8K then VRAM (sampled peak,
 summed across GPUs). Rows are the calibrated best config per model; per-sweep
