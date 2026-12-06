@@ -9,6 +9,15 @@ below and the rerun queue; blobs remain recoverable from git history.
 
 ## 128K finals (v2 checker, 128K ctx + q4 KV, single-run at opt temp)
 
+> **Artifact hygiene note (2026-12-06, no human review in this suite):** the
+> repair loop saves raw model output, so several finals are wrapped in
+> contract-violating prose (PROMPT.md requires "no prose, no fences"):
+> `cyber-tiel` m4 (25/25) ships ~1,390 trailing lines of musing around a valid
+> 714-line page; `occamy-1.0-apex` m4 opens with prose; `occamy-ornith` m4 is
+> 401 lines of pure analysis with no HTML at all (9/25). Scores are unaffected
+> (substring/DOM checks), but no human has eyeballed whether the "recovered"
+> pages actually work. Treat m4 numbers as checker-only until a visual pass.
+
 | Model | Suite | Orig | Final | Turns | Recovered | Ship | Notes |
 |---|---|---|---|---:|---:|---|---|
 | `agents-a1-apex-128k-t00` | restaurant | 6/7 | 8/11 | 2 | No | — | t0.0 |

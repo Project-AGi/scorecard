@@ -270,6 +270,14 @@ test: Inkling repaired `agents-a1-35b`'s failed restaurant build, fixing
 `start_day` and advancing the scenario to 8/11, but it did not recover the
 full scenario. Cross-model rows are not comparable to own-failure rows.
 
+> 128K finals live in the suite roster
+> ([RESULTS.md](benchmarks/aiva/aiva_repair_eval/v2/RESULTS.md)): only
+> cyber-tiel and qwen4-ablit fully recover (archie-m4 25/25, 1 turn each);
+> restaurant repair is 0-for-6. **Artifact hygiene:** several m4 finals are
+> wrapped in contract-violating prose (cyber-tiel ships ~1,390 trailing lines;
+> ornith's file contains no HTML at all) — scores unaffected, but no human
+> review exists in this suite, so treat the numbers as checker-only.
+
 ### Canvas Eval
 
 #### Lighthouse matrix (T1, structural /10)
