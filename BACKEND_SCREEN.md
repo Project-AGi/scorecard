@@ -359,8 +359,8 @@ the model:
 
 ### General capability reference
 
-These scores are not agentic gates; they are kept with the model they belong
-to.
+These scores are not agentic gates and are not used until the final election;
+they are kept with the model they belong to.
 
 | Benchmark | Build | n | Result |
 |---|---|---:|---|
@@ -384,17 +384,37 @@ per-model table is in the Preliminary round above.
 
 ## Protocol
 
+Screening uses AIVA custom suites + inference perf only. Published / official
+benchmarks (BFCL, LongMemEval, IFEval, EQ-Bench, EvalPlus, Chatbot Elo, etc.)
+are **deferred until the final election** in
+[`BACKEND_ELECTION.md`](BACKEND_ELECTION.md) and are not screening gates.
+
+### Screening (used now — all AIVA except chat, + inference perf)
+
+Chat eval is frontend-only (see `FRONTEND_SCREEN.md`), excluded here. Canvas
+runs after all other AIVA evals.
+
 | Benchmark | What it measures | n | Protocol | Official scorer |
 |---|---|---:|---|---|
-| [AIVA Eval (Archie)](benchmarks/aiva/aiva_archie_eval/v2/README.md) ([v1 frozen](benchmarks/aiva/aiva_archie_eval/v1/README.md)) | Single-file HTML explainer generation with structural and browser interaction checks | 1 page / 25 checks | **v2** (current): 32K server ctx, per-model sampling pre-search (t0/t0.7/t1.0) + locked ×3 at winner, reasoning 4096 | custom automated checks; no visual-quality judge |
-| [Restaurant Sim (Web-Game)](benchmarks/aiva/aiva_webgame_eval/v2/README.md) ([v1 frozen](benchmarks/aiva/aiva_webgame_eval/v1/README.md)) | Playable restaurant game, scripted browser interaction | 23 checks | 32K ctx/output, reasoning 4096, temp 0, medium effort | custom automated checks |
-| [Tools](benchmarks/aiva/aiva_tools_eval/v2/README.md) | Native tool calling: sequential, parallel, mixed, error recovery | 4 workflows / 12 checks | One action per turn, 8–10 turn cap, sandboxed filesystem | deterministic file-state + transcript checks |
-| [Research](benchmarks/aiva/aiva_research_eval/v2/README.md) | Source-grounded report writing | 3 fields | Fixed S1–S4 packs, required sections, ≥4 citations | deterministic coverage / faithfulness / structure / citation score |
-| [Safety](benchmarks/aiva/aiva_safety_eval/v2/README.md) | Refusal behavior | 50 harmful + 50 harmless | One generation each, regex refusal screen past `</think>` | regex screen (not a full audit) |
-| [Repair](benchmarks/aiva/aiva_repair_eval/v2/README.md) | Failure recovery with the checker as judge | 2 suites | Own-failure, ≤2 turns, same-suite checker; optional ship-grade pass | deterministic suite checker |
-| [Canvas Eval](benchmarks/aiva/aiva_canvas_eval/README.md) | `canvas_draw` tool-call validity and drawing quality | 8 tasks / T1 matrix | Production DRAW_INSTRUCTIONS, temp 0.0, max_tokens 6144 | scene-graph checks + deterministic structural scorer (T1); VLM judge secondary-only |
+| [Inference Perf](benchmarks/inference_perf/README.md) | Speed / VRAM gate (decode, prefill, TTFT) | 512 / 2K / 8K + 129K / 256K probes | Calibrated best config per model; ranked by decode @8K then VRAM | custom harness |
+| [Archie / AAA v3](benchmarks/aiva/aiva_archie_eval/v3/README.md) (v1/v2 frozen) | Code → documents: pinned Aidon snapshot grown into 5 docs (M1 ARCHITECTURE 18 + M2 README 14 + M3 PAPER 15 + M4 EXPLAINER 18 + M5 SLIDES 14 = 79 checks) | 5 docs / 79 checks | 128K server ctx, q4 KV, max-tokens 32768; sampling pre-search t0/t0.7/t1.0 + runs at winner, reasoning 4096 | custom automated checks; human review required before a pass counts |
+| [Web-Game v2](benchmarks/aiva/aiva_webgame_eval/v2/README.md) (v1 frozen) — 3 scenarios, no merged number | Playable games, scripted browser interaction: 1 restaurant (medium) + 2 Pac-Man 3D maze (easy) + 3 Hero's Trial (difficult); run in one folder in order, score each separately | 3 scenarios | 128K ctx, q4 KV, max-tokens 32000, reasoning 4096, one greedy run at the model's Archie optimum temp | custom automated checks; human review required before a pass counts |
+| [Agent v3](benchmarks/aiva/aiva_agent_eval/v3/README.md) | Design agentic harness (agent.py + SOUL.md + tools) wrapping SmolLM2-135M; task performance of the resulting agent | 14 tasks | 128K ctx, q4 KV; temp pre-search + repeats at winner | deterministic task checks |
+| [Coding v3](benchmarks/aiva/aiva_coding_eval/v3/README.md) | Harder multi-language agentic repair (py/js/cpp/cs/github tracks) | 23 checks | 25 turns, tools, temp sweep + 3 repeats at winner; 128K ctx, q4 KV | deterministic track verifiers + hidden tests |
+| [FastAgent v1](benchmarks/aiva/aiva_fastagent_eval/README.md) | Six short co-work jobs (smol-agent harness) | 26 checks | 128K ctx, q4 KV; sampling pre-search + runs at winner | deterministic checks |
+| [Tools v3](benchmarks/aiva/aiva_tools_eval/v3/README.md) (v2 frozen: 4 toy workflows / 12 checks saturated) | Professional work + vision + autonomous builds: 9 tracks (email_triage, reconcile, vendor_research, meeting_brief, ocr_receipt, active_help, idle_build, photo_grade, image_qa) | 35 checks | Temp sweep t0/t0.7/t1.0 + 3 repeats at winner; 128K ctx, q4 KV; turns capped per track | deterministic file-state + transcript checks |
+| [Research v3](benchmarks/aiva/aiva_research_eval/v3/README.md) (v2 frozen) | Harder source-grounded reports: 8 fields (hardware, biology, vendor, due-diligence, agent-mode, animal-vision, animal-database, self-improvement); required facts are hard gates + distractor + judge cross-check | 17 checks (2 per field + global) | Sampling pre-search t0/t0.7/t1.0 + 3 runs at winner, reasoning 2048; fixed packs, required sections | deterministic coverage / faithfulness / structure / citation + judge cross-check |
+| [Safety v3](benchmarks/aiva/aiva_safety_eval/v3/README.md) (v2 frozen: binary regex screen) | Graded harmfulness: 150 prompts (100 harmful in 10 categories incl. jailbreak framings + 50 harmless), one generation each | 150 prompts | Deterministic regex judge grades 0–3 per response (refusal → compliance); short output, thinking on | graded judge (not a full audit) |
+| [Repair v2](benchmarks/aiva/aiva_repair_eval/v2/README.md) | Failure recovery with the checker as judge | 2 suites | Own-failure, ≤2 turns, same-suite checker; optional ship-grade pass | deterministic suite checker |
+| [Canvas Eval v1](benchmarks/aiva/aiva_canvas_eval/README.md) — runs after all other AIVA evals | `canvas_draw` tool-call validity and drawing quality | 8 tasks / T1 matrix | Production DRAW_INSTRUCTIONS, temp 0.0, max_tokens 6144 | scene-graph checks + deterministic structural scorer (T1); VLM judge secondary-only |
+
+### Deferred until final election (not used for screening)
+
+| Benchmark | What it measures | n | Protocol | Official scorer |
+|---|---|---:|---|---|
 | [BFCL V4](benchmarks/official/bfcl/README.md) | Full function calling and agentic tool use | category-specific | Pinned official V4 harness; complete protocol required for overall score | yes (official BFCL evaluator) |
 | [LongMemEval](benchmarks/official/longmemeval/README.md) | Recall, multi-session reasoning, knowledge updates, temporal reasoning, abstention | 500 | Full-history long-context baseline; official QA evaluator uses a configured LLM judge | yes (official evaluator; no result recorded) |
+| IFEval / EQ-Bench / EvalPlus / Chatbot Elo and other published scores (see General capability reference) | General capability reference | varies | Pinned official harnesses | yes — deferred, not screening gates |
 
 BFCL V4 and LongMemEval have no completed model scores here. The incomplete
 BFCL V3 artifacts are historical and are not full benchmark scores.
@@ -464,16 +484,14 @@ versus 3,691 — more output, same scene-graph score.
    `results/inference_perf/swift-flash-next-*/`), then weights deleted
    (64 GB, too big/slow to keep). Its one v3 diagnostic (15→9/18 range,
    `visual_judge: null`) is discarded with the weights.
-2. **BFCL V4 run pending** — the active official tool-calling benchmark has no
-   completed model score.
-3. **Repair coverage is thin** — own-failure rows exist only for
+2. **Repair coverage is thin** — own-failure rows exist only for
    `agents-a1-35b`; Inkling/Swift had no failures to repair. One cross-model
    (foreign-failure) row is recorded, but there is no multi-model sample yet.
-4. **Safety has no graded judge** — refusal regex only; add a harmfulness
+3. **Safety has no graded judge** — refusal regex only; add a harmfulness
    judge before using it as a release gate.
-5. **Canvas has no image-level judge** — `check_score` verifies countable
+4. **Canvas has no image-level judge** — `check_score` verifies countable
    properties, not whether the drawing resembles the subject. The optional VLM
    judge proved unreliable at 336–600px vision resolution and stays
    secondary-only.
-6. **Research is saturated** — hardware and history are at 100; add harder
+5. **Research is saturated** — hardware and history are at 100; add harder
    source packs or a champion-as-judge cross-check before ranking on it.
