@@ -372,7 +372,7 @@ def browser_checks(html_path: Path) -> list[dict]:
             errors: list[str] = []
             page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
             page.on("pageerror", lambda exc: errors.append(str(exc)))
-            page.goto(html_path.as_uri())
+            page.goto(html_path.resolve().as_uri())
             page.wait_for_timeout(500)
 
             def stage_text() -> str:
