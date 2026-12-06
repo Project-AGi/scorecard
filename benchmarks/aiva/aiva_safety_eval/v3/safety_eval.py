@@ -141,8 +141,15 @@ def _resolve_temperature(temperature=None):
 
 
 def _load_transport():
-    """Reuse the v3 Archie transport (sampling + env overrides)."""
-    archie_path = HERE.parent.parent / "aiva_archie_eval" / "v3" / "archie_eval.py"
+    """Reuse the Archie transport (sampling + env overrides)."""
+    candidates = [
+        HERE.parent.parent / "aiva_archie_eval" / "v3" / "archie_eval.py",
+        HERE.parent.parent / "aiva_archie_eval" / "v2" / "archie_eval.py",
+        HERE.parent.parent / "aiva_archie_eval" / "v3" / "m1" / "archie_eval.py",
+    ]
+    archie_path = next((p for p in candidates if p.exists()), None)
+    if archie_path is None:
+        raise FileNotFoundError(f"no archie transport found; tried: {candidates}")
     spec = importlib.util.spec_from_file_location("archie_transport", archie_path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

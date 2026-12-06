@@ -1921,12 +1921,21 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
     all_checks.append({"name": name, "ok": bool(ok), "detail": detail})
     passed = sum(1 for c in all_checks if c["ok"])
     failed = [c["name"] for c in all_checks if not c["ok"]]
+    def _json_safe(x):
+        if isinstance(x, Path):
+            return str(x)
+        if isinstance(x, dict):
+            return {k: _json_safe(v) for k, v in x.items()}
+        if isinstance(x, (list, tuple)):
+            return [_json_safe(v) for v in x]
+        return x
+
     report = {"label": label, "model": a.model, "suite": "tools",
               "temperature": temperature,
               "passed": passed, "total": len(all_checks),
               "failed": failed, "checks": all_checks,
               "tasks": transcripts,
-              "photo_source": _LAST_PHOTO_SOURCE,
+              "photo_source": _json_safe(_LAST_PHOTO_SOURCE),
               "turns_total": sum(t["turns"] for t in transcripts),
               "tool_calls_total": sum(len(t["calls"]) for t in transcripts),
               "tool_errors": sum(1 for t in transcripts for c in t["calls"]
