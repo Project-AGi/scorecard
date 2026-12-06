@@ -63,7 +63,7 @@ def _photo_dir(path=None):
 
 @contextlib.contextmanager
 def _local_photos(grades):
-    """Temp AIVA_PHOTO_DIR with six tiny real JPEGs + grades.json.
+    """Temp AIVA_PHOTO_DIR with nine tiny real JPEGs + grades.json.
 
     `grades`: {filename: stars}. Yields the dir Path. The env var is
     set for the duration and restored after."""
@@ -763,7 +763,8 @@ class TestLocalPhotos(unittest.TestCase):
     tier."""
 
     LOCAL_GRADES = {"sample1.jpg": 5, "sample2.jpg": 4, "sample3.jpg": 3,
-                    "sample4.jpg": 3, "sample5.jpg": 2, "sample6.jpg": 1}
+                    "sample4.jpg": 3, "sample5.jpg": 2, "sample6.jpg": 1,
+                    "sample7.jpg": 5, "sample8.jpg": 3, "sample9.jpg": 2}
 
     def _local_reference(self, root, grades):
         """A good agent's output for the local photos: grades matching
@@ -774,7 +775,10 @@ class TestLocalPhotos(unittest.TestCase):
             "sample3.jpg": "leading lines hold but underexposed, shadows crushed",
             "sample4.jpg": "branch crosses the frame, eye not sharp",
             "sample5.jpg": "heavily blurred, washed out, blown highlights",
-            "sample6.jpg": "near-black, crushed shadows, no detail"}
+            "sample6.jpg": "near-black, crushed shadows, no detail",
+            "sample7.jpg": "sharp throughout, level horizon, clean colour",
+            "sample8.jpg": "leading lines hold but flat light, some noise",
+            "sample9.jpg": "soft focus, washed out, distracting branch"}
         out = {n: {"stars": grades[n], "reason": reasons[n]}
                for n in te.LOCAL_PHOTO_NAMES}
         (root / "grades.json").write_text(json.dumps(out))
@@ -848,7 +852,7 @@ class TestLocalPhotos(unittest.TestCase):
             with _photo_dir(d):
                 with self.assertRaises(te.PhotoSourceError) as ctx:
                     te._resolve_photo_source()
-                self.assertIn("3/6", str(ctx.exception))
+                self.assertIn("3/9", str(ctx.exception))
 
     def test_local_photos_invalid_grades_json_fails_loudly(self):
         from PIL import Image
@@ -863,7 +867,7 @@ class TestLocalPhotos(unittest.TestCase):
                 self.assertIn("grades.json", str(ctx.exception))
 
     def test_local_grades_drive_accuracy(self):
-        # All six local photos are the user's 2-star shots. A model
+        # All nine local photos are the user's 2-star shots. A model
         # grading two of them 5 stars (the PIL high tier) is wrong by
         # 3 — outside the ±1 allowance — even though 5 would be right
         # for the generated illustrations. The user's grades, not the

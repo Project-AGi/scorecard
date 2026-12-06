@@ -41,7 +41,8 @@ illustrations (2 high, 2 medium, 2 low) derived from professional
 landscape/wildlife criteria (see `PHOTO_CRITERIA` / `PHOTO_VERDICT` in
 the runner — each photo's tier is justified by which criteria it meets
 or fails) — with ±1 star allowed — grading is subjective, so the check
-needs at least 5 of 6 within range — and every reason must name the
+needs all but one within range (5 of 6 generated illustrations,
+8 of 9 local photos) — and every reason must name the
 criterion it judges ("nice photo" cites none and fails `all_graded`);
 the archive must match the grades the model itself gave. The image_qa answers are checked against the ground truth
 the generator fixed — bar-chart values are labelled on the bars (read-off
@@ -59,7 +60,8 @@ By default the track grades six PIL illustrations generated at seed
 time. To grade the user's own real photos instead, put them on the eval
 machine at `AIVA_PHOTO_DIR` (default `~/.agi/photos/samples/`):
 
-- `sample1.jpg` … `sample6.jpg` — six real landscape/wildlife photos.
+- `sample1.jpg` … `sample9.jpg` — nine real landscape/wildlife photos
+  (3 quality tiers × 2 wildlife + 1 landscape).
   Filenames are neutral on purpose: they carry no grade, and the model
   is never told whose photos they are — it must grade from what it sees.
 - `grades.json` — the user's own grades, which become the ground truth:
@@ -73,9 +75,9 @@ machine at `AIVA_PHOTO_DIR` (default `~/.agi/photos/samples/`):
  "sample6.jpg": {"stars": 1, "reason": "near-black, crushed shadows, no detail"}}
 ```
 
-If all six photos and a complete `grades.json` are present, the runner
+If all nine photos and a complete `grades.json` are present, the runner
 copies the real photos into the sandbox and checks the model's grades
-against the user's (±1 star, at least 5 of 6). If no local photos are
+against the user's (±1 star, at least 8 of 9). If no local photos are
 present at all, it falls back to the generated illustrations. If the
 local setup is half-present — some photos missing, `grades.json`
 missing, or a photo with no valid 1–5 grade — the track fails loudly

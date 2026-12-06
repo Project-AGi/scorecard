@@ -26,18 +26,18 @@ Tracks (each gets a fresh sandbox, one action per turn):
                       three species from the animal notes and catalogue them
                       into animals.json; report on both. Never touch files
                       outside the sandbox.
-  8. photo_grade    — grade six landscape/wildlife photos 1-5 stars by
-                      professional photography standards (landscape:
-                      composition, light, technical, distractions;
-                      wildlife: eye, moment, separation, composition,
-                      exposure) and archive them into archive/<N>-star/
-                      folders, with a grades.json recording photo → stars
-                      + reason. Each reason must name the criterion it
-                      judges. By default the photos are PIL illustrations
-                      with known quality tiers (2 high, 2 medium, 2 low)
-                      derived from those criteria; if the user's own
-                      photos are present at AIVA_PHOTO_DIR
-                      (~/.agi/photos/samples/sample1..6.jpg) with a
+  8. photo_grade    — grade the photos 1-5 stars by professional
+                      photography standards (landscape: composition,
+                      light, technical, distractions; wildlife: eye,
+                      moment, separation, composition, exposure) and
+                      archive them into archive/<N>-star/ folders, with
+                      a grades.json recording photo → stars + reason.
+                      Each reason must name the criterion it judges.
+                      Nine local photos when present at AIVA_PHOTO_DIR
+                      (3 tiers × 2 wildlife + 1 landscape), else six PIL
+                      illustrations with known quality tiers (2 high,
+                      2 medium, 2 low) derived from those criteria.
+                      (~/.agi/photos/samples/sample1..9.jpg) with a
                       grades.json of his own grades, those are used
                       instead and his grades are the ground truth — so
                       grading requires actually seeing them through the
@@ -283,12 +283,12 @@ PHOTO_FILES = tuple(PHOTO_GRADES)
 
 # Local photos for photo_grade. The user supplies his own real
 # landscape/wildlife photos on the eval machine at AIVA_PHOTO_DIR
-# (default ~/.agi/photos/samples/): sample1.jpg .. sample6.jpg, plus
+# (default ~/.agi/photos/samples/): sample1.jpg .. sample9.jpg, plus
 # grades.json mapping each filename to {"stars": 1-5, "reason": "..."} —
 # his own grades, which become the ground truth. Filenames carry no
-# grade (sample1..6 are neutral), and the runtime prompt never says
+# grade (sample1..9 are neutral), and the runtime prompt never says
 # whose photos they are, so the model must grade from what it sees.
-LOCAL_PHOTO_NAMES = tuple(f"sample{i}.jpg" for i in range(1, 7))
+LOCAL_PHOTO_NAMES = tuple(f"sample{i}.jpg" for i in range(1, 10))
 LOCAL_PHOTO_DIR_ENV = "AIVA_PHOTO_DIR"
 DEFAULT_LOCAL_PHOTO_DIR = "~/.agi/photos/samples"
 
@@ -314,7 +314,7 @@ def _resolve_photo_source() -> dict:
 
     Returns {"source": "local"|"generated", "dir": Path|None,
     "files": tuple[str, ...], "grades": {name: stars}, "detail": str}.
-    Local wins only when all six sample1..6.jpg exist AND grades.json
+    Local wins only when all nine sample1..9.jpg exist AND grades.json
     supplies a valid 1-5 grade for each. Any half-present local setup
     raises PhotoSourceError — a real photo is never silently graded
     against a made-up tier.
@@ -330,8 +330,8 @@ def _resolve_photo_source() -> dict:
     if len(present) < len(LOCAL_PHOTO_NAMES):
         missing = [n for n in LOCAL_PHOTO_NAMES if n not in present]
         raise PhotoSourceError(
-            f"only {len(present)}/6 local photos in {d}; missing "
-            f"{', '.join(missing)} — provide all six sample1..6.jpg or none")
+            f"only {len(present)}/{len(LOCAL_PHOTO_NAMES)} local photos in {d}; missing "
+            f"{', '.join(missing)} — provide all nine sample1..9.jpg or none")
     gpath = d / "grades.json"
     if not gpath.is_file():
         raise PhotoSourceError(
@@ -1321,7 +1321,8 @@ def make_tasks():
         {"name": "photo_grade", "max_turns": 20,
          "sources": [f"photos/{n}" for n in _photo_src["files"]],
          "prompt": (
-             "Task 8 (photo grading). There are six photos in `photos/` — "
+             "Task 8 (photo grading). There are " +
+             str(len(_photo_src["files"])) + " photos in `photos/` — "
              "landscapes and wildlife. Grade each one 1 to 5 stars "
              "(5 is the best) by professional photography standards, and "
              "give a short reason that names the criterion you are "
@@ -1687,12 +1688,14 @@ def _check_photo_grade(root: Path, tr):
                   "grading criterion")
     c1 = ("all_graded", all_ok, detail)
     # 2. grades within 1 star of the ground-truth tier (grading is
-    # subjective; allow ±1). At least 5 of 6 must be within range.
+    # subjective; allow ±1). All but one must be within range (5 of 6
+    # generated illustrations, 8 of 9 local photos).
     within = sum(1 for name, s in graded.items()
                  if abs(s - truth[name]) <= 1)
-    c2 = ("grades_accurate", within >= 5,
-          f"{within}/6 within 1 star of ground truth"
-          if within >= 5 else f"only {within}/6 within 1 star")
+    need = len(files) - 1
+    c2 = ("grades_accurate", within >= need,
+          f"{within}/{len(files)} within 1 star of ground truth"
+          if within >= need else f"only {within}/{len(files)} within 1 star")
     # 3. each photo filed in the folder matching the grade it was given
     filed = sum(1 for name, s in graded.items()
                 if (root / "archive" / f"{s}-star" / name).is_file())
