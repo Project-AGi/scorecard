@@ -63,7 +63,7 @@ MOUNTS = [
     f"{CACHE_DIR}:/cache:rw",
 ]
 PY = "/home/oppa-ai/AGi/AIVA/.venv/bin/python"
-BACKEND = "RustingStrata-1.5.2"
+BACKEND = "RustingStrata-1.6.1"
 PORT = 8081
 BASE = f"http://127.0.0.1:{PORT}/v1"
 LOAD_TIMEOUT = 480
