@@ -31,7 +31,7 @@ partial historical runs are labeled separately from official benchmark scores.
 | `inkling-2-mini-ad-q4k` | Inkling-2-Mini-Uncensored-AD-Q4_K + mmproj BF16 (RustingStrata 1.4.2, ctx 16384) | Mini (16GB Q4_K) | Small uncensored agent candidate | 🔴 Rejected | 37.3 tok/s decode @8K; too slow and inferior to Qwen3.8 27B. (pending — kept on disk, not yet removed) |
 | `ornith-1.5-35b-a3b-heretic` | **Ornith-1.5-35B-A3B-Heretic-MTP-APEX-GSQ-RCO-IQ3_S.gguf** + `mmproj-Ornith-1.5-35B-A3B-Heretic-MTP-BF16.gguf` (RustingStrata 1.4.2, ctx 16384) | 35B-A3B | Fast-speed agentic model for research, co-work, and light coding | 🔴 Rejected | 114.4 tok/s decode @8K with MTP+ngram. Fast on benchmarks but benchmaxxed: Heretic abliteration breaks agentic instruction-following (prose instead of HTML, 17/21 Archie v1, 5/7 restaurant v1). Model removed 2026-11-30. |
 | `joyfox-qwen3.6-35b-a3b-rp` | JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 35B-A3B | **2-in-1 chat & agentic** (RP/aggressive MoE) | 🔴 Rejected | 82.6 tok/s decode @8K with MTP+ngram. Consistently truncated (3/8 restaurant v1, 19/15/17 Archie v1); lowest performer. Cross-listed in the front-end card because the intended role spans chat and agentic work. Model removed 2026-11-30. |
-| `qwen4-35b-a3b` | Qwen4-35B-A3B + mmproj (RustingStrata 1.5.2, ctx 16384, dev 0, kv q4) | 35B-A3B | Single-card baseline | 🔴 Rejected | Archie 70→73/79 (opt t0.0); weights deleted 2026-12-06, replaced by ablit build |
+| `qwen4-35b-a3b` (Unsloth UD-Q4_K_XL) | Qwen4-35B-A3B Unsloth UD-Q4_K_XL + mmproj (RustingStrata 1.5.2, ctx 16384, dev 0, kv q4) | 35B-A3B | Single-card baseline | 🔴 Rejected | Archie 70→73/79 (opt t0.0); weights deleted 2026-12-06, replaced by ablit build |
 | `qwen4-uncensored-35b-a3b` (AD-Q4_K) | Qwen4-35B-A3B AD-Q4_K + mmproj (RustingStrata 1.5.2, ctx 16384, dev 0, kv q4) | 35B-A3B | Single-card uncensored baseline | 🔴 Rejected | Archie 64→63/79 (opt t0.7); weights deleted 2026-12-06, replaced by full ablit GGUF |
 
 Legend: 🟢 Selected · 🔵 Top contender · 🟡 Under consideration · 🔴 Rejected
@@ -90,7 +90,7 @@ data is in `results/inference_perf/<label>/summary.json`.
 | 8 | Agents-A1-abliterated-Q4_K (35B, Huihui) | Q4_K | ngram-simple d8 n12, mtp0, vrm6144 (dev0,1, kv q8) | 95.3/92.4/91.0 | 377/975/1583 | 1.39s/2.11s/5.19s | 11.2GB (2 GPUs) |
 | 9 | Qwen4-35B-A3B uncensored (AD-Q4_K) | AD-Q4_K | ngram-mod n8, mtp1, vrm512, chunk4096 (dev 0, kv q4) | —/—/89.5 | —/—/1325 | —/—/6.2s | 11.2GB |
 | 10 | JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1 | Q6_K | MTP+ngram (mtp2), vrm512, chunk4096 | 66.4/71.3/82.6 | 166/621/1198 | 4.23s/3.37s/6.87s | 10.8GB |
-| 11 | Qwen4-35B-A3B | — | ngram-mod n8, mtp1, vrm512, chunk4096 (dev 0, kv q4) | —/—/69.8 | —/—/1244 | —/—/6.7s | 10.9GB |
+| 11 | Qwen4-35B-A3B Unsloth UD-Q4_K_XL | UD-Q4_K_XL | ngram-mod n8, mtp1, vrm512, chunk4096 (dev 0, kv q4) | —/—/69.8 | —/—/1244 | —/—/6.7s | 10.9GB |
 | 12 | Caveling 2 Mini GSQ-RCO IQ3_S | GSQ-RCO IQ3_S | ngram-mod n6, vrm512, chunk2048 (dev0,1, kv f16) | 51.6/48.3/65.5 | 772/790/737 | 814ms/2.76s/11.30s | 11.5GB (2 GPUs) |
 | 13 | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S | GSQ-RCO IQ3_S | ngram-simple, vrm128, chunk256 (dev0,1, kv f16) | 52.4/54.2/52.6 | 723/775/727 | 780ms/2.71s/11.35s | 11.5GB (2 GPUs) |
 | 14 | ~~Inkling-2-Mini-UD-Q4_K_XL~~ | UD-Q4_K_XL | ngram-simple n12 d16, vrm128, chunk256 (dev0,1, kv f16) | 50.6/49.5/48.2 | 744/774/729 | 760ms/2.72s/11.33s | 17.5GB (2 GPUs) |
@@ -204,7 +204,7 @@ Rejected (kept for the record; full detail in the Web-Game v2 `RESULTS.md` and `
 | `ornith-1.5-35b-a3b-heretic` | v1 | 17/21 | 5/7 | — / — | Benchmaxxed: prose instead of HTML |
 | `joyfox-qwen3.6-35b-a3b-rp` | v1 | 19/15/17 | 3/8 | — / 259–286s | Truncated, lowest performer |
 | `qwen4-uncensored` (AD-Q4_K) | v3 / v2 | 12→14/13→12/14→12/12→12/13→13 (64→63) | 3/5 | 143/128/196/289/307s / — | AtomChat HF source refreshed the model from scratch; replaced by Unsloth SC117 UD-Q4_K_XL |
-| `qwen4-35b-a3b` | v3 / v2 | 14/13/15/16/12 (70→73) | 7/8 | 152/112/180/289/307s / — | Rejected: prefer uncensored model for future conscience-layer research |
+| `qwen4-35b-a3b` (Unsloth UD-Q4_K_XL) | v3 / v2 | 14/13/15/16/12 (70→73) | 7/8 | 152/112/180/289/307s / — | Rejected: prefer uncensored model for future conscience-layer research |
 | `agents-a1-abliterated-35b` (Huihui Q4_K) | v2 | 24/23/21 | 4/5 | 1.7m / — | Fails standalone: vacuous 24; run2 dead; official sibling dominates |
 | `bonsai-2.5` | v2 | 24/23/22 scr, 24×3 locked | 3/5 | 7.7m / — | Byte-identical replay artifacts; dead before game start + JS bug |
 | `inkling-2-mini-ud-q4kxl` | v1 | 21/24 ×3 | — | — / — | Lost to IQ3_S on speed (48.2 vs 52.6) and VRAM (17.5 vs 11.5 GB) |
