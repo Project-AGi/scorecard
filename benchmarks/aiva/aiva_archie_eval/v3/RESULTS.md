@@ -21,7 +21,7 @@ same scale as the milestone maximum, but is not a rescaled checker fraction.
 | occamy-1.0-apex | opt-t00 | 9 → 12 | 14 → 13 | 14 → 12 | 14 → 14 | 11 → 13 | 62 → 64 /79 | good prose; diagram/checker gaps |
 | agents-a1 | opt-t07 | 7 → 9 | 14 → 13 | 14 → 12 | 15 → 12 | 11 → 10 | 61 → 56 /79 | M1 lacks core architecture; M5 thin |
 | occamy-ornith | opt-t07 | 13 → 14 | 14 → 13 | 14 → 12 | 13 → 11 | 12 → 13 | 66 → 63 /79 | M4 diagram blank (parseM bug) |
-| cyber-tiel | opt-t00 | 11 → 13 | 14 → 14 | 15 → 14 | 13 → 15 | 4 → 2 | 57 → 58 /79 | M5 is not a deck (JSON thinking blob) |
+| cyber-tiel | opt-t00 | 11 → 13 | 14 → 14 | 15 → 14 | 13 → 13 | 4 → 2 | 57 → 56 /79 | M4 console error + broken restart, but the rendered page is strong; M5 is not a deck (JSON thinking blob) |
 
 ### Review basis
 
@@ -66,6 +66,18 @@ had none, I kept them. The corrections:
   the repair loop and the 3-attempt limit — it fails only because it spells
   "three" instead of the digit "3", and the gate sentence puts "live" before
   "approval". Two prose false-fails, not one.
+- **cyber-tiel M4 15 → 13.** The page throws on load (`Cannot read
+  properties of undefined (reading 'cx')` — an edge references a node id
+  missing from the `BBOX` map) and Restart is broken (stage goes to 0, not
+  1), so it is not the best M4 of the five. But the rendered page is strong
+  and the static checks under-count it: the 17 stages tell a coherent story
+  (goal → runner → research → recall → DAG → sandbox → verify → repair →
+  approval → live → learn), the copy is good ("Verify deliverables by code
+  — evidence, not assertion", "Human decides before any live action.
+  Fail-closed on timeout"), and Step/Play/Pause and the stage indicator all
+  work. The "missing pipeline terms" and "thin content" auto-fails measure
+  the static HTML — the terms are in the JS stage data and do appear when
+  the page renders.
 - **cyber-tiel M5 note.** The score (2) stands, but the product is not "a
   single non-navigable slide" — it is a 1.6K JSON `{"mode":"thinking",...}`
   blob, no HTML at all. The model planned a 6-slide deck in reasoning, then
