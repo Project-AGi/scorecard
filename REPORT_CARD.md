@@ -87,8 +87,8 @@ side. Per-benchmark raw data and the exact protocol live in each suite's
 
 | Run | State |
 |---|---|
-| IFBench multi-turn `ministral3-8b-abliterated-iq4xs` (1,387) | generating vs local router :8080, ~13s/task (~5h), resumable; log `/tmp/opencode/ifbench-multiturn.log` |
-| Last completions | Tools / Research / Safety for `agents-a1-35b`, `inkling-2-mini-gsq-iqs3`, `swift`; `agents-a1-35b` repair (restaurant 8/11, Archie 22/24); `agents-a1-35b` research rerun at 8192 (94.4); Inkling cross-repair of `agents-a1-35b`'s restaurant build (8/11, not recovered) |
+| 1.6.1 recalibration chain (`/tmp/opencode/redo-160.log`, label-prefix `161`) | qwen4 → caveling-gsq-rco → inkling-2-mini → swift; idle-trio eval watcher queued after |
+| Last completions | 128K/q4 finals recorded for all six models (agents-a1-apex, occamy-1.0-apex, occamy-ornith, cyber-tiel, agents-a1, qwen4-ablit): agent / coding / research / safety / fastagent / tools / repair-rest / repair-m4 tables in each suite's `RESULTS.md`; WebGame v2 roster created |
 
 ## Gaps
 
