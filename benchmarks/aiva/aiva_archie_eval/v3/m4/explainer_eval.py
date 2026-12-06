@@ -222,6 +222,47 @@ def _find_button(html: str, label: str) -> bool:
     return False
 
 
+_DARK_VALUE_RE = re.compile(r"(#[0-9a-f]{3,6}|rgb\(\s*\d{1,2}\s*,)", re.I)
+_VAR_REF_RE = re.compile(r"var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*)?)?\s*\)", re.I)
+
+
+def _substitute_css_vars(value: str, variables: dict[str, str], depth: int = 0) -> str:
+    """Replace var(--name[, fallback]) references with their defined values."""
+    if depth > 4:
+        return value
+
+    def repl(m: re.Match) -> str:
+        name, fallback = m.group(1), m.group(2)
+        if name in variables:
+            return variables[name]
+        return fallback if fallback else m.group(0)
+
+    new = _VAR_REF_RE.sub(repl, value)
+    return _substitute_css_vars(new, variables, depth + 1) if new != value else new
+
+
+def _has_dark_background(html: str) -> bool:
+    """True if a background declaration resolves to a dark-looking colour.
+
+    The old check only recognised a literal hex/rgb value immediately after
+    background:/background-color:, so a page that sets its theme through
+    CSS variables (body { background-color: var(--bg-color); } with
+    --bg-color: #0f0f12) or a gradient ending in a dark colour failed even
+    though it IS dark-themed. Eight finals runs failed dark_theme this way
+    (2026-12-05, agents-a1-apex M4+M5 among them). Resolve var()
+    references against the --var definitions in the file, then apply the
+    same acceptance pattern to the resolved value. The darkness heuristic
+    itself is unchanged: any hex colour, or an rgb() with a low red
+    channel, counts — as before.
+    """
+    variables = {name: val.strip() for name, val in
+                 re.findall(r"(--[\w-]+)\s*:\s*([^;{}]+);", html)}
+    for m in re.finditer(r"background(?:-color)?\s*:\s*([^;{}]+)", html, re.I):
+        if _DARK_VALUE_RE.search(_substitute_css_vars(m.group(1), variables)):
+            return True
+    return False
+
+
 def static_checks(html: str) -> list[dict]:
     """12 static checks on the HTML: single file, no external URLs,
     title, centred title, dark theme, controls, stage indicator,
@@ -275,9 +316,7 @@ def static_checks(html: str) -> list[dict]:
                            if centred else "title not centred")})
 
     # --- Dark theme (1) ---
-    dark = bool(re.search(
-        r"background(?:-color)?\s*:\s*(#[0-9a-f]{3,6}|rgb\(\s*\d{1,2}\s*,)",
-        html, re.I))
+    dark = _has_dark_background(html)
     out.append({"name": "dark_theme", "ok": dark,
                 "detail": ("dark background colour present" if dark
                            else "no dark background colour found")})
