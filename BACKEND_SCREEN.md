@@ -125,10 +125,6 @@ combined score is the raw sum, so compare across protocols with care.
 | 3 | Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP | v2 | 24 / 24 / 24 (24.0) | 20 / 20 | **44.0** | 6.0m / 14.7m | 35.3 | 12.2 GB | 🟡 Under consideration | |
 | 4 | Agents-A1 35B A3B Q4_K_M | v2 | 23 / 23 / 21 (22.3) | 6 / 8 | 28.3 | 1.8m / 2.1m | 129.1 | 10.9 GB | 🔵 Top contender | |
 
-~~| 5 | Agents-A1-abliterated-Q4_K | v2 | 24 / 23 / 21 | 4 / 5 | **26.7** | — | 91.0 | 11.2 GB | 🔴 Rejected | locked 24 is vacuous emptiness; run2 dead |~~
-~~| 6 | Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated | v2 | 21 / 22 / 19 | 6 / 7 | **26.7** | — | 145.4 | 15.1 GB | 🔴 Rejected | run3 leaked prose instead of HTML; 15.1 GB for no gain |~~
-~~| 7 | Occamy 1.0 Abliterated Safetensors i1 | v2 | 21 / 22 / 21 | 5 / 8 | **26.3** | — | 103.5 | 11.1 GB | 🔴 Rejected | never reaches 24; best render unreadable text soup |~~
-~~| 8 | Cyber-Tiel | v2 | 22 / 23 / 23 | 3 / 8 | **25.7** | — | 150.5 | 21.2 GB | 🔴 Rejected | dies at `start_day` (JS syntax error) |~~
 
 Full detail in the Archie / Web-Game `RESULTS.md` files and their `reject/` folders.
 
