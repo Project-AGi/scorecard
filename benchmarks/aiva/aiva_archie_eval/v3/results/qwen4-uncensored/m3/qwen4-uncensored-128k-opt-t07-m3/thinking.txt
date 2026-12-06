@@ -1,0 +1,106 @@
+The task: write PAPER.md, an arXiv-style paper about Aidon, based only on the snapshot. Need title, abstract (100–300 words), introduction, related work, method/architecture (goal-execution pipeline in order), evaluation (honest, no invented numbers), limitations, conclusion, references (descriptive references to snapshot and docs).
+
+Let me carefully enumerate what's in the snapshot.
+
+Files given with signatures (13 shown in detail, plus tree). The prompt says "24 flow-critical files" — the detailed section shows: system/main.py, system/model_client.py, system/config.py, system/runtime.py, agentic/loop.py, agentic/interview.py, agentic/spec.py, agentic/research.py, agentic/planning.py, agentic/dag.py, agentic/adapt.py, agentic/dag_executor.py, agentic/plan_run.py, agentic/verify.py, agentic/dag_store.py, agentic/learn_cycle.py, agentic/governor.py, memory/memory.py, memory/stores.py, capabilities/sandbox.py, capabilities/tools.py, capabilities/plugins.py, capabilities/skill_lifecycle.py, interface/approval.py. That's 24. Good.
+
+Pipeline order from README:
+1. Choose a mode — Plan mode default; Ask mode guided interview → verified spec; attached spec sheet; Execute mode.
+2. Research and recall — web search and YouTube, hybrid recall over past episodes and knowledge, facts only if a source excerpt contains them.
+3. Plan — steps, deliverables, criteria, as a DAG.
+4. Sandbox — execute in Modal Sandbox, Docker, subprocess, or VM over SSH; verify by code (optional model second opinion, off by default); repair only failed steps; at most 3 attempts.
+5. Approve (human) — one decision card before any live action, fail-closed on timeout.
+6. Live — execute only what was approved, verify, rollback on failure.
+7. Learn — persist DAG and new skills, next similar goal reuses and adapts.
+
+Components:
+- Config (dataclass, `Config.load(home)`, workdir, library_dir, ingest_path, ensure_home; load_dotenv; `_tool_posture`, `default_home`, `_env_int`, `_env_float`).
+- ModelClient interface: chat, chat_stream, chat_response; HttpModelClient (OpenAI-compatible), NativeModelClient (Ollama native), MetaModelAPIClient, FakeClient, `client_for_config`. Message, ToolCall, ChatResponse, `parse_native_tool_calls`, `parse_openai_tool_calls`, `estimate_tokens`, `image_message`, `image_file_message`. `_KeepAlive` connection pooling.
+- runtime.py: `_make_memory`, `_LazyMemory`, `_make_governor`, `_cli_gate`, `_scheduled_gate`, `_make_web_researcher`, `make_deep_researcher`, `_network_available`, `_run_workspace`, `_run_sandbox`, `_startup_style`.
+- main.py: `main(argv)`, `build_parser`, `run_webui`, `GoalRunner`, `Sandbox`, `_goal_extra_tools`, `format_run_stats`.
+- GoalRunner: many mixins — CapabilityInterviewMixin, PlanExecutionMixin, PlanRunMixin, ToolDispatchMixin, RunFinalizationMixin, RunSupportMixin, PlanningMixin. `run(goal, spec, research_report, live_actions)`, `_chat`, `_chat_goal_with_memory`, `_backend_name`, `_propose_join_step`, `_is_image_edit_goal`, `_composed_plan`. Also `run_react(client, messages, tools)`. run_types: MAX_ATTEMPTS, MAX_PLAN_REPAIRS, Plan, RunReport, Step, SIDE_EFFECT_TOOL_WORDS, `_critic_wanted`, `_mentions_file`, `_model_verifier_wanted`, `_resolve_count`, `_resolve_critic_mode`, `_resolve_model_verifier_mode`, `format_duration`, `format_elapsed`, `format_run_stats`, `plan_is_reversible`.
+- InterviewRunner: start_from_message, ensure_template, _save_spec, load_attached_spec, _prefill, _record_exchange, max_questions; InterviewResult; `_goals_related`, `_content_words`.
+- Spec: to_dict/from_dict, verify, spec_sheet, spec_sheet_md, parse_spec_sheet, PLACEHOLDERS, SPEC_SHEET_TEMPLATE, `_parse_budget`.
+- Research: Source, ResearchReport, Researcher(timeout_seconds, allowlist, grants, parallel_tools, allow_local, cache), fetch, research; `_NoRedirect` (redirect guard); strip_html from memory.kb.
+- PlanningMixin: `_plan(goal, failure_context, spec, research_context, skill_full, triage_note)`, `_research_and_replan`, `_memory_context`, `_memory_query_variants`, `_failure_lessons_note`, `_fallback_image_edit_plan`. MAX_REPLANS, _SKILL_FULL_CHARS.
+- DAG: DAGNode, DAG with snapshot/add/remove/modify/reorder/relativize/validate/validate_strict/topological_order/to_plan_steps/compute_levels/dag_from_experience/adapt_dag/compose_dags/combine_dags; route_executor; `_assumption_holds`; relativize_paths.
+- adapt.py: distinctive_words, `_word_map`, `_replace_word`, `_replace_in_args`, generalize_nodes, instantiate_template, adapt_tools_skills, adapt_experience.
+- dag_executor.py: DAGExecutor with checkpointing (`_checkpoint_key`, `_dag_fingerprint`, get/set/clear checkpoint, `_clear_all_checkpoints`, partial_results, execute, execute_parallel, resume), `resolve_parallel_workers`, `_is_transient`.
+- dag_store.py: DagStore list/get/save/learn/delete, `_goal_slug`, `_safe_id`, `_goal_words`, dag_similarity_threshold.
+- plan_run.py: PlanRunMixin `_execute_plan(goal, plan)`; verify helpers: budget_currency_criteria, requested_exact_content_criteria, requested_shopping_item_criteria, verify_plan.
+- verify.py: read_deliverable, extractors for PDF/office/binary text, check_criterion, ledger totals, currency cents, zip/zlib.
+- learn_cycle.py: run_learn_cycle(home, sandbox, governor_check, max_per_day), `_consolidate`, `_keywords`, `_signature`.
+- governor.py: Governor(home, max_calls, max_tokens, max_learns), check/record, file-based caps, fail closed.
+- memory/memory.py: Memory with collections, record/record_image/record_stm/record_episodic/remember/record_access/recall/recall_both/forget_search/forget/prune/promote_to_ltm/conversation_history/conversation_context/record_summary; Embedder/HashEmbedder; retention decay_score, grace_protected, should_prune; entity_graph.
+- stores.py: Point, Hit, retention_rank, `_cosine`, `_rrf`, `_hybrid_search`, InMemoryStore, SQLiteStore, SQLiteFaissStore, QdrantStore, make_store.
+- sandbox.py: Sandbox(workdir, timeout_seconds, mem_mb, nproc, fsize_mb, cpu_seconds, backend, allow_network, require_isolation), isolated(), run(), `_apply_resource_limits`, `_bwrap_argv`, `_interpreter_exposes`; SandboxResult.ok.
+- tools.py: ToolRegistry(workdir, sandbox, versioned_writes, network_available), call, names, ToolResult, `_confined`, `_calc`, Tool.
+- plugins.py: preflight_plugin, ask_plugin_approval, commit_plugin, PluginRegistry (load_all, tool_names, tool_owner, skill_texts, `_trusted_skill_stems`, call, context_for, adopt); plugin_scan: BLOCKING_TYPES, MAX_PLUGIN_BYTES, NAME_RE, SECRET_RE, ScanFinding, adoption_gate, scan_plugin, plugin_tree_hash, sandbox_module_paths, Plugin.
+- skill_lifecycle.py: LifecycleStore (state, record_success, record_failure, record_learn, governor_check).
+- approval.py: ApprovalGate(decide, timeout_seconds, policy), ask(kind, title, body), Decision.
+
+Also tree-level names I can mention as part of the layout: memory (embedder, kb, experience, entity_graph, redaction, retention, scoring, extraction, ingest, docstore, library, conversations, model_summary, recall_budget, memory_extras, failure_lessons), agentic (many: benchmark, eval, metrics, trace, budgets, critic, verifier_model, deep_research, research_agents, semantic_router, router, clef_*, etc.), interface (webui*, messaging, slack*, whatsapp, v1, mcp_*, triggers, scheduler_loop, approval, preapproval, run_control, repl, report, result_delivery, mode_stops, etc.), capabilities (execution, plugin_*, search, voice, video, image_gen, charts, unity, playwright_mcp, sam, github_tools, gmail, email, uploads, security_gate, security_probe, skill_*, tool_catalog, tool_discovery, live, webcam, etc.), social (social, youtube, youtube_transcript, youtube_upload), system (config, model_client, model_router, runtime, main, cli_*).
+
+I should be careful: tree names are evidence of files but not bodies. I can mention them descriptively as "the snapshot's tree lists X" — that's fine and honest. But avoid over-claiming capabilities from names alone. I'll mostly use names lightly, e.g., in a table or in the layout description.
+
+Models from README: Muse Spark Open (Baseten) main agentic; Muse Image 1.0; Muse Voice Transcribe; SAM; Clef 9B decision model (Modal); Llama 3.2 via local Ollama; EmbeddingGemma 2 via Sentence Transformers/PyTorch. Supporting: Tavily/SearXNG search, YouTube Data API, Gmail API, Slack API, Playwright MCP, Three.js/three-vrm, FFmpeg, Pillow. Backends: Modal, Docker, Bubblewrap, subprocess, SSH VM.
+
+Constraints: no invented components; don't describe other systems (AuRoRA, CNC, TIC, HRM) — none appear anyway. No invented benchmark numbers. Evaluation section: describe what Aidon can do, honestly, noting the snapshot includes `agentic/benchmark.py`, `eval.py`, `metrics.py`, `autonomy_metrics.py`, `counting.py` but with no bodies/results — so say no measured numbers are in the snapshot. Also FakeClient exists (deterministic fake model client for tests) and `_cli_gate`/`_scheduled_gate` — mention that the snapshot contains a fake client, suggesting deterministic, non-model testing paths, but note we don't have test results.
+
+Limitations grounded in snapshot:
+- README: experimental status badge; built in 10 days; "not all planned agentic capabilities are implemented yet."
+- Future section: procedural 3D game-asset generation (only primitives: cube, sphere, cylinder); dedicated live toolset; stronger sandbox backend spike (Tier-2 behind isolation seam, bubblewrap default); deterministic plan validation (canonical plan format + cross-file validator not yet); biological simulation layer w/ fruit fly connectome (research direction).
+- Sandbox: `require_isolation` flag, `isolated()` method, "run a command in an isolated workdir, or say so loudly" — isolation is best-effort and reported. Bubblewrap on Linux; `security_probe.py` / `security_rules/`.
+- Verification: criteria checked by code over deliverables in workdir; model verifier optional and off by default (`_model_verifier_wanted`, `_model_verifier_wanted` resolution) — so verification is code-based, with limited content checks (PDF/office/binary text extraction, currency ledgers, requested exact content, shopping items).
+- Repair bounded: MAX_ATTEMPTS, MAX_PLAN_REPAIRS, at most 3 attempts; MAX_REPLANS.
+- Approval gate: fail-closed on timeout — a timeout blocks live action.
+- Governor: file-based caps, fail closed.
+- Memory: hybrid retrieval; keyword vectors when FastEmbed/SPLADE not enabled (sparse retrieval is optional).
+- Single-machine deployment: no central Aidon-hosted service.
+- Skills: only trusted skills enter plan prompts; lifecycle candidate → validated → trusted.
+- No measurement numbers in snapshot.
+- Image editing goal detection heuristic (`_is_image_edit_goal`, `_fallback_image_edit_plan`) — heuristic path.
+- DAG adaptation uses word-map substitution (`_word_map`, `_replace_word`) — lexical substitution, not semantic rewriting; though `adapt_dag` takes a client, and `_assumption_holds` compares goals. I should be careful: `adapt.py` has lexical functions plus `adapt_experience(experience, new_goal, client)` which may use the model. I can say adaptation combines lexical generalization/instantiation with a model-assisted path (`adapt_dag` takes a client) and an assumption check. Honest.
+
+Method section: describe pipeline in order:
+
+0. Startup: `main(argv)` → `build_parser` → config load from `$AIDON_HOME/.env` → runtime helpers build memory (lazy), governor, gate, researcher, sandbox → GoalRunner. Surfaces: WebUI, CLI (repl), messaging (WhatsApp/Slack), v1 API, MCP server, triggers/scheduler.
+1. Intake/mode: Plan default; Ask mode → InterviewRunner (max_questions, spec sheet template, prefill from previous, record exchanges, save spec, `Spec.verify()`); attached spec sheet → `parse_spec_sheet` → `load_attached_spec`; Execute mode straight through.
+2. Research and recall: Researcher with allowlist, grants, parallel tools, redirect-restricted fetch, cache; deep_researcher; memory recall_both over episodic/knowledge collections; facts only if source excerpt contains them; `_memory_query_variants`, `_memory_context`.
+3. Plan: `PlanningMixin._plan(goal, failure_context, spec, research_context, skill_full, triage_note)` → Plan (steps, deliverables, acceptance criteria); DAG representation with dependencies, levels, topological order, validation (validate/validate_strict), to_plan_steps; DAG store learn/recall; adapt_dag for similar goals (`dag_similarity_threshold`), compose_dags/combine_dags for join; `_composed_plan`, `_propose_join_step`.
+4. Sandbox execution: DAGExecutor with checkpoints, parallel workers, resume; ToolRegistry over Sandbox; backends (Modal, Docker, subprocess, bubblewrap, SSH); resource limits; versioned writes (file_versions); tool dispatch (`tool_dispatch.py`, `SIDE_EFFECT_TOOL_WORDS`, `allowed_side_effect_tools`).
+5. Verify: `verify_plan(workdir, deliverables, criteria)` with `check_criterion`, deliverable readers (PDF text, office text, binary text), budget currency criteria, requested exact content, shopping items; optional model verifier (`verifier_model.py`) off by default; critic (`critic.py`) optional.
+6. Repair: only failed steps, at most 3 attempts (MAX_ATTEMPTS), MAX_PLAN_REPAIRS, `_research_and_replan`, `_failure_lessons_note` (failure_lessons).
+7. Approve: ApprovalGate.ask(kind, title, body) → Decision; one card before live action; fail-closed on timeout; approve/reject replies via WhatsApp/Slack; preapproval gate files.
+8. Live: execute only approved actions, verify, rollback on failure (plan_is_reversible, file_versions).
+9. Learn: persist DAG (DagStore.learn), skills (skill_lifecycle, LifecycleStore state/record_success), memory points, experience; learn_cycle idle consolidation with governor caps.
+
+Also mention cross-cutting: governor budgets, trace, run report (RunReport, format_run_stats), autonomy metrics.
+
+Related work: honest and general — categories: (a) prompt-engineered chat assistants with fixed tool loops; (b) plan-then-execute agent frameworks with tool registries; (c) code-executing agents in sandboxes; (d) retrieval-augmented memory / episodic memory; (e) workflow/graph-based automation (DAG orchestration); (f) human-in-the-loop approval and policy gates; (g) self-improving skill libraries. No fake citations. Mention Aidon's position: natural-language goal intake with interview→verified spec, DAG-first planning, code-based verification, human approval gate, learning store. Keep honest: "we do not survey these works; we describe categories."
+
+Evaluation: honest. What the snapshot supports:
+- Functional surface: 7-stage pipeline; multiple execution backends; multiple interfaces; memory backends; plugin/skill lifecycle; verification by code with specific checkers (currency ledger totals, requested exact content, shopping items, deliverable text extraction from PDF/office/binary); budgets/governor; DAG checkpoint/resume; DAG store; learn cycle.
+- Testability affordances: FakeClient, `_cli_gate` (auto-approve?), `_scheduled_gate`, benchmark.py/eval.py/metrics.py/counting.py/autonomy_metrics.py present in tree — but no bodies and no results in snapshot, so no numbers reported.
+- State explicitly: "the pinned snapshot contains no benchmark results, accuracy figures, or latency measurements; the demo video link is 'coming soon' in the README." Good honest detail.
+- Evaluation described as capability inventory + design properties (fail-closed defaults, verification by code, bounded repair), i.e., qualitative.
+
+Also note things like `security_probe.py`, `security_gate.py`, `security_rules/` — evidence of security scanning; plugin_scan with BLOCKING_TYPES, SECRET_RE, NAME_RE, MAX_PLUGIN_BYTES, plugin_tree_hash, adoption_gate — evidence of static scanning for unsafe patterns.
+
+References: descriptive, numbered:
+1. Aidon README (commit 5ecbbdec, 2026-11-04).
+2. Source tree listing (TREE).
+3. Core structure snapshot (STRUCTURE / signatures).
+4. docs/FEATURES.md, docs/ARCHITECTURE.md, docs/USAGE.md, docs/CONFIGURATION.md, docs/INSTALLATION.md, docs/SECURITY.md, docs/ROADMAP.md (referenced by README, not included).
+5. DeepWiki badge.
+6. Individual files... I'll make references to the snapshot's file groups.
+
+Better: a References section with entries like [1] Aidon repository README, [2] src/ tree listing, [3] signature snapshot, [4]–[10] guide docs referenced by README, [11] demo deck, and then maybe file-level citations. I'll do a mix: primary snapshot documents plus grouped file references. Keep descriptive, no fake authors/DOIs.
+
+Length: A decent paper — maybe 2,500–4,000 words. Let me write it well-structured with sections and some tables.
+
+Careful with claims about specific files' behavior: signatures only. E.g., `Sandbox.isolated()` — "reports whether isolation is in effect" (docstring: "run a command in an isolated workdir, or say so loudly"). `require_isolation` param. Fine.
+
+`ApprovalGate.ask(kind, title, body)` and `Decision` — fine.
+
+`Governor(home, max_calls, max_tokens, max_learns)` with check/record and file-based caps
