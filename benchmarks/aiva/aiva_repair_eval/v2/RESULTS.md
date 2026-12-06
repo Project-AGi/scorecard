@@ -4,12 +4,8 @@ Protocol: [README](README.md) — own-failure repair, ≤2 turns, same-suite che
 
 Archived (pre-128K protocol): three v2-era rows (`agents-a1-35b` restaurant
 6/8→8/11, `agents-a1-35b` archie 21/24→22/24, `inkling-2-mini-gsq-iqs3`
-cross-model restaurant 6/8→8/11) moved to `reject/pre-128k-protocol/`
-(`agents-a1-v2-restaurant-repair`, `agents-a1-v2-archie-repair`,
-`inkling-2-mini-gsq-iqs3-v2-restaurant-crossrepair`). They ran under the old
-32K-ctx protocol and are not comparable to the rows below. Cross-model rows
-are foreign-failure tests (a model repairs another model's filed failure),
-also not comparable to own-failure rows.
+cross-model restaurant 6/8→8/11) were deleted — superseded by the 128K finals
+below and the rerun queue; blobs remain recoverable from git history.
 
 ## 128K finals (v2 checker, 128K ctx + q4 KV, single-run at opt temp)
 
