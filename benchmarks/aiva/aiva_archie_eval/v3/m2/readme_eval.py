@@ -5,7 +5,7 @@
 Usage (from the scorecard repo root on dev):
   python benchmarks/aiva/aiva_archie_eval/v3/m2/readme_eval.py \
     --base-url <openai-compatible /v1> --model <alias> \
-    --output benchmarks/aiva/aiva_archie_eval/v3/results/<model>/m2 --label <label>
+    --output benchmarks/aiva/aiva_archie_eval/v3/results/m2 --label <label>
 
 The prompt is prompt.md plus the pinned snapshot (README.md, TREE.md,
 STRUCTURE.md from v3/snapshot/). Server ctx 128K with q4 KV cache

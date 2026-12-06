@@ -83,7 +83,7 @@ ASI is out of scope for v3 (his call 2026-12-03). Only Aidon.
   `archie_eval.py::static_checks`. The Mermaid render check uses `mmdc`
   (mermaid-cli) when installed; when it is absent the check is recorded
   as not-run (`ok: null`), never as a pass.
-- Fresh `../results/<model>/m1/<label>/` per run; rejected/failed-model runs go to
+- Fresh `../results/m1/<label>/` per run; rejected/failed-model runs go to
   `reject/` (kept forever, never bulk-deleted).
 
 ## How to run it
@@ -93,7 +93,7 @@ From the scorecard repo root on dev:
 ```sh
 python benchmarks/aiva/aiva_archie_eval/v3/m1/archie_eval.py \
   --base-url <openai-compatible /v1> --model <alias> \
-  --output benchmarks/aiva/aiva_archie_eval/v3/results/<model>/m1 \
+  --output benchmarks/aiva/aiva_archie_eval/v3/results/m1 \
   --label <label>
 ```
 
@@ -128,7 +128,7 @@ Archie and Web-Game together form the screen.
 
 ## Results
 
-Per-model results live in [../archive/RESULTS.md](../archive/RESULTS.md) — that file is the
+Per-model results live in [../RESULTS.md](../RESULTS.md) — that file is the
 single source of truth; do not duplicate its table here. Detailed per-run
 tables live in each result folder (`<label>.checks.json`,
 `<label>.meta.json`).

@@ -15,7 +15,7 @@ From the scorecard repo root on dev:
 ```sh
 python benchmarks/aiva/aiva_archie_eval/v3/m3/paper_eval.py \
   --base-url <openai-compatible /v1> --model <alias> \
-  --output benchmarks/aiva/aiva_archie_eval/v3/results/<model>/m3 \
+  --output benchmarks/aiva/aiva_archie_eval/v3/results/m3 \
   --label <label>
 ```
 
@@ -38,4 +38,4 @@ review is performed).
 
 ## Results
 
-Prior scores are archived in [../archive/RESULTS.md](../archive/RESULTS.md) (combined M1–M5 table).
+Results live in [../RESULTS.md](../RESULTS.md) (combined M1–M5 table).

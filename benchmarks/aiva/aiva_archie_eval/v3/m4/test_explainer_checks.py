@@ -225,7 +225,7 @@ class BrowserChecksTests(unittest.TestCase):
         fake_pkg.sync_api = fake_api
         with patch.dict(sys.modules, {"playwright": fake_pkg,
                                       "playwright.sync_api": fake_api}):
-            res = M4.browser_checks(Path("results/qwen4/m4/EXPLAINER.html"))
+            res = M4.browser_checks(Path("results/m4/<label>/EXPLAINER.html"))
         self.assertTrue(seen["url"].startswith("file:///"), seen)
         self.assertEqual({c["name"] for c in res}, BROWSER_CHECK_NAMES)
         self.assertTrue(all(c["ok"] is None for c in res), res)

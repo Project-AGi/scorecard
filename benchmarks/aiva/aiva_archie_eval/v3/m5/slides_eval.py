@@ -8,7 +8,7 @@ sell point and the tagline "You give it one goal — it does the rest."
 Usage (from the scorecard repo root on dev):
   python benchmarks/aiva/aiva_archie_eval/v3/m5/slides_eval.py \
     --base-url <openai-compatible /v1> --model <alias> \
-    --output benchmarks/aiva/aiva_archie_eval/v3/results/<model>/m5 --label <label>
+    --output benchmarks/aiva/aiva_archie_eval/v3/results/m5 --label <label>
 
 The prompt is prompt.md plus the pinned snapshot (README.md, TREE.md,
 STRUCTURE.md from v3/snapshot/). Server ctx 128K with q4 KV cache

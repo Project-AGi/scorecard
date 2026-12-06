@@ -13,7 +13,7 @@ From the scorecard repo root on dev:
 ```sh
 python benchmarks/aiva/aiva_archie_eval/v3/m2/readme_eval.py \
   --base-url <openai-compatible /v1> --model <alias> \
-  --output benchmarks/aiva/aiva_archie_eval/v3/results/<model>/m2 \
+  --output benchmarks/aiva/aiva_archie_eval/v3/results/m2 \
   --label <label>
 ```
 
@@ -35,4 +35,4 @@ review is performed).
 
 ## Results
 
-Prior scores are archived in [../archive/RESULTS.md](../archive/RESULTS.md) (combined M1–M5 table).
+Results live in [../RESULTS.md](../RESULTS.md) (combined M1–M5 table).
