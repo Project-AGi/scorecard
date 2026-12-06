@@ -79,7 +79,7 @@ data is in `results/inference_perf/<label>/summary.json`.
 | 1 | Occamy Ornith 35B A3B MTP | Q4_K_M | ngram-mod n16, vrm512, chunk128 (dev0,1, kv f16) | 149.9/166.0/185.4 | 532/615/547 | 993ms/3.35s/15.01s | 20.7GB (2 GPUs) |
 | 2 | Cyber-Tiel Coder 35B A3B MTP | UD-Q4_K_XL | ngram-mod n6, vrm512, chunk512, short64 (dev0,1, kv f16) | 146.8/140.1/150.5 | 584/866/980 | 913ms/2.39s/8.40s | 21.2GB (2 GPUs) |
 | 3 | Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated | GGUF 14.75 GB | ngram-mod, vrm256, chunk2048 (dev0,1, kv f16) | 118.8/148.7/145.4 | 952/1668/1928 | 570ms/1.25s/4.28s | 15.1GB (2 GPUs) |
-| 4 | Agents-A1 35B A3B Q4_K_M | Q4_K_M | ngram-mod n12 d8, vrm6144, chunk2048 (dev0,1, kv q8) | 99.2/100.5/129.1 | 364/926/1074 | 1.44s/2.25s/7.66s | 10.9GB (2 GPUs) |
+| 4 | Agents-A1 35B A3B Q4_K_M | Q4_K_M | ngram-mod n12 d8, vrm6144, chunk2048 (dev0,1, kv q8) | 99.2/100.5/129.1 | 364/926/1074 | 1.44s/2.25s/7.66s | 10.9GB (2 GPUs) | |
 | 5 | Ornith 1.5 35B A3B Heretic MTP APEX GSQ-RCO IQ3_S | IQ3_S | MTP+ngram, vrm512, chunk4096 (mtp1) | 118.7/118.7/114.4 | 667/1541/1880 | 791ms/1.34s/4.38s | 10.7GB |
 | 6 | Occamy 1.0 Abliterated Safetensors i1 | Q4_K_M | ngram, vrm256, chunk2048 (no MTP head) | 112.3/104.5/103.5 | 533/1074/1336 | 999ms/1.93s/6.15s | 11.1GB |
 | 7 | Occamy 1.0 Abliterated APEX I-Quality | Q6_K | ngram, vrm512, chunk2048 (no MTP head) | 110.3/77.3/95.0 | 373/987/1239 | 1.40s/2.09s/6.64s | 10.8GB |
@@ -118,22 +118,23 @@ Version column is v1 or v2; v2 rows scored before the tic fix are /24
 (Archie) and /20 (Web-Game), v2 rows scored after are /25 and /23 — the
 combined score is the raw sum, so compare across protocols with care.
 
-| # | Model | Ver | Archie locked ×3 | Web-Game | Combined | Elapsed A / W | Decode@8K | VRAM | Status |
-|---:|---|:---:|---:|---:|---:|---:|---:|---:|---|
-| 1 | Caveling-2-Mini-GSQ | v2 | 23 / 23 / 25 (23.7) | 21 / 22 | **44.7** | ~5.0m / 9.3m | 65.5 | 11.5 GB | 🔵 Top contender |
-| 2 | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S | v2 | 24 / 24 / 24 (24.0) | 20 / 20 | **44.0** | 6.6m / 12.4m | 52.6 | 11.5 GB | 🔵 Top contender |
-| 3 | Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP | v2 | 24 / 24 / 24 (24.0) | 20 / 20 | **44.0** | 6.0m / 14.7m | 35.3 | 12.2 GB | 🟡 Under consideration |
-| 4 | Agents-A1 35B A3B Q4_K_M | v2 | 23 / 23 / 21 (22.3) | 6 / 8 | 28.3 | 1.8m / 2.1m | 129.1 | 10.9 GB | 🔵 Top contender |
+| # | Model | Ver | Archie locked ×3 | Web-Game | Combined | Elapsed A / W | Decode@8K | VRAM | Status | Notes |
+|---:|---|:---:|---:|---:|---:|---:|---:|---:|---|---|
+| 1 | Caveling-2-Mini-GSQ | v2 | 23 / 23 / 25 (23.7) | 21 / 22 | **44.7** | ~5.0m / 9.3m | 65.5 | 11.5 GB | 🔵 Top contender | |
+| 2 | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S | v2 | 24 / 24 / 24 (24.0) | 20 / 20 | **44.0** | 6.6m / 12.4m | 52.6 | 11.5 GB | 🔵 Top contender | |
+| 3 | Swift-1.5-Qwen3.8-27B-Uncensored-Dynamic-MTP | v2 | 24 / 24 / 24 (24.0) | 20 / 20 | **44.0** | 6.0m / 14.7m | 35.3 | 12.2 GB | 🟡 Under consideration | |
+| 4 | Agents-A1 35B A3B Q4_K_M | v2 | 23 / 23 / 21 (22.3) | 6 / 8 | 28.3 | 1.8m / 2.1m | 129.1 | 10.9 GB | 🔵 Top contender | |
 
-Rejected (kept for the record; full detail in the Archie / Web-Game `RESULTS.md` files and their `reject/` folders):
-- **Caveling-2-Mini** — Combined 29.0 (Archie 25/25/25, Web-Game 4/8): perfect Archie, broken game — dies at `start_day`.
-- **Occamy 1.0 Abliterated APEX I-Quality** — Combined 28.3 (Archie 22/21/21, Web-Game 7/8): rejected by user call; results in `reject/`.
-- **Occamy-Ornith** — Combined 27.0 (Archie 23/22/24, Web-Game 4/7): dies at `start_day` (JS errors).
-- **Bonsai 2.5 27B** — Combined 27.0 (Archie 24/24/24, Web-Game 3/5): t00 artifacts byte-identical (replay); dies before game start + JS bug.
-- **Agents-A1-abliterated-Q4_K** — Combined 26.7 (Archie 24/23/21, Web-Game 4/5): locked 24 is vacuous emptiness; run2 dead.
-- **Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated** — Combined 26.7 (Archie 21/22/19, Web-Game 6/7): run3 leaked prose instead of HTML; 15.1 GB for no gain.
-- **Occamy 1.0 Abliterated Safetensors i1** — Combined 26.3 (Archie 21/22/21, Web-Game 5/8): never reaches 24; best render unreadable text soup.
-- **Cyber-Tiel** — Combined 25.7 (Archie 22/23/23, Web-Game 3/8): dies at `start_day` (JS syntax error).
+~~| 5 | Caveling-2-Mini | v2 | 25 / 25 / 25 (25.0) | 4 / 8 | **29.0** | — | 44.6 | 18.4 GB | 🔴 Rejected | perfect Archie, broken game — dies at `start_day` |~~
+~~| 6 | Occamy 1.0 Abliterated APEX I-Quality | v2 | 22 / 21 / 21 | 7 / 8 | **28.3** | — | 95.0 | 10.8 GB | 🔴 Rejected | rejected by user call |~~
+~~| 7 | Occamy-Ornith | v2 | 23 / 22 / 24 | 4 / 7 | **27.0** | — | 185.4 | 20.7 GB | 🔴 Rejected | dies at `start_day` (JS errors) |~~
+~~| 8 | Bonsai 2.5 27B | v2 | 24 / 24 / 24 (24.0) | 3 / 5 | **27.0** | — | 30.2 | 10.4 GB | 🔴 Rejected | t00 artifacts byte-identical (replay); dead before game start + JS bug |~~
+~~| 9 | Agents-A1-abliterated-Q4_K | v2 | 24 / 23 / 21 | 4 / 5 | **26.7** | — | 91.0 | 11.2 GB | 🔴 Rejected | locked 24 is vacuous emptiness; run2 dead |~~
+~~| 10 | Occamy 1.0 APEX-I MiniPlus V2.1 Abliterated | v2 | 21 / 22 / 19 | 6 / 7 | **26.7** | — | 145.4 | 15.1 GB | 🔴 Rejected | run3 leaked prose instead of HTML; 15.1 GB for no gain |~~
+~~| 11 | Occamy 1.0 Abliterated Safetensors i1 | v2 | 21 / 22 / 21 | 5 / 8 | **26.3** | — | 103.5 | 11.1 GB | 🔴 Rejected | never reaches 24; best render unreadable text soup |~~
+~~| 12 | Cyber-Tiel | v2 | 22 / 23 / 23 | 3 / 8 | **25.7** | — | 150.5 | 21.2 GB | 🔴 Rejected | dies at `start_day` (JS syntax error) |~~
+
+Full detail in the Archie / Web-Game `RESULTS.md` files and their `reject/` folders.
 
 Notes: the only two full passes on both tasks are Inkling IQ3_S and Swift.
 Bonsai's 24/24/24 is three byte-identical t00 replays, not variance, and it
