@@ -233,6 +233,13 @@ class TestSection3(unittest.TestCase):
         res = _results(md)
         self.assertFalse(res["s3_table_all_regions"])
 
+    def test_formatted_revenues_pass(self):
+        # The prompt fixture itself writes "$4,800" — comma/currency
+        # formatting must not fail the revenue check.
+        md = valid_md().replace("4800", "$4,800").replace("3800", "$3,800").replace("6200", "$6,200")
+        res = _results(md)
+        self.assertTrue(res["s3_region_revenues"])
+
     def test_wrong_best_product(self):
         md = valid_md().replace("best-selling product overall is Widget A",
                                 "best-selling product overall is Widget B")

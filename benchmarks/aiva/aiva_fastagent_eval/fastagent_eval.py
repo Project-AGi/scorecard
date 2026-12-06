@@ -371,7 +371,11 @@ def static_checks(md: str) -> list[dict]:
                 "ok": S3_BEST_PRODUCT in s3_low,
                 "detail": ("best product Widget A named" if S3_BEST_PRODUCT in s3_low
                            else "MISSING: best product Widget A")})
-    s3_top = all(t in s3_low for t in ("4800", "3800", "6200"))
+    # Regional revenues may be formatted with commas/decimals as in the
+    # prompt fixture ("$4,800") — normalize before matching so the
+    # fixture's own format passes.
+    s3_flat = s3_low.replace(",", "").replace("$", "")
+    s3_top = all(t in s3_flat for t in ("4800", "3800", "6200"))
     out.append({"name": "s3_region_revenues",
                 "ok": s3_top,
                 "detail": ("all three regional revenues present" if s3_top
