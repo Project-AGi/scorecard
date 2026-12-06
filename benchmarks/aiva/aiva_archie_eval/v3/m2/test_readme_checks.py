@@ -231,5 +231,59 @@ goal dag sandbox approval tools execute learn persist plan
         self.assertTrue(all(checks.values()), checks)
 
 
+class UnwrapTests(unittest.TestCase):
+    """_unwrap_document(): the saved file is the document the model wrote.
+
+    Regression: qwen4 128K M2 (2026-12-05) — the model wrote a 12KB README
+    and the runner saved the 345-byte ```sh install snippet from inside
+    it, because the old fence search took the first fenced block and its
+    "# " guard matched shell comments.
+    """
+
+    def test_raw_markdown_with_inner_sh_block_returns_full_text(self):
+        # The qwen4 shape: prose first, then a ```sh block whose `# ...`
+        # comments look like headings. The whole document must survive.
+        body = FILLER * 3
+        md = f"""# Aidon
+
+{body}
+
+## Installation
+
+```sh
+./setup.sh
+# 1. Set up the project and create the Aidon home
+# 2. Fill in your own endpoint, key, and model name
+./launch.sh
+```
+
+## Usage
+
+{body}
+
+Give Aidon a goal and it does the rest.
+"""
+        self.assertEqual(M2._unwrap_document(md), md.strip())
+        self.assertIn("## Usage", M2._unwrap_document(md))
+
+    def test_whole_doc_wrapped_in_markdown_fence_unwraps(self):
+        body = FILLER * 3
+        doc = f"# Aidon\n\n{body}\n\n## Overview\n\n{body}\n"
+        self.assertEqual(M2._unwrap_document(f"```markdown\n{doc}```"),
+                         doc.strip())
+
+    def test_short_intro_then_fenced_doc_unwraps(self):
+        body = FILLER * 3
+        doc = f"# Aidon\n\n{body}\n\n## Overview\n\n{body}\n"
+        text = f"Here is the README:\n```markdown\n{doc}```"
+        self.assertEqual(M2._unwrap_document(text), doc.strip())
+
+    def test_lone_shell_block_is_not_the_document(self):
+        # A bare ```sh snippet is not a document — return it as-is rather
+        # than presenting the snippet as the file.
+        text = "```sh\n./setup.sh\n# 1. Set up the project\n./launch.sh\n```"
+        self.assertEqual(M2._unwrap_document(text), text.strip())
+
+
 if __name__ == "__main__":
     unittest.main()

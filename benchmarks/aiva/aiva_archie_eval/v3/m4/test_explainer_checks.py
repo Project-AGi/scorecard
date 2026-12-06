@@ -191,6 +191,45 @@ class BrowserChecksTests(unittest.TestCase):
         self.assertEqual(len(res), 6)
         self.assertTrue(all(c["ok"] is None for c in res), res)
 
+    def test_relative_path_is_resolved_before_goto(self):
+        """A relative --output path must not kill the browser checks.
+
+        Regression: qwen4 128K M4 (2026-12-05) — all 6 browser checks
+        came back not-run with 'relative path can't be expressed as a
+        file URI', because browser_checks() called Path.as_uri() on the
+        relative out_dir path. The path is resolved to absolute first.
+        Playwright is faked here: goto records its URL, then raises to
+        stop the flow; the checks still come back not-run, but goto must
+        have been reached with an absolute file:// URL.
+        """
+        import sys
+        from unittest.mock import MagicMock
+        seen = {}
+        page = MagicMock()
+        page.on.return_value = None
+
+        def _goto(url):
+            seen["url"] = url
+            raise RuntimeError("stop after goto")
+
+        page.goto.side_effect = _goto
+        browser = MagicMock()
+        browser.new_page.return_value = page
+        pw = MagicMock()
+        pw.chromium.launch.return_value = browser
+        sync_pw = MagicMock()
+        sync_pw.return_value.__enter__.return_value = pw
+        fake_api = MagicMock()
+        fake_api.sync_playwright = sync_pw
+        fake_pkg = MagicMock()
+        fake_pkg.sync_api = fake_api
+        with patch.dict(sys.modules, {"playwright": fake_pkg,
+                                      "playwright.sync_api": fake_api}):
+            res = M4.browser_checks(Path("results/qwen4/m4/EXPLAINER.html"))
+        self.assertTrue(seen["url"].startswith("file:///"), seen)
+        self.assertEqual({c["name"] for c in res}, BROWSER_CHECK_NAMES)
+        self.assertTrue(all(c["ok"] is None for c in res), res)
+
     def test_stage_number_parsing(self):
         self.assertEqual(M4._stage_number("Stage 3/9: GoalRunner"), 3)
         self.assertEqual(M4._stage_number("Stage 1/11"), 1)
