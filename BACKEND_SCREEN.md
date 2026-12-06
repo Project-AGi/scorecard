@@ -210,7 +210,7 @@ Rejected (kept for the record; full detail in the Web-Game v2 `RESULTS.md` and `
 | `occamy-1.0-35b-i1` | v2 | 23/22/24 scr, 21×3 | 5/8 | 2.7m / — | Best render unreadable text soup; never reaches 24 |
 | `occamy-1.0-35b-apex-i-miniplus-v2.1` | v2 | 22/23/21 scr, 21/22/19 | 6/7 | 2.4m / — | 15.1 GB for no gain; run3 leaked prose instead of HTML |
 
-Combined exists only for v2 rows (Archie locked + WebGame under one protocol); v1/v3 rows predate it. "—" = not recorded in old history. Scores are the last recorded values, kept for the record; none of these models can be rerun.
+"—" = not recorded in old history. Scores are the last recorded values, kept for the record; none of these models can be rerun.
 ### Tools — native tool calling (v2)
 
 Protocol: [README](benchmarks/aiva/aiva_tools_eval/v2/README.md) — 4 workflows
