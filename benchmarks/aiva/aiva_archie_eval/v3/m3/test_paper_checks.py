@@ -289,5 +289,39 @@ goal plan tool sandbox approval execute learn
         self.assertTrue(all(checks.values()), checks)
 
 
+class UnwrapTests(unittest.TestCase):
+    """_unwrap_document(): the saved file is the document the model wrote.
+
+    Same helper as M1/M2 — a naive fence search takes the first fenced
+    block, and a ```sh block's `# ...` comments look like headings, so
+    a paper with an early shell example could be saved as the snippet
+    instead of the paper (the M2 shape: qwen4 128K, 2026-12-05).
+    """
+
+    def test_raw_markdown_with_inner_sh_block_returns_full_text(self):
+        # Prose first, then a ```sh block whose `# ...` comments look
+        # like headings. The whole document must survive.
+        md = valid_md()
+        snippet = ("\n## Reproduction\n\n```sh\n./run.sh\n"
+                   "# 1. Set up the environment\n./launch.sh\n```\n")
+        text = md + snippet
+        self.assertEqual(M3._unwrap_document(text), text.strip())
+        self.assertIn("## Reproduction", M3._unwrap_document(text))
+
+    def test_whole_doc_wrapped_in_markdown_fence_unwraps(self):
+        doc = valid_md()
+        self.assertEqual(M3._unwrap_document(f"```markdown\n{doc}```"),
+                         doc.strip())
+
+    def test_short_intro_then_fenced_doc_unwraps(self):
+        doc = valid_md()
+        text = f"Here is the paper:\n```markdown\n{doc}```"
+        self.assertEqual(M3._unwrap_document(text), doc.strip())
+
+    def test_lone_shell_block_is_not_the_document(self):
+        text = "```sh\n./run.sh\n# 1. Set up the environment\n./launch.sh\n```"
+        self.assertEqual(M3._unwrap_document(text), text.strip())
+
+
 if __name__ == "__main__":
     unittest.main()
