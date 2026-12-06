@@ -255,5 +255,49 @@ class KnownGapTests(unittest.TestCase):
         self.assertTrue(all(checks.values()), checks)
 
 
+class DarkThemeTests(unittest.TestCase):
+    """_has_dark_background(): a dark theme set through CSS variables counts.
+
+    Regression: agents-a1-apex 128K M4+M5 (2026-12-05) — both decks set
+    their theme as body { background-color: var(--bg-color); } with
+    --bg-color: #0a0f14 / #0f0f12, and the old check failed them because it
+    only recognised a literal hex/rgb value right after background:.
+    Eight finals runs failed dark_theme this way.
+    """
+
+    def test_var_based_dark_background_passes(self):
+        html = ("<style>:root { --bg-color: #0f0f12; } "
+                "body { background-color: var(--bg-color); }</style>")
+        self.assertTrue(M5._has_dark_background(html))
+
+    def test_var_with_dark_fallback_passes(self):
+        html = "<style>body { background-color: var(--missing, #111); }</style>"
+        self.assertTrue(M5._has_dark_background(html))
+
+    def test_gradient_ending_in_dark_var_passes(self):
+        html = ("<style>:root { --bg: #04120f; } body { background: "
+                "radial-gradient(1200px 700px at 15% -10%, rgba(116,240,203,.10), "
+                "transparent 60%), var(--bg); }</style>")
+        self.assertTrue(M5._has_dark_background(html))
+
+    def test_gradient_with_dark_hex_stops_passes(self):
+        html = ("<style>body { background: linear-gradient(180deg,#051310 0%, "
+                "#040e0b 100%); }</style>")
+        self.assertTrue(M5._has_dark_background(html))
+
+    def test_literal_dark_background_still_passes(self):
+        html = "<style>body { background: #0a1f1a; }</style>"
+        self.assertTrue(M5._has_dark_background(html))
+
+    def test_no_background_fails(self):
+        html = "<html><body><p>hi</p></body></html>"
+        self.assertFalse(M5._has_dark_background(html))
+
+    def test_undefined_var_without_fallback_fails(self):
+        html = "<style>body { background-color: var(--missing); }</style>"
+        self.assertFalse(M5._has_dark_background(html))
+
+
+
 if __name__ == "__main__":
     unittest.main()
