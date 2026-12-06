@@ -150,10 +150,10 @@ class ParseMermaidTests(unittest.TestCase):
 
 class StaticChecksTests(unittest.TestCase):
     def setUp(self):
-        self.md = valid_md()
+        SELF.md = valid_md()
 
     def test_valid_doc_passes_all_static_checks(self):
-        checks = check_map(self.md)
+        checks = check_map(SELF.md)
         self.assertEqual(set(checks), STATIC_CHECK_NAMES)
         self.assertEqual(len(checks), 18)
         # mermaid_renders is True only when mmdc is installed; otherwise
@@ -163,7 +163,7 @@ class StaticChecksTests(unittest.TestCase):
         self.assertTrue(all(checks.values()), checks)
 
     def test_missing_mermaid_block_fails_diagram_checks(self):
-        md = self.md.replace("```mermaid", "```text", 1)
+        md = SELF.md.replace("```mermaid", "```text", 1)
         checks = check_map(md)
         self.assertFalse(checks["has_mermaid_block"])
         self.assertFalse(checks["mermaid_renders"])
@@ -197,15 +197,15 @@ class StaticChecksTests(unittest.TestCase):
             with self.subTest(component=token):
                 # Remove every diagram occurrence (Sandbox appears twice:
                 # the node and the repair-loop return edge).
-                diagram = self.md.split("```mermaid")[1].split("```")[0]
-                md = self.md.replace(diagram, diagram.replace(token, "Thing"))
+                diagram = SELF.md.split("```mermaid")[1].split("```")[0]
+                md = SELF.md.replace(diagram, diagram.replace(token, "Thing"))
                 checks = check_map(md)
                 failing = {k for k, v in checks.items() if v is False}
                 self.assertEqual(failing, expected[token], failing)
 
     def test_gate_after_live_fails_gate_checks(self):
         # Swap the gate and live nodes in the diagram only.
-        md = self.md.replace("AP[ApprovalGate]\n    AP --> L[Live execution]",
+        md = SELF.md.replace("AP[ApprovalGate]\n    AP --> L[Live execution]",
                              "AP[Live execution]\n    AP --> L[ApprovalGate]")
         checks = check_map(md)
         self.assertFalse(checks["diagram_gate_before_live"])
@@ -213,7 +213,7 @@ class StaticChecksTests(unittest.TestCase):
     def test_repair_loop_without_loopback_edge_fails(self):
         # Same valid diagram, but the repair node no longer points back
         # to the sandbox: the cycle is gone, so the loop check must fail.
-        md = self.md.replace("    RP -->|retry| X[Sandbox run]",
+        md = SELF.md.replace("    RP -->|retry| X[Sandbox run]",
                              "    RP -->|retry| Z[Give up]")
         checks = check_map(md)
         self.assertFalse(checks["diagram_repair_loop"])
@@ -222,7 +222,7 @@ class StaticChecksTests(unittest.TestCase):
     def test_mode_branch_as_three_separate_nodes(self):
         # The mode decision drawn as three nodes branching from one
         # decision diamond also passes (the other form of the check).
-        md = self.md.replace(
+        md = SELF.md.replace(
             "    G --> MO{{Mode? Ask Plan Execute}}\n    MO --> R[Research + Memory recall]",
             "    G --> MO{{Mode?}}\n"
             "    MO -->|Ask| A[Ask interview]\n"
@@ -235,12 +235,12 @@ class StaticChecksTests(unittest.TestCase):
         self.assertTrue(checks["diagram_mode_decision"])
 
     def test_short_prose_fails_prose_present(self):
-        md = self.md.split("## How it works")[0] + "## How it works\n\nShort.\n"
+        md = SELF.md.split("## How it works")[0] + "## How it works\n\nShort.\n"
         checks = check_map(md)
         self.assertFalse(checks["prose_present"])
 
     def test_prose_without_repair_limit_fails_prose_repair(self):
-        md = self.md.replace(", at most 3 attempts,", ",")
+        md = SELF.md.replace(", at most 3 attempts,", ",")
         checks = check_map(md)
         self.assertFalse(checks["prose_repair_loop"])
         self.assertTrue(checks["prose_mode_decision"])

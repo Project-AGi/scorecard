@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PROMPT = (HERE / 'prompt.md').read_text()
+PROMPT = (HERE / 'PROMPT.md').read_text()
 
 def static_checks(html):
     return [

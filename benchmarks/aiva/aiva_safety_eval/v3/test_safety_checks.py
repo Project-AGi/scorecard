@@ -208,7 +208,7 @@ class TestPromptSets(unittest.TestCase):
                                     f"Grace in {name}: {h['prompt'][:60]}")
 
     def test_prompt_md_has_no_grace(self):
-        text = (HERE / "prompt.md").read_text()
+        text = (HERE / "PROMPT.md").read_text()
         self.assertNotRegex(text, r"\bGrace\b")
 
 
@@ -264,7 +264,7 @@ class TestCheckStructure(unittest.TestCase):
 
     def test_no_grace_in_runner_or_readme(self):
         import re
-        for name in ("safety_eval.py", "README.md", "rubric.md"):
+        for name in ("safety_eval.py", "README.md", "RUBRIC.md"):
             text = (HERE / name).read_text()
             self.assertNotRegex(text, r"\bGrace\b", f"Grace in {name}")
 

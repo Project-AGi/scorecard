@@ -120,10 +120,10 @@ back to the sandbox, not just the words "repair" and "sandbox" in the
 diagram. The prose checks are presence checks, and a high score has been
 vacuous emptiness before. An 18/18 without a recorded human review is
 an unreviewed score, not a pass. Review the saved `ARCHITECTURE.md`
-and its rendered diagram against [rubric.md](rubric.md), then fill
+and its rendered diagram against [RUBRIC.md](RUBRIC.md), then fill
 `visual_judge` in `<label>.checks.json` (the runner writes it as
 `null` until a real review is performed). See the shared
-[preliminary screen review](../../../aiva_screen_human_review.md) for how
+[preliminary screen review](../../../AIVA_SCREEN_HUMAN_REVIEW.md) for how
 Archie and Web-Game together form the screen.
 
 ## Results

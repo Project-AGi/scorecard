@@ -26,7 +26,7 @@ still runs the others.
 
 ## Protocol
 
-- **No pinned snapshot**: the fixtures are inline in `prompt.md`
+- **No pinned snapshot**: the fixtures are inline in `PROMPT.md`
   (the buggy script, the sales notes, the timestamps, the MCP endpoint
   and tool, the research sources). To change a fixture, edit the prompt
   and version the eval.
@@ -84,10 +84,10 @@ The automated checks are presence and value checks — they cannot prove
 the code is correct, the tool is real (not a hardcoded answer), or the
 MCP code actually connects. A 26/26 without a recorded human review is
 an unreviewed score, not a pass. Review the saved `FASTAGENT.md`
-against [rubric.md](rubric.md), then fill `visual_judge` in
+against [RUBRIC.md](RUBRIC.md), then fill `visual_judge` in
 `<label>.checks.json` (the runner writes it as `null` until a real
 review is performed). See the shared
-[preliminary screen review](../../aiva_screen_human_review.md) for how
+[preliminary screen review](../../AIVA_SCREEN_HUMAN_REVIEW.md) for how
 Archie and Web-Game together form the screen.
 
 ## Results

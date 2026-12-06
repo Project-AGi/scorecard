@@ -225,7 +225,7 @@ class TestRunnerHelpers(unittest.TestCase):
 
     def test_prompt_no_forbidden_phrases(self):
         import re
-        prompt = (HERE / "prompt.md").read_text()
+        prompt = (HERE / "PROMPT.md").read_text()
         low = prompt.lower()
         # "grace" as a whole word (the name); "gracefully" is a normal
         # adverb and does not count.

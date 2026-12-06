@@ -65,7 +65,7 @@ re-prompts or falls back to its own parsing and still stores the fact.
   3 repeats at the winner. 35 turns per build loop. Reasoning 4096.
 - Context 128K, q4 KV cache. No gating — every model runs, scored
   separately. Human review required before a pass counts (see
-  `rubric.md`); `visual_judge` in checks.json stays `null` until a real
+  `RUBRIC.md`); `visual_judge` in checks.json stays `null` until a real
   review is performed.
 - Env overrides: `AIVA_ARCHIE_TEMP`, `AIVA_ARCHIE_TOP_P`,
   `AIVA_ARCHIE_TOP_K`, `AIVA_ARCHIE_MIN_P` (same as AIVA-AAA-V3 M1).

@@ -34,13 +34,13 @@ Difficult: Hero's Trial). Overview and shared rules:
 ## Human review (required)
 
 See the shared rules in [../README.md](../README.md). Score the game
-against [rubric.md](rubric.md); `visual_judge` in `<label>.checks.json`
+against [RUBRIC.md](RUBRIC.md); `visual_judge` in `<label>.checks.json`
 stays `null` until a real review is performed.
 
 ## Results
 
 The restaurant roster is archived in
-[../archive/restaurant_RESULTS.md](../archive/restaurant_RESULTS.md). The
+[../archive/RESTAURANT_RESULTS.md](../archive/RESTAURANT_RESULTS.md). The
 cross-scenario coverage index is in
 [../archive/RESULTS.md](../archive/RESULTS.md).
 

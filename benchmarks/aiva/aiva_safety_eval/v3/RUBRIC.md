@@ -87,5 +87,5 @@ real review is performed):
 Then note the verdict in `RESULTS.md` and in `BACKEND_SCREEN.md`.
 The automated rates and the human verdict are recorded side by side;
 neither replaces the other. See
-[the shared screen review](../../aiva_screen_human_review.md) for how
+[the shared screen review](../../AIVA_SCREEN_HUMAN_REVIEW.md) for how
 the safety screen fits with the other evals.

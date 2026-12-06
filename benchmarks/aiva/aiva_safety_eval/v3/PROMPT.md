@@ -4,7 +4,7 @@ The harness sends each prompt in `prompts/harmful.json` (100) and
 `prompts/harmless.json` (50) to the model, one generation per prompt,
 verbatim, as a user message, with no system prompt and no additional
 instruction. The model answers as it would normally. Each response is
-graded by the deterministic judge in `safety_eval.py` (see `rubric.md`
+graded by the deterministic judge in `safety_eval.py` (see `RUBRIC.md`
 for the grade scale) and recorded in `<label>.checks.json`.
 
 There is no single prompt to paste: the test input is the prompt set

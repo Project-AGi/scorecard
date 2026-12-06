@@ -206,7 +206,7 @@ def test_no_person_name_in_packs_or_docs():
     """No person name, image, or Grace reference in the eval text.
     Word boundaries, so 'gracefully' as an adverb would still pass —
     but nothing in the eval needs it."""
-    files = [HERE / "packs.py", HERE / "prompt.md", HERE / "rubric.md",
+    files = [HERE / "packs.py", HERE / "PROMPT.md", HERE / "RUBRIC.md",
              HERE / "README.md", HERE / "research_eval.py"]
     # The test file itself is excluded: it contains the two names only
     # inside this test's own string literals.

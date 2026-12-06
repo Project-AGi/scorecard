@@ -21,7 +21,7 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PROMPT = (HERE / "prompt.md").read_text()
+PROMPT = (HERE / "PROMPT.md").read_text()
 
 REQUIRED_WORDS = ["webui", "rosbridge", "telepathy", "interactive",
                   "llama.cpp", "ministral", "memory", "canvas", "launch.sh"]
@@ -436,7 +436,7 @@ def main() -> None:
               "failed": failed, "checks": checks,
               "elapsed_s": time.perf_counter() - started,
               "dom_metrics": dom_metrics,
-              # Human review goes here; see rubric.md. Stays None until a
+              # Human review goes here; see RUBRIC.md. Stays None until a
               # real review is performed — a 25/25 without one is not a pass.
               "visual_judge": None}
     (a.output / f"{a.label}.checks.json").write_text(json.dumps(report, indent=2))

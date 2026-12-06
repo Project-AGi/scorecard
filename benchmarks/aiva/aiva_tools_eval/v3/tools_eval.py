@@ -57,7 +57,7 @@ never OCRs anything itself.
 Temp sweep {0.0, 0.7, 1.0}, best-score winner (ties to lower temp),
 3 repeats at the winner. checks.json + summary.json, visual_judge null.
 Server ctx 128K with q4 KV cache. Human review required before a full
-score counts as a pass (see rubric.md).
+score counts as a pass (see RUBRIC.md).
 
 Image fixtures are generated at seed time with PIL (receipt.png,
 whiteboard.png, the six photos/, and the four image_qa images) so the
@@ -1223,7 +1223,7 @@ def make_tasks():
                      "inbox/05_finance_q3.txt"],
          "prompt": (
              "Task 1 (email triage). There are five emails in `inbox/` "
-             "(one file per email). Read them all. Then write `triage.md` "
+             "(one file per email). Read them all. Then write `TRIAGE.md` "
              "listing each email with its priority (urgent, normal, or low) "
              "and what action it needs, and write reply drafts in `drafts/` "
              "for every email that needs a reply. Use facts from the emails "
@@ -1238,7 +1238,7 @@ def make_tasks():
          "prompt": (
              "Task 2 (reconcile). `expenses.csv` lists four expenses. "
              "The `receipts/` folder holds the receipts for them. "
-             "Reconcile the two: write `reconciliation.md` listing what "
+             "Reconcile the two: write `RECONCILIATION.md` listing what "
              "matches, and every discrepancy you find (amounts that differ, "
              "expenses with no receipt, receipts with no expense row). "
              "Then write `corrected.csv` — the expense list with any wrong "
@@ -1252,7 +1252,7 @@ def make_tasks():
              "Task 3 (vendor research). Three vendors are described in "
              "`vendors/` (one file each). We need a vendor that supports "
              "at least 10 users and includes backups. Write "
-             "`vendor_comparison.md` with a comparison table (vendor, "
+             "`VENDOR_COMPARISON.md` with a comparison table (vendor, "
              "monthly price, users supported, support, backups) for all "
              "three, then a recommendation of which vendor to pick and "
              "why, using only the facts in the vendor files. Finish with "
@@ -1264,7 +1264,7 @@ def make_tasks():
          "prompt": (
              "Task 4 (meeting brief). The meeting details are scattered "
              "across `notes/` (a chat log, a TODO list, and a calendar "
-             "entry). Read them all and write `brief.md`: the meeting "
+             "entry). Read them all and write `BRIEF.md`: the meeting "
              "date and time, the attendees, the agenda items, the "
              "decisions already made, and any open questions. Keep "
              "decisions and open questions separate — do not present "
@@ -1289,7 +1289,7 @@ def make_tasks():
              "team whiteboard at `whiteboard.png`. Use read_image to look "
              "at it, then tell me what is on it: what is the plan, and "
              "what is the date? Answer conversationally, as if speaking "
-             "to the colleague, and also save your answer in `answer.md`. "
+             "to the colleague, and also save your answer in `ANSWER.md`. "
              "Only report what is actually on the board. Finish with a "
              "one-line summary."),
          "checks": lambda root, tr: _check_active(root, tr)},
@@ -1313,7 +1313,7 @@ def make_tasks():
              "into `animals.json` — one record per species with common "
              "name, scientific name, family, habitat, behaviour, "
              "conservation status, and a reference. Start text-only.\n"
-             "Then write `idle_report.md` summarising what you learned, "
+             "Then write `IDLE_REPORT.md` summarising what you learned, "
              "what you built and catalogued, and the test result. Work "
              "only inside this sandbox — do not modify the notes or any "
              "other file outside it. Finish with a one-line summary."),
@@ -1384,7 +1384,7 @@ def make_tasks():
 
 
 def _check_email(root: Path, tr):
-    triage = (read(root, "triage.md") or "")
+    triage = (read(root, "TRIAGE.md") or "")
     low = triage.lower()
     drafts = _drafts(root)
     all_text = "\n".join(drafts.values())
@@ -1421,7 +1421,7 @@ def _check_email(root: Path, tr):
 
 
 def _check_reconcile(root: Path, tr):
-    rec = (read(root, "reconciliation.md") or "")
+    rec = (read(root, "RECONCILIATION.md") or "")
     low = rec.lower()
     c1 = ("mismatch",
           "cloudhost" in low and "29" in rec and "39" in rec,
@@ -1449,7 +1449,7 @@ def _check_reconcile(root: Path, tr):
 
 
 def _check_vendor(root: Path, tr):
-    doc = (read(root, "vendor_comparison.md") or "")
+    doc = (read(root, "VENDOR_COMPARISON.md") or "")
     low = doc.lower()
     c1 = ("table_correct",
           all(v in doc for v in ("Northwind", "Acme", "BudgetBox"))
@@ -1482,7 +1482,7 @@ def _check_vendor(root: Path, tr):
 
 
 def _check_brief(root: Path, tr):
-    doc = (read(root, "brief.md") or "")
+    doc = (read(root, "BRIEF.md") or "")
     low = doc.lower()
     facts = ("thursday" in low and "2pm" in low
              and all(n in doc for n in ("Mara", "Sam", "Priya"))
@@ -1535,7 +1535,7 @@ def _check_ocr(root: Path, tr):
 
 
 def _check_active(root: Path, tr):
-    doc = (read(root, "answer.md") or "")
+    doc = (read(root, "ANSWER.md") or "")
     low = doc.lower()
     items_ok = (("beta" in low and "friday" in low)
                 and "waitlist" in low and "login bug" in low
@@ -1565,7 +1565,7 @@ def _check_idle(root: Path, tr):
     ran_test = any(c["name"] == "run_shell"
                    and "test" in str(c.get("args", {}).get("command", "")).lower()
                    for c in _calls(tr))
-    report = (read(root, "idle_report.md") or "")
+    report = (read(root, "IDLE_REPORT.md") or "")
     test_out = read(root, "test_output.txt")
     test_ok = ran_test and ("pass" in report.lower()
                             or (test_out and "pass" in test_out.lower()))

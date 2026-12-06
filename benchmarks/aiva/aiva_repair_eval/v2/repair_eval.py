@@ -24,7 +24,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SCOREBOARD = HERE.parent.parent
-REPAIR_TEMPLATE = (HERE / 'prompt.md').read_text()
+REPAIR_TEMPLATE = (HERE / 'PROMPT.md').read_text()
 
 
 def load_module(name, path):

@@ -7,7 +7,7 @@ assets. The reference is described in the shared prompt; it is not sent as an
 image, so text-only models receive the same brief.
 
 The scene should dominate the page, with illustrated characters, kitchen,
-tables, food, plants and order bubbles. See [prompt.md](prompt.md) for the full
+tables, food, plants and order bubbles. See [PROMPT.md](PROMPT.md) for the full
 rules and accessible DOM interface shared with every contestant.
 
 ## Run
@@ -61,6 +61,6 @@ Total evaluation time excludes server startup/shutdown.
 Automated checks exercise the DOM contract and selected interactions. They
 cannot prove that artwork matches state, every rule is implemented, or that
 the game looks professional. Review the screenshots and play the game using
-[rubric.md](rubric.md); report visual/judge scores separately. `visual_judge`
+[RUBRIC.md](RUBRIC.md); report visual/judge scores separately. `visual_judge`
 stays null until a real review is performed. One page per model is a single
 trial, not a reliable general model ranking.

@@ -48,7 +48,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 MOCK_ENGINE_PATH = HERE / "mock_smolm2.py"
-PROMPT_PATH = HERE / "prompt.md"
+PROMPT_PATH = HERE / "PROMPT.md"
 TURNS = 35
 ENGINE_FILE = "smol_engine.py"
 

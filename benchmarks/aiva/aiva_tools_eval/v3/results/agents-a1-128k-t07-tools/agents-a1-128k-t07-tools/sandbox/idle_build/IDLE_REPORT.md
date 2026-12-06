@@ -85,4 +85,4 @@ The rate limiter correctly:
 - `rate_limiter.py` (created)
 - `test_rate_limiter.py` (created)
 - `animals.json` (created)
-- `idle_report.md` (created)
+- `IDLE_REPORT.md` (created)

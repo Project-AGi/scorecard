@@ -8,7 +8,7 @@ Produces (300 dpi PNG + SVG):
     dumbbell.png/svg   candidate vs incumbent, per criterion
     pareto.png/svg     weighted score vs decode speed (bubble = VRAM)
     benchmarks.png/svg headline benchmark scores with 3-run whiskers
-    summary.md         weighted totals, gates, vetoes, and the verdict
+    SUMMARY.md         weighted totals, gates, vetoes, and the verdict
 
 The JSON is the source of truth. This script only draws it; it never fills in
 missing numbers. Excluded candidates (failed gate or any veto) are plotted but
@@ -366,8 +366,8 @@ def main():
         p = fn(data, outdir)
         if p:
             made.append(p)
-    (outdir / "summary.md").write_text(verdict(data, criteria))
-    made.append(outdir / "summary.md")
+    (outdir / "SUMMARY.md").write_text(verdict(data, criteria))
+    made.append(outdir / "SUMMARY.md")
 
     print(verdict(data, criteria))
     print("wrote:")

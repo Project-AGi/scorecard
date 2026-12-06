@@ -41,7 +41,7 @@ sys.path.insert(0, str(HERE))
 import scripts as SCRIPTS_MOD  # noqa: E402
 
 OUT_DIR = HERE / "results"
-DEFAULT_SYSTEM_PROMPT = HERE / "prompts" / "aiva-persona-v1.md"
+DEFAULT_SYSTEM_PROMPT = HERE / "prompts" / "AIVA-PERSONA-V1.md"
 DIMENSIONS = ["warmth", "coherence", "persona", "overall"]
 CHOICES = {"a": "A", "b": "B", "t": "tie", "s": "skip"}
 

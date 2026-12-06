@@ -182,7 +182,7 @@ usually a bad `model`/`mmproj` path or an OOM at the chosen `ctx`.
   --label <model>-baseline
 ```
 
-Read `diagnostic/scorecard/results/inference_perf/<model>-baseline/summary.md`.
+Read `diagnostic/scorecard/results/inference_perf/<model>-baseline/SUMMARY.md`.
 Record decode tok/s at 512/2048/8192 and peak VRAM — that is the line every
 candidate must beat.
 
@@ -275,7 +275,7 @@ Each sweep writes to `diagnostic/scorecard/results/inference_perf/<label>/`:
 - `manifest.json` — endpoint, model, generation options, server command lines,
   model files/checksums, machine, pre-run resources
 - `requests.jsonl`, `response-*.json`, `resources-*.jsonl` — raw per-request data
-- `summary.json`, `summary.csv`, `summary.md` — per-length comparison (warmups
+- `summary.json`, `summary.csv`, `SUMMARY.md` — per-length comparison (warmups
   and failures excluded from speed summaries)
 
 RS also writes a per-model calibration cache to

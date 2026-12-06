@@ -100,7 +100,7 @@ class TestMazeContract(unittest.TestCase):
 
 class TestPromptContract(unittest.TestCase):
     def test_prompt_names_test_contract(self):
-        """The runner's checks depend on these tokens being in prompt.md."""
+        """The runner's checks depend on these tokens being in PROMPT.md."""
         for token in ("start-game", "pause-game", "restart-game",
                       "#game-status", "#maze", "#pacman", "data-ghosts",
                       "data-power", "data-dir", "data-phase", "data-mode"):

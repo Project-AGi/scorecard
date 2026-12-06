@@ -249,7 +249,7 @@ python3 render_charts.py 2026-12-aiva-front.json --out charts/
 ```
 
 Requires `matplotlib` (system `python3` has it; the scorecard `.venv` does not
-currently install it). The script also writes `charts/summary.md` with the
+currently install it). The script also writes `charts/SUMMARY.md` with the
 weighted totals, gate/veto status, and the verdict against the incumbent.
 
 Three figures, all 300 dpi, SVG + PNG, Okabe–Ito palette:

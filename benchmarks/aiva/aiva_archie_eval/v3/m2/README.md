@@ -29,7 +29,7 @@ three repeats at the winning temp. Env overrides:
 forbidden terms, minimum length, markdown structure) — see
 `readme_eval.py::static_checks`. No browser, no model. A full score
 does not count as a pass until a human review is recorded: review the
-saved `README.md` against `rubric.md`, then fill `visual_judge` in
+saved `README.md` against `RUBRIC.md`, then fill `visual_judge` in
 `<label>.checks.json` (the runner writes it as `null` until a real
 review is performed).
 

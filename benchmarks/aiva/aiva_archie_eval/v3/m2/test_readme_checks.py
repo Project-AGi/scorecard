@@ -98,10 +98,10 @@ It interviews you when details are missing, then plans and executes.
 
 class StaticChecksTests(unittest.TestCase):
     def setUp(self):
-        self.md = valid_md()
+        SELF.md = valid_md()
 
     def test_valid_doc_passes_all_static_checks(self):
-        checks = {c["name"]: c["ok"] for c in M2.static_checks(self.md)}
+        checks = {c["name"]: c["ok"] for c in M2.static_checks(SELF.md)}
         self.assertEqual(set(checks), STATIC_CHECK_NAMES)
         self.assertEqual(len(checks), 14)
         self.assertTrue(all(checks.values()), checks)
@@ -118,7 +118,7 @@ class StaticChecksTests(unittest.TestCase):
         }
         for heading, failing in expected.items():
             with self.subTest(section=heading):
-                md = self.md.replace(heading, "## Misc", 1)
+                md = SELF.md.replace(heading, "## Misc", 1)
                 checks = {c["name"]: c["ok"] for c in M2.static_checks(md)}
                 got = {k for k, v in checks.items() if v is False}
                 self.assertEqual(got, failing, got)
@@ -137,7 +137,7 @@ class StaticChecksTests(unittest.TestCase):
         }
         for token, (spellings, failing) in cases.items():
             with self.subTest(term=token):
-                md = self.md
+                md = SELF.md
                 for s in spellings:
                     md = md.replace(s, "thing")
                 checks = {c["name"]: c["ok"] for c in M2.static_checks(md)}
@@ -145,15 +145,15 @@ class StaticChecksTests(unittest.TestCase):
                 self.assertEqual(got, failing, got)
 
     def test_forbidden_term_fails(self):
-        md = self.md + "\nAidon is part of the AuRoRA system.\n"
+        md = SELF.md + "\nAidon is part of the AuRoRA system.\n"
         checks = {c["name"]: c["ok"] for c in M2.static_checks(md)}
         self.assertFalse(checks["no_forbidden_terms"])
 
     def test_tic_as_word_fails_but_tactic_does_not(self):
-        md = self.md + "\nThis is a tactic for testing.\n"
+        md = SELF.md + "\nThis is a tactic for testing.\n"
         checks = {c["name"]: c["ok"] for c in M2.static_checks(md)}
         self.assertTrue(checks["no_forbidden_terms"])
-        md2 = self.md + "\nThe TIC module handles it.\n"
+        md2 = SELF.md + "\nThe TIC module handles it.\n"
         checks2 = {c["name"]: c["ok"] for c in M2.static_checks(md2)}
         self.assertFalse(checks2["no_forbidden_terms"])
 
@@ -164,12 +164,12 @@ class StaticChecksTests(unittest.TestCase):
 
     def test_no_code_block_fails_structure(self):
         # Remove fenced blocks entirely; headings stay.
-        md = re_sub_codeblocks(self.md)
+        md = re_sub_codeblocks(SELF.md)
         checks = {c["name"]: c["ok"] for c in M2.static_checks(md)}
         self.assertFalse(checks["markdown_structure"])
 
     def test_few_headings_fails_structure(self):
-        md = self.md.replace("## ", "# ", 1)
+        md = SELF.md.replace("## ", "# ", 1)
         md = md.replace("## Installation", "Installation").replace(
             "## Usage", "Usage").replace("## Key features", "Key features")
         checks = {c["name"]: c["ok"] for c in M2.static_checks(md)}

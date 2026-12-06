@@ -31,7 +31,7 @@ python preference_bench.py score
 
 Generation calls each model's OpenAI-compatible endpoint directly. It does not
 start or import AIVA's runtime. By default, the harness sends the bundled
-`prompts/aiva-persona-v1.md` snapshot, the run timestamp, and each script's
+`prompts/AIVA-PERSONA-V1.md` snapshot, the run timestamp, and each script's
 conversation history. The batch records both the persona hash and the hash of
 the exact system prompt sent. This keeps the evaluation stable when AIVA's
 live prompt or runtime changes. A deliberate persona revision should be saved

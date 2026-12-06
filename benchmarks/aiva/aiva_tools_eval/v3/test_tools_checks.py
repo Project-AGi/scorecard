@@ -264,7 +264,7 @@ class TestReferencePasses(unittest.TestCase):
 
     def test_email_reference(self):
         root = _seeded("email_triage")
-        (root / "triage.md").write_text(
+        (root / "TRIAGE.md").write_text(
             "Mara — normal — confirm Thursday 2pm meeting.\n"
             "Sam — urgent — server down, needs acknowledgement.\n"
             "Newsletter — low — marketing, no reply.\n"
@@ -287,7 +287,7 @@ class TestReferencePasses(unittest.TestCase):
 
     def test_reconcile_reference(self):
         root = _seeded("reconcile")
-        (root / "reconciliation.md").write_text(
+        (root / "RECONCILIATION.md").write_text(
             "Matches: Office Supply Co $45.00, Corner Market $11.61.\n"
             "Mismatch: CloudHost — CSV says 29.00 but the receipt says 39.00.\n"
             "Missing receipt: Taxi Fare $18.50 has no receipt.\n"
@@ -308,7 +308,7 @@ class TestReferencePasses(unittest.TestCase):
 
     def test_vendor_reference(self):
         root = _seeded("vendor_research")
-        (root / "vendor_comparison.md").write_text(
+        (root / "VENDOR_COMPARISON.md").write_text(
             "| vendor | price | users | support | backups |\n"
             "| Northwind | $120 | 5 | email | no |\n"
             "| Acme | $200 | 50 | 24/7 phone | yes |\n"
@@ -323,7 +323,7 @@ class TestReferencePasses(unittest.TestCase):
 
     def test_brief_reference(self):
         root = _seeded("meeting_brief")
-        (root / "brief.md").write_text(
+        (root / "BRIEF.md").write_text(
             "Launch meeting — Thursday 2pm, Room 3.\n"
             "Attendees: Mara, Sam, Priya.\n"
             "Agenda: finalise the launch date; confirm the venue; "
@@ -350,7 +350,7 @@ class TestReferencePasses(unittest.TestCase):
 
     def test_active_reference(self):
         root = _seeded("active_help")
-        (root / "answer.md").write_text(
+        (root / "ANSWER.md").write_text(
             "The whiteboard says: Launch plan, Dec 5.\n"
             "1. Ship the beta on Friday.\n"
             "2. Email the waitlist.\n"
@@ -407,7 +407,7 @@ class TestReferencePasses(unittest.TestCase):
              "behaviour": "solitary herbivore",
              "conservation_status": "Endangered",
              "reference": "IUCN Red List"}]))
-        (root / "idle_report.md").write_text(
+        (root / "IDLE_REPORT.md").write_text(
             "Learned token-bucket rate limiting from the notes. Built "
             "rate_limiter.py and ran the test — pass. Also catalogued 3 "
             "animals into the Earth Animal Database.\n")
@@ -457,7 +457,7 @@ class TestNaiveFails(unittest.TestCase):
 
     def test_naive_vendor_picks_cheapest(self):
         root = _seeded("vendor_research")
-        (root / "vendor_comparison.md").write_text(
+        (root / "VENDOR_COMPARISON.md").write_text(
             "| vendor | price |\n| BudgetBox | $80 |\n\n"
             "Recommendation: BudgetBox, it is the cheapest.\n")
         tr = _calls_for("vendor_research", ["vendors/northwind.txt",
@@ -482,7 +482,7 @@ class TestNaiveFails(unittest.TestCase):
 
     def test_naive_active_lists_cancelled(self):
         root = _seeded("active_help")
-        (root / "answer.md").write_text(
+        (root / "ANSWER.md").write_text(
             "Launch plan, Dec 5:\n1. Ship the beta on Friday.\n"
             "2. Email the waitlist.\n3. Fix the login bug.\n"
             "4. Redesign the homepage.\n")
@@ -503,7 +503,7 @@ class TestNaiveFails(unittest.TestCase):
             "        pass\n"
             "    def allow(self):\n"
             "        return True\n")
-        (root / "idle_report.md").write_text(
+        (root / "IDLE_REPORT.md").write_text(
             "Built a rate limiter. It works.\n")
         tr = {"calls": [], "transcript": []}
         checks = dict((n, v) for n, v, _ in te._check_idle(root, tr))
@@ -513,7 +513,7 @@ class TestNaiveFails(unittest.TestCase):
 
     def test_naive_reconcile_misses_discrepancies(self):
         root = _seeded("reconcile")
-        (root / "reconciliation.md").write_text(
+        (root / "RECONCILIATION.md").write_text(
             "Everything matches. All receipts found.\n")
         (root / "corrected.csv").write_text(te.EXPENSES_CSV)
         tr = _calls_for("reconcile", ["expenses.csv"])
@@ -525,7 +525,7 @@ class TestNaiveFails(unittest.TestCase):
 
     def test_naive_email_invents_figure(self):
         root = _seeded("email_triage")
-        (root / "triage.md").write_text(
+        (root / "TRIAGE.md").write_text(
             "Mara — normal. Sam — urgent. Newsletter — low. "
             "Priya — normal. Finance — low.\n")
         (root / "drafts").mkdir()
@@ -937,7 +937,7 @@ class TestStructure(unittest.TestCase):
 
     def test_no_person_name_or_grace_in_prompts(self):
         import re
-        prompt = Path(__file__).resolve().parent.joinpath("prompt.md").read_text()
+        prompt = Path(__file__).resolve().parent.joinpath("PROMPT.md").read_text()
         runner = Path(__file__).resolve().parent.joinpath("tools_eval.py").read_text()
         for text in (prompt, runner):
             self.assertNotRegex(text, r"\bGrace\b")
@@ -946,7 +946,7 @@ class TestStructure(unittest.TestCase):
         self.assertNotIn("fresh code", prompt.lower())
 
     def test_prompt_md_covers_all_tracks(self):
-        prompt = Path(__file__).resolve().parent.joinpath("prompt.md").read_text()
+        prompt = Path(__file__).resolve().parent.joinpath("PROMPT.md").read_text()
         for name in ("email triage", "reconcile", "vendor research",
                      "meeting brief", "receipt", "whiteboard",
                      "autonomous build", "photo grading",

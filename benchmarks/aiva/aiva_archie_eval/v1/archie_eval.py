@@ -21,7 +21,7 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PROMPT = (HERE / "prompt.md").read_text()
+PROMPT = (HERE / "PROMPT.md").read_text()
 
 REQUIRED_WORDS = ["webui", "rosbridge", "telepathy", "interactive",
                   "llama.cpp", "ministral", "memory", "canvas", "launch.sh"]

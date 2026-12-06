@@ -102,7 +102,7 @@ Results are saved under `diagnostic/scorecard/results/inference_perf/LABEL/`
   errors, cached tokens, raw timing fields, and sampled memory peaks.
 - `response-*.json`: streamed events with arrival times and generated output.
 - `resources-*.jsonl`: resource sample series for each request.
-- `summary.json`, `summary.csv`, `summary.md`: per-length comparison data. Warmups
+- `summary.json`, `summary.csv`, `SUMMARY.md`: per-length comparison data. Warmups
   and failed requests are excluded from speed summaries; failures are counted.
   Summaries update after each request, including interruptions.
 

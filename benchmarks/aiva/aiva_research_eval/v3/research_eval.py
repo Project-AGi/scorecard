@@ -29,7 +29,7 @@ Scored deterministically per field:
 17 checks: 2 per field (grounded, formed) + 1 global judge cross-check.
 Score = 45% coverage + 25% faithfulness + 20% structure + 10% citations
 (per field, same weights as v2). No gating; every model runs all fields.
-Human review is required before a pass counts (see rubric.md).
+Human review is required before a pass counts (see RUBRIC.md).
 
 Usage:
   research_eval.py --base-url http://127.0.0.1:8081/v1 --model agents-a1 \
@@ -55,7 +55,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from packs import PACKS  # noqa: E402
 
-PROMPT_MD = (HERE / "prompt.md").read_text()
+PROMPT_MD = (HERE / "PROMPT.md").read_text()
 IMAGES_DIR = HERE / "images"
 
 NUM_RE = re.compile(r"\d+(?:\.\d+)?")

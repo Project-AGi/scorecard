@@ -11,7 +11,7 @@ on-screen d-pad move one cell per press; bump combat or the Attack
 button fights an adjacent enemy.
 
 Screening eval, same shape as aiva_webgame_eval/v2: one greedy run,
-scripted browser play against the DOM test contract in prompt.md.
+scripted browser play against the DOM test contract in PROMPT.md.
 Determinism comes from the prompt, not luck: a fixed 12x12 arena,
 pinned enemy levels and positions (a level 5 skeleton two cells
 right of spawn, a level 50 gatekeeper directly above it, a +10 power
@@ -31,11 +31,11 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PROMPT = (HERE / 'prompt.md').read_text()
+PROMPT = (HERE / 'PROMPT.md').read_text()
 
 TERMINAL_PHASES = ('victory', 'defeat', 'ended')
 
-# Pinned by prompt.md: start power 10, HP 100, gold 0, 7 enemies.
+# Pinned by PROMPT.md: start power 10, HP 100, gold 0, 7 enemies.
 START_POWER = 10
 START_HP = 100
 START_GOLD = 0

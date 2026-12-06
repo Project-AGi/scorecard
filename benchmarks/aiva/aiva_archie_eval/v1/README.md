@@ -37,7 +37,7 @@ Automated checks (pass/fail, in `archie_eval.py`):
    packet/dot travelling the pipeline (not a static diagram).
 6. Mentions `launch.sh` as the orchestrator somewhere.
 
-Judge-scored 1–5 (LLM-as-judge or human, rubric in `prompt.md`):
+Judge-scored 1–5 (LLM-as-judge or human, rubric in `PROMPT.md`):
 layout, typography, colour/professionalism, cartoon illustration and graphic
 quality, motion smoothness, flow clarity, legend/labels. Artistic quality is
 judge-scored, not verified by the automated checks. The cartoon requirement

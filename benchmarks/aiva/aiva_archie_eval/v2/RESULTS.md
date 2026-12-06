@@ -45,4 +45,4 @@ scores on all three, run1/run2 identical, run3 differs only in accent colours),
 byte-identical), and `caveling-gsq` run1 (3.86), run2 (3.57), and run3 (3.29).
 All 21 locked runs now have a recorded verdict. Per the protocol these are automated
 scores only and do not count as passes until a review is recorded (see
-[rubric.md](rubric.md)).
+[RUBRIC.md](RUBRIC.md)).

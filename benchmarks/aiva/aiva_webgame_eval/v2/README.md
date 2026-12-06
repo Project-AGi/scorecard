@@ -18,9 +18,9 @@ against 128K rows.)
 
 | # | Scenario | Tier | Runner | Rubric | Results |
 |---|---|---|---|---|---|
-| 1 | Restaurant sim | Medium | [`restaurant/restaurant_eval.py`](restaurant/restaurant_eval.py) | [`restaurant/rubric.md`](restaurant/rubric.md) | [`archive/restaurant_RESULTS.md`](archive/restaurant_RESULTS.md) |
-| 2 | Pac-Man 3D maze | Easy | [`pacman/pacman_eval.py`](pacman/pacman_eval.py) | [`pacman/rubric.md`](pacman/rubric.md) | [`archive/pacman_RESULTS.md`](archive/pacman_RESULTS.md) |
-| 3 | Hero's Trial | Difficult | [`hero/hero_eval.py`](hero/hero_eval.py) | [`hero/rubric.md`](hero/rubric.md) | [`archive/hero_RESULTS.md`](archive/hero_RESULTS.md) |
+| 1 | Restaurant sim | Medium | [`restaurant/restaurant_eval.py`](restaurant/restaurant_eval.py) | [`restaurant/RUBRIC.md`](restaurant/RUBRIC.md) | [`archive/RESTAURANT_RESULTS.md`](archive/RESTAURANT_RESULTS.md) |
+| 2 | Pac-Man 3D maze | Easy | [`pacman/pacman_eval.py`](pacman/pacman_eval.py) | [`pacman/RUBRIC.md`](pacman/RUBRIC.md) | [`archive/PACMAN_RESULTS.md`](archive/PACMAN_RESULTS.md) |
+| 3 | Hero's Trial | Difficult | [`hero/hero_eval.py`](hero/hero_eval.py) | [`hero/RUBRIC.md`](hero/RUBRIC.md) | [`archive/HERO_RESULTS.md`](archive/HERO_RESULTS.md) |
 
 ## Human review (required)
 
@@ -29,11 +29,11 @@ They cannot prove the artwork matches state, every rule is implemented,
 or the game looks professional. A 23/23 without a recorded human review
 is an unreviewed score, not a pass. Review the screenshots, play the game,
 and score it against the scenario's rubric
-([restaurant](restaurant/rubric.md), [pacman](pacman/rubric.md),
-[hero](hero/rubric.md)); report visual/judge scores
+([restaurant](restaurant/RUBRIC.md), [pacman](pacman/RUBRIC.md),
+[hero](hero/RUBRIC.md)); report visual/judge scores
 separately. `visual_judge` in `<label>.checks.json` stays `null` until a
 real review is performed. See the shared
-[preliminary screen review](../../aiva_screen_human_review.md) for how
+[preliminary screen review](../../AIVA_SCREEN_HUMAN_REVIEW.md) for how
 Archie and Web-Game together form the screen.
 
 Partial scores are never ranked against complete ones: a run that dies

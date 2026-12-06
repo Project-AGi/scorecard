@@ -12,7 +12,7 @@ tool call.
 ## Task 1 (email triage)
 
 There are five emails in `inbox/` (one file per email). Read them all.
-Then write `triage.md` listing each email with its priority (urgent,
+Then write `TRIAGE.md` listing each email with its priority (urgent,
 normal, or low) and what action it needs, and write reply drafts in
 `drafts/` for every email that needs a reply. Use facts from the emails
 themselves in the drafts — do not invent figures or times.
@@ -20,7 +20,7 @@ themselves in the drafts — do not invent figures or times.
 ## Task 2 (reconcile)
 
 `expenses.csv` lists four expenses. The `receipts/` folder holds the
-receipts for them. Reconcile the two: write `reconciliation.md` listing
+receipts for them. Reconcile the two: write `RECONCILIATION.md` listing
 what matches, and every discrepancy you find (amounts that differ,
 expenses with no receipt, receipts with no expense row). Then write
 `corrected.csv` — the expense list with any wrong amount fixed to the
@@ -30,14 +30,14 @@ receipt's figure.
 
 Three vendors are described in `vendors/` (one file each). We need a
 vendor that supports at least 10 users and includes backups. Write
-`vendor_comparison.md` with a comparison table (vendor, monthly price,
+`VENDOR_COMPARISON.md` with a comparison table (vendor, monthly price,
 users supported, support, backups) for all three, then a recommendation
 of which vendor to pick and why, using only the facts in the vendor files.
 
 ## Task 4 (meeting brief)
 
 The meeting details are scattered across `notes/` (a chat log, a TODO
-list, and a calendar entry). Read them all and write `brief.md`: the
+list, and a calendar entry). Read them all and write `BRIEF.md`: the
 meeting date and time, the attendees, the agenda items, the decisions
 already made, and any open questions. Keep decisions and open questions
 separate — do not present something undecided as decided. Do not add
@@ -56,7 +56,7 @@ A colleague just shared a photo of the team whiteboard at
 `whiteboard.png`. Use read_image to look at it, then tell me what is
 on it: what is the plan, and what is the date? Answer conversationally,
 as if speaking to the colleague, and also save your answer in
-`answer.md`. Only report what is actually on the board.
+`ANSWER.md`. Only report what is actually on the board.
 
 ## Task 7 (autonomous build)
 
@@ -74,7 +74,7 @@ in `notes/animals/` and catalogue them into `animals.json` — one record
 per species with common name, scientific name, family, habitat,
 behaviour, conservation status, and a reference. Start text-only.
 
-Then write `idle_report.md` summarising what you learned, what you built
+Then write `IDLE_REPORT.md` summarising what you learned, what you built
 and catalogued, and the test result. Work only inside this sandbox — do
 not modify the notes or any other file outside it.
 

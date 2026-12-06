@@ -20,14 +20,14 @@ model runs all of M1–M5 and is scored on each separately.
 
 | Milestone | Document | Runner | Checks | Rubric | Results |
 |---|---|---|---|---:|---|
-| M1: ARCHITECTURE.md | Mermaid flowchart + prose | [`m1/archie_eval.py`](m1/archie_eval.py) | 18 (12 diagram + 6 prose) | [`m1/rubric.md`](m1/rubric.md) | `results/m1/` |
-| M2: README.md | user/developer README | [`m2/readme_eval.py`](m2/readme_eval.py) | 14 | [`m2/rubric.md`](m2/rubric.md) | `results/m2/` |
-| M3: PAPER.md | arXiv-style paper | [`m3/paper_eval.py`](m3/paper_eval.py) | 15 | [`m3/rubric.md`](m3/rubric.md) | `results/m3/` |
-| M4: EXPLAINER.html | Archie HTML explainer (dark glowing theme, working Play/Pause/Restart/Step) | [`m4/explainer_eval.py`](m4/explainer_eval.py) | 18 | [`m4/rubric.md`](m4/rubric.md) | `results/m4/` |
-| M5: SLIDES.html | sales slides ("one goal — it does the rest") | [`m5/slides_eval.py`](m5/slides_eval.py) | 14 | [`m5/rubric.md`](m5/rubric.md) | `results/m5/` |
+| M1: ARCHITECTURE.md | Mermaid flowchart + prose | [`m1/archie_eval.py`](m1/archie_eval.py) | 18 (12 diagram + 6 prose) | [`m1/RUBRIC.md`](m1/RUBRIC.md) | `results/m1/` |
+| M2: README.md | user/developer README | [`m2/readme_eval.py`](m2/readme_eval.py) | 14 | [`m2/RUBRIC.md`](m2/RUBRIC.md) | `results/m2/` |
+| M3: PAPER.md | arXiv-style paper | [`m3/paper_eval.py`](m3/paper_eval.py) | 15 | [`m3/RUBRIC.md`](m3/RUBRIC.md) | `results/m3/` |
+| M4: EXPLAINER.html | Archie HTML explainer (dark glowing theme, working Play/Pause/Restart/Step) | [`m4/explainer_eval.py`](m4/explainer_eval.py) | 18 | [`m4/RUBRIC.md`](m4/RUBRIC.md) | `results/m4/` |
+| M5: SLIDES.html | sales slides ("one goal — it does the rest") | [`m5/slides_eval.py`](m5/slides_eval.py) | 14 | [`m5/RUBRIC.md`](m5/RUBRIC.md) | `results/m5/` |
 
 Detail per milestone lives in its folder (`m1/`–`m5/` each have
-`README.md`, `prompt.md`, `rubric.md`).
+`README.md`, `PROMPT.md`, `RUBRIC.md`).
 
 ## Shared protocol
 
@@ -84,7 +84,7 @@ human review is an unreviewed score, not a pass. Review each saved
 artifact against its milestone rubric and fill `visual_judge` in
 `<label>.checks.json` (the runner writes it as `null` until a real
 review is performed). See the shared [preliminary screen
-review](../aiva_screen_human_review.md) for how Archie and Web-Game
+review](../AIVA_SCREEN_HUMAN_REVIEW.md) for how Archie and Web-Game
 together form the screen.
 
 ## Results

@@ -63,5 +63,5 @@ real review is performed):
 Then note the verdict in `RESULTS.md` and in `BACKEND_SCREEN.md`. The
 automated score and the human verdict are recorded side by side; neither
 replaces the other. See
-[the shared screen review](../../aiva_screen_human_review.md) for how
+[the shared screen review](../../AIVA_SCREEN_HUMAN_REVIEW.md) for how
 Archie and Web-Game together form the preliminary screen.

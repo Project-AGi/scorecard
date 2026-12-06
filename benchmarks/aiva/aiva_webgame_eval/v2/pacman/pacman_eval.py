@@ -9,7 +9,7 @@ original maze layout — not the classic flat top-down view, not the
 classic maze — so a memorised classic Pac-Man dump fails.
 
 Screening eval, same shape as aiva_webgame_eval/v2: one greedy run,
-scripted browser play against the DOM test contract in prompt.md.
+scripted browser play against the DOM test contract in PROMPT.md.
 Determinism comes from the prompt, not luck: a clear corridor right of
 spawn (pellets, no wall for >=8 cells), a wall directly above spawn,
 the first power pellet within 8 cells right, and ghosts that chase.
@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PROMPT = (HERE / 'prompt.md').read_text()
+PROMPT = (HERE / 'PROMPT.md').read_text()
 
 TERMINAL_PHASES = ('gameover', 'victory', 'ended')
 

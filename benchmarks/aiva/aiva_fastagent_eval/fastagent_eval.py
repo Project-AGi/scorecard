@@ -9,7 +9,7 @@ Usage (from the scorecard repo root on dev):
     --base-url <openai-compatible /v1> --model <alias> \
     --output benchmarks/aiva/aiva_fastagent_eval/results/<label> --label <label>
 
-The prompt is prompt.md (no pinned snapshot — the fixtures are inline
+The prompt is PROMPT.md (no pinned snapshot — the fixtures are inline
 in the prompt). Server ctx 128K with q4 KV cache
 (--cache-type-k q4_0 --cache-type-v q4_0) — the production setting, so
 the eval measures the real setup. See README.md for the protocol.
@@ -18,7 +18,7 @@ This is a screening eval: it eliminates models that cannot do co-work
 agent jobs, it does not rank the survivors. Speed (decode tok/s) and
 VRAM are recorded as metrics in generation.json — they are NOT pass/fail
 gates. A run is never failed solely for being slow. Human review is
-required before a full score counts as a pass (see rubric.md).
+required before a full score counts as a pass (see RUBRIC.md).
 """
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PROMPT = (HERE / "prompt.md").read_text()
+PROMPT = (HERE / "PROMPT.md").read_text()
 
 OUTPUT_NAME = "FASTAGENT.md"
 
@@ -285,7 +285,7 @@ def static_checks(md: str) -> list[dict]:
     text/code checks on the Markdown — no browser, no model, no code
     execution. A high score establishes only what is tested, not job
     quality or correctness. Human review is required before a full
-    score counts as a pass (see rubric.md).
+    score counts as a pass (see RUBRIC.md).
 
     Speed (decode tok/s) and VRAM are metrics recorded in
     generation.json — they are NOT pass/fail gates. A run is never

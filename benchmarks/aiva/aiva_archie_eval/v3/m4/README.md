@@ -37,7 +37,7 @@ checks use Playwright (Chromium) when available; when it is absent they
 are recorded as not-run (`ok: null`), never as a pass — mirroring the
 M1 mermaid render check. A full score does not count as a pass until a
 human review is recorded: open the saved `EXPLAINER.html` in a browser,
-click through the controls, review against `rubric.md`, then fill
+click through the controls, review against `RUBRIC.md`, then fill
 `visual_judge` in `<label>.checks.json` (the runner writes it as
 `null` until a real review is performed).
 

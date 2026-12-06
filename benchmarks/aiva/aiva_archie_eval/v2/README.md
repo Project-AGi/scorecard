@@ -31,10 +31,10 @@ mix v1 and v2 scores: different sampling, different context.
 The automated checks are presence checks — a 24/24 has been vacuous
 emptiness before. A 25/25 without a recorded human review is an unreviewed
 score, not a pass. Review the saved screenshot and the generated HTML
-against [rubric.md](rubric.md), then fill `visual_judge` in
+against [RUBRIC.md](RUBRIC.md), then fill `visual_judge` in
 `<label>.checks.json` (the runner writes it as `null` until a real review
 is performed). See the shared
-[preliminary screen review](../../aiva_screen_human_review.md) for how
+[preliminary screen review](../../AIVA_SCREEN_HUMAN_REVIEW.md) for how
 Archie and Web-Game together form the screen.
 
 ## Results

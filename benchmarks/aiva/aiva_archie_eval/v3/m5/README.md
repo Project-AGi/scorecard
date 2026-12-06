@@ -34,7 +34,7 @@ closing slide, forbidden terms, dark theme, single file, title,
 content) — see `slides_eval.py::static_checks`. No browser, no model.
 A full score does not count as a pass until a human review is
 recorded: click through the saved `SLIDES.html` in a browser, review
-against `rubric.md`, then fill `visual_judge` in
+against `RUBRIC.md`, then fill `visual_judge` in
 `<label>.checks.json` (the runner writes it as `null` until a real
 review is performed).
 

@@ -7,7 +7,7 @@ Usage (from the scorecard repo root on dev):
     --base-url <openai-compatible /v1> --model <alias> \
     --output benchmarks/aiva/aiva_archie_eval/v3/results/m3 --label <label>
 
-The prompt is prompt.md plus the pinned snapshot (README.md, TREE.md,
+The prompt is PROMPT.md plus the pinned snapshot (README.md, TREE.md,
 STRUCTURE.md from v3/snapshot/). Server ctx 128K with q4 KV cache
 (--cache-type-k q4_0 --cache-type-v q4_0) — the production setting, so the
 eval measures the real setup. See ../README.md for the protocol.
@@ -30,7 +30,7 @@ HERE = Path(__file__).resolve().parent
 # Resolve it tolerantly so the pure check functions stay importable and
 # unit-testable in a staging checkout without the snapshot vendored.
 SNAPSHOT = HERE.parent / "snapshot"
-PROMPT_MD = (HERE / "prompt.md").read_text()
+PROMPT_MD = (HERE / "PROMPT.md").read_text()
 _SNAPSHOT_NAMES = ("README.md", "TREE.md", "STRUCTURE.md")
 if SNAPSHOT.is_dir() and all((SNAPSHOT / n).exists() for n in _SNAPSHOT_NAMES):
     SNAPSHOT_TEXT = "\n\n".join((SNAPSHOT / name).read_text() for name in _SNAPSHOT_NAMES)
@@ -307,7 +307,7 @@ def static_checks(md: str) -> list[dict]:
     no fake citations + no forbidden terms. All static text checks on
     the Markdown — no browser, no model. A high score establishes only
     what is tested, not paper quality or correctness. Human review is
-    required before a full score counts as a pass (see rubric.md)."""
+    required before a full score counts as a pass (see RUBRIC.md)."""
     out = []
     low = md.lower()
     headings = _headings(md)

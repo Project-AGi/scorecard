@@ -64,7 +64,7 @@ scripted play stopped.
 
 ## Human review (required)
 
-See `rubric.md`. Record scores in
+See `RUBRIC.md`. Record scores in
 `results/<label>/human_review.json` (keys follow that rubric); keep the
 automated fraction and the human mean separate. A high automated score
 establishes only the checks actually tested. Victory is reached by the
@@ -89,5 +89,5 @@ scripted run — verify it by playing.
 
 ## Results
 
-Per-model results are archived in [../archive/hero_RESULTS.md](../archive/hero_RESULTS.md) — that file is the
+Per-model results are archived in [../archive/HERO_RESULTS.md](../archive/HERO_RESULTS.md) — that file is the
 single source of truth; do not duplicate its table here.

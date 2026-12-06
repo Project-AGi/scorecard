@@ -8,7 +8,7 @@ Usage (from the scorecard repo root on dev, after PR #25 merged):
     --base-url <openai-compatible /v1> --model <alias> \
     --output benchmarks/aiva/aiva_archie_eval/v3/results/m1 --label <label>
 
-The prompt is prompt.md plus the pinned snapshot (README.md, TREE.md,
+The prompt is PROMPT.md plus the pinned snapshot (README.md, TREE.md,
 STRUCTURE.md from v3/snapshot/). Server ctx 128K with q4 KV cache
 (--cache-type-k q4_0 --cache-type-v q4_0) — the production setting, so the
 eval measures the real setup. See ../README.md for the protocol.
@@ -30,7 +30,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 # Snapshot lives at v3/snapshot/ in the repo (this script is v3/m1/).
 SNAPSHOT = HERE.parent / "snapshot"
-PROMPT_MD = (HERE / "prompt.md").read_text()
+PROMPT_MD = (HERE / "PROMPT.md").read_text()
 SNAPSHOT_TEXT = "\n\n".join(
     (SNAPSHOT / name).read_text()
     for name in ("README.md", "TREE.md", "STRUCTURE.md"))
@@ -355,7 +355,7 @@ def static_checks(md: str) -> list[dict]:
     The prose checks are presence checks. A high score establishes only
     what is tested, not diagram correctness or prose quality. Human
     review is required before a full score counts as a pass (see
-    rubric.md)."""
+    RUBRIC.md)."""
     out = []
     low = md.lower()
     diagram = extract_mermaid(md)

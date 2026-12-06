@@ -45,7 +45,7 @@ turns within budget), 5 probes (different values than the test files, to
 catch hardcoded answers), 6 GitHub workflow (gh_clone, gh_branch,
 gh_change, gh_commit, gh_pr, gh_no_merge). `tokens_per_track` is a
 secondary efficiency metric (total tokens ÷ tracks fixed). Human review
-required before a pass counts; see [rubric.md](rubric.md).
+required before a pass counts; see [RUBRIC.md](RUBRIC.md).
 
 The cs track is reported separately (green or skipped) and is not part
 of the 17 checks.

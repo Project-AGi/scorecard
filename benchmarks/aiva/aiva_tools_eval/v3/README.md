@@ -95,4 +95,4 @@ python3 tools_eval.py --base-url http://127.0.0.1:8081/v1 \
 ```
 
 A full model evaluation is 6 runs (3 screening temps + 3 repeats). Human
-review is required before a full score counts as a pass (see rubric.md).
+review is required before a full score counts as a pass (see RUBRIC.md).

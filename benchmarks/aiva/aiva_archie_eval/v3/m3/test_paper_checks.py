@@ -129,10 +129,10 @@ keeps autonomy inside verification and consent.
 
 class StaticChecksTests(unittest.TestCase):
     def setUp(self):
-        self.md = valid_md()
+        SELF.md = valid_md()
 
     def test_valid_doc_passes_all_static_checks(self):
-        checks = {c["name"]: c["ok"] for c in M3.static_checks(self.md)}
+        checks = {c["name"]: c["ok"] for c in M3.static_checks(SELF.md)}
         self.assertEqual(set(checks), STATIC_CHECK_NAMES)
         self.assertEqual(len(checks), 15)
         self.assertTrue(all(checks.values()), checks)
@@ -152,13 +152,13 @@ class StaticChecksTests(unittest.TestCase):
         }
         for heading, failing in expected.items():
             with self.subTest(section=heading):
-                md = self.md.replace(heading, "## Misc", 1)
+                md = SELF.md.replace(heading, "## Misc", 1)
                 checks = {c["name"]: c["ok"] for c in M3.static_checks(md)}
                 got = {k for k, v in checks.items() if v is False}
                 self.assertEqual(got, failing, got)
 
     def test_short_abstract_fails_abstract_length(self):
-        md = self.md.replace(ABSTRACT, "Aidon takes a goal and does the rest.")
+        md = SELF.md.replace(ABSTRACT, "Aidon takes a goal and does the rest.")
         checks = {c["name"]: c["ok"] for c in M3.static_checks(md)}
         self.assertFalse(checks["abstract_length"])
         self.assertTrue(checks["section_abstract"])
@@ -169,7 +169,7 @@ class StaticChecksTests(unittest.TestCase):
         # The sentence wraps across a line break in the fixture, so match
         # it with a whitespace-tolerant pattern.
         import re
-        method = M3._section_text(self.md, r"method|architecture")
+        method = M3._section_text(SELF.md, r"method|architecture")
         learn_re = re.compile(
             r"Learn\s+persists the DAG and new skills so the next similar "
             r"goal reuses them\.")
@@ -177,12 +177,12 @@ class StaticChecksTests(unittest.TestCase):
         method2 = learn_re.sub("", method)
         reordered = ("Learn persists the DAG and new skills so the next "
                      "similar goal reuses them. " + method2)
-        md = self.md.replace(method, reordered)
+        md = SELF.md.replace(method, reordered)
         checks = {c["name"]: c["ok"] for c in M3.static_checks(md)}
         self.assertFalse(checks["pipeline_in_method"])
 
     def test_invented_accuracy_fails_number_checks(self):
-        md = self.md.replace(
+        md = SELF.md.replace(
             "what is described here is what the code does, not a benchmark result.",
             "what is described here is what the code does, with 95% accuracy.")
         checks = {c["name"]: c["ok"] for c in M3.static_checks(md)}
@@ -190,7 +190,7 @@ class StaticChecksTests(unittest.TestCase):
         self.assertFalse(checks["no_invented_numbers"])
 
     def test_invented_speed_fails_number_checks(self):
-        md = self.md.replace(
+        md = SELF.md.replace(
             "Aidon can take a goal in chat,",
             "Aidon can take a goal in chat, running 10x faster than before,")
         checks = {c["name"]: c["ok"] for c in M3.static_checks(md)}
@@ -198,7 +198,7 @@ class StaticChecksTests(unittest.TestCase):
 
     def test_snapshot_numbers_do_not_trigger(self):
         # Real numbers from the snapshot must not count as invented claims.
-        md = self.md.replace(
+        md = SELF.md.replace(
             "not all planned capabilities are implemented yet.",
             "not all planned capabilities are implemented yet. The repair "
             "loop allows at most 3 attempts, and the snapshot covers 24 "
@@ -208,7 +208,7 @@ class StaticChecksTests(unittest.TestCase):
         self.assertTrue(checks["evaluation_honest"])
 
     def test_fake_citation_fails_references(self):
-        md = self.md.replace(
+        md = SELF.md.replace(
             "- Aidon repository, OppaAI/Aidon.",
             "- Aidon repository, OppaAI/Aidon.\n- Smith et al. (2024). "
             "Autonomous agents for everyone. Journal of AI, 12(3).")
@@ -216,14 +216,14 @@ class StaticChecksTests(unittest.TestCase):
         self.assertFalse(checks["references_no_fake_citations"])
 
     def test_arxiv_id_fails_references(self):
-        md = self.md.replace(
+        md = SELF.md.replace(
             "- Aidon repository, OppaAI/Aidon.",
             "- Aidon repository, OppaAI/Aidon.\n- See arXiv:2401.12345.")
         checks = {c["name"]: c["ok"] for c in M3.static_checks(md)}
         self.assertFalse(checks["references_no_fake_citations"])
 
     def test_forbidden_term_fails(self):
-        md = self.md + "\nAidon is part of the AuRoRA system.\n"
+        md = SELF.md + "\nAidon is part of the AuRoRA system.\n"
         checks = {c["name"]: c["ok"] for c in M3.static_checks(md)}
         self.assertFalse(checks["no_forbidden_terms"])
 
