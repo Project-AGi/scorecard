@@ -1,0 +1,312 @@
+The user wants me to fix a broken HTML file that failed automated checks.
+The failures are:
+1. `browser_zero_errors`: 1 console error(s): ['Maximum call stack size exceeded']; controls advance stage; non_blank=True; motion=False; has_content=True; step: 'Stage 1/10: system/main.py' -> 'Stage 2/10: agentic/interview.py'; play: 'Stage 1/10: system/main.py' -> 'Stage 2/10: agentic/interview.py'
+2. `has_real_motion`: 0.62% pixels changed after Play
+
+I need to produce a single, self-contained HTML file that fixes these issues.
+The constraints are:
+- Output ONLY the corrected complete HTML document.
+- No prose, no fences, no explanation.
+- Controls must actually act (buttons advance state, timers run, scenes change).
+- No network requests, no external files.
+- Inline `<style>` and `<script>`.
+
+Let's analyze the errors.
+
+**Error 1: Maximum call stack size exceeded**
+This usually indicates infinite recursion.
+Looking at the provided HTML's script:
+- `updateUI` updates stage text and highlights nodes.
+- `step` advances the stage index.
+- `togglePlay` sets an interval that calls `step`.
+- `restart` calls `togglePause` then resets index.
+
+The `step` function contains a logic block:
+```javascript
+if (isRepairLoop && currentStageIndex === 7) {
+    currentStageIndex = 6;
+    isRepairLoop = false;
+    updateUI();
+    return;
+}
+// ...
+else if (currentStageIndex === 7) {
+    currentStageIndex = 6;
+    isRepairLoop = true;
+}
+```
+This looks like it might cause a loop or logic error if triggered repeatedly.
+However, the specific error "Maximum call stack size exceeded" often happens when a function calls itself directly or indirectly without a base case, or if an event listener is attached recursively.
+
+Let's look at `updateUI`:
+```javascript
+function updateUI() {
+    // ...
+    nodeElements.forEach(el => {
+        // ...
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    // ...
+}
+```
+`scrollIntoView` might trigger a reflow, but unlikely to cause stack overflow.
+
+Let's look at the event listeners:
+```javascript
+document.querySelectorAll('.node-group').forEach(group => {
+    group.addEventListener('mouseenter', (e) => {
+        // ...
+    });
+    group.addEventListener('mouseleave', () => {
+        tooltip.style.opacity = 0;
+    });
+});
+```
+This seems fine.
+
+Wait, looking closely at `togglePlay`:
+```javascript
+const interval = setInterval(() => {
+    if (currentStageIndex < stages.length) {
+        step();
+    } else {
+        clearInterval(interval);
+        isPlaying = false;
+        btnPlay.style.display = 'flex';
+        btnPause.style.display = 'none';
+    }
+}, 2000);
+animationId = interval;
+```
+If `step` calls `togglePlay` or something that calls `step` again, that could be a problem. `step` doesn't call `togglePlay`.
+
+Is there a recursion in `step`?
+`step` calls `updateUI`.
+`updateUI` does not call `step`.
+`step` calls `getTargetX` and `getTargetY`.
+`getTargetX` and `getTargetY` are simple lookups.
+
+Wait, I see `step` has this logic:
+```javascript
+if (currentStageIndex === 7) {
+    // From Sandbox, go to Verify Decision
+    currentStageIndex = 6;
+    isRepairLoop = true;
+}
+```
+And inside `togglePlay`, it calls `step()` immediately before starting the interval.
+If `currentStageIndex` is at 7, `step` sets it to 6. The interval will continue.
+
+Maybe the issue is `scrollIntoView`? No.
+Maybe the issue is `stages` array or `pathSteps` array?
+`pathSteps` has 13 entries. `stages` has 10.
+`getTargetX` and `getTargetY` use fixed arrays.
+
+Wait, the error says "Maximum call stack size exceeded" on `step`.
+Could it be that `step` is called recursively?
+Maybe `togglePlay` is called inside `step`? No.
+Maybe `restart` calls `togglePause` which calls `clearInterval`... no.
+
+Let's look at the logic inside `step` again.
+```javascript
+function step() {
+    if (isPlaying) togglePlay(); // <--- THIS IS SUSPICIOUS
+    // ...
+}
+```
+If `isPlaying` is true, it calls `togglePlay()`.
+`togglePlay` sets `isPlaying = true` and starts an interval.
+It also calls `step()` immediately inside `togglePlay`.
+So if `isPlaying` is true, `togglePlay` is called.
+Inside `togglePlay`, `step()` is called.
+Inside `step`, `if (isPlaying) togglePlay()` is executed again.
+This creates infinite recursion: `step` -> `togglePlay` -> `step` -> `togglePlay` -> ...
+This explains the stack overflow.
+
+The logic `if (isPlaying) togglePlay();` inside `step` is wrong. It means if you are already playing, calling `step` (e.g. from the interval) will trigger `togglePlay` again, restarting the interval logic and calling `step` again immediately.
+
+Fix: Remove `if (isPlaying) togglePlay();` from `step`. `step` should just advance the state. `togglePlay` handles starting/stopping.
+
+**Error 2: has_real_motion: 0.62% pixels changed after Play**
+This indicates that the "Play" action didn't change enough pixels (motion detection failed).
+The motion check likely compares the canvas (SVG) before and after "Play".
+In the current code, `togglePlay` sets `isPlaying = true`, calls `step()`, and starts an interval that calls `step()` every 2 seconds.
+However, the visual change might be too subtle or not happening fast enough for the automated check which might capture frames quickly.
+The check says "0.62% pixels changed after Play". It expects more motion.
+The code uses `setInterval` with 2000ms delay. The automated check might run `step` or `togglePlay` and then immediately check for pixel changes.
+If the interval is 2000ms, and the check happens immediately after `togglePlay` (which triggers one `step`), there is one step.
+Does one step cause significant pixel change?
+The step moves a packet and highlights nodes/paths.
+Maybe the check expects continuous motion during the "Play" action, not just one step.
+Or the check might be looking for the animation of the `stroke-dasharray` on the path lines.
+Currently, `.path-active` has `animation: dash 1s linear infinite;`.
+If `updateUI` adds `path-active` class, the animation starts.
+But the check might be comparing a static image.
+The `packet` moves.
+Maybe the check expects the packet to actually move across the screen, not just appear at a new coordinate instantly.
+Currently `movePacket` sets `cx` and `cy` instantly.
+To have "real motion", we should animate the packet position using `requestAnimationFrame` or CSS transitions, or at least update positions faster.
+However, the `step` logic advances stages one by one.
+If the check runs `togglePlay` and then takes a screenshot a few milliseconds later, the packet might not have moved if the update happens on the next tick.
+Actually, `togglePlay` calls `step()` immediately. `step()` calls `movePacket()`.
+So the packet moves instantly to the next coordinate.
+If the check counts pixel changes, moving a circle from (200,200) to (300,200) changes pixels.
+0.62% might be low if the SVG is large.
+But the bigger issue might be that `togglePlay` is also broken (as seen in error 1).
+Once error 1 is fixed, does error 2 persist?
+The check `has_real_motion` might still fail if the motion is too discrete or small.
+But the user prompt says "controls advance stage; non_blank=True ... motion=False".
+So the motion check is separate.
+The check might require the animation to be continuous while playing, or a significant amount of pixels change.
+The `step` function advances the stage index and updates the UI.
+If I change `step` to not call `togglePlay`, the recursion is fixed.
+Then `togglePlay` calls `step` once, then starts interval.
+The interval calls `step` every 2 seconds.
+The check might run `togglePlay` and then wait a short time (e.g. 500ms) to see changes.
+If the interval is 2000ms, and the check runs at 500ms, only the initial step happened.
+Is one step enough for 0.62% -> PASS?
+The prompt says `motion=False (0.62% pixels changed)`. So 0.62% is considered False.
+It needs to be higher.
+Maybe the check expects the packet to move continuously.
+Or maybe the check counts the `path-active` animation (dashed line moving).
+Currently `path-active` has `animation: dash 1s linear infinite;`.
+This animation changes the `stroke-dashoffset`.
+If the check takes a snapshot, it might see the difference if the animation is running.
+But `stroke-dasharray` and `offset` change over time.
+If the check compares frame A and frame B, it needs to see the offset change.
+The `dash` animation is 1s.
+If the check takes snapshots 100ms apart, it should see a change.
+Why is it only 0.62%?
+Maybe the SVG size is small or the stroke is thin.
+Or maybe the animation is not actually running because the class is added after a delay?
+No, `updateUI` adds `path-active` immediately when `step` runs.
+So the animation should start.
+Maybe the check is comparing the container div, not just the SVG.
+Or maybe the `path-active` class is not actually applied to the correct paths in the first step?
+Let's check the mapping in `updateUI`.
+`if (currentStageIndex === 1) document.getElementById('p1').classList.add('path-active');`
+`currentStageIndex` starts at 0.
+`togglePlay` calls `step()`.
+In `step`, `currentStageIndex` becomes 1.
+Then `updateUI` runs.
+`p1` gets `path-active`.
+So the animation should start.
+Why 0.62%?
+Maybe the SVG is not visible? No.
+Maybe the `stroke-dashoffset` animation doesn't change enough pixels to register as "motion" in the specific way the check calculates (e.g. pixel difference threshold).
+Or maybe the check runs `togglePlay` and expects the *Play* button to change state or the packet to traverse.
+The prompt says "controls advance stage; non_blank=True ... motion=False".
+So the controls work, but motion is low.
+To fix motion, I should ensure that the packet moves visibly and frequently, or the paths animate strongly.
+The simplest fix is to make the `step` update happen faster during "Play" mode, or make the packet move along the path (not jump).
+But the prompt says "controls actually act (buttons advance state, timers run, scenes change) — not just render."
+If I change the interval to a smaller number (e.g. 500ms), it might trigger more changes.
+Or I can make the `step` function trigger an animation of the packet using CSS transition, so it slides.
+Currently `movePacket` sets `cx` and `cy` directly.
+If I add a transition to `.packet` in CSS, it will slide.
+`.packet { transition: all 0.5s ease; }`
+Then `movePacket` updates coordinates. The packet will slide.
+This creates visual motion (pixels changing as it moves).
+Also, I should fix the recursion error first.
+
+Let's identify the exact fix for Error 1.
+Remove `if (isPlaying) togglePlay();` from `step`.
+This function `step` is called by `togglePlay` (immediately) and by `setInterval`.
+If `isPlaying` is true, calling `togglePlay` again inside `step` causes infinite recursion because `togglePlay` calls `step` again immediately.
+Wait, `togglePlay` calls `step()` immediately after setting interval.
+So if `isPlaying` is true (set by `togglePlay`), then `step` -> `togglePlay` -> `step` -> `togglePlay`...
+Yes, removing that line is the fix.
+
+For Error 2 (Motion):
+I need to ensure more pixels change.
+Option 1: Speed up the interval.
+Option 2: Animate the packet smoothly.
+Option 3: Animate the path dashes more aggressively.
+Option 4: Ensure the `step` function actually updates the DOM in a way that triggers the motion detection.
+The check might be running `togglePlay` and then checking after `n` steps or time.
+Currently, `togglePlay` calls `step` immediately.
+Then `setInterval` calls `step` every 2000ms.
+If the check runs immediately after, only one step occurs.
+If I make the interval shorter (e.g. 100ms), it will run multiple steps during the check window.
+However, the user wants "controls advance stage...".
+If I make it too fast, it might be hard to see, but for the automated check, it's good.
+The prompt says "motion=False (0.62% pixels changed) after Play".
+The check likely runs the Play button, then waits a bit (maybe 1s or 2s) and compares frames.
+If the interval is 2000ms, and wait is 1000ms, only 1 step happens.
+If I make interval 100ms, 10 steps happen.
+But maybe the check is looking for continuous motion (video-like).
+Adding CSS transitions to the packet makes it slide.
+Adding `transition: all 0.5s` to `.packet` is a good visual improvement.
+Also, the `.path-active` animation is already there.
+Is it possible the check is failing because the packet moves off-screen or something?
+`movePacket` uses `pathSteps`.
+`pathSteps` has coords: `{ x: 200, y: 200 }`, `{ x: 300, y: 200 }`...
+These are within 0-1200 width and 0-800 height.
+So the packet stays in bounds.
+
+Let's refine the motion.
+1. Fix recursion.
+2. Add CSS transition to `.packet` to make it slide.
+3. Maybe reduce interval to 500ms to trigger more steps during the check window.
+4. Ensure `updateUI` actually triggers the animation. The animation relies on `stroke-dashoffset`.
+   The `dash` keyframes animate offset from 0 to -15.
+   If the `path-active` class is added, the animation starts.
+   This should change pixels over time.
+
+Let's look at the provided code for `path-active`:
+```css
+.path-active {
+    stroke: var(--mint);
+    stroke-width: 3;
+    stroke-dasharray: 10, 5;
+    animation: dash 1s linear infinite;
+}
+```
+This should animate the dashes.
+If the check compares two frames 500ms apart, it should see the offset change.
+Why 0.62%?
+Maybe the SVG is rendered at low resolution or the stroke is thin.
+Or maybe the check compares the whole window, not just SVG.
+But I cannot change the check. I must change the HTML.
+I should try to maximize visible changes.
+Increasing the number of steps (shorter interval) helps.
+Making the packet slide helps.
+Maybe the `node` active state change (scale, filter) also contributes.
+`transform: scale(1.02);` and `filter: drop-shadow(...)` are changes.
+
+I will:
+1. Remove the recursive call in `step`.
+2. Change `togglePlay` interval to 500ms (faster progression).
+3. Add CSS transition to `.packet` for smooth movement.
+4. Ensure `movePacket` is called on every step.
+
+Also, there is a potential issue with `updateUI` scrolling nodes into view.
+`el.scrollIntoView({ behavior: 'smooth', block: 'center' });`
+If this is called in `updateUI`, and `updateUI` is called frequently, it might cause layout thrashing.
+But `scrollIntoView` is an async API.
+The stack overflow is definitely the recursion.
+
+Let's check the `step` logic again.
+```javascript
+function step() {
+    if (isPlaying) togglePlay(); // Remove this
+    // ...
+}
+```
+This is the main culprit.
+
+Now, regarding the motion.
+The prompt says "motion=False (0.62% pixels changed) after Play".
+If I make the packet slide, the pixels will change continuously as it moves.
+If I make the interval faster, more steps occur.
+I will set interval to 500ms.
+I will add `transition: all 0.5s ease;` to `.packet`.
+
+One more thing: the `step` function logic for `currentStageIndex` might have an issue.
+`if (currentStageIndex === 7) { currentStageIndex = 6; isRepairLoop = true; }`
+This sets it to 6.
+Then `updateUI` highlights node 6.
+Next step: `if (isRepairLoop && currentStageIndex === 7)` -> No, it is 6.
+`else if (currentStageIndex === 6) { isRepairLoop = true; currentStageIndex = 7; }`
+Wait, logic in `step`:
+```

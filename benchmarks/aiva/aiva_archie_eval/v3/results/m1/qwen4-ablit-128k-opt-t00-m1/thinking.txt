@@ -1,0 +1,246 @@
+The task: write ARCHITECTURE.md documenting Aidon's goal-execution architecture based on the pinned snapshot. Must include a Mermaid flowchart TD, prose ≥150 words, headings `# Architecture`, `## Diagram`, `## How it works`. Only use components/files present in the snapshot. No invented connections.
+
+Let me carefully derive the flow from the snapshot signatures.
+
+Entry: `src/system/main.py` — `main(argv)`, uses `cli_parser.build_parser`, `cli_webui.run_webui`, `agentic.loop.GoalRunner`, `model_client.FakeClient`, `capabilities.sandbox.Sandbox`, `goal_tools._goal_extra_tools`, `runtime` helpers: `_LazyMemory`, `_cli_gate`, `_make_governor`, `_make_memory`, `_make_web_researcher`, `_network_available`, `_run_sandbox`, `_run_workspace`, `_scheduled_gate`, `_startup_style`, `make_deep_researcher`.
+
+So: main → config.Config.load → runtime helpers (_make_memory, _make_governor, _cli_gate → ApprovalGate, _run_sandbox → Sandbox, _make_web_researcher → Researcher) → GoalRunner.
+
+GoalRunner.run(goal, spec, research_report, live_actions).
+
+Interview: `InterviewRunner.start_from_message(message, ask, approve, use_memory)`, `load_attached_spec(sheet_text, approve)`, `_save_spec`, `ensure_template`. Spec: `Spec.verify()`, `parse_spec_sheet`, `spec_sheet`.
+
+Research: `Researcher.research(question, urls, claims)` → ResearchReport.
+
+Planning: `PlanningMixin._plan(goal, failure_context, spec, research_context, skill_full, triage_note)`, `_research_and_replan(plan, goal, spec)`, `_memory_context(query)`, `_failure_lessons_note(goal)`. MAX_REPLANS.
+
+DAG: `DAG`, `DAGNode`, `route_executor(node)`, `DAG.validate()`, `topological_order()`, `to_plan_steps()`, `adapt_dag(experience, new_goal, client)`, `compose_dags`, `combine_dags`. `dag_from_experience`.
+
+Adapt: `adapt_experience(experience, new_goal, client)`, `instantiate_template`, `generalize_nodes`, `adapt_tools_skills`.
+
+Plan execution: `PlanRunMixin._execute_plan(goal, plan)` — uses `verify_plan`, `budget_currency_criteria`, `requested_exact_content_criteria`, `requested_shopping_item_criteria`, `Decision`, MAX_ATTEMPTS, MAX_PLAN_REPAIRS, `plan_is_reversible`.
+
+DAGExecutor: `execute()`, `execute_parallel(max_workers)`, `resume()`, checkpoints `_get_checkpoint`, `_set_checkpoint`, `_clear_checkpoint`, `_dag_fingerprint`, `_is_transient`.
+
+Sandbox: `Sandbox.run(command, env, input_text)` → SandboxResult, `isolated()`.
+
+ToolRegistry: `call(name, args)`, `names()`. ToolDispatchMixin.
+
+Verify: `verify_plan(workdir, deliverables, criteria)` → checks criteria; `check_criterion`, `read_deliverable`, `resolve_in_workdir`.
+
+Approval: `ApprovalGate.ask(kind, title, body)` → Decision. `_cli_gate`, `_scheduled_gate`.
+
+Memory: `Memory.record_episodic`, `recall_both`, `conversation_context`, `promote_to_ltm`, `record_summary`. Stores: make_store → SQLiteFaissStore / QdrantStore / SQLiteStore / InMemoryStore.
+
+Learn: `DagStore.learn(goal, nodes)`, `DagStore.save`, `list_dags`, `get`. `run_learn_cycle(home, sandbox, governor_check, max_per_day)`. `LifecycleStore.record_success/record_failure/record_learn`, `governor_check`.
+
+Plugins: `PluginRegistry.adopt(source_dir, gate, approve, ...)`, `preflight_plugin`, `ask_plugin_approval`, `commit_plugin`, `scan_plugin`, `plugin_is_adopted`. Skill lifecycle: candidate → validated → trusted (from README).
+
+Governor: `Governor.check(conversation_id, calls, tokens, learns)`, `record`.
+
+Model client: `ModelClient.chat/chat_response`, `HttpModelClient`, `NativeModelClient`, `MetaModelAPIClient.client_for_config(config)`.
+
+Run finalization: `RunFinalizationMixin` — presumably persists run report / delivery summary. `run_finalization.py` exists but no signatures given (only listed in tree). Careful: the snapshot gives signatures for 24 files; run_finalization.py is not among them. I can mention it as a mixin imported by loop.py (that's in the snapshot: `from run_finalization import RunFinalizationMixin`). That's a real connection.
+
+Also `verify.py` `verify_plan` used by plan_run and loop.
+
+Cycles: repair loop — MAX_ATTEMPTS (3 attempts) for failed steps; MAX_PLAN_REPLANS for research replanning; DAG executor resume; learn cycle.
+
+Let me design the flowchart carefully with real components.
+
+Nodes:
+- User goal (input) — maybe "User goal (chat / WhatsApp / Slack / CLI)" — surfaces: interface/webui.py, messaging.py, repl.py, slack_inbound.py, whatsapp.py. Hmm, are those connected in the snapshot? The snapshot lists files in the tree but signatures only for 24 files. The README says the same conversation works in chat, WhatsApp, Slack, or CLI. I should be careful about "invented connections". I can keep the entry as `src/system/main.py` (CLI entry) and note surfaces generically. Safer: start node "User goal" → `src/system/main.py: main(argv)`.
+
+Let me build:
+
+```mermaid
+flowchart TD
+    U[User goal: chat, WhatsApp, Slack, or CLI] --> M["src/system/main.py — main(argv)"]
+    M --> C["src/system/config.py — Config.load"]
+    M --> R["src/system/runtime.py — _make_memory, _make_governor, _cli_gate, _run_sandbox, _make_web_researcher"]
+    R --> MC["src/system/model_client.py — MetaModelAPIClient.client_for_config → ModelClient"]
+    R --> SB["src/capabilities/sandbox.py — Sandbox"]
+    R --> AG["src/agentic/governor.py — Governor"]
+    R --> MEM["src/memory/memory.py — Memory (via _LazyMemory)"]
+    M --> GR["src/agentic/loop.py — GoalRunner"]
+```
+
+Then mode decision:
+
+```
+    GR --> MODE{Mode?}
+    MODE -->|Ask| IV["src/agentic/interview.py — InterviewRunner.start_from_message"]
+    IV --> SP["src/agentic/spec.py — Spec.verify / spec_sheet"]
+    SP --> SPQ{Spec verified?}
+    SPQ -->|no| IV
+    SPQ -->|yes| RES
+    MODE -->|attached spec| LS["InterviewRunner.load_attached_spec"] --> SP
+    MODE -->|Plan / Execute| RES
+```
+
+Hmm, careful: `load_attached_spec` is in interview.py. Fine.
+
+Research:
+```
+    RES["src/agentic/research.py — Researcher.research"] --> RR[ResearchReport]
+    RR --> PLAN
+```
+Actually research_report is passed into GoalRunner.run. So: research happens before/into run. I'll model: GoalRunner.run receives research_report; research produced by Researcher via runtime._make_web_researcher / make_deep_researcher.
+
+Planning:
+```
+    PLAN["src/agentic/planning.py — PlanningMixin._plan"] --> MEMCTX["PlanningMixin._memory_context → Memory.recall_both"]
+    PLAN --> DAG["src/agentic/dag.py — DAG / DAGNode"]
+    DAG --> RESEARCH{Research needed?}
+    RESEARCH -->|yes| RRP["PlanningMixin._research_and_replan"] --> RES
+    RESEARCH -->|no| EXEC
+```
+MAX_REPLANS cycle.
+
+Also recall from memory: `Memory.recall_both` in memory.py; stores via `make_store` in stores.py.
+
+DAG adaptation: `DAG.adapt_dag(experience, new_goal, client)` and `adapt.adapt_experience`. Where does experience come from? `memory/experience.py` (no signatures). dag_from_experience. I can show: recall → experience → adapt_dag → DAG. That's supported by dag.py imports (`from adapt import ...`) and dag_store uses `memory.experience.dag_similarity_threshold`. Hmm, `dag.py` imports `adapt._replace_in_args` etc. And `DAG.dag_from_experience(experience)`, `DAG.adapt_dag(experience, new_goal, client)`. So a node "saved experience (memory/experience.py)" → `DAG.adapt_dag` is reasonable but is it "invented"? The signature `adapt_dag(experience, new_goal, client)` implies experience input. I'll include it as a decision: "Recalled experience matches a saved DAG?" → yes → `DAG.adapt_dag` / `adapt.adapt_experience` → DAG. That's defensible.
+
+Execution:
+```
+    EXEC["src/agentic/plan_run.py — PlanRunMixin._execute_plan"]
+    EXEC --> DE["src/agentic/dag_executor.py — DAGExecutor.execute / execute_parallel"]
+    DE --> TR["src/capabilities/tools.py — ToolRegistry.call"]
+    TR --> SBX["Sandbox.run"]
+    SBX --> SR{SandboxResult.ok?}
+    SR -->|no| REPAIR["src/capabilities/repair.py? "]
+```
+Hmm, repair.py exists in capabilities but no signature. `MAX_PLAN_REPAIRS` in run_types. plan_run imports MAX_PLAN_REPAIRS. I could label the repair node as "repair failed steps (PlanRunMixin, MAX_PLAN_REPAIRS)". Better to avoid naming repair.py as a component with a connection... Actually `src/capabilities/repair.py` exists in the tree; but no signature. I'd rather use `PlanRunMixin` repair loop with MAX_PLAN_REPAIRS and MAX_ATTEMPTS.
+
+Checkpoint/resume: `DAGExecutor.resume()` with `_get_checkpoint`/`_set_checkpoint`, `_is_transient` → retry. Cycle: transient failure → retry node.
+
+Verification:
+```
+    VER["src/agentic/verify.py — verify_plan(workdir, deliverables, criteria)"]
+    VER --> VQ{All criteria met?}
+    VQ -->|no, attempts < MAX_ATTEMPTS| EXEC (loop back)
+    VQ -->|yes| APPROVE
+```
+
+Approval:
+```
+    APP["src/interface/approval.py — ApprovalGate.ask"] --> DEC{Decision}
+    DEC -->|approve| LIVE["live execution via Sandbox / ToolRegistry"]
+    DEC -->|reject| STOP
+    DEC -->|timeout| FAILCLOSED (fail closed)
+```
+
+Live: execute only approved, verify, rollback on failure (README). Rollback — `plan_is_reversible` in run_types. I can mention `plan_is_reversible` as a decision: reversible? → rollback. Hmm, plan_is_reversible is used in plan_run imports. I'll include a node "plan_is_reversible (run_types)" → rollback decision. Careful not to over-invent. I think it's fine: `plan_is_reversible` is imported by plan_run.py and loop.py.
+
+Finalization/learn:
+```
+    FIN["src/agentic/run_finalization.py — RunFinalizationMixin"]
+    FIN --> DS["src/agentic/dag_store.py — DagStore.learn / save"]
+    FIN --> MEMW["Memory.record_episodic / promote_to_ltm"]
+    FIN --> LC["src/capabilities/skill_lifecycle.py — LifecycleStore.record_success"]
+    FIN --> GOV["Governor.record"]
+```
+
+Tool/skill acquisition path:
+```
+    CAPQ{Capability missing?} --> IV2["src/agentic/capability_interview.py — CapabilityInterviewMixin"]
+    --> PG["src/capabilities/plugin_generation.py"] ... 
+```
+Hmm, plugin_generation.py has no signature. plugins.py has `preflight_plugin`, `ask_plugin_approval`, `commit_plugin`, `PluginRegistry.adopt`, `scan_plugin` (imported from plugin_scan). I'll model:
+
+```
+    GR --> CI["src/agentic/capability_interview.py — CapabilityInterviewMixin"]
+    CI --> PR["src/capabilities/plugins.py — PluginRegistry.adopt"]
+    PR --> PF["plugins.py — preflight_plugin → plugin_scan.scan_plugin"]
+    PF --> PG{Scan clean?}
+    PG -->|no| REJECT
+    PG -->|yes| AG["plugins.py — ask_plugin_approval → ApprovalGate.ask"]
+    AG -->|approve| COMMIT["plugins.py — commit_plugin → PluginRegistry"]
+    COMMIT --> SL["src/capabilities/skill_lifecycle.py — LifecycleStore"]
+    COMMIT --> TR2["ToolRegistry / plugin tools usable in run"]
+```
+
+Also learn_cycle: `run_learn_cycle(home, sandbox, governor_check, max_per_day)` — idle cycle over skill library; uses LifecycleStore.governor_check. I can include as a separate branch: idle → run_learn_cycle → LifecycleStore.governor_check → consolidate.
+
+Memory stores: `make_store` in stores.py → SQLiteFaissStore / QdrantStore / SQLiteStore / InMemoryStore. Include as a subgraph maybe. Keep it simple: Memory → stores.make_store → backends decision.
+
+Also `src/memory/embedder.py` Embedder — imported by memory.py. Fine to include: Memory → Embedder (embedder.py).
+
+Also `src/agentic/trace.py` (trace param), `budgets.py` (budget param). GoalRunner takes `budget`, `trace`. I could include Governor as budget enforcement.
+
+Let me be careful about mermaid syntax validity: avoid parentheses inside node labels unless quoted. Use quoted labels with `["..."]`. Avoid `-->|label|` with special chars — fine. Decision diamonds: `X{"label"}`.
+
+Careful: labels containing `(` `)` inside quotes are OK in Mermaid. But to be safe, I'll use quotes everywhere and avoid problematic characters like `"` inside. Also avoid `#` maybe fine. Use `—` em dash? Should be fine but let me use simple hyphens/colons to be safe. Actually em dash in quoted strings is fine. I'll use plain ASCII mostly.
+
+Also avoid using `%%` etc.
+
+Let me now write the diagram.
+
+```mermaid
+flowchart TD
+    GOAL["User goal (chat, WhatsApp, Slack, or CLI)"]
+    GOAL --> MAIN["src/system/main.py - main(argv)"]
+    MAIN --> CFG["src/system/config.py - Config.load"]
+    MAIN --> RT["src/system/runtime.py - _make_memory, _make_governor, _cli_gate, _run_sandbox, _make_web_researcher"]
+    RT --> MC["src/system/model_client.py - MetaModelAPIClient.client_for_config -> ModelClient"]
+    RT --> MEM["src/memory/memory.py - Memory via _LazyMemory"]
+    MEM --> EMB["src/memory/embedder.py - Embedder"]
+    MEM --> STORE["src/memory/stores.py - make_store"]
+    STORE --> BACK{"Memory backend"}
+    BACK -->|sqlite-faiss| SF["SQLiteFaissStore"]
+    BACK -->|qdrant| QD["QdrantStore"]
+    BACK -->|sqlite| SQ["SQLiteStore"]
+    RT --> GOV["src/agentic/governor.py - Governor"]
+    RT --> SBX["src/capabilities/sandbox.py - Sandbox"]
+    RT --> RES["src/agentic/research.py - Researcher"]
+    MAIN --> RUNNER["src/agentic/loop.py - GoalRunner"]
+    RUNNER --> RUN["GoalRunner.run(goal, spec, research_report, live_actions)"]
+```
+
+Hmm, `GoalRunner.run(...)` label with parentheses inside quotes — fine.
+
+Continue:
+
+```
+    RUN --> MODE{"mode"}
+    MODE -->|Ask| INT["src/agentic/interview.py - InterviewRunner.start_from_message"]
+    MODE -->|attached spec sheet| LOAD["InterviewRunner.load_attached_spec"]
+    MODE -->|Plan or Execute| RESEARCH
+    INT --> SPEC["src/agentic/spec.py - Spec.verify"]
+    LOAD --> SPEC
+    SPEC --> SPECOK{"Spec verified"}
+    SPECOK -->|no, ask again| INT
+    SPECOK -->|yes| RESEARCH["src/agentic/research.py - Researcher.research"]
+    RESEARCH --> REPORT["ResearchReport"]
+    REPORT --> PLAN
+```
+
+Wait — RESEARCH node defined twice (RT --> RES and RESEARCH). Let me use one node id `RES` for Researcher.research and connect RT --> RES as well. Actually runtime._make_web_researcher constructs the researcher; then GoalRunner.run receives research_report. I'll do: RT --> RES (constructs Researcher), and RES --> PLAN? Hmm. Simpler: MODE -->|Plan/Execute| RES; RES --> REPORT --> PLAN. And RT -.-> RES? Avoid dotted maybe fine but let's just have RT --> RES as construction and RES used in flow. Two incoming edges to RES is fine.
+
+Let me restructure to keep it clean and linear-ish.
+
+Planning:
+```
+    PLAN["src/agentic/planning.py - PlanningMixin._plan"]
+    PLAN --> MEMCTX["PlanningMixin._memory_context -> Memory.recall_both"]
+    MEMCTX --> MEM
+    PLAN --> FL["PlanningMixin._failure_lessons_note"]
+    PLAN --> DAGN["src/agentic/dag.py - DAG, DAGNode, topological_order, to_plan_steps"]
+    DAGN --> ADAPTQ{"Saved DAG matches goal"}
+    ADAPTQ -->|yes| ADAPT["src/agentic/adapt.py - adapt_experience; DAG.adapt_dag"]
+    ADAPT --> DAGN
+    ADAPTQ -->|no| REPLANQ{"Research needed"}
+    REPLANQ -->|yes| RRP["PlanningMixin._research_and_replan"]
+    RRP --> RES
+    REPLANQ -->|no| EXEC
+```
+
+Hmm, but the replan cycle should loop back to planning. `_research_and_replan` returns a new plan (MAX_REPLANS). So RRP --> RES --> ... then back to PLAN? Let's do: RRP --> RES; RES --> PLAN (replan up to MAX_REPLANS). That creates a cycle: PLAN → REPLANQ → RRP → RES → PLAN. Good, that's a real cycle.
+
+But then RES also feeds PLAN directly. Fine.
+
+Execution:
+```
+    EXEC["src/agentic/plan_run.py - PlanRunMixin._execute_plan"]
+    EXEC --> DAGE["src/agentic/dag_executor.py - DAGExecutor.execute / execute_parallel"]
+    DAGE --> CKPT{"Checkpoint exists for

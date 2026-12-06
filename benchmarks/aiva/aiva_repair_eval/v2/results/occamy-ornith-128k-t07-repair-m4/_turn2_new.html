@@ -1,0 +1,401 @@
+Looking at the error: `createRadialGradient` receiving a non-finite value. The `drawGlow` function is called with `n.glow` (a color string) as the `r` parameter... wait, no. Let me trace carefully.
+
+In `drawGlow(cx,cy,r,color)`, the call is `ctx.createRadialGradient(cx,cy,0,cx,cy,r)`. The `r` param is `glowRadius` (44 or 54) — finite. The `color` param isn't used as a radius.
+
+But in `drawEdge`, there's a second `createRadialGradient`:
+```js
+const glow=ctx.createRadialGradient(pt.x,pt.y,0,pt.x,pt.y,12);
+```
+This is fine since `pt` is finite.
+
+The real issue: in `drawNode`, the glow call passes `n.glow` correctly. But wait — let me check `drawEdge` more carefully. Actually, the most likely culprit is the `drawGrid` function using `cw`/`ch` which get set in `layoutNodes()`. But those are finite too.
+
+Let me reconsider. The `createRadialGradient` non-finite error. Let me check `drawGlow`:
+```js
+function drawGlow(cx,cy,r,color){
+    const g = ctx.createRadialGradient(cx,cy,0,cx,cy,r);
+```
+
+Hmm, `r` is `glowRadius+10` (54) or `glowRadius` (44). Fine.
+
+Wait — actually the issue might be more subtle. Let me check if `nodes[id]` could exist but with NaN properties. In `layoutNodes`, `positions[id].x` etc. are all computed from `W`/`H` which come from `getBoundingClientRect()` — those are finite.
+
+Actually, let me reconsider `drawEdge` — the `createRadialGradient` with `pt.x, pt.y`:
+```js
+if(active){
+    const p = packetProgress !== undefined ? packetProgress : ((time*0.6)%1);
+    const col=nodes[e.to].color||"#5eead4";
+    const pt=pointOnPath(ep.path,p);
+    const glow=ctx.createRadialGradient(pt.x,pt.y,0,pt.x,pt.y,12);
+```
+
+`pointOnPath` for the self-loop path only handles the first bezier segment (it reads parts[0..7]), but the self-loop path has two C segments. At t=1, it returns the end of the first segment, not the actual end. That's still finite though.
+
+Hmm, let me think about what's actually non-finite. Let me look at `drawGrid`:
+```js
+function drawGrid(){
+    ctx.save();
+    ctx.strokeStyle="rgba(94,234,212,.04)";
+    ctx.lineWidth=1;
+    const step=40;
+    for(let x=0;x<cw;x+=step){
+```
+
+If `cw` is `NaN` or `Infinity`... `cw` is set to `W` in `layoutNodes`. `W` comes from `getBoundingClientRect().width`. That's finite.
+
+Wait, but actually — the issue might be in `drawProgressDots` or somewhere `W`/`H` are used directly vs `cw`/`ch`. Let me check... `drawProgressDots` uses `W` and `ch`. Both finite.
+
+Let me reconsider. Actually, I bet the issue is the `createRadialGradient` in `drawGlow` where `n.glow` is passed... no.
+
+Actually, let me re-read `drawGlow` usage in `drawNode`:
+```js
+const glowRadius = 44;
+...
+if(n.shape==="human"){
+    drawGlow(n.cx,n.cy,glowRadius+10,n.glow);
+```
+
+`drawGlow(n.cx, n.cy, 54, n.glow)` → `createRadialGradient(n.cx, n.cy, 0, n.cx, n.cy, 54)`. All finite.
+
+Hmm, but wait — what if `n.cx` is `NaN`? When could that happen? In `layoutNodes`, `n.cx = positions[id].x + nodeW/2`. `positions[id].x = spineX = W*0.34`. If `W` is `NaN`... but `W` comes from `getBoundingClientRect()`.
+
+Actually, I wonder if the issue is the `drawPath` function parsing. Let me look at `drawEdge`:
+```js
+drawPath(ep.path);
+ctx.strokeStyle = ...;
+ctx.stroke();
+```
+
+`drawPath` parses the path string. For the self-loop:
+```
+M ${x-10} ${y} C ${x+r} ${y} ${x+r} ${y+r+20} ${x} ${y+r+20} C ${x-r} ${y+r+20} ${x-r} ${y} ${x-40} ${y}
+```
+
+`parts = d.split(/[\s,]+/).filter(Boolean).map(Number)` → numbers. Then `moveTo(parts[0],parts[1])` and loop by 6. This handles both segments. Fine.
+
+OK let me think about this differently. The error happens at least once. The most robust fix: guard all `createRadialGradient` calls to not use non-finite values. But I should find the root cause.
+
+Actually — wait. Let me re-examine `pointOnPath`:
+```js
+function pointOnPath(d,t){
+    const parts=d.split(/[\s,]+/).filter(Boolean).map(Number);
+    const x0=parts[0],y0=parts[1];
+    const x1=parts[2],y1=parts[3];
+    const x2=parts[4],y2=parts[5];
+    const x3=parts[6],y3=parts[7];
+```
+
+For the self-loop path, `parts` has 14 elements (M + 2*C = 2 + 12). It reads parts[0..7] = first segment. Fine, finite.
+
+For normal edges: `M ${start.x} ${start.y} C ${start.x} ${midY} ${end.x} ${midY} ${end.x} ${end.y}` → 8 parts. Fine.
+
+Hmm. So where's the NaN? Let me think about `edgePath` returning `null`:
+```js
+function edgePath(e){
+    const a=nodes[e.from], b=nodes[e.to];
+    if(!a||!b) return null;
+```
+
+If `a` or `b` is undefined → returns null → `drawEdge` returns early. Fine.
+
+Wait, could `nodes[e.from]` be `undefined` but `nodes` has the key? No.
+
+Let me reconsider. Maybe the issue is `drawGlow` being called with `n.glow` as color, but the `r` value... Actually wait, I need to re-examine. In `drawNode` for the decision shape:
+
+```js
+} else if(n.shape==="decision"){
+    const w=n.w*0.88, h=n.h*0.82;
+    const x=n.cx-w/2, y=n.cy-h/2;
+    drawGlow(n.cx,n.cy,glowRadius,n.glow);
+```
+
+`n.w` — for spine nodes, `n.w = nodeW`. For interview, `n.w = positions.interview.w || nodeW`. All finite.
+
+Hmm, let me look at whether `nodes` map might have an entry that's missing `cx`/`cy`. In `layoutNodes`:
+```js
+nodes = {};
+spineIds.forEach(id=>{
+    const n = NODES.find(x=>x.id===id);
+    nodes[id] = {
+        ...n,
+        cx: positions[id].x + nodeW/2,
+        cy: positions[id].y + nodeH/2,
+        x: positions[id].x,
+        y: positions[id].y,
+        w: nodeW,
+        h: nodeH
+    };
+});
+```
+
+All spine nodes get cx, cy. And interview too. So all good.
+
+Wait, actually — could the issue be that `resize()` is called while `loop` is running, and there's a race? No, resize is async via event.
+
+Let me try a different approach: maybe the problem is that `cw`/`ch` are `undefined` initially? No, `layoutNodes` sets them.
+
+Actually, hold on. Let me re-read `resize()`:
+```js
+function resize(){
+    dpr = window.devicePixelRatio || 1;
+    const rect = wrap.getBoundingClientRect();
+    W = rect.width;
+    H = rect.height;
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    canvas.style.width = W + "px";
+    canvas.style.height = H + "px";
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    layoutNodes();
+}
+```
+
+And `layoutNodes()`:
+```js
+function layoutNodes(){
+    cw = W;
+    ch = H;
+```
+
+So `cw=W`, `ch=H`. Fine.
+
+Hmm, let me think about the `drawGrid` loop with `cw`. If `cw` is a normal positive number, fine.
+
+Actually, maybe I'm overthinking. Let me just add defensive guards to all `createRadialGradient` calls to ensure none of the values are non-finite. The smallest change: in `drawGlow` and in `drawEdge`, clamp/validate the values.
+
+Actually, the cleanest robust fix that addresses the likely root cause: the `drawGlow` function. Let me make `drawGlow` guard against non-finite. But I want to find the actual NaN source.
+
+Let me reconsider `pointOnPath` for the self-loop once more. The self-loop path:
+```
+M 92 y C 92+40 y 92+40 y+40+20 92 y+40+20 C 92-40 y+40+20 92-40 y 92-40 y
+```
+
+Wait, `x = a.x + a.w`. `a` is `nodes["live"]`. `a.x` = spineX, `a.w` = nodeW. All finite.
+
+Hmm, OK, let me actually reconsider whether the issue could be in `drawEdge` when `ep.path` is for a normal edge and `pointOnPath` is called. Actually, you know what, let me just check: is it possible that `nodes[e.to]` is accessed in `drawEdge`:
+```js
+const col=nodes[e.to].color||"#5eead4";
+```
+
+If `nodes[e.to]` is undefined → `nodes[e.to].color` throws a TypeError, not a gradient error. So no.
+
+Let me look at `drawEdge` once more for the gradient:
+```js
+if(active){
+    const p = packetProgress !== undefined ? packetProgress : ((time*0.6)%1);
+    const col=nodes[e.to].color||"#5eead4";
+    const pt=pointOnPath(ep.path,p);
+    const glow=ctx.createRadialGradient(pt.x,pt.y,0,pt.x,pt.y,12);
+```
+
+`pt.x`, `pt.y` — if `pointOnPath` returns NaN for some reason. When? If `parts` is empty (path string is just whitespace or empty). When would `ep.path` be empty? Only if `edgePath` returns a path with empty parts. `edgePath` always interpolates numbers into the string, so it's never empty.
+
+Hmm OK. Let me think about `drawPath` vs `pointOnPath` discrepancy for the self-loop. The self-loop has 2 C segments. `pointOnPath` only evaluates the first segment. At t=1, it gives the junction point (end of first segment), which equals the start of second segment. Still finite.
+
+Alright, I'll take the pragmatic approach. The safest, smallest change is to guard `drawGlow` (the most frequently called gradient, called once per node per frame = 10 times/frame) to ensure finite values. But actually, let me reconsider — maybe the issue is specifically `drawGlow` being called with `n.glow`... 
+
+Oh wait. Let me re-read `drawGlow` signature and call sites very carefully:
+
+```js
+function drawGlow(cx,cy,r,color){
+    const g = ctx.createRadialGradient(cx,cy,0,cx,cy,r);
+    g.addColorStop(0,color);
+    g.addColorStop(1,"transparent");
+```
+
+Call in drawNode human: `drawGlow(n.cx,n.cy,glowRadius+10,n.glow)`.
+- cx=n.cx, cy=n.cy, r=54, color=n.glow.
+- `createRadialGradient(n.cx, n.cy, 0, n.cx, n.cy, 54)`. 
+
+All finite. So no error here normally.
+
+Hmm, unless... `n.cy` is NaN. When? `n.cy = positions[id].y + nodeH/2`. `positions[id].y = top + i*(nodeH+step)`. `top=40`, `nodeH=72`, `step` computed. All finite.
+
+Wait, unless `step` is `Infinity` or `NaN`. `step = (usableH - count*nodeH)/(count-1)`. `count-1 = 8`. `count*nodeH = 9*72 = 648`. If `usableH` is finite, `step` is finite. `usableH = ch - top - bottom = H - 90`. Finite.
+
+OK so under normal circumstances there's no NaN. But the check reports a NaN error. So something must produce NaN in this specific harness environment.
+
+Possibility: The harness might resize the window or the canvas might have 0 dimensions at some point. If `H = 0` (canvas wrapper has 0 height), then `usableH = 0 - 90 = -90`. `step = (-90 - 648)/8 = negative finite`. Positions still finite. So no NaN.
+
+Hmm, what if `W = 0`? `spineX = 0`, `nodeW = 0`. Positions finite (0). No NaN.
+
+Hmm. Let me reconsider. What about `getBoundingClientRect()` returning `Infinity`? That shouldn't happen.
+
+Actually — maybe the issue is the `drawProgressDots` function or the `requestAnimationFrame` loop running before layout. But no.
+
+Let me reconsider: maybe the NaN comes from `time*0.6 % 1`? No, that's a normal number.
+
+OK, let me reconsider `pointOnPath`. Actually, I realize there might be an issue with how `map(Number)` handles the split. `d.split(/[\s,]+/)` — for the path `M 92 100 C 132 100 ...`. Split by whitespace or comma. `["M","92","100","C","132","100",...]`. `.map(Number)` → `[NaN, 92, 100, NaN, 132, 100, ...]`! Because `Number("M")` = `NaN` and `Number("C")` = `NaN`!
+
+Wait, but `.filter(Boolean)` removes falsy values. `NaN` is falsy! So `.filter(Boolean).map(Number)` removes the "M" and "C" tokens (since they map to NaN which is falsy)... 
+
+Wait no, the order is: `d.split(/[\s,]+/)` → array of strings, then `.filter(Boolean)` → removes empty strings (falsy), then `.map(Number)` → converts to numbers.
+
+`filter(Boolean)` on `["M","92","100","C","132",...]` → removes `""` (empty) but keeps "M", "92", etc. (all non-empty strings are truthy). Then `.map(Number)` → `[NaN, 92, 100, NaN, 132, ...]`.
+
+So `parts` = `[NaN, 92, 100, NaN, 132, ...]`! The "M" and "C" letters become NaN!
+
+Wait, but then `drawPath`:
+```js
+const parts=d.split(/[\s,]+/).filter(Boolean).map(Number);
+ctx.beginPath();
+ctx.moveTo(parts[0],parts[1]);  // moveTo(NaN, 92)!!
+```
+
+`moveTo(NaN, 92)` — that would be a problem but doesn't throw. And then `bezierCurveTo(parts[2],parts[3],...)` = `bezierCurveTo(100, NaN, 132, 100, ...)` — NaN control points. `bezierCurveTo` with NaN... might throw? Actually, `bezierCurveTo` with NaN values might throw an "non-finite" error too! But the reported error is specifically `createRadialGradient`.
+
+Hmm wait, but actually `filter(Boolean)` — the strings "M" and "C" are non-empty so they're truthy and pass through. Then `map(Number)` makes them NaN. So `parts` contains NaN for the command letters.
+
+But wait, that would break drawing entirely. The paths wouldn't render. But the check says `has_content=True (svg=6 rects=1 circles=1 paths=3)` and `motion=True`. So drawing does work to some extent.
+
+Hold on, let me reconsider. `filter(Boolean)` operates on the string array. Non-empty strings are truthy. So "M", "C" stay. Then `map(Number)`:
+- `Number("M")` = NaN
+- `Number("92")` = 92
+- etc.
+
+So `parts = [NaN, 92, 100, NaN, 132, 100, NaN, ...]`.
+
+In `drawPath`:
+```js
+ctx.moveTo(parts[0],parts[1]);  // moveTo(NaN, 92)
+```
+Hmm, `moveTo(NaN, y)` — does this throw? Let me think. Actually `moveTo` with NaN... I believe it might just be ignored or throw. Actually in practice, `moveTo(NaN, 10)` throws `NotFoundError`? No. Let me recall. Actually, `lineTo`/`moveTo` with NaN throws a `DOMException` "non-finite" in some browsers? 
+
+Actually, I recall that Canvas methods like `lineTo`, `moveTo` with NaN do throw "non-finite" errors in some contexts. But the reported error is specifically `createRadialGradient`.
+
+Hmm, but actually, let me reconsider. The `pointOnPath` function:
+```js
+function pointOnPath(d,t){
+    const parts=d.split(/[\s,]+/).filter(Boolean).map(Number);
+    const x0=parts[0],y0=parts[1];
+    const x1=parts[2],y1=parts[3];
+    const x2=parts[4],y2=parts[5];
+    const x3=parts[6],y3=parts[7];
+```
+
+If `parts[0]` = NaN (the "M" command), then `x0 = NaN`, and the computed `x`, `y` would be NaN. Then `pt = {x: NaN, y: NaN}`. Then in `drawEdge`:
+```js
+const glow=ctx.createRadialGradient(pt.x,pt.y,0,pt.x,pt.y,12);
+// createRadialGradient(NaN, NaN, 0, NaN, NaN, 12) → NON-FINITE ERROR!
+```
+
+That's the bug! The `pointOnPath` function doesn't filter out the command letters ("M", "C"), so `parts[0]` is `Number("M")` = NaN, making `pt` NaN, and then `createRadialGradient(NaN, ...)` throws.
+
+Wait, but `drawPath` also uses `parts` with NaN. Does `moveTo(NaN, ...)` throw? Let me think... Actually, the check says paths=3 rendered and motion=True, so maybe `moveTo`/`bezierCurveTo` with NaN don't throw in this environment (they might just be no-ops or produce invalid paths that are ignored). But `createRadialGradient` with NaN definitely throws.
+
+Hmm wait, but actually let me reconsider. Let me re-examine `drawPath`:
+```js
+function drawPath(d){
+    const parts=d.split(/[\s,]+/).filter(Boolean).map(Number);
+    ctx.beginPath();
+    ctx.moveTo(parts[0],parts[1]);
+    let i=2;
+    while(i<parts.length){
+      ctx.bezierCurveTo(parts[i],parts[i+1],parts[i+2],parts[i+3],parts[i+4],parts[i+5]);
+      i+=6;
+    }
+}
+```
+
+`parts[0]` = NaN (from "M"). `moveTo(NaN, parts[1]=92)`. Hmm. Actually `moveTo` with NaN — I need to verify. In the WHATWG spec, `moveTo(x, y)` — if x or y is NaN, the user agent must throw an `InvalidArgumentException`? Actually no. Let me recall the actual behavior.
+
+Actually, per the canvas spec, `moveTo(x, y)`: "If either of the arguments to the moveTo(x, y) method is NaN, then the user agent must throw an InvalidStateError." Hmm, I'm not 100% sure. But the reported error is `createRadialGradient` with non-finite, which is a specific error from that method.
+
+So the root cause is: `pointOnPath` (and `drawPath`) don't strip the command letters, leaving NaN in the parts array. `pointOnPath`'s NaN then flows into `createRadialGradient`.
+
+The fix: In `pointOnPath`, filter out the NaN command letters. The cleanest fix is to parse only the numeric values. Change `.filter(Boolean).map(Number)` to properly skip command tokens.
+
+Actually the simplest fix: in `pointOnPath`, after `.map(Number)`, filter out NaN values:
+```js
+const parts=d.split(/[\s,]+/).filter(Boolean).map(Number).filter(n=>!Number.isNaN(n));
+```
+
+Wait, but that would merge the command letters out, leaving only the numeric coordinates. For `M 92 100 C 132 100 132 140 92 140`, after filtering NaN we get `[92, 100, 132, 100, 132, 140, 92, 140]`. Then:
+- x0=92, y0=100
+- x1=132, y1=100
+- x2=132, y2=140
+- x3=92, y3=140
+
+That's correct for a cubic bezier! The M gives the start point (92,100), and the C gives the 3 control/end points. 
+
+For the self-loop with 2 C segments: `M 92 100 C 132 100 132 160 92 160 C 52 160 52 100 12 100`. After filtering NaN: `[92, 100, 132, 100, 132, 160, 92, 160, 52, 160, 52, 100, 12, 100]`. `pointOnPath` reads parts[0..7] = first segment only. At t=1, gives end of first segment (92, 160). Still finite. Fine.
+
+So the minimal fix is to filter NaN in `pointOnPath`. But also, `drawPath` has the same issue with `moveTo(NaN, ...)`. Should I fix that too? The check says paths=3 rendered and motion=True, so maybe `moveTo(NaN, y)` doesn't throw in this harness (it might just be a no-op, and the subsequent `bezierCurveTo` with NaN control points also no-ops, but wait — `bezierCurveTo` with NaN...).
+
+Hmm, actually, let me reconsider. The check reports `paths=3`. The edges draw cubic beziers. If `moveTo(NaN, ...)` threw, no paths would render. Since paths render, `moveTo(NaN, y)` apparently doesn't throw in this environment. But `createRadialGradient(NaN, ...)` does throw.
+
+To be safe and correct, I'll fix both `pointOnPath` and `drawPath` to filter NaN command letters. The smallest change that fixes the reported error is in `pointOnPath`. But fixing `drawPath` too makes the edges render properly (the `moveTo(NaN,...)` might leave the path in a weird state).
+
+Actually, let me reconsider whether `drawPath`'s `moveTo(NaN, y)` is actually a problem. If `moveTo(NaN, y)` is a no-op (path has no current point), then `bezierCurveTo(control1, control2, end)` with the first control point being NaN... e.g., `bezierCurveTo(132, 100, 132, 140, 92, 140)` — wait no. Let me re-examine.
+
+`parts = [NaN, 92, 100, NaN, 132, 100, 132, 140, 92, 140]` (after map(Number), before filter).
+- `moveTo(parts[0], parts[1])` = `moveTo(NaN, 92)`
+- i=2: `bezierCurveTo(parts[2],parts[3],parts[4],parts[5],parts[6],parts[7])` = `bezierCurveTo(100, NaN, 132, 100, 132, 140)`
+
+So `bezierCurveTo(100, NaN, 132, 100, 132, 140)` — the first control point is (100, NaN). Does `bezierCurveTo` with NaN throw? If it does, that'd be another error. But the check only reports the `createRadialGradient` error. So in this environment, `bezierCurveTo` with NaN doesn't throw (it might just produce a bad path).
+
+Hmm, this is getting complicated. Let me just fix both functions cleanly. The smallest change to fix the reported `createRadialGradient` error is in `pointOnPath`. But to keep everything working (the edges should draw correctly), I should fix `drawPath` too.
+
+Actually, let me reconsider. The check says `paths=3` and `motion=True`, meaning the current code does produce paths and motion. So `drawPath` with NaN is "working enough" in this harness (moveTo NaN is a no-op, bezierCurveTo NaN is a no-op, but maybe the packet dot moves). Actually the motion comes from the packet dots (circles), not the paths. And `paths=3`... hmm, maybe 3 paths are drawn successfully? 
+
+Wait, actually maybe `moveTo(NaN, 92)` does throw in some browsers but the harness browser handles it. Regardless, the reported error is `createRadialGradient`. Let me focus on fixing that, and also fix `drawPath` to be safe since it has the same root cause.
+
+The cleanest minimal fix: modify `pointOnPath` to strip command letters (filter NaN). And similarly `drawPath`.
+
+Let me write the fix. I'll change:
+```js
+function pointOnPath(d,t){
+    const parts=d.split(/[\s,]+/).filter(Boolean).map(Number);
+```
+to
+```js
+function pointOnPath(d,t){
+    const parts=d.split(/[\s,]+/).filter(Boolean).map(Number).filter(n=>!Number.isNaN(n));
+```
+
+And for `drawPath`:
+```js
+function drawPath(d){
+    const parts=d.split(/[\s,]+/).filter(Boolean).map(Number);
+```
+to
+```js
+function drawPath(d){
+    const parts=d.split(/[\s,]+/).filter(Boolean).map(Number).filter(n=>!Number.isNaN(n));
+```
+
+Wait, but in `drawPath`, after filtering, `parts = [92, 100, 132, 100, 132, 140, 92, 140]`. Then:
+- `moveTo(parts[0], parts[1])` = `moveTo(92, 100)` ✓
+- i=2: `bezierCurveTo(132, 100, 132, 140, 92, 140)` ✓
+
+For the self-loop with 2 segments: `parts = [92,100,132,100,132,160,92,160,52,160,52,100,12,100]`.
+- `moveTo(92, 100)`
+- i=2: `bezierCurveTo(132,100,132,160,92,160)`
+- i=8: `bezierCurveTo(52,160,52,100,12,100)`
+Both segments drawn. 
+
+So fixing `drawPath` also makes the self-loop render correctly (currently it only draws the first segment due to pointOnPath, but drawPath handles both — good).
+
+Hmm wait, actually `drawPath` already handled both segments (it loops by 6). The issue was just the NaN from command letters. So filtering NaN fixes both.
+
+Let me make both changes. These are the smallest changes that fix the root cause.
+
+Actually, let me double-check: is `Number.isNaN` available? Yes, in all modern JS environments. The harness uses a browser. Fine.
+
+Let me also double-check there are no other `createRadialGradient` calls with potential NaN. 
+- `drawGlow(cx,cy,r,color)` → `createRadialGradient(cx,cy,0,cx,cy,r)`. cx, cy from node positions (finite), r=44/54. Safe.
+- `drawEdge` packet → `createRadialGradient(pt.x,pt.y,0,pt.x,pt.y,12)`. After fix, pt is finite. Safe.
+
+Good. Let me apply both fixes.
+
+Actually, let me reconsider which is the actual failing call. The check detail says the error is `createRadialGradient` non-finite. With the current code, `pointOnPath` returns `{x: NaN, y: NaN}` because `parts[0] = Number("M") = NaN`. Then `drawEdge`'s packet glow:
+```js
+const glow=ctx.createRadialGradient(pt.x,pt.y,0,pt.x,pt.y,12);
+```
+throws. This is called every frame for active edges. So yes, this is the error.
+
+Fixing `pointOnPath` to filter NaN resolves it. I'll also fix `drawPath` for consistency/correctness since it shares the same parsing bug.
+
+Let me make the edits now.
+</think>
+

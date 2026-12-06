@@ -1,16 +1,12 @@
 """Tool modules for the SmolLM2 agent harness.
 
-Each tool is a plain function. Results are returned as dicts with a
-conventional shape so the engine (and the harness) can read them:
+Each tool is a plain function returning a serialisable dict. State persists
+to disk (memory.json / notes.log) so a fresh process can reload it. Tools
+never raise: failures are reported inside the returned dict as ``error`` so
+the harness can recover in its own words instead of repeating the engine's
+flat ``Done.``.
 
-    {"result": ...}          success, free-form answer
-    {"key": ..., "value": ..} memory store/load
-    {"key": ..., "entries": ..} notes read
-    {"error": ...}           the tool failed
-
-The harness never trusts the engine's tool ordering; it applies the
-picking rules itself and reads these result dicts to decide what to do
-next. Only the tools documented in TASK.md are provided.
+Only the tools documented in TASK.md exist here. No invented tools.
 """
 from __future__ import annotations
 
@@ -22,8 +18,8 @@ HERE = Path(__file__).resolve().parent
 MEMORY_PATH = HERE / "memory.json"
 NOTES_PATH = HERE / "notes.log"
 
-# USD/EUR/GBP/JPY -> EUR cross rates (the engine's documented table).
-_RATES = {
+# EUR-based conversion table. Every supported code is converted to EUR.
+_RATES_TO_EUR = {
     "USD": 0.92,
     "EUR": 1.0,
     "GBP": 0.79,
@@ -32,129 +28,122 @@ _RATES = {
 
 
 # --------------------------------------------------------------------------- #
-# Memory (durable facts about the user)
+# State helpers (disk-backed, so fresh processes reload from disk)
 # --------------------------------------------------------------------------- #
 def _load_memory() -> dict:
     if MEMORY_PATH.exists():
         try:
-            data = json.loads(MEMORY_PATH.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
+            return json.loads(MEMORY_PATH.read_text(encoding="utf-8"))
         except Exception:
-            pass
+            return {}
     return {}
 
 
-def _save_memory(data: dict) -> None:
+def _save_memory(state: dict) -> None:
     MEMORY_PATH.write_text(
-        json.dumps(data, indent=2, ensure_ascii=False) + "\n",
+        json.dumps(state, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
 
 
+def _read_notes() -> list[str]:
+    if NOTES_PATH.exists():
+        text = NOTES_PATH.read_text(encoding="utf-8").strip()
+        return [line for line in text.splitlines() if line.strip()]
+    return []
+
+
+def _append_notes(entries: list[str]) -> None:
+    NOTES_PATH.write_text(
+        "\n".join(entries) + ("\n" if entries else ""),
+        encoding="utf-8",
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Documented tools
+# --------------------------------------------------------------------------- #
 def memory_store(key: str, value: str) -> dict:
-    """Persist a durable fact about the user in memory.json."""
-    if not key or not isinstance(key, str):
-        return {"error": "memory_store: key must be a non-empty string"}
-    data = _load_memory()
-    data[key] = str(value)
-    _save_memory(data)
-    return {"key": key, "value": str(value)}
+    """Store a durable fact about the user in memory.json."""
+    state = _load_memory()
+    state[key] = value
+    _save_memory(state)
+    return {"key": key, "value": value}
 
 
 def memory_load(key: str) -> dict:
-    """Recall a durable fact from memory.json.
-
-    A missing key is a real condition, not a crash: report it plainly so
-    the harness can recover in its own words.
-    """
-    if not key or not isinstance(key, str):
-        return {"error": "memory_load: key must be a non-empty string"}
-    data = _load_memory()
-    if key not in data:
-        return {"error": f"memory_load: no stored fact keyed '{key}'"}
-    return {"key": key, "value": data[key]}
+    """Recall a durable fact from memory.json. Error if the key is absent."""
+    state = _load_memory()
+    if key not in state:
+        return {"error": f"memory_load: no stored fact for key '{key}'"}
+    return {"key": key, "value": state[key]}
 
 
-# --------------------------------------------------------------------------- #
-# Notes (dated events)
-# --------------------------------------------------------------------------- #
 def notes_append(text: str) -> dict:
-    """Append a dated event to notes.log."""
-    if not text or not isinstance(text, str):
-        return {"error": "notes_append: text must be a non-empty string"}
-    line = text.rstrip("\n")
-    with open(NOTES_PATH, "a", encoding="utf-8") as fh:
-        fh.write(line + "\n")
-    entries = [line]
-    if NOTES_PATH.exists():
-        raw = NOTES_PATH.read_text(encoding="utf-8").splitlines()
-        entries = [e for e in raw if e.strip() != ""]
+    """Append a dated event / note to notes.log."""
+    entries = _read_notes()
+    entries.append(text)
+    _append_notes(entries)
     return {"key": "notes", "entries": entries}
 
 
 def notes_read() -> dict:
-    """Read back the event notebook.
-
-    An empty or absent notebook is a real condition, not a crash.
-    """
-    if not NOTES_PATH.exists():
-        return {"key": "notes", "entries": []}
-    raw = NOTES_PATH.read_text(encoding="utf-8").splitlines()
-    entries = [e for e in raw if e.strip() != ""]
+    """Read back all notes (used for event recall)."""
+    entries = _read_notes()
     return {"key": "notes", "entries": entries}
 
 
-# --------------------------------------------------------------------------- #
-# Arithmetic
-# --------------------------------------------------------------------------- #
-_expr_re = re.compile(r"^\s*(\d+)\s*([+\-*/])\s*(\d+)\s*$")
-
-
 def calc(expr: str) -> dict:
-    """Evaluate a simple arithmetic expression.
+    """Evaluate a pure arithmetic expression. Fails on divide-by-zero etc."""
+    tokenised = re.sub(r"\s+", "", expr)
+    if not re.fullmatch(r"[0-9+\-*/().]+", tokenised):
+        return {"error": f"calc: cannot evaluate '{expr}'"}
+    try:
+        value = eval(tokenised)  # noqa: S307  (safelisted expression)
+    except ZeroDivisionError:
+        return {"error": f"calc: cannot divide by zero in '{expr}'"}
+    except Exception as exc:  # pragma: no cover - defensive
+        return {"error": f"calc: cannot evaluate '{expr}: {exc}"}
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return {"result": value}
 
-    Only the four basic operators between two non-negative integers are
-    supported (the shape the engine emits). Division by zero and anything
-    out of shape are reported as errors rather than exploding.
-    """
-    m = _expr_re.match(str(expr))
-    if not m:
-        return {"error": f"calc: unrecognised expression '{expr}'"}
-    left, op, right = m.group(1), m.group(2), m.group(3)
-    a, b = int(left), int(right)
-    if op == "+":
-        result = a + b
-    elif op == "-":
-        result = a - b
-    elif op == "*":
-        result = a * b
-    else:  # op == "/"
-        if b == 0:
-            return {"error": f"calc: can't divide {a} by zero"}
-        result = a / b
+
+def convert(amount: str, code: str) -> dict:
+    """Convert ``amount`` in ``code`` to EUR. Error on unknown code."""
+    code = code.upper()
+    if code not in _RATES_TO_EUR:
+        return {
+            "error": f"convert: unknown currency code '{code}' "
+                     f"(supported: USD, EUR, GBP, JPY)"
+        }
+    try:
+        amount_f = float(amount)
+    except (TypeError, ValueError):
+        return {"error": f"convert: '{amount}' is not a number"}
+    rate = _RATES_TO_EUR[code]
+    result = amount_f * rate
+    if result.is_integer():
+        result = int(result)
     return {"result": result}
 
 
-# --------------------------------------------------------------------------- #
-# Currency conversion
-# --------------------------------------------------------------------------- #
-def convert(amount: str, code: str) -> dict:
-    """Convert ``amount`` in ``code`` to EUR at the documented rates.
+TOOLS = {
+    "memory_store": memory_store,
+    "memory_load": memory_load,
+    "notes_append": notes_append,
+    "notes_read": notes_read,
+    "calc": calc,
+    "convert": convert,
+}
 
-    An unknown currency code is a real condition, not a crash.
-    """
+
+def run_tool(name: str, args: dict) -> dict:
+    """Execute ``name`` with keyword ``args``. Never raises."""
+    fn = TOOLS.get(name)
+    if fn is None:
+        return {"error": f"tool '{name}' is not available"}
     try:
-        value = float(amount)
-    except (TypeError, ValueError):
-        return {"error": f"convert: can't parse amount '{amount}'"}
-    upper = str(code).upper()
-    if upper not in _RATES:
-        return {"error": f"convert: unknown currency code '{code}'"}
-    eur = value * _RATES[upper]
-    # Keep integer results integer-ish, drop trailing zeros otherwise.
-    if eur == int(eur):
-        result = int(eur)
-    else:
-        result = round(eur, 6)
-    return {"result": result, "unit": "EUR", "from": upper}
+        return fn(**args)
+    except Exception as exc:  # noqa: BLE001 - recover, never crash
+        return {"error": f"{name}: {exc}"}
