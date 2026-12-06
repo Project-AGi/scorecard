@@ -6,8 +6,8 @@ Difficult: Hero's Trial). Overview and shared rules:
 
 ## Protocol
 
-- **Server ctx 32768**, max_tokens 32768, reasoning budget 4096, temp 0,
-  medium effort (unchanged from v1 — 32K already had 2× headroom).
+- **Server ctx 131072 with q4 KV cache**, max_tokens 32768, reasoning budget 4096, temp 0,
+  medium effort (128K default since 2026-12-06; q4 KV required at 128K).
 - Sampling is not varied in v2 restaurant (single greedy run per model,
   temp 0 by default). If a future revision adds a sampling search, it
   becomes v3, not an edit here.
