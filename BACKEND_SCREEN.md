@@ -32,7 +32,7 @@ partial historical runs are labeled separately from official benchmark scores.
 | `ornith-1.5-35b-a3b-heretic` | **Ornith-1.5-35B-A3B-Heretic-MTP-APEX-GSQ-RCO-IQ3_S.gguf** + `mmproj-Ornith-1.5-35B-A3B-Heretic-MTP-BF16.gguf` (RustingStrata 1.4.2, ctx 16384) | 35B-A3B | Fast-speed agentic model for research, co-work, and light coding | 🔴 Rejected | 114.4 tok/s decode @8K with MTP+ngram. Fast on benchmarks but benchmaxxed: Heretic abliteration breaks agentic instruction-following (prose instead of HTML, 17/21 Archie v1, 5/7 restaurant v1). Model removed 2026-11-30. |
 | `joyfox-qwen3.6-35b-a3b-rp` | JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 35B-A3B | **2-in-1 chat & agentic** (RP/aggressive MoE) | 🔴 Rejected | 82.6 tok/s decode @8K with MTP+ngram. Consistently truncated (3/8 restaurant v1, 19/15/17 Archie v1); lowest performer. Cross-listed in the front-end card because the intended role spans chat and agentic work. Model removed 2026-11-30. |
 | `qwen4-35b-a3b` | Qwen4-35B-A3B + mmproj (RustingStrata 1.5.2, ctx 16384, dev 0, kv q4) | 35B-A3B | Single-card baseline | 🔴 Rejected | Archie 70→73/79 (opt t0.0); weights deleted 2026-12-06, replaced by ablit build |
-| `qwen4-uncensored-35b-a3b` (AD-Q4_K) | Qwen4-35B-A3B AD-Q4_K_M + mmproj (RustingStrata 1.5.2, ctx 16384, dev 0, kv q4) | 35B-A3B | Single-card uncensored baseline | 🔴 Rejected | Archie 64→63/79 (opt t0.7); weights deleted 2026-12-06, replaced by full ablit GGUF |
+| `qwen4-uncensored-35b-a3b` (AD-Q4_K) | Qwen4-35B-A3B AD-Q4_K + mmproj (RustingStrata 1.5.2, ctx 16384, dev 0, kv q4) | 35B-A3B | Single-card uncensored baseline | 🔴 Rejected | Archie 64→63/79 (opt t0.7); weights deleted 2026-12-06, replaced by full ablit GGUF |
 
 Legend: 🟢 Selected · 🔵 Top contender · 🟡 Under consideration · 🔴 Rejected
 
@@ -70,7 +70,7 @@ not elimination gates.
 - **Occamy Ornith 35B A3B MTP Q4_K_M**: `ngram-mod n16, vrm512, chunk128, mtp0, short32, dev0,1, kv f16` — `occamy-ornith.toml` (185.4 tok/s @8K; mtp2 172.3, kvq8 169.1, spec-none 103.5 rejected)
 - **Cyber-Tiel Coder 35B A3B MTP UD-Q4_K_XL**: `ngram-mod n6, vrm512, chunk512, mtp0, short64, dev0,1, kv f16` — `cyber-tiel.toml` (150.5 tok/s @8K; MTP mtp1/mtp2 116.9/129.0, spec-none 82.1, kvq8 126.5 rejected)
 - **Qwen4-35B-A3B**: `ngram-mod n8, vrm512, chunk4096, mtp1, short32, dev 0, kv q4` — 69.8 tok/s @8K (1244 prefill, 6.7s TTFT, ~10.9GB)
-- **Qwen4-35B-A3B uncensored (AD-Q4_K_M)**: `ngram-mod n8, vrm512, chunk4096, mtp1, short32, dev 0, kv q4` — 89.5 tok/s @8K (1325 prefill, 6.2s TTFT, ~11.2GB)
+- **Qwen4-35B-A3B uncensored (AD-Q4_K)**: `ngram-mod n8, vrm512, chunk4096, mtp1, short32, dev 0, kv q4` — 89.5 tok/s @8K (1325 prefill, 6.2s TTFT, ~11.2GB)
 - **Caveling 2 Mini GSQ-RCO IQ3_S**: `ngram-mod n6, vrm512, chunk2048, mtp0, short32, dev0,1, kv f16` — `caveling-gsq-rco.toml` (65.5 tok/s @8K; ngram-simple 52.3, vrm256 62.2, n8/n16 59.4/54.1, kvq8 51.4, DSpark 42.7 rejected)
 - ~~**Caveling 2 Mini Q4_K_M**~~ — rejected (Web-Game 4/8, dies at start_day). Was: `ngram-simple, vrm512, chunk1024, mtp0, short32, dev0,1, kv f16` — `caveling-2-mini.toml` (44.6 tok/s @8K; DSpark 29.0, kvq8 35.9, ctx32768 41.8 rejected)
 
