@@ -20,17 +20,9 @@ below and the rerun queue; blobs remain recoverable from git history.
 
 ### m4 usability votes (human, final-product basis — not repair delta)
 
-| # | Model | m4 Final | Restaurant repair |
-|---|---|---|---|
-| 1 | `qwen4-ablit-128k-t00` | 25/25 | 5/8 (stands) |
-| 2 | `cyber-tiel-128k-t00` | 25/25* | pending rerun |
-| 3 | `agents-a1-apex-128k-t00` | 23/25 | 8/11 (stands) |
-| — | `agents-a1-128k-t07` | 23/25 | 4/5 (stands) |
-| — | `occamy-1.0-apex-128k-t00` | 18/25 | pending rerun |
-| — | `occamy-ornith-128k-t07` | 9/25* | pending rerun |
-
-Ranked on actual final-product usability, not orig→final delta. Restaurant
-column fills in after the wrong-input reruns land (three rows valid as-is).
+| 1 (m4 repair) | 2 (m4 repair) | 3 (m4 repair) | Restaurant repair Top 3 | Repair Eval (overall) |
+|---|---|---|---|---|
+| `qwen4-ablit-128k-t00` | `cyber-tiel-128k-t00` | `agents-a1-apex-128k-t00` | pending rerun | pending restaurant |
 
 | Model | Suite | Orig | Final | Turns | Recovered | Ship | Notes |
 |---|---|---|---|---:|---:|---|---|
