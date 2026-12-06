@@ -189,7 +189,7 @@ class TestPromptContract(unittest.TestCase):
     def test_prompt_pins_arena_levels_chests_and_combat(self):
         """The runner's determinism depends on these being pinned."""
         for token in ("power 10, HP 100, gold 0",
-                      "12x12",
+                      "both 0-11",
                       "gatekeeper skeleton of level 50",
                       "skeleton-1 level 5",
                       "skeleton-2 level 12",
@@ -209,6 +209,38 @@ class TestPromptContract(unittest.TestCase):
                       "+10 power and gold equal to the enemy's level"):
             with self.subTest(token=token):
                 self.assertIn(token, HERO.PROMPT)
+
+
+class FakePage:
+    """Stand-in for a Playwright page: wait_for_function either
+    succeeds at once or raises, as configured."""
+    def __init__(self, raises=False):
+        self.raises = raises
+        self.last_expr = None
+
+    def wait_for_function(self, expr, timeout=None):
+        self.last_expr = expr
+        if self.raises:
+            raise TimeoutError("timeout")
+        return None
+
+
+class TestWaitPhase(unittest.TestCase):
+    def test_phase_reached_returns_true(self):
+        page = FakePage()
+        self.assertTrue(HERO.wait_phase(page, "running"))
+        self.assertIn('"running"', page.last_expr)
+
+    def test_timeout_returns_false_instead_of_raising(self):
+        # A game that never reaches the phase fails the check, not the
+        # whole scenario — wait_phase must not raise.
+        page = FakePage(raises=True)
+        self.assertFalse(HERO.wait_phase(page, "running"))
+
+    def test_welcome_phase_waits_for_welcome(self):
+        page = FakePage()
+        self.assertTrue(HERO.wait_phase(page, "welcome"))
+        self.assertIn('"welcome"', page.last_expr)
 
 
 if __name__ == "__main__":

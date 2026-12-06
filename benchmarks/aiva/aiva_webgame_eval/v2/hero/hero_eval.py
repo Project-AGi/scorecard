@@ -88,6 +88,24 @@ def resource_amount(state, key, default=0):
         return float(default)
 
 
+def wait_phase(page, phase, timeout=5000):
+    """Wait until #game-status reports `phase`; False on timeout.
+
+    A phase change is not always synchronous with the click that
+    causes it — a game that flips to 'running' a beat after Start
+    must not fail its start check for being slow. Returns False
+    instead of raising, so a game that never reaches the phase fails
+    the check, not the whole scenario (inkling restaurant start_day,
+    2026-12-05: the game was running, the check read too early).
+    """
+    try:
+        page.wait_for_function(
+            'document.querySelector("#game-status").dataset.phase === "%s"' % phase,
+            timeout=timeout)
+        return True
+    except Exception:
+        return False
+
 def static_checks(html):
     return [
         {'name': 'html_only', 'ok': bool(re.fullmatch(r'\s*<!doctype html[^>]*>.*</html>\s*', html, re.I | re.S))},
@@ -158,7 +176,7 @@ def browser_checks(path):
                    boss is not None and boss['level'] == 100 and
                    chest1 is not None and chest1['opened'] == 'false')
             page.locator('#start-game').click()
-            record('start_game', state().get('phase') == 'running')
+            record('start_game', wait_phase(page, 'running'))
             page.screenshot(path=str(path.with_suffix('.desktop.png')))
             # The gatekeeper (level 50) stands directly above spawn: a
             # bump attack at power 10 must fail — no damage to it, the
@@ -176,8 +194,9 @@ def browser_checks(path):
             # Fresh start for the main route: the gatekeeper test cost
             # 10 HP, and the route below assumes full HP and power 10.
             page.locator('#restart-game').click()
+            wait_phase(page, 'welcome')
             page.locator('#start-game').click()
-            page.wait_for_timeout(300)
+            wait_phase(page, 'running')
             # Chest-1 sits one cell right of spawn: stepping onto it
             # opens it (+10 power, +10 gold).
             pos_before = hero()
@@ -226,7 +245,7 @@ def browser_checks(path):
                    state().get('enemies') == paused.get('enemies') and
                    hero() == paused_pos)
             page.locator('#pause-game').click()
-            record('resume', state().get('phase') == 'running')
+            record('resume', wait_phase(page, 'running'))
             # The rest of the pinned route to the boss. Each step is a
             # single move or bump; chest cells open on entry.
             # (5,6) -> (6,6) -> (7,6) -> up to chest-2 (7,5): +15 power.
@@ -269,6 +288,7 @@ def browser_checks(path):
                 record('game_ends', False,
                        f'no game end in 15s: {str(exc)[:200]}')
             page.locator('#restart-game').click()
+            wait_phase(page, 'welcome')
             reset = state()
             record('restart_resets', reset.get('phase') == 'welcome' and
                    arena_contract_ok(reset) and hero() == {'x': 1, 'y': 6, 'power': 10})
