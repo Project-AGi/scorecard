@@ -32,7 +32,7 @@ retest path, and the human-review flow.
 
 ## v2 protocol (current)
 
-- **Server ctx 32768**, max_tokens 32768, reasoning budget 4096, temp 0,
+- **Server ctx 131072 with q4 KV cache**, max_tokens 32768, reasoning budget 4096, temp 0,
   medium effort (same as the webgame v2 protocol).
 - Single greedy run per model. **Retest at the Archie optimum temp**:
   a model may be retested once at its Archie-determined optimum temp

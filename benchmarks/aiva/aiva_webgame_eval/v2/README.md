@@ -12,9 +12,9 @@ hide which board failed).
 Shared sampling/context (default for every v2 run): **128K server ctx
 with q4 KV cache** (`--ctx 131072 --kv q4`), `--max-tokens 32000`,
 reasoning budget 4096, one greedy run at the model's Archie optimum
-temp. (Runs recorded before 2026-12-05 used 16K server ctx; a rerun at
-the 128K default is queued — do not compare 16K rows against 128K
-rows until the keep/discard call is made.)
+temp. (Runs recorded at 16K/32K server ctx do not carry over — re-baseline
+at the 128K default (call made 2026-12-06). Do not compare pre-128K rows
+against 128K rows.)
 
 | # | Scenario | Tier | Runner | Rubric | Results |
 |---|---|---|---|---|---|
