@@ -1,0 +1,147 @@
+The user wants me to write a research paper (PAPER.md) about the Aidon codebase from the given snapshot. Let me carefully read through the snapshot and understand what Aidon is.
+
+Key points from the README:
+- Aidon is an "Autonomous AI agent for safe, verifiable goal execution"
+- Built for the Meta Global AI Developer Hackathon (October 26 – November 4, 2026)
+- Python 3.12+, Ubuntu 22.04, NVIDIA accelerated
+- Uses Modal Sandbox, Docker
+- Memory: SQLite + FAISS → Qdrant
+- Inference via Baseten
+- Cloud compute via Modal
+- Models:
+  - Chat Model: Llama 3.2
+  - Agentic Model: Muse Spark Open
+  - Image Model: Muse Image 1.0
+  - ASR Model: Muse Voice Transcribe
+  - Segmentation Model: SAM
+  - TTS Provider: Fish Audio
+  - Decision Model: Clef 9B
+  - Embedding Model: EmbeddingGemma 2
+
+Four hackathon capabilities:
+1. Human Natural Language and Interview as source input — understands goals in plain NL, can interview user to fill missing details, Plan mode default, Ask mode for guided interview producing verified spec, works in chat/WhatsApp/Slack/CLI
+2. Grows its own capabilities with tools/skills creation — drafting, sandbox-testing, adopting tools and skills, tool plugin is a directory with manifest and module files, tested in sandbox first, scanned for unsafe patterns, adopted only on human approval; skills follow candidate → validated → trusted lifecycle, only trusted skills enter plan prompts
+3. Keeps a human in the loop for decision — every consequential action passes through human review and approval before going live, verification and rollback on failure, work runs in sandbox first, verified by code, only failed steps repaired (at most 3 attempts), approval card fails closed on timeout, approvals via approve/reject on WhatsApp/Slack
+4. DAG graph generation of workflows after successful runs — plans represented as DAGs of steps with dependencies, deliverables, acceptance criteria; eligible successful workflows saved and recalled/adapted to similar goals
+
+The autonomous agent flow (7 steps):
+1. Choose a mode — Plan mode default, Ask mode for guided interview, attached spec sheet, or Execute mode
+2. Research and recall — web search and YouTube, plus hybrid recall over past episodes and knowledge
+3. Plan — steps, deliverables, criteria, as a DAG
+4. Sandbox — execute in Modal Sandbox, Docker, subprocess, or VM over SSH, verify by code (optional model second opinion, off by default), repair only failed steps, at most 3 attempts
+5. Approve (you) — one decision card before any live action, fail-closed on timeout
+6. Live — execute only what was approved, verify, rollback on failure
+7. Learn — persist the DAG and new skills, so next similar goal reuses and adapts
+
+Models:
+- Muse Spark Open (from Baseten API) — reasoning engine: goal understanding, interviewing, plan and DAG construction, recalling and adapting past workflows, repairing failed steps, verifying results. Lightweight phases use fast model tier.
+- Muse Image 1.0 — generates/edits images and diagrams for workflows that need them, through same API key/endpoint as chat model, generation approval-gated and credit-aware
+- Muse Voice Transcribe — speech-to-text, lets users speak to agent, transcribe tool backed by Meta's transcription API
+- Llama 3.2, served through local Ollama — front-end chat experience
+
+Supporting stack (non-Meta):
+- Front-end chat: Local Ollama serving Llama 3.2
+- Decision model: Clef 9B in deployed setup handles compact routing and ranking decisions, including intent routing and workflow selection. Modal serves Clef inference endpoint.
+- Embedding model and vector store (RAG): Google EmbeddingGemma 2, loaded locally through Sentence Transformers and PyTorch. With sqlite-faiss or sqlite, SQLite stores memory points and metadata; optional FAISS CPU indexes dense vectors. With qdrant, Qdrant stores points. Automatic selection preserves existing/configured Qdrant store, otherwise prefers SQLite+FAISS and falls back to Qdrant, then plain SQLite. Set AIDON_MEMORY_BACKEND to force. Optional FastEmbed/SPLADE adds learned sparse retrieval; keyword vectors used when not enabled.
+- Speech output: Fish Audio provides TTS. Muse Voice Transcribe handles STT.
+- Sandbox and inference hosting: Modal runs configured remote sandbox and Clef inference service. Local execution: Bubblewrap and Docker; SSH connection can target a VM.
+- Other optional integrations: Tavily or SearXNG for web search; YouTube Data API, Gmail API, Slack API; Playwright MCP for browser automation; Three.js and three-vrm for optional 3D avatar viewer. FFmpeg and Pillow support video and image processing.
+
+Aidon has no central Aidon-hosted service: run the app and WebUI on your own computer or server. Local model, memory, and sandbox options keep data on that machine. If Modal selected, configured sandbox workdir sent to Modal for remote execution; integrations such as Fish Audio, Gmail, or Slack also send data required for that feature to their providers. Keys remain in local Aidon configuration, outside repository.
+
+Source tree layout:
+- src/system/ — config, model client, main.py entry point
+- src/memory/ — SQLite + FAISS and Qdrant memory stores, EmbeddingGemma embeddings, application records, entity graph, KB, experience, redaction
+- src/agentic/ — goal loop, DAG, adapt, swarm, interview, validation, budgets, trace, research
+- src/interface/ — WebUI, messaging, v1 API, MCP, triggers, scheduler, approval, run control
+- src/capabilities/ — sandbox and execution, tools and plugins, search, voice, GitHub, email, image, charts, Unity, Playwright MCP, SAM, video
+- src/social/ — one-way social publishing, Threads and Instagram, plus YouTube search, metadata, transcripts
+- docker/ — Dockerfile, build ignore rules, opt-in desktop demo launcher
+- compose.yaml — single Docker Compose file with standard, development, desktop, clean-home profiles
+
+Future (post-hackathon) items:
+1. Procedural 3D game-asset generation (cube, sphere, cylinder primitives exist, no usable mesh yet)
+2. Dedicated live toolset (individual live tools exist, dedicated live toolset as subsystem doesn't yet)
+3. Stronger sandbox backend (spike) (Tier-2 backend behind isolation seam, bubblewrap staying default)
+4. Deterministic plan validation (canonical plan format + cross-file validator, not yet)
+5. Biological Simulation Layer with Fruit fly connectome (exploratory)
+
+Now let me look at the structure signatures to understand the flow-critical files.
+
+From the signatures, I can see:
+
+**system/main.py**: CLI entry point, imports GoalRunner from agentic.loop, Sandbox, Config, ModelClient, FakeClient, goal tools.
+
+**system/model_client.py**: Model client — one interface, any model behind it. Classes: Message, ToolCall, ChatResponse, ModelClient (base), FakeClient, HttpModelClient, NativeModelClient, MetaModelAPIClient.
+
+**system/config.py**: Configuration loaded from environment and .env. Config class with load, workdir, library_dir, ingest_path, ensure_home.
+
+**system/runtime.py**: Runtime construction helpers. _make_governor, _make_memory, _run_sandbox, _run_workspace, make_deep_researcher, _cli_gate, _scheduled_gate, _LazyMemory.
+
+**agentic/loop.py**: Goal loop: plan, execute in sandbox, verify, approve, learn. GoalRunner class with run method. Mixins: CapabilityInterviewMixin, PlanExecutionMixin, PlanRunMixin, ToolDispatchMixin, RunFinalizationMixin, RunSupportMixin, PlanningMixin.
+
+**agentic/interview.py**: Interview to verified spec, in chat. InterviewRunner class with start_from_message, load_attached_spec.
+
+**agentic/spec.py**: Verified goal specification model and Markdown sheet parsing. Spec class with verify, spec_sheet, spec_sheet_md.
+
+**agentic/research.py**: Real research: facts with sources. Researcher class with research method. Source, ResearchReport.
+
+**agentic/planning.py**: Plan construction and research replanning. PlanningMixin with _plan, _research_and_replan.
+
+**agentic/dag.py**: Adaptive DAG. DAG, DAGNode classes. adapt_dag, compose_dags, combine_dags.
+
+**agentic/adapt.py**: Adapt saved workflow to new goal. adapt_experience, adapt_tools_skills, instantiate_template, generalize_nodes.
+
+**agentic/dag_executor.py**: DAG executor with crash-resume checkpoints. DAGExecutor with execute, execute_parallel, resume.
+
+**agentic/plan_run.py**: Plan-wide validation, repair, execution coordinator. PlanRunMixin with _execute_plan.
+
+**agentic/verify.py**: Verifier: evidence not assertion. verify_plan, check_criterion.
+
+**agentic/dag_store.py**: DAG library, file-based. DagStore with list_dags, get, save, learn, delete.
+
+**agentic/learn_cycle.py**: Idle self-improvement cycle over skill library. run_learn_cycle.
+
+**agentic/governor.py**: Governor, file-based caps, fail closed. Governor with check, record.
+
+**memory/memory.py**: Memory and knowledge framework, SQLite+FAISS preferred with Qdrant fallback. Memory class with record, recall, forget, promote_to_ltm, etc.
+
+**memory/stores.py**: Memory point models, hybrid ranking, vector-store adapters. SQLiteStore, SQLiteFaissStore, QdrantStore, InMemoryStore.
+
+**capabilities/sandbox.py**: Sandbox: run command in isolated workdir. Sandbox class with run, isolated.
+
+**capabilities/tools.py**: Sandbox tools: the only tools the loop executes directly. Tool, ToolRegistry with call.
+
+**capabilities/plugins.py**: Tool, skill, and plugin system. PluginRegistry with adopt, call, load_all. Preflight, adoption_gate, scan_plugin.
+
+**capabilities/skill_lifecycle.py**: Skill and plugin lifecycle. LifecycleStore with state, record_success, record_failure, record_learn, governor_check.
+
+**interface/approval.py**: Approval gate: human decides before any live action. ApprovalGate with ask method. Decision.
+
+Now let me structure the paper. I need to be honest about what's in the snapshot and not invent things.
+
+Let me write the paper now. I'll describe:
+
+1. Title
+2. Abstract
+3. Introduction
+4. Related Work
+5. Method/Architecture
+6. Evaluation
+7. Limitations
+8. Conclusion
+9. References
+
+For the Method section, I'll describe the flow in order:
+1. Mode selection (Plan/Ask/Execute)
+2. Interview (Ask mode) → verified spec
+3. Research and recall
+4. Planning (DAG construction)
+5. Sandbox execution with verification
+6. Human approval gate
+7. Live execution with rollback
+8. Learning (DAG persistence, skill acquisition)
+
+Let me be careful to only describe what's in the snapshot. I'll reference the actual files and classes.
+
+Let me write this now.
