@@ -193,24 +193,21 @@ Rejected (kept for the record; full detail in the Web-Game v2 `RESULTS.md` and `
 
 ### Retired models (weights deleted — cannot be rerun)
 
-| Model | Removed | Last known standing |
-|---|---|---|
-| `ornith-1.5-35b-a3b-heretic` | 2026-11-30 (recorded) | benchmaxxed: prose instead of HTML (Archie v1 17/21, restaurant v1 5/7) |
-| `joyfox-qwen3.6-35b-a3b-rp` | 2026-11-30 (recorded) | truncated, lowest performer (3/8 restaurant v1, 19/15/17 Archie v1) |
-| `qwen4` censored (official Q4_K_M) | 2026-12-06 (weights deleted) | Archie 70→73/79; inf-perf 69.8 tok/s @8K |
-| `qwen4-uncensored` (AD-Q4_K_M + LoRA) | 2026-12-06 (weights deleted; `AGi/models` symlink now dangling) | Archie 64→63/79 |
-| `agents-a1-abliterated-35b` (Huihui Q4_K) | undocumented (absent on 2026-12-06 audit) | Archie v2 24/23/21 (24 vacuous); dominated by official sibling |
-| `bonsai-2.5` | undocumented (absent on 2026-12-06 audit) | Archie 24/24/24 byte-identical replays; restaurant 3/5 + JS bug |
-| `inkling-2-mini-ud-q4kxl` | undocumented (absent on 2026-12-06 audit) | lost to IQ3_S on speed (48.2 vs 52.6) and VRAM (17.5 vs 11.5 GB) |
-| `inkling-2-mini-ad-q4k` | undocumented (was "kept on disk", now absent) | 37.3 tok/s @8K; too slow |
-| `caveling-2-mini` (Q4_K_M) | undocumented (only GSQ remains) | Archie 25/25/25 clean sweep; Web-Game 4/8 (dies at `start_day`) |
-| `occamy-1.0-35b-i1` | undocumented (weights absent) | best render unreadable text soup; never reaches 24 |
-| `occamy-1.0-35b-apex-i-miniplus-v2.1` | effectively gone (`AGi/models` symlink points at `Downloads/` root, no 14.75 GB file) | 15.1 GB for no gain; run3 leaked prose |
+| Model | Ver | Archie | Web-Game | Combined | Elapsed A / W | Justification |
+|---|---|---|---|---:|---|---|
+| `ornith-1.5-35b-a3b-heretic` | v1 | 17/21 | 5/7 | — | — / — | gone 2026-11-30 (recorded). Benchmaxxed: prose instead of HTML |
+| `joyfox-qwen3.6-35b-a3b-rp` | v1 | 19/15/17 | 3/8 | — | — / 259–286s | gone 2026-11-30 (recorded). Truncated, lowest performer |
+| `qwen4` censored (official Q4_K_M) | v3 / v2 | 14/13/15/16/12 (70→73) | 7/8 | — | 152/112/180/289/283s / — | gone 2026-12-06 (weights deleted). Optimum t0.0 |
+| `qwen4-uncensored` (AD-Q4_K_M + LoRA) | v3 / v2 | 12→14/13→12/14→12/12→12/13→13 (64→63) | 3/5 | — | 143/128/196/289/307s / — | gone 2026-12-06 (weights deleted; symlink now dangling) |
+| `agents-a1-abliterated-35b` (Huihui Q4_K) | v2 | 24/23/21 | 4/5 | 26.7 | 1.7m / — | weights absent (undocumented). Vacuous 24; run2 dead |
+| `bonsai-2.5` | v2 | 24/23/22 scr, 24×3 locked | 3/5 | 27.0 | 7.7m / — | weights absent (undocumented). Byte-identical replays; dead pre-start + JS bug |
+| `inkling-2-mini-ud-q4kxl` | v1 | 21/24 ×3 | — | — | — / — | weights absent (undocumented). Lost to IQ3_S on speed and VRAM |
+| `inkling-2-mini-ad-q4k` | v1 | — | 18/19 | — | — / 612s | weights absent (was "kept on disk"). 37.3 tok/s @8K; too slow |
+| `caveling-2-mini` (Q4_K_M) | v2 | 25/25/23 scr, 25×3 | 4/8 | 29.0 | 5.9m / — | only GSQ remains. Perfect Archie, broken game (`start_day`) |
+| `occamy-1.0-35b-i1` | v2 | 23/22/24 scr, 21×3 | 5/8 | 26.3 | 2.7m / — | weights absent (undocumented). Unreadable text soup; never reaches 24 |
+| `occamy-1.0-35b-apex-i-miniplus-v2.1` | v2 | 22/23/21 scr, 21/22/19 | 6/7 | 26.7 | 2.4m / — | effectively gone (symlink at `Downloads/` root, no file). 15.1 GB for no gain; run3 leaked prose |
 
-"Undocumented" means no recorded removal date — the weights are simply absent
-on the 2026-12-06 disk audit. Scores above are the last recorded values, kept
-for the record; none of these models can be rerun.
-
+Combined exists only for v2 rows (Archie locked + WebGame under one protocol); v1/v3 rows predate it. "—" = not recorded in old history. Scores are the last recorded values, kept for the record; none of these models can be rerun.
 ### Tools — native tool calling (v2)
 
 Protocol: [README](benchmarks/aiva/aiva_tools_eval/v2/README.md) — 4 workflows
