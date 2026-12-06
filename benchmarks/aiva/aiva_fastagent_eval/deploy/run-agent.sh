@@ -7,7 +7,8 @@ set -Eeuo pipefail
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 MODEL_DIR="$1"; shift
 NAME="smol-agent-llama"
-MODEL_HOST_PATH="/home/oppa-ai/AGi/models/SmolLM2-135M-Instruct-Q4_K_M.gguf"
+AGI_ROOT="${AGI_ROOT:-$HOME/AGi}"
+MODEL_HOST_PATH="$AGI_ROOT/models/SmolLM2-135M-Instruct-Q4_K_M.gguf"
 PORT="${SMOL_PORT:-8080}"
 
 if [ ! -d "$HERE/$MODEL_DIR" ]; then
@@ -25,7 +26,7 @@ if ! docker ps --format '{{.Names}}' | grep -qx "$NAME"; then
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   docker run -d --name "$NAME" --gpus all \
     -p "127.0.0.1:${PORT}:8080" \
-    -v /home/oppa-ai/AGi/models:/models:ro \
+    -v "$AGI_ROOT/models:/models:ro" \
     ghcr.io/ggml-org/llama.cpp:server-cuda \
     -m /models/SmolLM2-135M-Instruct-Q4_K_M.gguf \
     --alias smol --host 0.0.0.0 --port 8080 \
@@ -41,4 +42,4 @@ for i in $(seq 1 60); do
 done
 
 SMOL_BASE_URL="http://127.0.0.1:${PORT}" SMOL_MODEL="smol" \
-  /home/oppa-ai/AGi/AIVA/.venv/bin/python "$HERE/$MODEL_DIR/agent.py" "$@"
+  "$AGI_ROOT/AIVA/.venv/bin/python" "$HERE/$MODEL_DIR/agent.py" "$@"
