@@ -63,8 +63,6 @@ python benchmarks/aiva/aiva_archie_eval/v3/m1/archie_eval.py \
 
 | Model | Archie optimum temp | Notes |
 |---|---|---|
-| `qwen4` | 0.0 (M1 screen pick) | full sweep t0/t07/t10 + opt |
-| `qwen4-uncensored` | 0.7 | full sweep t0/t07/t10 + opt |
 | `agents-a1-apex` | 0.0 | full sweep t0/t07/t10 + opt |
 | `occamy-1.0-apex` (alias `occamy-apex`) | 0.0 | full sweep t0/t07/t10 + opt |
 | `occamy-ornith` | 0.7 | known-temp single run |

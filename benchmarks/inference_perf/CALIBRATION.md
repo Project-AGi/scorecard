@@ -302,8 +302,6 @@ Rejected sweeps are retained under `results/reject/`.
 
 | Model | Preset (winner) | 16K prefill/decode/TTFT @VRAM | 129K (q4) | 256K (q4) | Notes |
 |---|---|---:|---:|---:|---|
-| qwen4-35b-a3b | chunk=4096 short=32 spec=ngram-mod n=8 mtp=1 vrm=512 dev=0 kv=q4 | 70 / 1244 / 6.7s @10862 | 50 / 628 @10798 | 39 / 407 @11054 | censored locked |
-| qwen4-35b-a3b-uncensored | chunk=4096 short=32 spec=ngram-mod n=8 mtp=1 vrm=512 dev=0 kv=q4 (T2-hybrid) | 89 / 1325 / 6.2s @11182 | 57 / 651 @11022 | 47 / 418 @11054 | over cross-q4 (61/1270, 49/648, 41.5/441/584.8s); +33s TTFT@256K but dominates decode |
 | agents-a1-apex (A, own) | chunk=4096 short=32 spec=ngram-mod n=8 mtp=2 vrm=512 dev=0 kv=f16 | 120.7 / 1523 / ~5.4s @11118 | 57.7 / 749 @11068 | 32.3 / 468 @10844 | Q6 confirmed (218 Q6_K + 131 Q8_0 + 63 IQ4_XS + 1 Q4_K); beats ornithB-on-apex |
 | agents-a1 (non-apex) | chunk=4096 short=32 spec=ngram-simple n=12 mtp=0 vrm=512 dev=0 kv=f16 | 106 / 1927 / 4.3s @11400 | 49.7 / 846 @11094 | 32.2 / 528 @11094 | baseline claim 144.77/2270 withdrawn (surviving partial 84.6/538) |
 | occamy-ornith (B) | chunk=4096 short=32 spec=ngram-simple n=12 mtp=512 dev=0 kv=f16 | 105.3 / 1892 / 4.3s @11382 | 54 / 897 @11086 | 33.8 / 552 @11310 | |
@@ -313,8 +311,6 @@ Rejected sweeps are retained under `results/reject/`.
 Open: KV f16→q4 flip still possible for apex-A/agents-a1/ornith/occamy-apex (qwen4+cyber precedent). Swift 1.5.2 decode collapse accepted (~32 vs ~86 on 1.4.5); full re-sweep only if elected idle finalist.
 
 ### Archie v3 128K temp-sweep (2026-12-05, rescored M1–M4)
-- qwen4 **t0.0 = 70/79** (14/13/15/16/12) — optimum. t1.0 = 66/79 (M4 drops 16→12) **NO-GO**.
-- qwen4-uncensored t0.7 = 63/79 baseline; t1.0 = 63/79 but worse shape (M4 10 vs 12, M5 11 vs 12, M4 403s) **NO-GO** vs t07. t0.0 head-to-head queued (also confounded by quant AD-Q4_K_M vs UD-Q4_K_XL).
 - M1–M4 rescored from saved artifacts with fixed extractors (M2 recovered 1/14 → 12–14 everywhere; M4 browser checks rerun). M5 unchanged. No regeneration.
 
 ### WebGame v2 harness-fix rescore (PR #50 phase-wait, 2026-12-05)
