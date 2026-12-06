@@ -192,11 +192,25 @@ def main():
     orig_htmls = list(args.input.glob('*.html'))
     # Skip screenshots: the full-page artifact is the largest HTML.
     orig_htmls = [p for p in orig_htmls if p.suffix == '.html']
+    # Suite-own artifact only: a WebGame results dir holds restaurant +
+    # pacman + hero artifacts, and largest-bytes would grab whichever game
+    # is biggest (usually hero) instead of the suite under repair.
+    if args.suite == 'restaurant':
+        orig_htmls = [p for p in orig_htmls
+                      if not (p.name.endswith('-hero.html')
+                              or p.name.endswith('-pacman.html'))]
+        rep_paths = [p for p in args.input.glob('*.checks.json')
+                     if not (p.name.endswith('-hero.checks.json')
+                             or p.name.endswith('-pacman.checks.json'))]
+    else:
+        rep_paths = list(args.input.glob('*.checks.json'))
     if not orig_htmls:
-        ap.error(f'no .html in {args.input}')
+        ap.error(f'no suite .html in {args.input}')
+    if not rep_paths:
+        ap.error(f'no suite .checks.json in {args.input}')
     orig_html = max(orig_htmls, key=lambda p: p.stat().st_size).read_text()
-    orig_report = json.loads(next(args.input.glob('*.checks.json')).read_text())
-    orig_passed, orig_total = orig_report.get('passed'), orig_report.get('total')
+    orig_report = json.loads(sorted(rep_paths)[0].read_text())
+    filed_passed, filed_total = orig_report.get('passed'), orig_report.get('total')
     failed0 = [c for c in orig_report.get('checks', []) if not c.get('ok')]
     if not failed0:
         ap.error('input already passes everything; nothing to repair')
@@ -205,6 +219,16 @@ def main():
                             SCOREBOARD / 'aiva_archie_eval/v2/archie_eval.py')
     started = time.perf_counter()
     html, turns_used = orig_html, 0
+    # Same-ruler orig: re-score the input with this run's checker. The filed
+    # report may come from a different suite revision (e.g. v3 archie /18 vs
+    # this run's v2-derived /25), which would make orig->final deltas mix
+    # rulers. The turn loop below re-checks with the same function, so the
+    # turn-1 fresh score is the only comparable baseline.
+    tmp0 = args.output / '_turn0_current.html'
+    tmp0.write_text(html)
+    cur0 = run_checks(suite_mod, html, tmp0)
+    orig_passed = sum(1 for c in cur0 if c.get('ok') is True)
+    orig_total = len(cur0)
     history = []
     for turn in range(1, args.turns + 1):
         # Re-check current html so the failure list is always fresh.
@@ -284,6 +308,7 @@ def main():
     report = {'label': args.label, 'model': args.model, 'suite': args.suite,
               'input': str(args.input),
               'orig_passed': orig_passed, 'orig_total': orig_total,
+              'filed_passed': filed_passed, 'filed_total': filed_total,
               'orig_failed': [c['name'] for c in failed0],
               'turns_allowed': args.turns, 'turns_used': turns_used,
               'history': history,
