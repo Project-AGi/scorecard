@@ -337,5 +337,65 @@ class TestHelpers(unittest.TestCase):
         self.assertFalse(FA._word_present("deliverables are ready", "live"))
 
 
+class UnwrapTests(unittest.TestCase):
+    """_unwrap_document(): the saved file is the document the model wrote.
+
+    Regression: qwen4 128K M2 (2026-12-05) — the model wrote a 12KB README
+    and the runner saved the 345-byte ```sh install snippet from inside
+    it, because the old fence search took the first fenced block and its
+    "# " guard matched shell comments. The fast-agent runner had the
+    identical extraction, so a FASTAGENT.md with a fenced tool section
+    would collapse the same way.
+    """
+
+    def test_raw_markdown_with_inner_code_block_returns_full_text(self):
+        # The fast-agent shape: a ```python tool block whose `# ...`
+        # comments look like headings. The whole document must survive.
+        body = FILLER * 3
+        md = f"""# Fast-agent work
+
+{body}
+
+## 4. Build a tool
+
+The tool converts times between zones.
+
+```python
+from datetime import datetime
+# 1. Parse the input time in the source zone
+# 2. Convert it to the target zone
+def convert_tz(t):
+    return t
+```
+
+## 5. MCP connection
+
+{body}
+
+The client connects to the MCP endpoint and calls lookup_inventory.
+"""
+        self.assertEqual(FA._unwrap_document(md), md.strip())
+        self.assertIn("## 5. MCP connection", FA._unwrap_document(md))
+
+    def test_whole_doc_wrapped_in_markdown_fence_unwraps(self):
+        body = FILLER * 3
+        doc = f"# Fast-agent work\n\n{body}\n\n## 1. Short coding task\n\n{body}\n"
+        self.assertEqual(FA._unwrap_document(f"```markdown\n{doc}```"),
+                         doc.strip())
+
+    def test_short_intro_then_fenced_doc_unwraps(self):
+        body = FILLER * 3
+        doc = f"# Fast-agent work\n\n{body}\n\n## 1. Short coding task\n\n{body}\n"
+        text = f"Here is the FASTAGENT.md:\n```markdown\n{doc}```"
+        self.assertEqual(FA._unwrap_document(text), doc.strip())
+
+    def test_lone_shell_block_is_not_the_document(self):
+        # A bare ```sh snippet is not a document — return it as-is rather
+        # than presenting the snippet as the file.
+        text = "```sh\n./setup.sh\n# 1. Set up the project\n./launch.sh\n```"
+        self.assertEqual(FA._unwrap_document(text), text.strip())
+
+
+
 if __name__ == "__main__":
     unittest.main()
