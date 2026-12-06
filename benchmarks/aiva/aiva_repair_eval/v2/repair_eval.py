@@ -186,7 +186,7 @@ def main():
         run_checks = check_archie
     else:
         suite_mod = load_module('restaurant_transport',
-                                SCOREBOARD / 'aiva/aiva_webgame_eval/v2/restaurant_eval.py')
+                                SCOREBOARD / 'aiva_webgame_eval/v2/restaurant/restaurant_eval.py')
         run_checks = check_restaurant
 
     orig_htmls = list(args.input.glob('*.html'))

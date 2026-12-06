@@ -1,0 +1,276 @@
+Let me analyze the failed checks:
+
+1. `browser_zero_errors: zero console errors` - There are console errors. Let me think about what could cause them.
+2. `controls STUCK (step=False, play=False)` - The controls aren't working. step=False, play=False means the step and play buttons aren't advancing state.
+3. `non_blank=True (std=21.46)` - The canvas has content (non-blank), std=21.46 suggests some pixel variation.
+4. `motion=True (2.18% pixels changed)` - There's motion on the canvas, meaning packets are animating when they shouldn't be (at rest, the canvas should be blank).
+5. `has_content=True (svg=1 rects=0 circles=0 paths=20)` - SVG has 1 element (the main svg), 20 paths (the connections).
+6. `step: '' -> ''` - Step button click doesn't change state.
+7. `play: '' -> ''` - Play button click doesn't change state.
+
+The main issues:
+1. Controls stuck - step and play don't advance state.
+2. Motion on canvas when it should be still.
+3. Console errors.
+
+Let me look at the code more carefully.
+
+The `goToStage` function uses `requestAnimationFrame` for packet animation. The issue with `animatePackets` is that it uses `requestAnimationFrame` recursively, which means the canvas is always being cleared and redrawn. But when there are no packets, it just clears the canvas - that should be fine (blank).
+
+Wait, the issue is that `animatePackets` is running continuously via `requestAnimationFrame`, even when there are no packets. The canvas gets cleared each frame, so it should be blank. But `non_blank=True (std=21.46)` suggests there's some content. Hmm, maybe the issue is that the animation loop is running and causing some rendering.
+
+Actually, let me re-read the check: `motion=True (2.18% pixels changed)`. This means 2.18% of pixels changed between frames. If the canvas is being cleared every frame, the pixels shouldn't change (they're all the same clear color). Unless... the canvas isn't being cleared properly, or there's something else.
+
+Wait, the real issue might be that the animation loop is running even when paused, causing the canvas to render. But the canvas is cleared each frame... Let me think.
+
+Actually, the main issue is probably the `requestAnimationFrame` loop. When the page loads, `init()` starts the animation loop with `requestAnimationFrame`. This loop runs continuously, calling `animatePackets` which clears the canvas and redraws packets. Even with no packets, it clears the canvas each frame.
+
+But the check says `motion=True (2.18% pixels changed)` - this means pixels are changing. If the canvas is being cleared to transparent (default) each frame, and there are no packets, the canvas should be fully transparent (blank). But maybe the issue is that the canvas is being redrawn with the same content, and the check is comparing frames...
+
+Actually, let me focus on the "controls STUCK" issue first, as that's the most critical.
+
+Looking at the step button handler:
+```javascript
+btnStep.addEventListener("click", (e) => {
+  e.preventDefault();
+  isPlaying = false;
+  clearTimeout(playTimer);
+  playTimer = null;
+  stepForward();
+});
+```
+
+And `stepForward`:
+```javascript
+function stepForward(){
+  if(currentStage < FLOW.length - 1){
+    goToStage(currentStage + 1);
+  }
+}
+```
+
+This looks correct. `currentStage` starts at -1, so `stepForward()` should call `goToStage(0)`.
+
+Wait, let me check `goToStage`:
+```javascript
+function goToStage(idx){
+  if(idx < 0 || idx >= FLOW.length) return;
+  ...
+}
+```
+
+idx=0 is valid (0 >= 0 and 0 < 17). So it should work.
+
+Hmm, let me think about what could cause console errors. 
+
+One issue: in `layout()`, `svgEl` and `canvasEl` are declared as `let` at the top level, but they're also being assigned inside `layout()`. The issue is that `svgEl` and `canvasEl` are declared with `let` at the module scope, so they should be accessible. But wait, in `layout()`, they're assigned with `svgEl = document.getElementById("flow-svg")` - this should work since they're declared with `let` at the top level.
+
+Actually, let me look at the `animatePackets` function more carefully:
+
+```javascript
+function animatePackets(dt){
+  if(!ctx || !canvasEl) return;
+  ...
+  animFrame = requestAnimationFrame((t) => {
+    const dt = Math.min(t - lastTime, 33);
+    lastTime = t;
+    animatePackets(dt);
+  });
+}
+```
+
+The issue here is that `lastTime` is captured in the closure. When the animation loop starts in `init()`:
+```javascript
+lastTime = performance.now();
+if(!animFrame){
+  animFrame = requestAnimationFrame((t) => {
+    lastTime = t;
+    animatePackets(16);
+  });
+}
+```
+
+Then `animatePackets(16)` is called, which sets up the next `requestAnimationFrame`. This should work.
+
+But wait, there's a subtle issue. The `animatePackets` function is called with `dt=16` initially, but then it schedules the next frame with `dt = Math.min(t - lastTime, 33)`. The `lastTime` is updated inside the rAF callback. This should be fine.
+
+Let me think about the console errors. What could cause them?
+
+One potential issue: `containerRect` might be undefined when `layout()` is called. In `init()`, `layout()` is called, which accesses `document.getElementById("canvas-wrap").getBoundingClientRect()`. At this point, the DOM is loaded (DOMContentLoaded or readyState check), so the elements should exist.
+
+Wait, let me check if there's an issue with the `nodeElements` array. In `buildNodes()`, `nodeElements.push(el)` is called. Then in `layout()`, `nodeElements.forEach` is called. This should work.
+
+Let me think about the `centersCache` issue. In `layout()`, after computing centers, `updateCenters()` is called. But `updateCenters()` reads `getBoundingClientRect()` again, which might give different values. This is fine.
+
+Actually, let me look at the connection path drawing. In `layout()`, for each connection, it computes the path `d` attribute. The issue might be with the loop connection:
+
+```javascript
+if(data.cls === "loop"){
+  const mx = (from.x + to.x)/2 + 40;
+  const my = (from.y + to.y)/2;
+  d = `M ${from.x} ${from.y} C ${mx} ${my-30}, ${mx} ${my+30}, ${to.x} ${to.y}`;
+}
+```
+
+This should be fine.
+
+Let me think about what's causing the "controls STUCK" issue. The check says `step: '' -> ''` and `play: '' -> ''`. This means clicking step or play doesn't change the state. 
+
+Oh wait, I think I see the issue. The `goToStage` function uses `setTimeout` for auto-play:
+```javascript
+if(isPlaying && idx < FLOW.length - 1){
+  playTimer = setTimeout(() => {
+    goToStage(idx + 1);
+  }, 1400);
+}
+```
+
+But the issue is that `goToStage` is called synchronously first, and then the setTimeout is set. So the first stage should advance. Let me trace through:
+
+1. User clicks Play
+2. `btnPlay` handler: `isPlaying = true`, `currentStage < 0`, so `goToStage(0)` is called
+3. `goToStage(0)` sets up stage 0, and since `isPlaying` is true and `0 < 16`, sets `playTimer = setTimeout(() => goToStage(1), 1400)`
+4. After 1400ms, `goToStage(1)` is called
+
+This should work. But the check says `step: '' -> ''`. Let me look at the step handler again.
+
+Actually, wait. The check harness might be checking the button's `:active` state or the button's visual state. Let me re-read: "controls STUCK (step=False, play=False)". This might mean that the step and play buttons are not responding to clicks.
+
+Hmm, let me think about this differently. The check says `step: '' -> ''` which means the step button's value (or some attribute) doesn't change. And `play: '' -> ''` means the same for play.
+
+Actually, I think the issue might be that the buttons are using `e.preventDefault()` which might prevent the default click behavior. But `preventDefault()` on a click event shouldn't prevent the click handler from running.
+
+Wait, let me re-read the check more carefully:
+- `browser_zero_errors: zero console errors` - There are console errors
+- `controls STUCK (step=False, play=False)` - Controls are stuck, step=False, play=False
+- `non_blank=True (std=21.46)` - Canvas has content
+- `motion=True (2.18% pixels changed)` - Motion detected
+- `has_content=True (svg=1 rects=0 circles=0 paths=20)` - SVG has content
+- `step: '' -> ''` - Step doesn't change
+- `play: '' -> ''` - Play doesn't change
+
+The `step: '' -> ''` and `play: '' -> ''` might be referring to the button's text content or some data attribute. Let me check...
+
+Actually, I think the check harness is clicking the buttons and checking if the stage indicator changes. If `step: '' -> ''` means the stage indicator doesn't change after clicking step.
+
+Let me think about what could cause the stage indicator not to change. The `goToStage` function updates `stageNum.textContent` and `stageName.textContent`. If `goToStage` is not being called, or if it's being called but the DOM update is not happening...
+
+Wait, I think I might have found the issue. Let me look at the `init()` function:
+
+```javascript
+function init(){
+  buildNodes();
+  buildConnections();
+  layout();
+  
+  lastTime = performance.now();
+  if(!animFrame){
+    animFrame = requestAnimationFrame((t) => {
+      lastTime = t;
+      animatePackets(16);
+    });
+  }
+}
+```
+
+The `layout()` function is called, which sets up `svgEl`, `canvasEl`, `ctx`, and `containerRect`. Then the animation loop starts.
+
+But wait, in `layout()`, `svgEl` is assigned with `let` at the top level. Let me check the variable declarations:
+
+```javascript
+let svgEl, canvasEl, ctx;
+let containerRect;
+let centersCache = [];
+```
+
+These are at the top level, so they should be accessible throughout the module. OK.
+
+Now, let me think about the console errors. What could cause them?
+
+One possibility: `getBoundingClientRect()` might return `null` or throw an error if the element is not in the document. But the elements are in the document.
+
+Another possibility: The `animatePackets` function might be called before `ctx` is set. But `init()` calls `layout()` first, which sets `ctx`, and then starts the animation loop.
+
+Wait, let me check the `animatePackets` function again:
+
+```javascript
+function animatePackets(dt){
+  if(!ctx || !canvasEl) return;
+  ...
+}
+```
+
+If `ctx` is not set, it returns early. But `init()` calls `layout()` first, which sets `ctx`. So this should be fine.
+
+Hmm, let me think about the `motion=True (2.18% pixels changed)` issue. This means the canvas is showing motion even when it should be still. The canvas is cleared each frame, but if the clear color is not fully transparent, or if there's something being drawn...
+
+Actually, wait. The canvas is cleared with `ctx.clearRect(0, 0, canvasEl.width, canvasEl.height)`. This clears to fully transparent (black with alpha 0). If the canvas is being redrawn every frame with no packets, the canvas should be fully transparent. But the check says `motion=True (2.18% pixels changed)`, which means pixels are changing between frames.
+
+Oh! I think I see the issue. The animation loop is running continuously, and even when there are no packets, it's clearing the canvas every frame. If the check harness is comparing frames, the canvas might be clearing and redrawing, causing pixel changes. But `clearRect` should produce the same result each time (fully transparent), so there shouldn't be pixel changes...
+
+Unless the issue is that the canvas is being cleared but the check harness is looking at the canvas content and seeing something. Let me think...
+
+Actually, I think the real issue is that the animation loop is running even when the page is idle. The check might be taking a screenshot and comparing it to a reference. If the canvas is being redrawn every frame, the pixels might change slightly due to anti-aliasing or other factors.
+
+The fix would be to only run the animation loop when there are packets to draw, or when the stage is changing.
+
+Let me also think about the `non_blank=True (std=21.46)` check. This means the canvas has some content (non-blank). The std=21.46 suggests there's some variation in pixel values. If the canvas is being cleared every frame, it should be blank (all zeros). But if the animation loop is running and there are packets being drawn... but there shouldn't be any packets at rest.
+
+Wait, I think the issue is that the animation loop is running continuously, and even when there are no packets, it's clearing the canvas. But `clearRect` should produce a fully transparent canvas. Unless the canvas has a background color set via CSS...
+
+Actually, the canvas has `pointer-events:none` and no background color. So it should be transparent. But the check says `non_blank=True (std=21.46)`. This is confusing.
+
+Let me re-think. Maybe the issue is that the animation loop is running and drawing packets even when it shouldn't. Let me check if there's a packet being spawned at init time...
+
+No, `packets` is initialized as `[]` and only populated when `goToStage` is called. At init, no packets are spawned.
+
+Hmm, but the animation loop is running. Let me check `animatePackets`:
+
+```javascript
+function animatePackets(dt){
+  if(!ctx || !canvasEl) return;
+  ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+  
+  for(let i = packets.length-1; i >= 0; i--){
+    ...
+  }
+  
+  animFrame = requestAnimationFrame((t) => {
+    const dt = Math.min(t - lastTime, 33);
+    lastTime = t;
+    animatePackets(dt);
+  });
+}
+```
+
+So it clears the canvas, then iterates over packets (none at rest), then schedules the next frame. The canvas should be fully transparent after clearRect.
+
+But wait, the check says `non_blank=True (std=21.46)`. If the canvas is fully transparent, the std should be 0. The std=21.46 suggests there's some content.
+
+Oh! Maybe the issue is that the canvas is being cleared but the check harness is looking at the entire `#canvas-wrap` element, not just the canvas. The `#canvas-wrap` has a radial gradient background, and the SVG connections are drawn on the SVG element. So the `non_blank` check might be about the entire container, not just the canvas.
+
+Actually, let me re-read: `non_blank=True (std=21.46)`. This might be checking the canvas element specifically. If the canvas is transparent, the std would be 0 (or close to 0). But std=21.46 suggests there's some content.
+
+Wait, maybe the issue is that the canvas is being cleared but the check harness is comparing two consecutive frames. If the canvas is fully transparent in both frames, there should be no motion. But if the animation loop is running and the canvas is being redrawn... hmm.
+
+Actually, I think the issue might be different. Let me re-read the check:
+- `motion=True (2.18% pixels changed)` - 2.18% of pixels changed between frames.
+
+If the canvas is being cleared every frame with `clearRect`, the pixels should be the same (all transparent). But if the canvas is being cleared and then the check harness is capturing the frame at a different point in the animation cycle...
+
+Actually, I think the real issue is that the animation loop is running continuously, and the check harness is capturing frames. Even though the canvas is being cleared, there might be some anti-aliasing or sub-pixel rendering that causes slight differences.
+
+The fix would be to stop the animation loop when there are no packets and the stage is not changing. Or to use a more efficient animation approach.
+
+Let me think about the "controls STUCK" issue more carefully. 
+
+Actually, I just realized something. The check says `step: '' -> ''` and `play: '' -> ''`. This might be checking the button's `aria-label` or `data-state` attribute, or it might be checking the stage indicator text.
+
+Wait, let me re-read: "controls STUCK (step=False, play=False)". This means step=False and play=False. Maybe it's checking if the `isPlaying` flag is False after clicking play, and if the stage advances after clicking step.
+
+If `step: '' -> ''` means the stage indicator doesn't change after clicking step, then the issue is that `goToStage` is not being called or not updating the DOM.
+
+Let me trace through the step click handler again:
+1. `btnStep.addEventListener("click", ...)` - handler is registered
+2. User clicks step
+3. Handler calls `e.preventDefault()`, sets `isPlaying = false`, clears `playTimer`
