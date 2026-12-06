@@ -1,0 +1,215 @@
+Let me analyze the Aidon codebase snapshot to understand the goal-execution flow. I need to trace the real flow from the user's goal to completion based on the actual code.
+
+Let me trace the main execution path:
+
+1. **User gives a goal** — via `main.py` CLI or WebUI, `GoalRunner.run(goal, spec, research_report, live_actions)`
+2. **Mode selection** — Plan mode (default), Ask mode (interview → verified spec), or Execute mode. The `GoalRunner.__init__` takes `mode`, `question_ask`, `resume_interview`, `clef_client`, etc.
+3. **Interview** (Ask mode) — `InterviewRunner` in `interview.py` interviews user to produce a `Spec` via `spec.py`. `load_attached_spec` can load a spec sheet.
+4. **Research** — `Researcher.research()` in `research.py` does real research with facts and sources. `_make_web_researcher` in runtime.py. `deep_researcher` via `make_deep_researcher`.
+5. **Planning** — `PlanningMixin._plan()` in `planning.py` creates a `Plan` with steps, deliverables, criteria as a DAG. Uses `dag.py` for DAG structure. `dag_from_experience` and `adapt_dag` in `dag.py`/`adapt.py` for recalling past workflows.
+6. **DAG execution** — `DAGExecutor.execute()` in `dag_executor.py` executes the DAG nodes with checkpoints. `PlanRunMixin._execute_plan()` in `plan_run.py`.
+7. **Sandbox execution** — `Sandbox.run()` in `sandbox.py` runs commands in isolated workdir. Tools via `ToolRegistry.call()` in `tools.py`.
+8. **Verification** — `verify_plan()` in `verify.py` checks deliverables against criteria. `budget_currency_criteria`, `requested_exact_content_criteria`, etc.
+9. **Repair** — `repair.py` has repair logic. `MAX_PLAN_REPAIRS` (at most 3 attempts). `PlanRunMixin` handles repair.
+10. **Approval gate** — `ApprovalGate.ask()` in `approval.py` — human decides before live action. Fail-closed on timeout.
+11. **Live execution** — `plan_execution.py` `PlanExecutionMixin` handles live actions. `live_actions` parameter.
+12. **Learning** — `run_finalization.py` `RunFinalizationMixin` persists DAG via `DagStore.learn()`, skills via `skill_lifecycle.py` (candidate → validated → trusted). `learn_cycle.py` for idle self-improvement.
+
+Let me look more carefully at the flow in `GoalRunner.run()`:
+
+From `loop.py`:
+- `GoalRunner.run(self, goal, spec, research_report, live_actions)` — this is the main entry
+- It has mixins: `PlanningMixin`, `PlanExecutionMixin`, `PlanRunMixin`, `ToolDispatchMixin`, `RunFinalizationMixin`, `RunSupportMixin`, `CapabilityInterviewMixin`
+
+The flow based on the README and code:
+
+1. **Goal intake** — User provides goal (CLI/WebUI/WhatsApp/Slack). `main.py` → `GoalRunner.run(goal, ...)`
+2. **Mode selection** — Plan (default) / Ask (interview) / Execute. Determined by `mode` param.
+3. **Interview** (Ask mode) — `InterviewRunner.start_from_message()` → produces `Spec` via `spec.py`. The `spec.verify()` validates.
+4. **Research** — `Researcher.research(question, urls, claims)` fetches facts with sources. Deep research via `make_deep_researcher`.
+5. **Planning** — `PlanningMixin._plan(goal, failure_context, spec, research_context, skill_full, triage_note)` → creates `Plan` with `Plan(steps, deliverables, criteria)`. DAG construction via `dag.py`. Recall past workflows via `dag_store.py` + `adapt.py` (`adapt_dag`, `dag_from_experience`, `compose_dags`).
+6. **Plan validation** — `verify_plan(workdir, deliverables, criteria)` in `verify.py`.
+7. **DAG execution** — `DAGExecutor(dag, run_node, state, run_id).execute()` with checkpoints. Parallel execution via `execute_parallel`.
+8. **Sandbox execution** — Each step runs in `Sandbox` (Modal, Docker, subprocess, VM over SSH). `Sandbox.run(command, env, input_text)`.
+9. **Tool execution** — `ToolRegistry.call(name, args)` in sandbox tools. Plugins via `PluginRegistry.call()`.
+10. **Verification** — `verify_plan()` checks deliverables against criteria (budget, exact content, shopping items).
+11. **Repair loop** — Failed steps repaired, at most `MAX_PLAN_REPAIRS` (3) attempts. `repair.py`.
+12. **Approval** — `ApprovalGate.ask(kind, title, body)` — human reviews one decision card before live action. Fail-closed on timeout.
+13. **Live execution** — `PlanExecutionMixin` executes approved live actions. `live_actions` parameter.
+14. **Finalization/Learning** — `RunFinalizationMixin` persists DAG to `DagStore.learn()`, saves skills through `skill_lifecycle.py` (candidate → validated → trusted), `learn_cycle.py` for idle self-improvement.
+
+Let me also check `plan_execution.py` and `run_finalization.py` signatures... they're in the list but I only have signatures for some. Let me check what I have:
+
+From the snapshot, I have signatures for these files but not all bodies. Let me look at what's available:
+
+Files with signatures in the snapshot:
+- `src/system/main.py` — `main(argv)`
+- `src/system/model_client.py` — `ModelClient.chat()`, etc.
+- `src/system/config.py` — `Config.load()`
+- `src/system/runtime.py` — `_make_memory`, `_make_governor`, `make_deep_researcher`, `_run_sandbox`, `_run_workspace`, `_network_available`
+- `src/agentic/loop.py` — `GoalRunner.__init__`, `GoalRunner.run()`, `run_react()`
+- `src/agentic/interview.py` — `InterviewRunner.start_from_message()`, `load_attached_spec()`
+- `src/agentic/spec.py` — `Spec.verify()`, `parse_spec_sheet()`
+- `src/agentic/research.py` — `Researcher.research()`
+- `src/agentic/planning.py` — `PlanningMixin._plan()`, `_research_and_replan()`
+- `src/agentic/dag.py` — `DAG`, `DAGNode`, `adapt_dag()`, `dag_from_experience()`, `compose_dags()`
+- `src/agentic/adapt.py` — `adapt_experience()`, `adapt_tools_skills()`
+- `src/agentic/dag_executor.py` — `DAGExecutor.execute()`, `resume()`
+- `src/agentic/plan_run.py` — `PlanRunMixin._execute_plan()`
+- `src/agentic/verify.py` — `verify_plan()`, `check_criterion()`
+- `src/agentic/dag_store.py` — `DagStore.learn()`, `save()`, `get()`
+- `src/agentic/learn_cycle.py` — `run_learn_cycle()`
+- `src/agentic/governor.py` — `Governor.check()`, `record()`
+- `src/memory/memory.py` — `Memory.record()`, `recall()`, `promote_to_ltm()`
+- `src/memory/stores.py` — `SQLiteFaissStore`, `QdrantStore`, `InMemoryStore`
+- `src/capabilities/sandbox.py` — `Sandbox.run()`
+- `src/capabilities/tools.py` — `ToolRegistry.call()`
+- `src/capabilities/plugins.py` — `PluginRegistry.call()`, `commit_plugin()`, `preflight_plugin()`
+- `src/capabilities/skill_lifecycle.py` — `LifecycleStore.state()`, `record_success()`, `governor_check()`
+- `src/interface/approval.py` — `ApprovalGate.ask()`
+
+Now let me construct the flow. The key flow-critical path:
+
+1. **Goal intake** (`main.py` → `GoalRunner.run`)
+2. **Mode selection** (Plan/Ask/Execute) — via `mode` param in `GoalRunner.__init__`
+3. **Interview** (Ask mode) — `InterviewRunner.start_from_message()` → `Spec`
+4. **Spec verification** — `Spec.verify()`
+5. **Research** — `Researcher.research()` (with `make_deep_researcher` / `_make_web_researcher`)
+6. **Planning** — `PlanningMixin._plan()` → `Plan` + `DAG`
+7. **DAG adaptation from experience** — `adapt_dag()` / `dag_from_experience()` / `compose_dags()` (via `DagStore.get()`)
+8. **Plan validation** — `verify_plan()`
+9. **DAG execution** — `DAGExecutor.execute()` (with checkpoints)
+10. **Sandbox execution** — `Sandbox.run()` (isolated workdir)
+11. **Tool dispatch** — `ToolRegistry.call()` / `PluginRegistry.call()`
+12. **Verification** — `verify_plan()` / `check_criterion()`
+13. **Repair loop** (failed steps, max 3) — `repair.py`
+14. **Approval gate** — `ApprovalGate.ask()` (human decision, fail-closed)
+15. **Live execution** — `PlanExecutionMixin` (only approved actions)
+16. **Finalization/Learning** — `RunFinalizationMixin` → `DagStore.learn()`, skill lifecycle
+17. **Memory persistence** — `Memory.record()`, `promote_to_ltm()` (SQLite + FAISS → Qdrant)
+
+Let me also consider the decision points:
+- Mode selection (Plan vs Ask vs Execute) — decision diamond
+- Ask mode → Interview → Spec verification — if spec needs more questions, loop back to interview
+- Repair loop — if verification fails, repair (max 3 attempts) — decision diamond
+- Approval gate — human approve/reject, if reject or timeout → fail closed (loop back or terminate)
+- DAG adaptation — recall past experiences, adapt — decision: similar experience found?
+
+Let me design the flow nodes:
+
+1. **Goal Intake** (`main.py` / `GoalRunner.run`) — User provides goal
+2. **Mode Selection** (decision) — Plan / Ask / Execute
+3. **Interview** (`InterviewRunner`) — Ask mode: interview user for details
+4. **Spec Verified** (`Spec.verify`) — Ask mode: spec validated
+5. **Research** (`Researcher.research`) — Web search, facts with sources
+6. **Plan Generation** (`PlanningMixin._plan`) — Create DAG with steps, deliverables, criteria
+7. **Recall & Adapt** (`DagStore` + `adapt_dag`) — Recall past workflows, adapt to new goal
+8. **Plan Validation** (`verify_plan`) — Validate plan criteria
+9. **DAG Execution** (`DAGExecutor.execute`) — Execute DAG nodes with checkpoints
+10. **Sandbox Run** (`Sandbox.run`) — Isolated execution environment
+11. **Tool Dispatch** (`ToolRegistry.call` / `PluginRegistry.call`) — Execute tools
+12. **Verification** (`verify_plan` / `check_criterion`) — Verify deliverables
+13. **Repair Decision** (decision) — Failed steps? Repair (max 3 attempts)
+14. **Approval Gate** (`ApprovalGate.ask`) — Human review, fail-closed on timeout
+15. **Live Execution** (`PlanExecutionMixin`) — Execute approved actions
+16. **Finalization** (`RunFinalizationMixin`) — Persist DAG, learn
+17. **Memory Store** (`Memory.record` / `promote_to_ltm`) — SQLite + FAISS → Qdrant
+18. **Skill Lifecycle** (`skill_lifecycle.py`) — Candidate → Validated → Trusted
+
+Now let me think about the visual design. Dark theme with mint, rose, dark green. Glowing boxes. Clean layout.
+
+Color coding:
+- Mint (#4ECDC4 or similar) — Goal intake, research, planning
+- Rose (#FF6B9D or similar) — User, approval, live execution
+- Dark green (#2D6A4F or #52B788) — Sandbox, verification, execution
+- Accent colors for decision shapes
+
+Let me design the layout. I'll use a vertical flow with some branching. Let me think about the arrangement:
+
+```
+[User: Goal] → [Goal Intake] → {Mode Selection}
+  ├─ Plan (default) → [Research] → [Plan Generation] → [Recall & Adapt] → [Plan Validation] → [DAG Execution] → [Sandbox Run] → [Tool Dispatch] → [Verification] → {Repair?} → [Approval Gate] → [Live Execution] → [Finalization] → [Memory Store] → [Skill Lifecycle] → [Done]
+  ├─ Ask → [Interview] → [Spec Verified] → (merge back)
+  └─ Execute → (skip research/planning?) → merge back
+```
+
+Actually, let me reconsider. The README says:
+1. Choose a mode — Plan (default), Ask (guided interview → verified spec), Execute (straight through)
+2. Research and recall — web search + hybrid recall
+3. Plan — steps, deliverables, criteria as DAG
+4. Sandbox — execute in Modal Sandbox/Docker/subprocess/VM, verify by code, repair failed steps (max 3)
+5. Approve (you) — one decision card before live action
+6. Live — execute only approved, verify, rollback on failure
+7. Learn — persist DAG and new skills
+
+So the flow is:
+1. Goal Intake
+2. Mode Selection (Plan/Ask/Execute)
+3. (Ask mode) Interview → Spec
+4. Research & Recall
+5. Planning (DAG)
+6. Sandbox Execution (with verification + repair loop)
+7. Approval Gate
+8. Live Execution
+9. Learning/Finalization
+
+Let me simplify to a clean flow with decision diamonds and loops:
+
+Node 1: **Goal Intake** (`main.py → GoalRunner.run`) — User gives goal
+Node 2: **Mode Selection** (decision) — Plan / Ask / Execute
+Node 3 (Ask path): **Interview** (`InterviewRunner.start_from_message`) — Interview user
+Node 4 (Ask path): **Spec Verified** (`Spec.verify`) — Verified spec
+Node 5: **Research & Recall** (`Researcher.research` + `DagStore.get`) — Web search + memory recall
+Node 6: **Plan Generation** (`PlanningMixin._plan`) — DAG with steps/deliverables/criteria
+Node 7: **Adapt from Experience** (`adapt_dag` / `compose_dags`) — Recall & adapt past workflows
+Node 8: **Plan Validation** (`verify_plan`) — Validate plan
+Node 9: **DAG Execution** (`DAGExecutor.execute`) — Execute with checkpoints
+Node 10: **Sandbox Run** (`Sandbox.run`) — Isolated execution
+Node 11: **Tool Dispatch** (`ToolRegistry.call` / `PluginRegistry.call`) — Run tools
+Node 12: **Verification** (`verify_plan` / `check_criterion`) — Verify deliverables
+Node 13: **Repair Decision** (decision) — Failed? Repair (max 3)
+Node 14: **Approval Gate** (`ApprovalGate.ask`) — Human decision card
+Node 15: **Live Execution** (`PlanExecutionMixin`) — Approved live actions
+Node 16: **Finalization** (`RunFinalizationMixin`) — Persist & learn
+Node 17: **Memory Store** (`Memory.record` → `promote_to_ltm`) — SQLite+FAISS→Qdrant
+Node 18: **Skill Lifecycle** (`skill_lifecycle`) — Candidate→Validated→Trusted
+
+That's 18 nodes. Let me count stages for the stage indicator. Actually, let me group them into stages:
+
+Stage 1: Goal Intake
+Stage 2: Mode Selection
+Stage 3: Interview (Ask) / Research (Plan/Execute)
+...
+
+Hmm, but the stages should be linear for the stage indicator. Let me think about this differently. The stage indicator shows the current step in the flow. Let me just number the nodes 1-18 and show "Stage N/18: NodeName".
+
+Actually, let me reconsider the flow to make it cleaner. The Ask mode branches off and merges back. Let me handle this with the stage indicator showing the active node.
+
+Let me design the visual layout. I'll create a vertical flow diagram with nodes arranged in a column, with branches going to the side and merging back.
+
+Let me think about the layout more carefully. I'll use a canvas-based or SVG-based approach. Given the requirements (animated packets, controls, tooltips, responsive), I'll use a combination of HTML/CSS for the UI controls and SVG/Canvas for the flow diagram.
+
+Actually, let me use a pure HTML/CSS/JS approach with SVG for the nodes and connectors. I'll position nodes absolutely and draw connectors with SVG paths. Packets will be animated divs or SVG circles moving along the paths.
+
+Let me plan the layout:
+- Title at top
+- Flow diagram in the center
+- Controls at the bottom
+- Legend at the bottom or side
+
+Let me think about the node positions. I'll arrange them in a vertical flow with some horizontal offset for branches.
+
+Let me define the nodes and their positions (in a 1280x800 viewport):
+
+I'll use a coordinate system where the flow goes top to bottom.
+
+Let me create a clean layout:
+
+```
+Row 1 (y=80):   [Node 1: Goal Intake] — centered
+Row 2 (y=160):  [Node 2: Mode Selection] — diamond, centered
+Row 3 (y=240):  Plan path → [Node 3: Research & Recall] — centered
+               Ask path → [Node 3a: Interview] → [Node 3b: Spec Verified] — right side
+Row 4 (y=360):  [Node 4: Plan Generation] — centered
+Row 5 (y=440):  [Node 5: Adapt from Experience] — centered
+Row 6 (y=520):  [Node 
