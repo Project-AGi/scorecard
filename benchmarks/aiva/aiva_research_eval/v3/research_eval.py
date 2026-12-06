@@ -284,6 +284,33 @@ def build_messages(pack: dict, prompt: str) -> list:
                         "image_url": {"url": f"data:image/png;base64,{data}"}})
     return [{"role": "user", "content": content}]
 
+def _unwrap_document(text: str) -> str:
+    """Return the model output as the Markdown document to save.
+
+    Models usually return raw Markdown. Sometimes they wrap the whole
+    document in one ```markdown fence — unwrap that. Never return an
+    inner fenced block: a research report's code example is a ```python
+    block whose `# ...` comments look like headings to a naive fence
+    search, which is how a 12KB README once became a 345-byte shell
+    snippet (qwen4 128K M2, 2026-12-05).
+    """
+    stripped = text.strip()
+    # First ```markdown / ```md / ``` fence — a ```sh block does not count.
+    m = re.search(r"```[ \t]*(markdown|md)?[ \t]*\r?\n", stripped, re.I)
+    if not m:
+        return stripped
+    before = stripped[:m.start()].strip()
+    close = stripped.rfind("```")
+    after = stripped[close + 3:].strip() if close > m.end() else None
+    if len(before) > 200 or after is None or len(after) > 200:
+        return stripped
+    inner = stripped[m.end():close]
+    if len(inner.strip()) < 1000:
+        return stripped
+    if not re.match(r"#{1,6}\s", inner.strip()):
+        return stripped
+    return inner.strip()
+
 
 def complete(base_url: str, model: str, api_key: str, messages: list,
              max_tokens: int, timeout: int, out_dir: Path,
@@ -397,10 +424,7 @@ def complete(base_url: str, model: str, api_key: str, messages: list,
     if think:
         (out_dir / "thinking.txt").write_text(
             think if isinstance(think, str) else json.dumps(think))
-    m = re.search(r"```(?:markdown|md)?\s*(.*?)```", text, re.S | re.I)
-    if m and "# " in m.group(1):
-        return m.group(1).strip()
-    return text.strip()
+    return _unwrap_document(text)
 
 
 def field_checks(pack: dict, text: str) -> list:
