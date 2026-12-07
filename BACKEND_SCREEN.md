@@ -14,7 +14,7 @@ partial historical runs are labeled separately from official benchmark scores.
 
 | Label | Model / build | Size | Intended role | Status | Justification | Quant |
 |---|---|---:|---|---|---|---|
-| `qwen4-ablit-ud-q4kxl` | Qwen4-35B-A3B abliterated (Unsloth SC117 UD-Q4_K_XL) + mmproj (RustingStrata 1.6.1 single-card 161q0 locked: chunk256/simple-n12/mtp0/vrm512/dev0/q4, ctx 16384) | 35B-A3B | Single-card uncensored agentic model | 🔵 Top contender | 76.3 tok/s decode @8K (1295 prefill, 6.35s TTFT, ~11GB 1 GPU). Longctx: 129k 55.5 dec / 624.9s TTFT; 256k 50.9 dec / 1539.1s TTFT. Archie v3 66/79 auto (human pending; temp sweep running, m1 t07 14/18); WebGame v2 6/11 + 4/5 + 18/18 (only full-pass hero); tools v3 20/35 (best of six); research v3 85.1 (weakest — confabulates numbers); repair m4 25/25 in 1 turn. | Unsloth SC117 UD-Q4_K_XL |
+| `qwen4-35b-udq4kxl` | Qwen4-35B-A3B abliterated (Unsloth SC117 UD-Q4_K_XL) + mmproj (RustingStrata 1.6.1 single-card 161q0 locked: chunk256/simple-n12/mtp0/vrm512/dev0/q4, ctx 16384) | 35B-A3B | Single-card uncensored agentic model | 🔵 Top contender | 76.3 tok/s decode @8K (1295 prefill, 6.35s TTFT, ~11GB 1 GPU). Longctx: 129k 55.5 dec / 624.9s TTFT; 256k 50.9 dec / 1539.1s TTFT. Archie v3 66/79 auto (human pending; temp sweep running, m1 t07 14/18); WebGame v2 6/11 + 4/5 + 18/18 (only full-pass hero); tools v3 20/35 (best of six); research v3 85.1 (weakest — confabulates numbers); repair m4 25/25 in 1 turn. | Unsloth SC117 UD-Q4_K_XL |
 | `inkling-2-mini-gsq-iqs3` | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S + mmproj + DSpark (RustingStrata 1.4.5, ctx 16384, dev0,1) | Mini (11.6GB GSQ-RCO IQ3_S) | Fastest Inkling on this rig, single-GPU-able | 🔵 Top contender | 52.6 tok/s decode @8K (chunk256 engine-capped, ngram-simple, dev0,1, f16). Single-GPU: 43.5 tok/s, ~10 GB (frees GPU1). Archie 24/24/24; Web-Game 20/20; tools 12/12; research 96.3. Human review: all 3 pass, mean 4.57. | GSQ-RCO IQ3_S |
 | `caveling-2-mini-gsq` | Caveling-2-Mini GSQ | Mini | Back-end agent for reasoning and game building | 🔵 Top contender | 65.5 tok/s decode @8K (chunk2048, ngram-mod n6, dev0,1, f16), 11.5 GB split. Archie v2 locked 23/23/25 (/25); Web-Game 21/22 (v2, new protocol) — game fully playable, only `#restart-game` times out. Strongest new model; near full-pass on both. Human review: run1 pass (3.86), run2 pass (3.57), run3 pass (3.29). | GSQ-RCO IQ3_S |
 | `swift1.5-qwen3.8-27B` | Swift 1.5 Qwen 3.8 27B GSQ-RCO IQ3_S MTP | 27B | Back-end agent for reasoning, tool calling, and vision | 🟡 Under consideration | Archie 24/24/24; Web-Game 20/20; tools 12/12; research 96.3. Same full-pass quality as Inkling at lower decode speed for vision routing. Human review: all 3 pass, mean 3.86 (motion 5/5; identical artifacts, run2/run3 reuse run1 scores). | UD-IQ3_S |
@@ -66,7 +66,7 @@ not elimination gates.
 - **Agents-A1-abliterated-Q4_K (35B, Huihui)**: `ngram-simple d8 n12, vrm6144, chunk4096, mtp0, short32, kv q8, dev0,1` — `strata-Agents-A1-abliterated-Q4_K-dev0-1.json`
 - **Qwen4-35B-A3B uncensored (AD-Q4_K)**: `ngram-mod n8, vrm512, chunk4096, mtp1, short32, dev 0, kv q4` — 89.5 tok/s @8K (1325 prefill, 6.2s TTFT, ~11.2GB)
 - **JoyFox-Qwen3.6-35B-A3B-RP-Aggressive i1-Q6_K**: `MTP+ngram, vrm512, chunk4096, mtp2, short32` — `strata-JoyFox-Qwen3.6-35B-A3B-RP-Aggressive.i1-Q6_K.json`
-- **Qwen4-35B-A3B abliterated (SC117 UD-Q4_K_XL)**: `ngram-simple n12, vrm512, chunk256, mtp0, short32, dev 0, kv q4` — `qwen4-35b-a3b.toml` (161q0 single-card winner: 76.3 tok/s @8K, 1295 prefill, 6.35s TTFT; mtp1/mtp2 79.3/75.3 rejected — 31s TTFT offload spill; ngram-mod/kvq8/vrm256 rejected)
+- **Qwen4-35B-A3B abliterated (SC117 UD-Q4_K_XL)**: `ngram-simple n12, vrm512, chunk256, mtp0, short32, dev 0, kv q4` — `qwen4-35b-udq4kxl.toml` (161q0 single-card winner: 76.3 tok/s @8K, 1295 prefill, 6.35s TTFT; mtp1/mtp2 79.3/75.3 rejected — 31s TTFT offload spill; ngram-mod/kvq8/vrm256 rejected)
 - **Qwen4-35B-A3B**: `ngram-mod n8, vrm512, chunk4096, mtp1, short32, dev 0, kv q4` — 69.8 tok/s @8K (1244 prefill, 6.7s TTFT, ~10.9GB)
 - **Caveling 2 Mini GSQ-RCO IQ3_S**: `ngram-mod n6, vrm512, chunk2048, mtp0, short32, dev0,1, kv f16` — `caveling-gsq-rco.toml` (65.5 tok/s @8K; ngram-simple 52.3, vrm256 62.2, n8/n16 59.4/54.1, kvq8 51.4, DSpark 42.7 rejected)
 - **Inkling-2-Mini-GSQ-RCO-IQ3_S (Unbound Uncensored v3.1)**: `ngram-simple, vrm128, chunk256 (engine-capped), mtp0, short32, dev0,1, kv f16` — `inkling-2-mini-gsq-iqs3` (52.6 tok/s @8K; DSpark-draft rejected 28.5; single-GPU 43.5 @8K)
@@ -112,7 +112,7 @@ Caveling-GSQ, Cyber-Tiel, and Occamy-Ornith were calibrated with ngram-mod
 (n16 on Ornith, n6 on the others); Caveling 2 Mini uses ngram-simple.
 Cyber-Tiel's and Ornith's native MTP heads both lost to ngram-mod. RustingStrata versions: 1.4.5 for
 Inkling/MiniPlus/Agents-A1 and all four new calibrations, 1.4.2 for the rest;
-Bonsai is llama.cpp. Qwen4-ablit longctx (locked 161q0 shape, q4, dev 0):
+Bonsai is llama.cpp. Qwen4-35b-udq4kxl longctx (locked 161q0 shape, q4, dev 0):
 129k pt/131072 ctx — TTFT 624.9s, prefill 206.6, decode 55.5 (n=2);
 256k pt/262144 ctx — TTFT 1539.1s, prefill 167.8, decode 50.9 (n=2).
 
@@ -293,7 +293,7 @@ full scenario. Cross-model rows are not comparable to own-failure rows.
 
 > 128K finals live in the suite roster
 > ([RESULTS.md](benchmarks/aiva/aiva_repair_eval/v2/RESULTS.md)): only
-> cyber-tiel and qwen4-ablit fully recover (archie-m4 25/25, 1 turn each);
+> cyber-tiel and qwen4-35b-udq4kxl fully recover (archie-m4 25/25, 1 turn each);
 > restaurant repair is 0-for-6. **Artifact hygiene:** several m4 finals are
 > wrapped in contract-violating prose (cyber-tiel ships ~1,390 trailing lines;
 > ornith's file contains no HTML at all) — scores unaffected, but no human

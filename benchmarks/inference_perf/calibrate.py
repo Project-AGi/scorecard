@@ -58,6 +58,9 @@ HOME_DIR = Path.home()
 CACHE_DIR = HOME_DIR / ".cache" / "rustingstrata-calib"
 MOUNTS = [
     f"{AGI_ROOT / 'models' / 'rustingstrata'}:/opt/agi/models/rustingstrata:ro",
+    # Mount full AGi models dir at host path so presets can reference
+    # AGi/models/<symlink>/... and resolve through mounted targets.
+    f"{AGI_ROOT / 'models'}:{AGI_ROOT / 'models'}:ro",
     "/opt/agi/models:/opt/agi/models:ro",
     f"{HOME_DIR / 'Downloads' / 'models'}:{HOME_DIR / 'Downloads' / 'models'}:ro",
     f"{CACHE_DIR}:/cache:rw",
