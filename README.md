@@ -9,7 +9,8 @@ arguments, outputs, protocol, and scoring.
 
 ### Model and capability baselines
 
-- [Inference performance](benchmarks/inference_perf/README.md): streaming prefill/decode speeds, first-token latency, RAM/VRAM, and file sizes for llama.cpp or RustingStrata.- [BFCL](benchmarks/official/bfcl/README.md): official BFCL V4 across single-turn, multi-turn, live, agentic, and format-sensitivity tracks; AIVA's memory adapter is separate.
+- [Inference performance](benchmarks/inference_perf/README.md): streaming prefill/decode speeds, first-token latency, RAM/VRAM, and file sizes for llama.cpp or RustingStrata.
+- [BFCL](benchmarks/official/bfcl/README.md): official BFCL V4 across single-turn, multi-turn, live, agentic, and format-sensitivity tracks; AIVA's memory adapter is separate.
 - [Companion safety](benchmarks/companion_safety/README.md): INTIMA and AICompanionBench readiness and artifact requirements.
 - [EQ-Bench and Creative Writing](benchmarks/official/eqbench/README.md): pinned v4 and v3 protocols; historical v2 results remain labeled separately.
 - [EvalPlus](benchmarks/official/evalplus/README.md): HumanEval+ and MBPP+ code-generation correctness.
