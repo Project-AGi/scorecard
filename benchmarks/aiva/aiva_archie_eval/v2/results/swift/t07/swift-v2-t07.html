@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>How Grace Works — AIVA PC Companion Runtime</title>
+<style>
+  :root{
+    --bg:#0c111e; --panel:#141b2e; --panel2:#1a2340; --ink:#e8eefc;
+    --muted:#8fa0c2; --cyan:#4dd0e1; --green:#66e0a3; --amber:#ffb74d;
+    --purple:#b39ddb; --red:#ef5350; --line:#3a4a6b;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  html,body{background:var(--bg); color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  body{padding:18px 22px 26px;}
+  header{display:flex; align-items:baseline; gap:14px; margin-bottom:10px; flex-wrap:wrap;}
+  header h1{font-size:26px; font-weight:700; letter-spacing:.3px;}
+  header h1 .accent{color:var(--cyan);}
+  header .sub{color:var(--muted); font-size:14px;}
+  .controls{display:flex; align-items:center; gap:10px; margin:10px 0 12px; flex-wrap:wrap;}
+  button{
+    background:var(--panel2); color:var(--ink); border:1px solid #2c3a5e;
+    border-radius:8px; padding:8px 16px; font-size:14px; font-weight:600;
+    cursor:pointer; transition:background .15s, transform .05s;
+  }
+  button:hover{background:#233052;}
+  button:active{transform:translateY(1px);}
+  button.primary{background:#134e5e; border-color:#2b8ba3;}
+  button.primary:hover{background:#17606f;}
+  .stagebox{
+    margin-left:auto; background:var(--panel); border:1px solid #2c3a5e;
+    border-radius:8px; padding:8px 14px; font-size:14px; font-weight:600;
+    color:var(--cyan); min-width:280px; text-align:center;
+  }
+  .progress{height:6px; background:#1c2440; border-radius:3px; overflow:hidden; margin-bottom:12px;}
+  .progress .fill{height:100%; width:0%; background:linear-gradient(90deg,var(--cyan),var(--green)); border-radius:3px;}
+  .stagebar{display:flex; gap:4px; margin-bottom:12px; flex-wrap:wrap;}
+  .stagechip{
+    flex:1 1 100px; min-width:96px; text-align:center; font-size:10.5px; font-weight:600;
+    color:var(--muted); background:var(--panel); border:1px solid #232e4e;
+    border-radius:6px; padding:5px 4px; transition:all .2s;
+  }
+  .stagechip.on{color:#0c111e; background:var(--cyan); border-color:var(--cyan);}
+  .stagechip.done{color:var(--green); border-color:#2e5a45;}
+  .canvaswrap{background:var(--panel); border:1px solid #232e4e; border-radius:14px; padding:8px;}
+  svg{display:block; width:100%; height:auto;}
+  .legend{
+    display:flex; gap:22px; flex-wrap:wrap; margin-top:12px; padding:10px 14px;
+    background:var(--panel); border:1px solid #232e4e; border-radius:10px;
+    font-size:12.5px; color:var(--muted); align-items:center;
+  }
+  .legend .item{display:flex; align-items:center; gap:7px;}
+  .dot{width:11px; height:11px; border-radius:50%; display:inline-block;}
+  .caption{margin-top:10px; font-size:12.5px; color:var(--muted); text-align:center;}
+  .caption b{color:var(--ink);}
+  .node rect.body{fill:var(--panel2); stroke:#31406a; stroke-width:1.5; transition:stroke .2s, filter .2s;}
+  .node .name{fill:var(--ink); font-size:13px; font-weight:700; text-anchor:middle;}
+  .node .desc{fill:var(--muted); font-size:9.5px; text-anchor:middle;}
+  .node.active rect.body{stroke:var(--cyan); stroke-width:2.5; filter:drop-shadow(0 0 7px rgba(77,208,225,.75));}
+  .node.active .name{fill:#ffffff;}
+  .wire{stroke:var(--line); stroke-width:2.5; fill:none;}
+  .wire.ret{stroke:#2e5a45;}
+  .wire.branch{stroke:#5a4a7a; stroke-width:2; stroke-dasharray:5 4;}
+  .connlabel{fill:var(--muted); font-size:9.5px; text-anchor:middle;}
+  .tag{fill:#0c111e; font-size:8.5px; font-weight:700; text-anchor:middle;}
+  .tagbox{fill:var(--amber); opacity:.9;}
+  .tagbox.p{fill:var(--purple);}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>How <span class="accent">Grace</span> Works</h1>
+  <span class="sub">AIVA PC companion runtime — live request pipeline</span>
+</header>
+
+<div class="controls">
+  <button id="btnPlay" class="primary">▶ Play</button>
+  <button id="btnRestart">⟲ Restart</button>
+  <button id="btnStep">⏭ Step</button>
+  <div class="stagebox" id="stageBox">Stage 1/9: User input</div>
+</div>
+<div class="progress"><div class="fill" id="progFill"></div></div>
+<div class="stagebar" id="stageBar"></div>
+
+<div class="canvaswrap">
+<svg id="scene" viewBox="0 0 1280 640" role="img" aria-label="Grace pipeline diagram">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#5a6d96"/>
+    </marker>
+    <marker id="arrG" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#66e0a3"/>
+    </marker>
+  </defs>
+
+  <!-- ===== wires (behind nodes) ===== -->
+  <g id="wires">
+    <path class="wire" d="M87 250 H1203" marker-end="url(#arr)"/>
+    <path class="wire branch" d="M831 292 V428" marker-end="url(#arr)"/>
+    <path class="wire branch" d="M1017 292 V428" marker-end="url(#arr)"/>
+    <path class="wire branch" d="M1017 294 L1150 424" marker-end="url(#arr)"/>
+    <path class="wire branch" d="M1017 292 L1180 348" marker-end="url(#arr)"/>
+    <path class="wire ret" d="M1203 292 V575 H87 V296" marker-end="url(#arrG)"/>
+    <text class="connlabel" x="645" y="240">request path</text>
+    <text class="connlabel" x="645" y="596" fill="#66e0a3">response path (same chain, back to WebUI)</text>
+    <text class="connlabel" x="856" y="365" text-anchor="start">8-turn window</text>
+    <text class="connlabel" x="1042" y="365" text-anchor="start">sidecar calls</text>
+  </g>
+
+  <!-- ===== stage 1: USER ===== -->
+  <g class="node" id="n-user">
+    <title>User — speaks or types in the browser</title>
+    <rect class="body" x="12" y="208" width="150" height="84" rx="12"/>
+    <circle cx="87" cy="238" r="11" fill="none" stroke="#4dd0e1" stroke-width="2.5"/>
+    <path d="M68 266 Q68 250 87 250 Q106 250 106 266" fill="none" stroke="#4dd0e1" stroke-width="2.5" stroke-linecap="round"/>
+    <text class="name" x="87" y="281">User</text>
+    <text class="desc" x="87" y="312">speaks / types in the browser</text>
+  </g>
+
+  <!-- ===== stage 2: WebUI ===== -->
+  <g class="node" id="n-webui">
+    <title>Console WebUI — browser-local appearance prefs; runtime config read-only</title>
+    <rect class="body" x="198" y="208" width="150" height="84" rx="12"/>
+    <rect x="248" y="228" width="54" height="34" rx="4" fill="none" stroke="#4dd0e1" stroke-width="2.5"/>
+    <path d="M258 238 h34 M258 246 h26 M258 254 h30" stroke="#4dd0e1" stroke-width="2" stroke-linecap="round"/>
+    <rect x="270" y="264" width="10" height="5" fill="#4dd0e1"/>
+    <text class="name" x="273" y="281">Console WebUI</text>
+    <text class="desc" x="273" y="312">appearance prefs local · config read-only</text>
+  </g>
+
+  <!-- ===== stage 3: rosbridge ===== -->
+  <g class="node" id="n-rosbridge">
+    <title>rosbridge — WebSocket bridge at 127.0.0.1:9090</title>
+    <rect class="body" x="384" y="208" width="150" height="84" rx="12"/>
+    <path d="M432 258 Q459 226 486 258" fill="none" stroke="#4dd0e1" stroke-width="2.5"/>
+    <path d="M432 258 V268 M459 236 V268 M486 258 V268" stroke="#4dd0e1" stroke-width="2.5"/>
+    <path d="M426 270 H492" stroke="#4dd0e1" stroke-width="2.5" stroke-linecap="round"/>
+    <text class="name" x="459" y="281">rosbridge</text>
+    <text class="desc" x="459" y="312">WebSocket · 127.0.0.1:9090</text>
+  </g>
+
+  <!-- ===== stage 4: telepathy ===== -->
+  <g class="node" id="n-telepathy">
+    <title>telepathy_receptor — ROS 2 adapter node</title>
+    <rect class="body" x="570" y="208" width="150" height="84" rx="12"/>
+    <circle cx="645" cy="232" r="5" fill="#4dd0e1"/>
+    <path d="M645 238 V262" stroke="#4dd0e1" stroke-width="2.5"/>
+    <path d="M631 224 A18 18 0 0 1 659 224 M625 218 A26 26 0 0 1 665 218" fill="none" stroke="#4dd0e1" stroke-width="2" stroke-linecap="round"/>
+    <text class="name" x="645" y="281">telepathy_receptor</text>
+    <text class="desc" x="645" y="312">ROS 2 adapter node</text>
+  </g>
+
+  <!-- ===== stage 5: interactive engine ===== -->
+  <g class="node" id="n-engine">
+    <title>Interactive conversation engine — persona (SOUL.md) + user profile (USER.md)</title>
+    <rect class="body" x="756" y="208" width="150" height="84" rx="12"/>
+    <path d="M812 246 Q806 230 820 228 Q824 216 838 220 Q852 216 854 230 Q866 234 858 246 Q864 256 850 258 Q844 266 832 260 Q818 264 816 252 Q806 250 812 246 Z"
+          fill="none" stroke="#4dd0e1" stroke-width="2.5"/>
+    <path d="M824 238 Q832 232 840 238 M822 248 Q832 242 846 246" fill="none" stroke="#4dd0e1" stroke-width="1.8" stroke-linecap="round"/>
+    <rect x="766" y="264" width="46" height="14" rx="3" fill="none" stroke="#8fa0c2" stroke-width="1"/>
+    <text class="tag" x="789" y="274" fill="#8fa0c2">SOUL.md</text>
+    <rect x="820" y="264" width="46" height="14" rx="3" fill="none" stroke="#8fa0c2" stroke-width="1"/>
+    <text class="tag" x="843" y="274" fill="#8fa0c2">USER.md</text>
+    <text class="name" x="831" y="296" y2="0">Interactive engine</text>
+    <text class="desc" x="831" y="312">persona + user profile</text>
+  </g>
+
+  <!-- ===== stage 6: llama.cpp router ===== -->
+  <g class="node" id="n-router">
+    <title>llama.cpp router — ONE llama-server process · models/llama-router.ini · routes by model name on port 8080</title>
+    <rect class="body" x="942" y="208" width="150" height="84" rx="12"/>
+    <rect x="987" y="228" width="60" height="36" rx="5" fill="none" stroke="#4dd0e1" stroke-width="2.5"/>
+    <path d="M997 236 h20 M997 244 h40 M997 252 h30" stroke="#4dd0e1" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M998 228 v-6 M1017 228 v-6 M1036 228 v-6 M998 264 v6 M1017 264 v6 M1036 264 v6" stroke="#4dd0e1" stroke-width="2"/>
+    <text class="name" x="1017" y="281">llama.cpp router</text>
+    <text class="desc" x="1017" y="312">1 llama-server · port 8080 · models/llama-router.ini</text>
+  </g>
+
+  <!-- ===== stage 6: Ministral ===== -->
+  <g class="node" id="n-ministral">
+    <title>Ministral 3 8B chat — served by the llama.cpp router</title>
+    <rect class="body" x="1128" y="208" width="150" height="84" rx="12"/>
+    <path d="M1176 228 h54 a6 6 0 0 1 6 6 v22 a6 6 0 0 1 -6 6 h-34 l-12 10 v-10 h-14 a6 6 0 0 1 -6 -6 v-22 a6 6 0 0 1 6 -6 z"
+          fill="none" stroke="#4dd0e1" stroke-width="2.5"/>
+    <circle cx="1192" cy="245" r="2.5" fill="#4dd0e1"/><circle cx="1205" cy="245" r="2.5" fill="#4dd0e1"/><circle cx="1218" cy="245" r="2.5" fill="#4dd0e1"/>
+    <text class="name" x="1203" y="281">Ministral 3 8B</text>
+    <text class="desc" x="1203" y="312">chat model</text>
+  </g>
+
+  <!-- voyage embeddings -->
+  <g class="node" id="n-voyage">
+    <title>voyage-4-nano — embeddings model on the same router</title>
+    <rect class="body" x="1128" y="350" width="150" height="44" rx="10"/>
+    <circle cx="1152" cy="372" r="11" fill="none" stroke="#b39ddb" stroke-width="2"/>
+    <path d="M1152 364 L1156 372 L1152 380 L1148 372 Z" fill="#b39ddb"/>
+    <text class="name" x="1222" y="369" font-size="11.5">voyage-4-nano</text>
+    <text class="desc" x="1222" y="383">embeddings</text>
+  </g>
+
+  <!-- ===== stage 7: memory ===== -->
+  <g class="node" id="n-memory">
+    <title>Mind ConversationStore — SQLite memory · recent / add_exchange · 8-turn window</title>
+    <rect class="body" x="756" y="430" width="150" height="76" rx="12"/>
+    <ellipse cx="831" cy="448" rx="16" ry="6" fill="none" stroke="#ffb74d" stroke-width="2.5"/>
+    <path d="M815 448 V474 A16 6 0 0 0 847 474 V448" fill="none" stroke="#ffb74d" stroke-width="2.5"/>
+    <path d="M815 460 A16 6 0 0 0 847 460" fill="none" stroke="#ffb74d" stroke-width="1.8"/>
+    <text class="name" x="831" y="494">Mind memory</text>
+    <text class="desc" x="831" y="520">SQLite · recent/add_exchange · 8-turn window</text>
+  </g>
+
+  <!-- ===== stage 8: sidecars ===== -->
+  <g class="node" id="n-canvas">
+    <title>Canvas sidecar — vector drawing capability</title>
+    <rect class="body" x="942" y="430" width="150" height="76" rx="12"/>
+    <path d="M1017 442 a14 14 0 1 0 0 28 a5 5 0 0 0 3 -9 a6 6 0 0 1 3 -11 a5 5 0 0 0 -6 -8 z" fill="none" stroke="#b39ddb" stroke-width="2.5"/>
+    <circle cx="1006" cy="448" r="2" fill="#ef5350"/><circle cx="1014" cy="446" r="2" fill="#4dd0e1"/><circle cx="1024" cy="449" r="2" fill="#66e0a3"/>
+    <text class="name" x="1017" y="494">Canvas</text>
+    <text class="desc" x="1017" y="520">vector drawing sidecar</text>
+  </g>
+  <g class="node" id="n-imaging">
+    <title>Imaging sidecar — vision capability + health / agi_logging</title>
+    <rect class="body" x="1090" y="430" width="150" height="76" rx="12"/>
+    <path d="M1142 458 Q1162 440 1182 458 Q1162 474 1142 458 Z" fill="none" stroke="#b39ddb" stroke-width="2.5"/>
+    <circle cx="1162" cy="458" r="6" fill="none" stroke="#b39ddb" stroke-width="2"/>
+    <circle cx="1162" cy="458" r="2" fill="#b39ddb"/>
+    <text class="name" x="1165" y="494">Imaging</text>
+    <text class="desc" x="1165" y="520">vision · health / agi_logging</text>
+  </g>
+
+  <!-- dots layer -->
+  <g id="dots"></g>
+</svg>
+</div>
+
+<div class="legend">
+  <span class="item"><span class="dot" style="background:#4dd0e1"></span>Request packet</span>
+  <span class="item"><span class="dot" style="background:#66e0a3"></span>Response packet</span>
+  <span class="item"><span class="dot" style="background:#ffb74d"></span>Memory write (SQLite)</span>
+  <span class="item"><span class="dot" style="background:#b39ddb"></span>Sidecar / embedding call</span>
+  <span class="item">Glowing node = currently active stage</span>
+</div>
+
+<div class="caption">
+  Orchestrated by <b>AIVA/launch.sh</b> — builds the shell workspace and starts the router + rosbridge + chat + telepathy.
+  AuRoRA is a separate system (CNC / TIC / HRM) and is intentionally not shown here.
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var STAGES = [
+    {name:"User input",            nodes:["user","webui"],        color:"#4dd0e1",
+     paths:[[[87,250],[273,250]]]},
+    {name:"Console WebUI",         nodes:["webui","rosbridge"],   color:"#4dd0e1",
+     paths:[[[273,250],[459,250]]]},
+    {name:"rosbridge WebSocket",   nodes:["rosbridge","telepathy"],color:"#4dd0e1",
+     paths:[[[459,250],[645,250]]]},
+    {name:"telepathy_receptor",    nodes:["telepathy","engine"],  color:"#4dd0e1",
+     paths:[[[645,250],[831,250]]]},
+    {name:"Interactive engine",    nodes:["engine","router"],     color:"#4dd0e1",
+     paths:[[[831,250],[1017,250]]]},
+    {name:"llama.cpp router",      nodes:["router","ministral","voyage"], color:"#4dd0e1",
+     paths:[[[1017,250],[1203,250]], [[1017,292],[1180,350]]],
+     colors:["#4dd0e1","#b39ddb"]},
+    {name:"Memory store",          nodes:["engine","memory"],     color:"#ffb74d",
+     paths:[[[831,292],[831,430]]]},
+    {name:"Canvas / Imaging",      nodes:["router","canvas","imaging"], color:"#b39ddb",
+     paths:[[[1017,292],[1017,430]], [[1017,294],[1160,430]]]},
+    {name:"Response path",         nodes:["user","webui"],        color:"#66e0a3",
+     paths:[[[1203,292],[1203,575],[87,575],[87,292]]]}
+  ];
+  var DUR = 2.4, TOTAL = DUR * STAGES.length;
+  var t = 0, playing = false, lastTs = null;
+
+  var dotsG = document.getElementById("dots");
+  var stageBox = document.getElementById("stageBox");
+  var progFill = document.getElementById("progFill");
+  var stageBar = document.getElementById("stageBar");
+  var btnPlay = document.getElementById("btnPlay");
+  var allNodes = {};
+  document.querySelectorAll(".node").forEach(function(n){ allNodes[n.id.replace("n-","")] = n; });
+
+  // build stage chips
+  STAGES.forEach(function(s,i){
+    var c = document.createElement("div");
+    c.className = "stagechip";
+    c.textContent = (i+1) + ". " + s.name;
+    stageBar.appendChild(c);
+  });
+  var chips = stageBar.querySelectorAll(".stagechip");
+
+  function pathLen(pts){
+    var L=0;
+    for(var i=1;i<pts.length;i++){ L += Math.hypot(pts[i][0]-pts[i-1][0], pts[i][1]-pts[i-1][1]); }
+    return L;
+  }
+  function pointAt(pts, f){
+    f = Math.max(0, Math.min(1, f));
+    var total = pathLen(pts), target = total * f, acc = 0;
+    for(var i=1;i<pts.length;i++){
+      var seg = Math.hypot(pts[i][0]-pts[i-1][0], pts[i][1]-pts[i-1][1]);
+      if(acc + seg >= target || i === pts.length-1){
+        var k = seg > 0 ? (target - acc)/seg : 0;
+        return [ pts[i-1][0] + (pts[i][0]-pts[i-1][0])*k,
+                 pts[i-1][1] + (pts[i][1]-pts[i-1][1])*k ];
+      }
+      acc += seg;
+    }
+    return pts[pts.length-1].slice();
+  }
+
+  function stageIndex(tt){
+    var i = Math.floor(tt / DUR);
+    return Math.min(i, STAGES.length-1);
+  }
+
+  function render(){
+    var si = stageIndex(t);
+    // stage indicator
+    stageBox.textContent = "Stage " + (si+1) + "/" + STAGES.length + ": " + STAGES[si].name;
+    progFill.style.width = (t/TOTAL*100) + "%";
+    chips.forEach(function(c,i){
+      c.className = "stagechip" + (i===si ? " on" : (i<si ? " done" : ""));
+    });
+    // node glow
+    Object.keys(allNodes).forEach(function(k){
+      allNodes[k].classList.remove("active");
+    });
+    STAGES[si].nodes.forEach(function(nid){
+      if(allNodes[nid]) allNodes[nid].classList.add("active");
+    });
+    // dots
+    while(dotsG.firstChild) dotsG.removeChild(dotsG.firstChild);
+    STAGES.forEach(function(s, j){
+      var s0 = j*DUR, s1 = s0 + DUR;
+      if(t < s0 || t > s1) return;
+      var f = (t - s0) / DUR;
+      s.paths.forEach(function(pts, pi){
+        var col = s.colors ? (s.colors[pi] || s.color) : s.color;
+        for(var k=0;k<3;k++){
+          var fk = f - k*0.07;
+          if(fk < 0) continue;
+          var p = pointAt(pts, fk);
+          var r = k===0 ? 6 : 4;
+          var c = document.createElementNS("http://www.w3.org/2000/svg","circle");
+          c.setAttribute("cx", p[0]); c.setAttribute("cy", p[1]);
+          c.setAttribute("r", r);
+          c.setAttribute("fill", col);
+          c.setAttribute("opacity", k===0 ? "1" : "0.55");
+          dotsG.appendChild(c);
+        }
+      });
+    });
+  }
+
+  function frame(ts){
+    if(lastTs === null) lastTs = ts;
+    var dt = (ts - lastTs)/1000;
+    lastTs = ts;
+    if(playing){
+      t += dt;
+      if(t >= TOTAL) t -= TOTAL; // loop
+    }
+    render();
+    requestAnimationFrame(frame);
+  }
+
+  btnPlay.addEventListener("click", function(){
+    playing = !playing;
+    btnPlay.textContent = playing ? "⏸ Pause" : "▶ Play";
+  });
+  document.getElementById("btnRestart").addEventListener("click", function(){
+    t = 0;
+  });
+  document.getElementById("btnStep").addEventListener("click", function(){
+    playing = false;
+    btnPlay.textContent = "▶ Play";
+    var cur = stageIndex(t);
+    var localF = (t - cur*DUR) / DUR;
+    t = (localF > 0.98 || cur === STAGES.length-1) ? 0 : (cur+1)*DUR + 0.001;
+  });
+
+  render();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

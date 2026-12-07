@@ -99,6 +99,22 @@ class ResourceTests(unittest.TestCase):
         self.assertIsNone(result["vram_mib_peak"])
         self.assertIsNone(result["pss_mib_peak"])
 
+    def test_discovery_includes_multiple_workers_and_projector(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [Path(tmp) / name for name in ("model.gguf", "projector.gguf", "draft.gguf")]
+            for path in paths:
+                path.touch()
+            processes = [{"argv": ["--model", str(paths[0]), "--mmproj", str(paths[1])]},
+                         {"argv": ["--model-draft", str(paths[2])]}]
+            self.assertEqual(perf.discover_model_files({}, processes), paths)
+
+    def test_worker_with_missing_alias_value_does_not_crash(self):
+        with patch.object(perf, "process_metadata", return_value=[
+            {"pid": 1, "argv": ["server", "--alias"]},
+            {"pid": 2, "argv": ["server", "--alias", "chosen,other"]},
+        ]):
+            self.assertEqual(perf.target_workers([1, 2], "chosen"), [2])
+
     def test_hash_size_and_discovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "fixture.gguf"
@@ -176,14 +192,3 @@ class CLITests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-def test_model_discovery_includes_projection_and_multiple_workers(tmp_path):
-    model, projection = tmp_path / 'model.gguf', tmp_path / 'projection.gguf'
-    model.touch()
-    projection.touch()
-    processes = [{'argv': ['server', '-m', str(model)]},
-                 {'argv': ['server', '--mmproj', str(projection)]}]
-    assert perf.discover_model_files({}, processes) == [model, projection]
-    with patch.object(perf, 'process_metadata', return_value=[{'pid': 1, 'argv': ['server', '--alias']}]):
-        assert perf.target_workers([1], 'model') == [1]

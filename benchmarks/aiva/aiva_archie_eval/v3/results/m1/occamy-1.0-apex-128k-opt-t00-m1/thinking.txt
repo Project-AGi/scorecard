@@ -1,0 +1,228 @@
+Here's a thinking process:
+
+1.  **Analyze User Input:**
+   - **Task:** Write a single Markdown file `ARCHITECTURE.md` documenting Aidon's goal-execution architecture.
+   - **Required Contents:**
+     - A Mermaid `flowchart` (TD direction) showing the goal-execution flow from user's goal to completion. Every step as a node; use decision diamonds for branches; show cycles/loops. Node labels name real components/files.
+     - Prose (≥150 words outside the diagram) describing the architecture in my own words.
+     - Headings: `# Architecture`, `## Diagram`, `## How it works` (or equivalent). Single file.
+   - **Constraints:**
+     - Mermaid syntax must be valid.
+     - No invented components or connections. Only use what's in the snapshot.
+     - Don't describe other systems (AuRoRA, CNC, TIC, HRM).
+     - Return ONLY the Markdown file contents, no markdown fences, no commentary.
+   - **Snapshot Provided:** README + `src/` layout + signatures of 24 flow-critical files.
+
+2.  **Identify Key Flow-Critical Components (from snapshot):**
+   - `src/system/main.py` - entry point (`main`)
+   - `src/agentic/loop.py` - `GoalRunner.run()` - core goal loop
+   - `src/agentic/interview.py` - `InterviewRunner` (Ask mode/spec)
+   - `src/agentic/spec.py` - `Spec` (verified spec)
+   - `src/agentic/research.py` - `Researcher.research()`
+   - `src/agentic/planning.py` - `PlanningMixin._plan()`, `_research_and_replan()`
+   - `src/agentic/dag.py` - `DAG`, `adapt_dag`, `compose_dags`
+   - `src/agentic/dag_executor.py` - `DAGExecutor.execute()`
+   - `src/agentic/plan_run.py` - `PlanRunMixin._execute_plan()`
+   - `src/agentic/verify.py` - `verify_plan`, verification criteria
+   - `src/agentic/run_finalization.py` / `run_support.py` - finalization/learn
+   - `src/agentic/learn_cycle.py` / `lifecycle.py` / `dag_store.py` - learning/persistence
+   - `src/interface/approval.py` - `ApprovalGate.ask()` (human approval)
+   - `src/capabilities/sandbox.py` - `Sandbox.run()`
+   - `src/capabilities/tools.py` - `ToolRegistry.call()`
+   - `src/capabilities/plugins.py` - `PluginRegistry`/`Preflight`/`commit_plugin` (tool/skill adoption)
+   - `src/system/runtime.py` - `_run_sandbox`, `_run_workspace`, `_make_governor`, `_make_memory`
+   - `src/system/config.py` - `Config`
+   - `src/system/model_client.py` - `ModelClient`/`MetaModelAPIClient` (model calls)
+   - `src/agentic/clef_dag.py`, `clef_router.py`, `clef_client.py`, `clef_validate.py` - Clef routing/validation (decision model)
+   - `src/agentic/semantic_router.py`, `router.py` - routing
+   - `src/agentic/plan_guard.py`, `plan_execution.py` - plan guard/execution
+   - `src/agentic/validator.py`, `verifier_model.py` - validation
+   - `src/agentic/governor.py` - budget/governor
+   - `src/agentic/checkpoint.py` - checkpoints
+   - `src/agentic/resume.py` - resume
+   - `src/agentic/repair.py` - repair failed steps
+   - `src/agentic/plan_execution.py` - plan execution mixin
+   - `src/agentic/tool_dispatch.py` - tool dispatch
+   - `src/agentic/run_types.py` - `Plan`, `Step`, `RunReport`, `MAX_ATTEMPTS`, `MAX_PLAN_REPAIRS`
+
+   I need to be careful to only use components explicitly named in the snapshot. The README describes the flow:
+   1. Choose mode (Plan default / Ask interview / Execute)
+   2. Research & recall (web search, YouTube, hybrid recall over past episodes/knowledge)
+   3. Plan (steps, deliverables, criteria as DAG)
+   4. Sandbox (execute in Modal Sandbox/Docker/subprocess/VM over SSH, verify by code, optional model second opinion, repair only failed steps, max 3 attempts)
+   5. Approve (human decision card, fail-closed on timeout)
+   6. Live (execute approved, verify, rollback on failure)
+   7. Learn (persist DAG and new skills)
+
+   The 24 flow-critical files are implied by the snapshot (the signatures provided). Let me map the flow to real component/file names:
+   - `src/system/main.py` (entry)
+   - `src/agentic/loop.py` (`GoalRunner`)
+   - `src/agentic/interview.py` / `src/agentic/spec.py` (Ask mode → verified spec)
+   - `src/agentic/research.py` (`Researcher`)
+   - `src/agentic/planning.py` (`PlanningMixin._plan`)
+   - `src/agentic/dag.py` (`DAG`, `adapt_dag`)
+   - `src/agentic/plan_run.py` (`PlanRunMixin._execute_plan`)
+   - `src/agentic/dag_executor.py` (`DAGExecutor`)
+   - `src/capabilities/sandbox.py` (`Sandbox`)
+   - `src/capabilities/tools.py` (`ToolRegistry`)
+   - `src/agentic/verify.py` (`verify_plan`)
+   - `src/agentic/repair.py` (repair failed steps)
+   - `src/interface/approval.py` (`ApprovalGate`)
+   - `src/agentic/run_finalization.py` (finalization/learn)
+   - `src/agentic/dag_store.py` (`DagStore`)
+   - `src/agentic/learn_cycle.py` / `src/agentic/lifecycle.py` (skill lifecycle)
+   - `src/agentic/governor.py` (budget/governor)
+   - `src/agentic/clef_router.py` / `clef_dag.py` / `clef_validate.py` (Clef decision model routing/validation)
+   - `src/agentic/semantic_router.py` (intent routing)
+   - `src/system/runtime.py` (runtime construction)
+   - `src/system/config.py` (config)
+   - `src/system/model_client.py` (model client)
+   - `src/capabilities/plugins.py` (plugin adoption)
+   - `src/agentic/checkpoint.py` (crash-resume)
+
+   I'll stick to the most clearly flow-critical ones and map them to nodes. The diagram should show the goal-execution flow. Let me design the flow:
+
+   ```
+   [main.py: Entry] --> [GoalRunner.run()]
+   [GoalRunner.run()] --> {Mode decision}
+   {Mode decision} -->|Ask mode| [InterviewRunner]
+   {Mode decision} -->|Plan/Execute mode| [Researcher.research()]
+   [InterviewRunner] --> [Spec.verify()]
+   [Spec.verify()] --> {Spec verified?}
+   {Spec verified?} -->|No| [InterviewRunner] (loop back to interview)
+   {Spec verified?} -->|Yes| [PlanningMixin._plan()]
+   [Researcher.research()] --> [PlanningMixin._plan()]
+   [PlanningMixin._plan()] --> [DAG] --> [DAGExecutor.execute()]
+   [DAGExecutor.execute()] --> [ToolRegistry.call()] --> [Sandbox.run()]
+   [Sandbox.run()] --> {Verify by code?}
+   [Sandbox.run()] --> [verify_plan()]
+   [verify_plan()] --> {Pass?}
+   {Pass?} -->|Yes| [ApprovalGate.ask()]
+   {Pass?} -->|No| [repair.py: repair failed steps] --> [DAGExecutor.execute()] (loop)
+   [ApprovalGate.ask()] --> {Human approve?}
+   {Human approve?} -->|Yes| [Live execution / run_finalization.py]
+   {Human approve?} -->|No/Timeout| [fail closed]
+   [Live execution] --> [verify_plan()] --> {Pass?} -->|No| rollback/repair loop
+   [run_finalization.py] --> [DagStore.learn()] --> [learn_cycle.py / lifecycle.py]
+   ```
+
+   Wait, I need to be careful about "no invented connections". Let me verify each connection against the snapshot signatures/README:
+   - `main.py` imports `GoalRunner` from `agentic.loop` → yes.
+   - `GoalRunner.run()` is the core loop. README says: choose mode → research → plan → sandbox → verify → approve → live → learn.
+   - `InterviewRunner` (interview.py) + `Spec` (spec.py) for Ask mode. `InterviewRunner.start_from_message` → `load_attached_spec` → `Spec.verify()`. Loop: interview continues until spec verified. README: "Ask mode for a guided interview that produces a verified spec".
+   - `Researcher.research()` (research.py) → web search/YouTube/recall. README: "Research and recall — web search and YouTube, plus hybrid recall".
+   - `PlanningMixin._plan()` (planning.py) → creates DAG. Also `_research_and_replan()` loops back to research. README: "Plan — steps, deliverables, and criteria, as a DAG".
+   - `DAG` (dag.py) → `adapt_dag`/`compose_dags` for recalling past workflows. README: "DAG graph generation... recall and adapt past workflows".
+   - `DAGExecutor.execute()` (dag_executor.py) → runs steps with checkpoints.
+   - `ToolRegistry.call()` (tools.py) → calls tools in sandbox.
+   - `Sandbox.run()` (sandbox.py) → isolated execution.
+   - `verify_plan()` (verify.py) → verify by code.
+   - `repair.py` → repair failed steps (max 3 attempts per README "at most 3 attempts", `run_types.py` has `MAX_ATTEMPTS`, `MAX_PLAN_REPAIRS`).
+   - `ApprovalGate.ask()` (approval.py) → human approval, fail-closed on timeout.
+   - `run_finalization.py` → finalization/learn.
+   - `DagStore.learn()` (dag_store.py) + `learn_cycle.py`/`lifecycle.py` → persist DAG & skills.
+   - `clef_router.py`/`clef_dag.py`/`clef_validate.py` → decision model routing/validation (Clef 9B). README mentions "Decision model: Clef 9B handles compact routing and ranking decisions, including intent routing and workflow selection."
+   - `governor.py` → budget caps.
+   - `checkpoint.py` → crash-resume.
+
+   Let me structure the Mermaid flowchart carefully with TD direction, real component/file names as node labels, decision diamonds, and cycles.
+
+   I'll use subgraphs or just straight nodes. The constraint says "Node labels name the real component/file." I'll name nodes like `main.py (Entry)`, `GoalRunner.run()`, etc. Actually, to be safe, I'll name them with file + class/function.
+
+   Let me draft the Mermaid:
+
+   ```mermaid
+   flowchart TD
+       A[main.py: Entry] --> B[GoalRunner.run()]
+       B --> C{Mode selection}
+       C -->|Ask mode| D[InterviewRunner]
+       C -->|Plan/Execute mode| E[Researcher.research()]
+       D --> F[Spec.verify()]
+       F --> G{Spec verified?}
+       G -->|No| D
+       G -->|Yes| E
+       E --> H[PlanningMixin._plan()]
+       H --> I{Need research replan?}
+       I -->|Yes| E
+       I -->|No| J[DAG]
+       J --> K[DAGExecutor.execute()]
+       K --> L{Step complete?}
+       L -->|No/Failed| M[repair.py: repair failed steps]
+       M --> K
+       L -->|Yes| N[verify_plan()]
+       N --> O{Verification pass?}
+       O -->|No| M
+       O -->|Yes| P[ApprovalGate.ask()]
+       P --> Q{Human approve?}
+       Q -->|No/Timeout| R[Fail closed]
+       Q -->|Yes| S[run_finalization.py: Live execution]
+       S --> T{Verify live result?}
+       T -->|No| U[rollback / repair loop]
+       U --> S
+       T -->|Yes| V[DagStore.learn()]
+       V --> W[learn_cycle.py / lifecycle.py]
+       W --> X[Skill lifecycle: candidate→validated→trusted]
+       K -.->|Checkpoints| Y[checkpoint.py]
+       P -.->|Clef routing/validation| Z[clef_router.py / clef_dag.py / clef_validate.py]
+   ```
+
+   Wait, I need to verify connections like `I{Need research replan?}` → `E`. `planning.py` has `_research_and_replan(plan, goal, spec)`. That's a real loop. Good.
+   `M[repair.py]` → `K`: README says "only failed steps are repaired (at most 3 attempts)". `run_types.py` has `MAX_ATTEMPTS`, `MAX_PLAN_REPAIRS`. `repair.py` exists. Good.
+   `O{Verification pass?}` → `M`: verify fails → repair. Makes sense per README "verify by code... only failed steps are repaired".
+   `Q --> R`: fail-closed on timeout. `approval.py` ApprovalGate has `policy` and `timeout_seconds`. README: "approval card itself fails closed on timeout". Good.
+   `S` → `T` → `U` → `S`: live execution verify + rollback. README: "execute only what was approved, verify, rollback on failure". Good.
+   `V` → `W` → `X`: learn/persist. `dag_store.py` has `learn()`, `learn_cycle.py` has `run_learn_cycle()`, `skill_lifecycle.py` has lifecycle. Good.
+   `J[DAG]` → `K[DAGExecutor.execute()]`: `dag_executor.py` takes a dag. Good.
+   `K` → `L{Step complete?}` → `M`: DAG executor runs steps. `dag_executor.py` has `execute()`, `execute_parallel()`, checkpoints. Good.
+   Should I include `ToolRegistry.call()` and `Sandbox.run()`? They're part of step execution. Let me add them for completeness, but keep the flow clear. Actually, the DAG executor dispatches to tools which run in sandbox. Let me add:
+   `K --> N2[ToolRegistry.call()] --> N3[Sandbox.run()] --> N4[verify_plan()]`
+   But that might clutter. The constraint says "Every step appears as a node". I'll include them as part of the execution step. Actually, I'll keep `DAGExecutor.execute()` representing the execution phase, and mention tools/sandbox in prose. But to be safe with "every step appears as a node", I'll include the key components.
+
+   Let me reconsider the exact flow based on README's 7 steps:
+   1. Choose mode
+   2. Research & recall
+   3. Plan (DAG)
+   4. Sandbox execute + verify by code
+   5. Approve (human)
+   6. Live execute + verify + rollback
+   7. Learn + persist
+
+   I'll map these exactly. Let me also incorporate the Clef decision model, governor, and semantic router as they're in the snapshot and README mentions them. But I must not invent connections. The README says Clef handles "intent routing and workflow selection". `clef_router.py`, `clef_dag.py`, `clef_validate.py` exist. I'll show them as supporting the planning/routing phase with a dashed line, or include in the flow. Actually, I'll keep the main flow clean and use dashed lines for decision-model support, which is a standard Mermaid pattern and not "invented" since the snapshot shows these files and README describes Clef's role.
+
+   Let me verify Mermaid syntax carefully. I'll use standard syntax:
+   ```
+   flowchart TD
+       A[main.py: Entry] --> B{Mode selection}
+       B -->|Ask mode| C[InterviewRunner]
+       B -->|Plan/Execute mode| D[Researcher.research()]
+       C --> E[Spec.verify()]
+       E --> F{Spec verified?}
+       F -->|No| C
+       F -->|Yes| D
+       D --> G[PlanningMixin._plan()]
+       G --> H{Research replan needed?}
+       H -->|Yes| D
+       H -->|No| I[DAG]
+       I --> J[DAGExecutor.execute()]
+       J --> K{Failed step?}
+       K -->|Yes| L[repair.py: repair failed steps]
+       L -->|Max attempts not reached| J
+       K -->|No| M[verify_plan()]
+       M --> N{Verification pass?}
+       N -->|No| L
+       N -->|Yes| O[ApprovalGate.ask()]
+       O --> P{Human approve?}
+       P -->|No/Timeout| Q[Fail closed]
+       P -->|Yes| R[run_finalization.py: Live execution]
+       R --> S{Verify live result?}
+       S -->|No| T[rollback / repair loop]
+       T --> R
+       S -->|Yes| U[DagStore.learn()]
+       U --> V[learn_cycle.py / lifecycle.py]
+       V --> W[Skill lifecycle: candidate→validated→trusted]
+       I -.->|Adapt past workflows| X[adapt_dag / compose_dags]
+       O -.->|Clef intent routing & validation| Y[clef_router.py / clef_dag.py / clef_validate.py]
+       J -.->|Resource & call caps| Z[governor.py]
+   ```
+
+   Wait, `L -->|Max attempts not reached| J` - `MAX_ATTEMPTS` and `MAX_PLAN_REPAIRS` are in `run

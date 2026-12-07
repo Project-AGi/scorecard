@@ -1,0 +1,244 @@
+
+Let me analyze the failure. The check `browser_scenario_completed` failed with:
+
+```
+Locator.click: Timeout 30000ms exceeded.
+Call log:
+  - waiting for locator("[data-table=\"1\"]")
+    - locator resolved to <button id="table-1" data-order="" data-table="1" data-state="free" data-patience="0" class="table-btn selected" aria-label="Table 1 — free"></button>
+  - attempting click action
+    2 × waiting for element to be visible, enabled and stable
+      - element is not visible
+    - retrying click action
+    - waiting 20ms
+    ...
+```
+
+So the button `#table-1` exists but is "not visible". The click action fails because the element is not visible.
+
+Why is it not visible? The `.table-btn` is `position:absolute` inside `#scene-wrap` which is `position:relative;flex:1;min-height:0`. The button has no explicit width/height. The `.hit` element is inside but... wait, the button itself has no content except the `.hit` span? Let me look.
+
+The button HTML:
+```html
+<button class="table-btn" id="table-1" data-table="1" aria-label="Table 1"></button>
+```
+
+But the CSS references `.table-btn .hit`:
+```css
+.table-btn .hit{
+  fill:transparent;stroke:transparent;stroke-width:2;
+  transition:fill .15s;
+}
+```
+
+So the button is expected to contain an SVG with a `.hit` element. But the button is empty! So the button has zero size (no content, no explicit dimensions). That's why it's "not visible" — it has no width/height.
+
+Wait, but the button is `position:absolute` with `transform:translate(-50%,-50%)`. Without width/height and no content, it's 0x0. Playwright's "visible" check requires the element to have non-zero size (or at least be rendered with size). Actually, Playwright considers an element visible if it has bounding box with non-zero width and height. A 0x0 element is not visible.
+
+So the fix: the buttons need to contain an SVG hit area with actual dimensions, OR the buttons need explicit dimensions.
+
+The intended design: each table button should contain an SVG circle (the `.hit` element) that matches the table's size. The button is positioned at the table center via JS (but I don't see JS positioning the buttons!).
+
+Wait, let me check. The comment says "Table hit buttons (positioned by %)" but I don't see any JS that sets their position. Let me search...
+
+In the JS, I see `TABLE_POS` defined but I don't see it being used to position the buttons. The `render()` function sets `btn.dataset.state`, etc., but doesn't set `btn.style.left` or `btn.style.top`.
+
+So the buttons are at their default position (top-left of scene-wrap, 0,0) with no size. That's the bug.
+
+So I need to:
+1. Add SVG `.hit` content to each button (a circle large enough to cover the table).
+2. Position each button at the table center using JS.
+
+Let me think about the smallest change. The buttons need:
+- Content (SVG circle) so they have size, OR explicit width/height.
+- Positioning at table centers.
+
+The CSS `.table-btn .hit` uses `fill` and `stroke`, which are SVG properties. So the button is meant to contain an SVG. Let me add an SVG to each button.
+
+Actually, the cleanest fix: add an SVG with a circle `.hit` inside each button, and position the buttons via JS using TABLE_POS.
+
+Let me think about the size. The tables are at viewBox coordinates. The SVG has viewBox="0 0 1200 720". The tables have radius ~78 for shadow, 70 for table top. The hit area should be a circle covering the table, maybe radius 90 in viewBox units.
+
+To position the button, I need to convert viewBox coordinates to pixel coordinates. The button is absolutely positioned within scene-wrap. So:
+```js
+const rect = svg.getBoundingClientRect();
+const scaleX = rect.width / 1200;
+const scaleY = rect.height / 720;
+btn.style.left = (x * scaleX) + "px";
+btn.style.top = (y * scaleY) + "px";
+```
+
+But wait, preserveAspectRatio="xMidYMid meet" means the SVG is scaled to fit while maintaining aspect ratio, and centered. So the mapping isn't a simple multiply if there's letterboxing. Hmm.
+
+Actually, with `meet` and `xMidYMid`, the SVG content is scaled uniformly to fit within the viewport, centered. So the actual rendered content area might be smaller than the element's box if aspect ratios differ.
+
+This is getting complex. Let me think of a simpler approach.
+
+Alternative: Instead of positioning via pixel math, I could make the buttons use the SVG's coordinate system directly. But buttons are HTML, not SVG.
+
+Hmm, actually, maybe the simplest robust approach is to position the buttons using percentages based on the viewBox relative to the SVG's rendered size, accounting for the aspect ratio.
+
+Actually, let me reconsider. The viewBox is 1200x720 (aspect 1.667). The scene-wrap will have some aspect ratio. If scene-wrap is wider than 1.667, the SVG is scaled to fit height, and there's letterboxing on left/right. If narrower, scaled to fit width.
+
+To correctly position, I need to know the rendered content box of the SVG. I can get this via `svg.getScreenCTM()` or by computing.
+
+Actually, a robust way: use `svg.createSVGPoint` and transform. But that's complex.
+
+Alternatively, I can compute the actual rendered dimensions. Let me think...
+
+Actually, the simplest robust approach that handles letterboxing: 
+
+```js
+function svgToClient(x, y){
+  const svg = $("scene");
+  const point = svg.createSVGPoint();
+  point.x = x; point.y = y;
+  const ctm = svg.getScreenCTM();
+  const p = point.matrixTransform(ctm);
+  const wrapRect = $("scene-wrap").getBoundingClientRect();
+  return { left: p.x - wrapRect.left, top: p.y - wrapRect.top };
+}
+```
+
+`getScreenCTM()` returns the matrix from SVG user units to screen coordinates. This handles the viewBox scaling AND letterboxing correctly. This is the robust way.
+
+So I'll use `getScreenCTM()`.
+
+Now, for the button to be visible, it needs size. Let me add an SVG circle inside each button.
+
+Let me restructure the buttons to contain an SVG:
+```html
+<button class="table-btn" id="table-1" data-table="1" aria-label="Table 1">
+  <svg viewBox="0 0 200 200" width="200" height="200" preserveAspectRatio="none">
+    <circle class="hit" cx="100" cy="100" r="90"></circle>
+  </svg>
+</button>
+```
+
+Wait, but the CSS `.table-btn .hit` sets `fill`, `stroke`, `stroke-width` which are SVG attributes. If I put an SVG circle with class "hit", it'll work.
+
+But the button needs to size to contain the SVG. If the SVG has width/height, the button will size to it. But I want the button centered on the table. With `transform:translate(-50%,-50%)`, the button's top-left is at the position, and it's shifted by half its width/height. So if the button is square (200x200), the center of the button is at the position. Good.
+
+But 200px might be too big. Let me use a size that fits. The tables are about 140px wide in viewBox (radius 70). In the rendered SVG, the size depends on scale. Let me use a hit circle radius that's reasonable.
+
+Actually, let me reconsider the whole approach. Maybe simpler: give the button a fixed size and put a circle in it.
+
+Let me set the button to be, say, 160px square, with an SVG circle of radius 78 (matching table). Actually the hit should cover the table comfortably. Let me make the circle radius 85 in a 200x200 viewBox... hmm, but then the button is 200px.
+
+Actually, let me make it cleaner. Let me set the button width/height explicitly and use an SVG that fills it.
+
+Let me reconsider: The `.table-btn` has `padding:0;margin:0`. The `.hit` is inside. Let me make the button contain an SVG with a circle.
+
+Let me define the button as:
+```html
+<button class="table-btn" id="table-1" data-table="1" aria-label="Table 1">
+  <svg class="hit-svg" viewBox="0 0 200 200" preserveAspectRatio="none">
+    <circle class="hit" cx="100" cy="100" r="80"></circle>
+  </svg>
+</button>
+```
+
+And CSS:
+```css
+.table-btn svg{display:block;width:100%;height:100%;}
+```
+
+Then set button width/height. Let me set `.table-btn{width:160px;height:160px;}` or similar. Actually, if the SVG fills the button (width/height 100%), and the button has a fixed size, then the button is that size.
+
+Hmm, but I want the hit circle to be appropriately sized. With viewBox 0 0 200 200 and button 160px, the circle r=80 would render at 160px diameter. That covers the table (which is ~140 viewBox units wide, but rendered size varies).
+
+Actually, the hit area just needs to be clickable and reasonably sized. Let me make it cover the table. The table top ellipse is rx=70, ry=24. So the table is 140 wide, 48 tall in viewBox. A circle of radius 80 (160 wide) covers it. Good.
+
+But wait — the buttons overlap with the SVG art. The art is drawn in the same SVG (#scene). The buttons are HTML overlays on top of scene-wrap. Since buttons have z-index 5 and the cust-layer is inside the SVG... Actually the SVG is a single element, and HTML buttons are siblings after it in scene-wrap. So buttons are above the SVG visually (later in DOM, and they're opaque HTML). Good.
+
+But the buttons have `fill:transparent` hit areas, so clicking through works. But the button element itself is a solid rectangle (the button box). Clicking anywhere on the button box triggers the click. That's fine — the whole 160x160 area is clickable.
+
+Wait, but actually the button box is opaque (it's an HTML element). Even though the SVG circle inside is transparent fill, the button element covers the area. Clicks on the button area go to the button. That's the intended behavior. Good.
+
+Now, visibility: Playwright checks if the element is visible. With width/height 160px and positioned, it should be visible. But also need to make sure it's not covered by another element with higher z-index, and within viewport.
+
+The overlay (welcome) has z-index 50 and covers the scene. But the scenario probably starts after clicking "Start the Day". Let me check the scenario flow.
+
+The scenario: `waiting for locator("[data-table=\"1\"]")` then click. So it finds the button (which exists in DOM even during welcome). Then tries to click but it's "not visible".
+
+Why not visible during welcome? Because the welcome overlay (z-index 50) covers it! The overlay has `background:rgba(30,18,10,.78)` and covers the whole scene-wrap. So the button is covered by the overlay → not visible (pointer-events blocked, and visually covered).
+
+Wait, but Playwright's "visible" check is about whether the element would be hit by a pointer. If an overlay with pointer-events covers it, Playwright considers it not visible (it checks for covered elements). Actually, Playwright's visibility check: an element is visible if it's not hidden, has visible bounding box, receives pointer events, etc. If covered by an overlay with pointer-events, Playwright may report "element is not visible" or "element receives pointer events...".
+
+Hmm, actually the error says "element is not visible". Let me think about what makes it not visible.
+
+Actually, the primary issue is the button has 0 size (no content). Even without the overlay, a 0-size element is not visible. Let me verify: the button has no width/height set, no content. So it's 0x0. Playwright: "element is not visible" — yes, 0-size elements are not visible.
+
+But also the overlay covers it. Both issues.
+
+Wait, but the scenario waits for the locator and resolves it (found in DOM). Then tries to click. The first thing Playwright checks is visibility. If the button is 0x0, it's not visible.
+
+Actually, let me reconsider. Is the button covered by the overlay? The overlay is `display:flex` covering inset:0. During welcome, it's shown. So yes, it covers the button. Playwright would say the element is covered.
+
+But the error specifically says "element is not visible" not "covered". Hmm. For a 0-size element, Playwright says "element is not visible" (because it has no size). Let me go with fixing the size first.
+
+Actually, let me reconsider the scenario. The scenario likely:
+1. Clicks "Start the Day" (start-day button).
+2. Then clicks a table.
+
+But the error shows it's trying to click `[data-table="1"]` and it's not visible. This happens either before start (overlay covers) or the button has no size.
+
+Given the button has no content and no size, it's 0x0 → not visible regardless. So I must give it size.
+
+Also, if the scenario clicks the table before starting the day, the overlay covers it. But the scenario probably starts the day first. Let me not worry about that; the main fix is making the button visible (sized and positioned).
+
+But wait — if the scenario clicks table-1 while the welcome overlay is still showing, the overlay (z-index 50, pointer-events on) would block the click. Playwright would report "element is not visible" or "intercepted by another element". 
+
+Hmm, let me think about the actual scenario. The check is `browser_scenario_completed`. It probably runs a sequence. Let me think about what a reasonable scenario does:
+1. Load page.
+2. Click "Start the Day".
+3. Wait for tables to be clickable.
+4. Click a table.
+5. Select a dish.
+6. Wait for cooking.
+7. Click Serve.
+8. ... repeat until day ends.
+9. Check end overlay.
+
+The failure is at step 4 (clicking table-1). If the scenario does this correctly (starts day first), then the overlay is hidden, and the button should be clickable IF it has size and is positioned.
+
+But the error shows the button resolved with `data-state="free"` and `data-order=""`. During running, free tables have these. So the scenario is in running phase. The button is not visible because it has 0 size.
+
+So the fix is: give the button size and position it. Let me do that.
+
+Let me also double check: after clicking start-day, is the overlay hidden? Yes: `overlays.welcome.classList.add("hidden")`. Good.
+
+So the button needs:
+1. Content (SVG circle) → gives it size.
+2. Position at table center → JS.
+
+Let me implement.
+
+First, add SVG content to buttons. I'll modify the button HTML to include an SVG. But the instructions say "smallest change". Modifying HTML is fine.
+
+Actually, an even smaller change: instead of adding SVG to each button, I could give the button explicit width/height and a background. But the CSS uses `.hit` with SVG fill. If I don't add SVG, the `.hit` CSS does nothing. But the button could just have a background color and border-radius for visibility. But then hover/selected states use `.hit` fill which wouldn't show.
+
+Hmm, but the functional requirement is that buttons "actually act". The visual states (hover, selected) are nice-to-have but the check is about clicking working. Let me keep the SVG approach for correctness and visual fidelity.
+
+Let me add to each button:
+```html
+<svg viewBox="0 0 200 200" preserveAspectRatio="none"><circle class="hit" cx="100" cy="100" r="80"/></svg>
+```
+
+And CSS:
+```css
+.table-btn svg{display:block;width:100%;height:100%;}
+.table-btn{width:170px;height:170px;}
+```
+
+Wait, but I need the button to be positioned. Let me set position via JS.
+
+Actually, let me reconsider the size. The tables are positioned at viewBox coords. The scene-wrap aspect ratio matters. Let me compute button size based on table size. The table shadow is rx=78. So a circle radius ~90 in viewBox covers it. In rendered pixels, that's 90 * scale. The scale depends on the container.
+
+If I fix the button at 170px, it might be too big or too small depending on screen. But for clicking, any reasonable size works. Let me make the hit circle match the table visually.
+
+Actually, let me make the button size dynamic to match the table's rendered size. But that's complex. Let me just use a fixed reasonable size and position at center.
+
+Hmm, but if the button is 170px and the table renders at, say, 120px, the button is bigger than the table. That's fine for clicking (larger hit area). The visual transparent fill means you only see the highlight on hover.
+
+Wait, but the hit fill is transparent normally, so the button box is invisible except on hover/selected. So a

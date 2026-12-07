@@ -1,0 +1,257 @@
+The user wants me to generate a single self-contained HTML file that renders an animated explainer for "How Grace Works". Let me design this carefully.
+
+Key requirements:
+- Dark professional theme
+- Cartoon illustrations (inline SVG): user, Grace, system components
+- Pipeline left → right: User → Console WebUI → rosbridge → telepathy_receptor → interactive engine → llama.cpp router → Ministral 3 8B chat + voyage-4-nano embeddings (side) → Mind ConversationStore (SQLite) → Sidecars (Canvas, Imaging, health/agi_logging) → Response path back
+- Animated packets flowing along connectors
+- Controls: Play/Pause/Restart/Step + stage indicator "Stage X/9: name"
+- Tooltips/labels per stage
+- Responsive at 1280×800
+- Zero console errors
+
+Let me plan the layout. 9 stages:
+1. User
+2. Console WebUI
+3. rosbridge WebSocket (127.0.0.1:9090)
+4. telepathy_receptor
+5. Interactive conversation engine (persona SOUL.md + USER.md)
+6. llama.cpp router (models/llama-router.ini, port 8080)
+7. Ministral 3 8B chat (+ voyage-4-nano embeddings)
+8. Mind ConversationStore (SQLite, 8-turn window)
+9. Sidecars (Canvas + Imaging + health/agi_logging)
+
+Response path back. Caption: orchestrated by AIVA/launch.sh.
+
+Design: dark background (#0d1117-ish), panels with rounded corners, SVG illustrations of a user (cartoon person), Grace (robot/companion character), router as a hub, etc. Connectors as SVG paths with animated dots.
+
+Implementation plan:
+- One big SVG canvas for the diagram (viewBox ~ 1280x640), with nodes as groups.
+- Packets: JS-driven dots moving along paths using getPointAtLength.
+- Stage state machine: stages 0..8, step advances, play auto-advances every ~2.2s.
+- Packet animation: when a stage activates, spawn packet from previous node to current; also response packets flowing back after stage 9? Actually response path: after Ministral responds, response flows back. Could animate response packets on a "response" phase.
+
+Simpler robust approach: continuous flow animation with packets along each connector; stage indicator highlights active stage; Step advances stage and triggers packet burst through the path up to that stage. Play auto-advances stage every 2s. Response packets: after reaching stage 7 (Ministral), response flows back toward WebUI.
+
+Let me structure:
+
+Stages list:
+0 User
+1 Console WebUI
+2 rosbridge
+3 telepathy_receptor
+4 Interactive engine
+5 llama.cpp router
+6 Ministral 3 8B
+7 Mind ConversationStore
+8 Sidecars
+
+Hmm, the pipeline order given: User → WebUI → rosbridge → telepathy → engine → router → Ministral; side-branch to Memory and Canvas; response back. Sidecars are health/telemetry, not in the main response path necessarily. I'll depict main path left→right (8 nodes), memory below router/engine, canvas sidecar below, response path as a curved path below going back.
+
+Layout (viewBox 1280x620):
+- Row of nodes y≈150: User (x=70), WebUI (x=230), rosbridge (x=400), telepathy (x=560), engine (x=730), router (x=900), Ministral (x=1120).
+- Memory node at x=730 y≈380 (below engine).
+- Canvas sidecar at x=900 y≈400? Maybe Canvas at x=1120 y≈380 (below Ministral). And Imaging/health at x=560 y≈380? Keep it manageable: memory below engine, Canvas below Ministral, Imaging small below router? The requirement says sidecars: Canvas + Imaging + health/agi_logging. I'll make a "Sidecars" group node below the router with three small chips inside.
+
+Response path: curved path from Ministral back down and left to WebUI, with response packets flowing right→left.
+
+Controls bar at top: Play/Pause/Restart/Step, stage indicator, legend.
+
+Cartoon illustrations: 
+- User: simple cartoon head/body SVG.
+- Grace: a little robot/companion — rounded head with antenna, glowing eyes.
+- WebUI: browser window with tab.
+- rosbridge: a small antenna/socket icon.
+- telepathy_receptor: a receiver dish.
+- Engine: brain-ish gear node.
+- Router: hub with three ports.
+- Ministral: a llama-ish? It's "Ministral" model — draw a fox/llama? Ministral is a Mistral-based small model. I'll draw a small fox head (Mistral-ish) — keep it abstract: a glowing chip with a fox-like face? Safer: draw a small fox head silhouette as cartoon. That's fine as "original inline vector illustration".
+- Memory: database cylinder.
+- Canvas: a small canvas/art board.
+- Sidecars: stack of chips.
+
+Let me draw these as inline SVG groups with simple shapes. Keep cohesive: rounded shapes, consistent stroke color (#7ee0b8 accent?), dark fills with glow.
+
+Color palette: bg #0b1220, panels #141c2e, accent teal #4fd1c5, amber #f6ad55, violet #a78bfa, green #68d391, text #e2e8f0, muted #8b98ad.
+
+Fonts: system stack: ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial. Monospace for ports: ui-monospace, SFMono-Regular, Menlo, Consolas.
+
+JS:
+- stages array with id, label, desc, node element refs.
+- Connector paths defined in SVG; each connector has data for packets.
+- Packet system: array of {path, t, speed, color, dir}. rAF loop animates.
+- Stage advancement: setStage(i) highlights node, spawns packet along connector into it.
+- Play: timer via rAF or setInterval; auto-advance every 2.4s; at last stage, loop? Keep at end; Play can restart cycle. I'll make Play advance through stages then wrap to restart (or stop at end with "Done"). Better: when reaching final stage, stop play and show "Complete — press Restart".
+- Step: advance one stage (manual).
+- Restart: stage=0, clear packets, reset highlights.
+- Tooltip: each node shows label below; hovering shows description? Requirement: "Each stage node shows a 1-line description tooltip/label." I'll show a 1-line caption under each node permanently (small text) plus title tooltip. Simpler: small caption text under each node. That satisfies "tooltip/label".
+
+Response packets: after stage reaches Ministral (index 6), or on stage 7/8, spawn response packets along response path flowing back. I'll trigger response flow continuously when stage >= 6 (Ministral reached) — packets flow from Ministral back to WebUI along response path. Also memory/canvas branch packets when stage >= 7? Actually side-branch animation to Memory and Canvas: spawn packets engine→memory and router→canvas when stage >= 4 or so. I'll trigger branch packets on stage 5/6.
+
+Let me define connectors:
+- c0: User→WebUI
+- c1: WebUI→rosbridge
+- c2: rosbridge→telepathy
+- c3: telepathy→engine
+- c4: engine→router
+- c5: router→Ministral
+- branchMem: engine→Memory (down)
+- branchCanvas: router→Canvas? Canvas is a sidecar capability; branch from router down to Sidecars.
+- response: Ministral→(curve down, left)→WebUI
+
+Node positions (viewBox 1280×600):
+Row y=170, node r≈46-56.
+- User x=90
+- WebUI x=265
+- rosbridge x=435
+- telepathy x=600
+- engine x=765
+- router x=925
+- Ministral x=1125
+
+Memory x=765 y=390 (below engine). Sidecars x=925 y=390 (below router) containing Canvas, Imaging, health chips. Response path: from Ministral right edge (1125,230) curve down to y=480 then left to WebUI bottom (265,230)? That crosses memory... Route response path at y=520: from Ministral bottom (1125,235) down to (1125,520), left to (265,520), up to WebUI bottom (265,235). Memory at y=390 and sidecars at y=390 are above y=520, fine.
+
+Caption bar below diagram: "Orchestrated by AIVA/launch.sh — builds shell workspace, starts router + rosbridge + chat + telepathy. AuRoRA is a separate system." Also legend.
+
+Stage indicator: "Stage 3/9: telepathy_receptor".
+
+9 stages enumerated:
+1 User
+2 Console WebUI
+3 rosbridge
+4 telepathy_receptor
+5 Interactive engine
+6 llama.cpp router
+7 Ministral 3 8B chat
+8 Mind ConversationStore
+9 Sidecars
+
+So main path order: User(1) → WebUI(2) → rosbridge(3) → telepathy(4) → engine(5) → router(6) → Ministral(7); then stage 8 = Memory (branch), stage 9 = Sidecars (branch). Response path continues after. Good — stage indicator matches.
+
+Packet flow: on stage n, packet flows along path from node n-1 → node n (or branch). Continuous: also keep subtle idle packets? Keep it clean: packets on stage advance + response flow once stage>=7.
+
+Stage completion: when packet arrives, highlight node. Keep a "completed" set so earlier nodes stay highlighted.
+
+Implementation details:
+
+SVG paths with ids; JS uses path.getTotalLength() and getPointAtLength(t*len).
+
+Packet: circle r=5 with glow (filter or just fill + opacity). Use document.createElementNS.
+
+rAF loop: update packets; also advance play timer.
+
+Play: if playing and now > nextAdvance, stage++; if stage>9, stop playing, show complete.
+
+Step: if playing, pause; advance stage (if stage<9).
+
+Restart: stage=0, clear packets, remove highlights, playing=false, update indicator.
+
+Indicator text: `Stage ${stage}/9: ${name}` or "Stage 0/9" at start? Start at stage 1 (User highlighted) — indicator "Stage 1/9: User".
+
+Tooltips: nodes have <title> for native tooltip + visible 1-line caption under each node (small, muted). Good.
+
+Also add hover highlight on nodes.
+
+Responsive: container max-width 1280, SVG scales via width:100%, height:auto. Controls bar wraps.
+
+Let me write the SVG illustrations.
+
+User (cartoon person): head circle, shoulders arc, simple. Fill #f6ad55-ish skin? Keep cartoon: skin #f2c9a0, shirt #4fd1c5.
+
+WebUI: browser window: rounded rect, top bar with three dots, content lines, small cursor? Keep simple: window with tab and lines.
+
+rosbridge: socket/antenna: circle node with radiating arcs, mono label "9090".
+
+telepathy_receptor: dish: arc + antenna + waves.
+
+engine: brain-ish: rounded square with gear? Draw a gear (circle with teeth) + circuit lines. Or a "core" with pulsing ring. I'll do a rounded hexagon with a spark/bolt.
+
+router: hub: central circle with 3 ports, small llama-server label.
+
+Ministral: fox head: triangle ears, face, amber fill. Cute.
+
+Memory: database cylinder: ellipse top + body lines, green.
+
+Sidecars: stack of 3 chips: rects labeled Canvas / Imaging / health.
+
+Grace: where? "represent the user, Grace, and the system components" — Grace is the companion. In the pipeline, the engine/Grace is the companion. I'll add a Grace mascot next to the engine node or in the header: a small robot character with antenna near the title/caption. Place Grace mascot in header right side, waving? Keep static with subtle bob animation (CSS transform on group).
+
+Header: title "How Grace Works", subtitle, Grace avatar SVG, controls, indicator.
+
+Legend: small row: packet colors (request teal, memory green, sidecar violet, response amber), node states (active/done).
+
+Now write code carefully. Watch for zero console errors: ensure all ids exist, guard null.
+
+Packet spawn helper:
+```js
+function spawnPacket(pathId, color, dur, onDone){...}
+```
+Packets array; rAF updates.
+
+Branch packets: when stage>=5 (engine reached), spawn engine→memory periodically? Spawn once per stage advance; plus response flow continuous while stage>=7: spawn response packet every ~900ms. Also branch packets while stage>=8/9: spawn memory/canvas packet every ~900ms. Manage via timers in rAF.
+
+Simplify: continuous emitters in rAF:
+- if stage>=7: response emitter every 800ms.
+- if stage>=8: memory emitter every 1000ms.
+- if stage>=9: sidecar emitter every 1000ms.
+- request packet on stage advance (one-shot).
+
+Response path shape: from Ministral bottom (1125,236) → (1125,505) → (265,505) → (265,236). Use path with rounded corners via quadratic curves.
+
+Request path connectors: straight lines between node edges. Compute coordinates manually.
+
+Node row y=170, r=48. Spacing ~170-185. Connector from edge of node A to edge of node B: line from (xA+52,170) to (xB-52,170).
+
+Positions:
+User x=85, WebUI x=255, rosbridge x=420, telepathy x=585, engine x=745, router x=905, Ministral x=1115. Spacing ~165-170. r=46.
+
+Memory x=745 y=385; branch path from engine bottom (745,216) down to (745,339). Sidecars x=905 y=385; branch from router bottom (905,216) to (905,339).
+
+Response path from Ministral bottom (1115,216) → down to y=500 → left to x=255 → up to (255,216). Wait WebUI is at x=255; response goes back to WebUI: end at (255,216). Good. Passes under memory (y=385) — path at y=500, fine.
+
+Caption strip at bottom of SVG? Put caption as HTML below SVG.
+
+Stage coordinates: stage index 1..9 mapping:
+1 User (no connector)
+2 WebUI (c0)
+3 rosbridge (c1)
+4 telepathy (c2)
+5 engine (c3)
+6 router (c4)
+7 Ministral (c5)
+8 Memory (branchMem)
+9 Sidecars (branchSidecar)
+
+Nodes highlighted: completed = stages < current get "done" class (teal ring), current gets "active" (animated pulse).
+
+Indicator text update.
+
+Edge labels: small mono labels on connectors: "WS", "ROS 2", "persona+profile", "model name", "chat", "SQLite", "Canvas/Imaging". Keep minimal to avoid clutter; maybe tiny labels under connectors.
+
+Also include port labels: rosbridge 127.0.0.1:9090, router :8080, config models/llama-router.ini — put as small mono text under nodes.
+
+Now write the HTML. Keep CSS tidy. Let me draft.
+
+CSS: body dark, container max-width 1320, header flex, controls buttons, svg width 100%.
+
+Buttons: .btn styles.
+
+Node classes: .node circle.ring; .done/.active stroke colors; pulse animation on active ring via CSS (SVG circle with class, animation of stroke-width/opacity — CSS animations work on SVG attributes via opacity/transform).
+
+Grace mascot bob: @keyframes bob { transform: translateY(±4px) } on group.
+
+Packet glow: circle with filter? Use SVG filter feGaussianBlur — fine, or just two circles (halo + core). Simpler: circle r=7 opacity .35 + r=4 core.
+
+Now the SVG node groups. I'll write each as <g class="node" id="n-user" data-stage="1" transform="translate(85,170)"> with shapes centered at 0,0.
+
+User:
+```svg
+<circle cx="0" cy="-12" r="16" fill="#f2c9a0"/>
+<path d="M-24 26 Q0 2 24 26 Z" fill="#4fd1c5"/>  shoulders
+```
+Add hair arc.
+
+WebUI:
+```svg
+<rect x="-30" y="-24" width="60" height="46" rx="6" fill="#1b2540" stroke="#3b4a6b"/>
+<rect x="-30" y="-24" width="60" height="12" rx="6

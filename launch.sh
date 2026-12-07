@@ -17,14 +17,12 @@ if [[ -z "${OPENAI_API_KEY:-}" ]]; then
   echo "No API key. Put it in $ENV_FILE (see modal-bench setup) and rerun."
   exit 1
 fi
-
 MODAL_MINISTRAL_URL="$(python3 -c 'from run_modal_bench import MODELS; print(MODELS["ministral"]["base_url"])')"
 MODAL_MINISTRAL_MODEL="$(python3 -c 'from run_modal_bench import MINISTRAL_ALIAS; print(MINISTRAL_ALIAS)')"
 MODAL_SWIFT_URL="$(python3 -c 'from run_modal_bench import MODELS; print(MODELS["swift"]["base_url"])')"
 MODAL_SWIFT_MODEL="swift15-qwen3.8-27b-local"
 RUN="python3 run_modal_bench.py"
-CHAT="python3 benchmarks/aiva_chatbot_eval/preference_bench.py"
-
+CHAT="python3 benchmarks/aiva/aiva_chat_eval/preference_bench.py"
 preflight() {
   local url="$1"
   if ! curl -sL -o /dev/null -w "%{http_code}" --max-time 120 \

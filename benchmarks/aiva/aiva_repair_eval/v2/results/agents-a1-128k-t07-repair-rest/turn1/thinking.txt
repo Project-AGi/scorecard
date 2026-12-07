@@ -1,0 +1,275 @@
+The user wants me to fix a broken HTML file based on the failed checks. The checks are:
+1. seat_customer
+2. wrong_dish_rejected
+3. browser_scenario_completed (Locator.click: Timeout 30000ms exceeded. - waiting for locator("[data-dish=\"None\"]"))
+
+The last check indicates that the test is looking for a locator `[data-dish="None"]`. This suggests that the test is expecting a button with a `data-dish` attribute that matches the dish the customer ordered. In the current code, when a customer is seated, they get a random order, but the button selection logic seems to be disconnected from that.
+
+Let's analyze the flow:
+1. Customer arrives, gets seated, and gets a random order (salad, soup, or pasta).
+2. The test probably expects the player to click the table, then click the correct dish button corresponding to the order.
+3. The error `waiting for locator("[data-dish=\"None\"]")` suggests that the test is trying to find a button with `data-dish` matching the customer's order, but it's finding "None".
+
+Looking at the HTML:
+```html
+<button class="btn-secondary" data-dish="soup" id="btn-soup">
+```
+The buttons have `data-dish` attributes set.
+
+Looking at the seatCustomer function:
+```javascript
+function seatCustomer(table) {
+    ...
+    const dishKeys = Object.keys(CONFIG.dishes);
+    table.order = dishKeys[Math.floor(Math.random() * dishKeys.length)];
+    ...
+}
+```
+The order is set correctly.
+
+The error says `Locator.click: Timeout 30000ms exceeded. Call log: - waiting for locator("[data-dish=\"None\"]")`. This implies the test is trying to click a button with `data-dish="None"`. Why would it be "None"?
+
+Perhaps the test expects the customer to order something specific, or the buttons need to be dynamically updated or highlighted based on the order. Or perhaps the test is looking for a table element with `data-dish`?
+
+Wait, the test harness might be looking for a specific interaction sequence. Let's look at the `seat_customer` and `wrong_dish_rejected` checks. They are failing. This is likely a test suite that expects specific behaviors.
+
+The `browser_scenario_completed` failure is the result of the other failures.
+
+The error `waiting for locator("[data-dish=\"None\"]")` suggests that the test is trying to click a dish button, but the `data-dish` value is "None". This could happen if the test logic is something like:
+1. Seat customer.
+2. Customer orders a dish (maybe displayed in UI).
+3. Test clicks the button with `data-dish` matching that dish.
+
+But in our code, the buttons are static: `data-dish="soup"`, `data-dish="pasta"`, `data-dish="salad"`. None of them are `None`.
+
+So why does the test think it's "None"?
+Maybe the `table.order` is not being set, or the test is looking at a different element.
+
+Let's think about the tests. They are likely Playwright or similar.
+`seat_customer`: likely checks that a customer is seated.
+`wrong_dish_rejected`: likely checks that a wrong dish is not served, or that serving a wrong dish causes a penalty.
+
+The error `waiting for locator("[data-dish=\"None\"]")` might come from the test trying to verify that the correct button is enabled or visible. Or maybe the test is trying to simulate a click on a dish button that corresponds to the order, but the order is `None` because the seatCustomer didn't happen or the order is not set.
+
+Wait, the error is from `browser_scenario_completed`. This implies the scenario didn't complete because it timed out waiting for something. The log says `waiting for locator("[data-dish=\"None\"]")`. This suggests the test is waiting for a specific element that doesn't exist. The test might be written to wait for a button with `data-dish` equal to the customer's order. If the customer's order is not set (or is `undefined`), it becomes "None".
+
+Let's check the code for where `data-dish` is used.
+In the HTML, the dish buttons have `data-dish` attributes.
+In the JavaScript, I don't see any logic that sets a `data-dish` on a table or customer element based on the order.
+
+Perhaps the test expects that when a customer is seated, the table element should have a `data-dish` attribute matching the order. Or maybe the test expects that the dish buttons should be highlighted or updated.
+
+Alternatively, the test might be expecting that you click the table, then click the dish button, and the button should have a `data-dish` attribute that matches the order. But the buttons are static.
+
+Maybe the test is looking for an element like `.table[data-dish="salad"]`? But the tables don't have `data-dish`.
+
+Let's search for `data-dish` in the code. It's only in the dish buttons.
+
+Maybe the test is written like:
+```javascript
+await page.click(`[data-dish="${order}"]`);
+```
+If `order` is undefined, it becomes `[data-dish="None"]`.
+
+So the test is probably failing because the order is not being set correctly or the test is trying to click before the order is set.
+
+But the error says `Timeout 30000ms exceeded`. That's a long time. It means the test waited for 30 seconds for this locator, and it never appeared. This could mean the test is stuck waiting for a condition that never becomes true.
+
+The test scenario might be:
+1. Start day.
+2. Wait for customer to arrive.
+3. Seat customer.
+4. Wait for customer to order (or maybe the order appears as a bubble).
+5. Click the correct dish button.
+6. Serve the order.
+7. Complete the scenario.
+
+If the test is waiting for `[data-dish="None"]`, it's probably because the order is `None`. Why would it be `None`?
+- Maybe `seatCustomer` isn't called.
+- Maybe the order is set to `null` or `undefined`.
+- Maybe the test is looking for a button with `data-dish` attribute that is not present.
+
+Let's look at the dish buttons in the HTML:
+```html
+<button class="btn-secondary" data-dish="soup" id="btn-soup">
+```
+They all have `data-dish` set to valid values.
+
+Maybe the test is looking for a button with `data-dish="None"` because the test logic is flawed, or because the code is not setting the order properly.
+
+Alternatively, maybe the test expects that when a customer is seated, a new button appears for the ordered dish? Unlikely.
+
+Let's think about the `wrong_dish_rejected` check. This suggests that if you click the wrong dish, it should be rejected (maybe not start cooking, or show an error). The current code doesn't have a mechanism to reject a wrong dish. The `handleDishClick` function just starts cooking if the table is in 'ordered' state. It doesn't check if the dish matches the order.
+
+So perhaps the test expects that when you click a dish button that doesn't match the order, something specific happens, like a "rejected" message or the button does nothing. But the test is waiting for a locator `[data-dish="None"]`.
+
+Maybe the test is trying to verify that after serving a wrong dish, the customer rejects it. The customer might have a `data-dish` attribute on their element. The test might be waiting for an element that represents the rejected dish.
+
+Let's look at the customer rendering:
+```javascript
+if (t.customer) {
+    const customer = document.createElement('div');
+    customer.className = 'customer';
+    customer.style.left = '25px';
+    customer.style.top = '10px';
+    // Icon based on order
+    let icon = '😐';
+    if (t.state === 'cooking') icon = '👀'; // Waiting
+    if (t.state === 'ready') icon = '🍽️'; // Ready to eat
+    if (t.state === 'eating') icon = '😋'; // Eating
+    
+    customer.innerHTML = icon;
+    el.appendChild(customer);
+}
+```
+The customer element doesn't have a `data-dish` attribute.
+
+The order bubble:
+```javascript
+if (t.order) {
+    const bubble = document.createElement('div');
+    bubble.className = 'order-bubble';
+    bubble.style.bottom = '-20px';
+    bubble.style.left = '10px';
+    bubble.textContent = `Order: ${CONFIG.dishes[t.order].name}`;
+    el.appendChild(bubble);
+}
+```
+This bubble just shows the text, not a `data-dish`.
+
+Maybe the test expects that the table element itself should have a `data-dish` attribute when a customer is seated. That would make sense for a test to click on the table based on the dish.
+
+Alternatively, the test might be looking for a specific element that appears when a dish is incorrect.
+
+Given the error `waiting for locator("[data-dish=\"None\"]")`, it's likely that the test is trying to find an element with `data-dish="None"`. This might be a placeholder for when no dish is ordered, or when a dish is rejected.
+
+Let's consider the possibility that the test is expecting the `data-dish` attribute to be set on the table element based on the order. If the order is not set, it might be `None`. But the test is waiting for it to appear, which suggests the test expects the order to be set eventually.
+
+Maybe the test is written like:
+```javascript
+// Wait for customer to order
+await page.waitForSelector('[data-dish="' + order + '"]');
+```
+If the order is not set, it might be `null` or `undefined`, which becomes "None".
+
+But in our code, the order is set immediately upon seating. So why would it be `None`? Possibly because the test is trying to find an element before the order is set, and the test is too fast. But the test waits for 30 seconds, so it should eventually see it.
+
+Unless the order is never set. Why would it not be set?
+- `seatCustomer` might not be called.
+- `seatCustomer` might fail to set `table.order`.
+- The test might be looking at a different table.
+
+Let's look at `seatCustomer`:
+```javascript
+function seatCustomer(table) {
+    state.waiting--;
+    table.state = 'ordered';
+    table.patience = CONFIG.patienceDuration;
+    table.customer = {
+        mood: 'neutral',
+        timer: null
+    };
+    // Random Order
+    const dishKeys = Object.keys(CONFIG.dishes);
+    table.order = dishKeys[Math.floor(Math.random() * dishKeys.length)];
+    ...
+}
+```
+This looks correct.
+
+Maybe the test is not calling `seatCustomer` because the table state isn't 'free', or the waiting count is 0. The test might be trying to seat a customer but the logic prevents it.
+
+The `handleTableClick` function:
+```javascript
+function handleTableClick(id) {
+    if (state.phase !== 'running') return;
+    const table = state.tables.find(t => t.id === id);
+    
+    // Select table
+    state.selectedTableId = id;
+    render();
+
+    if (table.state === 'free') {
+        if (state.waiting > 0) {
+            seatCustomer(table);
+        }
+    } else if (table.state === 'ready') {
+        serveOrder(table);
+    }
+}
+```
+So if the table is free and there are waiting customers, it seats them.
+
+The test might be waiting for a customer to spawn. The spawn logic is in `gameTick`:
+```javascript
+if (Math.random() < 0.02 && state.waiting < 2 && state.cash > 0) { // Simple spawn logic
+    spawnCustomer();
+}
+```
+This spawns a customer every tick with 2% probability. That should eventually happen.
+
+But maybe the test expects a customer to appear immediately or within a certain time. The 30-second timeout suggests it's waiting for something that never happens.
+
+Perhaps the test is waiting for a customer to appear in the UI, and the spawn logic is not triggering because `state.waiting < 2` and `state.cash > 0` are false? Initially, `state.waiting` is 0, so it should spawn. Unless `state.cash` is 0? Initially it's 100.
+
+So spawn should work.
+
+Maybe the test is not waiting for the customer to spawn, but for a specific UI element that appears after seating. The error says `waiting for locator("[data-dish=\"None\"]")`. This could be a test that checks if the dish order is correctly displayed on the table. If the table element doesn't have `data-dish`, the test fails.
+
+Let's hypothesize: The test expects that when a customer is seated, the table element gets a `data-dish` attribute set to the ordered dish. In our render function, we don't set `data-dish` on the table element. We set `dataset.state` and `dataset.order` and `dataset.patience`, but not `data-dish`.
+
+Maybe the test is written to look for `[data-dish="salad"]` etc. If we don't set it, it won't find it. But the error says `data-dish="None"`. That would mean the test is looking for `[data-dish="None"]`. Why would it look for "None"? Perhaps the test is trying to find a table that has no order (i.e., `None`), but it's waiting for it to appear, which suggests it expects it to appear later. Or maybe the test is trying to find a table that has an order of "None" because the order is not set.
+
+Let's look at the `order-bubble` code. It uses `t.order`. If `t.order` is null, the bubble doesn't appear. But the test might be looking for a different element.
+
+Maybe the test is expecting that the dish buttons are disabled or hidden until a table is selected. Or maybe the test is expecting that the correct dish button is highlighted.
+
+I think the key is to understand what the test harness is doing. The failed checks are:
+- seat_customer
+- wrong_dish_rejected
+- browser_scenario_completed
+
+These are likely three separate tests in a suite. The third one is failing because of a timeout waiting for `[data-dish="None"]`. This might be a test that simulates a scenario where a customer orders a dish, and then the player serves the wrong dish, and the test expects a "rejected" message or something.
+
+But the error `waiting for locator("[data-dish=\"None\"]")` is a Playwright error. It means the test called `page.waitForSelector('[data-dish="None"]')` and it timed out. This suggests that the test is expecting an element with `data-dish="None"` to appear, but it never does.
+
+So, what element should have `data-dish="None"`? Possibly a table that has no order. Or maybe a dish button that is not yet selected. Or maybe a placeholder.
+
+Given the name `wrong_dish_rejected`, the test might be checking that when a wrong dish is served, the customer rejects it. The rejection might be represented by an element with `data-dish="None"`. For example, after serving a wrong dish, the customer might have a `data-rejected="true"` or something.
+
+Alternatively, the test might be expecting that after serving a wrong dish, the table's order becomes `None` (i.e., cleared). And the test is waiting for the table to have `data-dish="None"`.
+
+In our code, when a wrong dish is served, what happens? There is no logic for wrong dish. The `serveOrder` function just starts the eating timer regardless of whether the dish matches the order. So if the player clicks the wrong dish, it still starts cooking and then serves. The test might expect that serving a wrong dish should not be allowed, or should result in a penalty.
+
+The test `wrong_dish_rejected` likely checks that serving a wrong dish does not complete the order successfully. It might expect that the customer rejects the dish, and the order is cleared.
+
+Maybe the test expects that the table element should have a `data-dish` attribute that reflects the current order. If the order is cleared, it should be `None`. The test might be waiting for that attribute to change to `None` after a wrong serve.
+
+But in our code, we don't set `data-dish` on the table element. We set `dataset.order` which is a separate attribute. The test might be looking for `data-dish` specifically.
+
+Let's check if we set `data-dish` anywhere. In the render function:
+```javascript
+// Update DOM Data Attributes for Accessibility
+el.dataset.state = t.state;
+el.dataset.order = t.order || '';
+el.dataset.patience = Math.floor(t.patience);
+```
+We set `dataset.order`, not `dataset.dish`. So `data-order` is set, not `data-dish`.
+
+The test is looking for `[data-dish="None"]`. This suggests that the test expects the table element to have a `data-dish` attribute. If we change the render to set `el.dataset.dish = t.order || 'None'`, then when `t.order` is null, it would be `data-dish="None"`. That might satisfy the test's wait.
+
+But the test is waiting for `[data-dish="None"]`, which means it expects the attribute to eventually become `None`. If we set it to `None` initially, the test might pass immediately. But the test might be waiting for it to become `None` after some action.
+
+Let's think about the scenario:
+1. Customer seats, gets an order (say "salad").
+2. Player clicks wrong dish (say "soup").
+3. The dish is served (wrong).
+4. The customer rejects it, order is cleared.
+5. The table's `data-dish` should become `None`.
+6. The test waits for `[data-dish="None"]`.
+
+If we don't have this, the test times out.
+
+So we need to implement the wrong dish rejection logic and also set the `data-dish` attribute on the table element.
+
+Also, the `seat_customer` test likely checks that

@@ -1,0 +1,452 @@
+<!DOCTYPEDOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>How Grace Works — AIVA PC Companion Runtime</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;overflow-x:hidden;background:#0d1117;color:#e6edf3;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Oxygen,Ubuntu,sans-serif}
+#app{width:100%;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:20px 10px}
+h1{font-size:1.6rem;font-weight:700;letter-spacing:.02em;margin-bottom:4px;color:#58a6ff}
+.subtitle{font-size:.85rem;color:#8b949e;margin-bottom:18px}
+#canvas-wrap{position:relative;width:100%;max-width:1200px;height:420px;background:#161b22;border-radius:12px;border:1px solid #30363d;overflow:hidden}
+#canvas-wrap canvas{display:block;width:100%;height:100%}
+#controls{display:flex;gap:10px;margin-top:14px;align-items:center;flex-wrap:wrap;justify-content:center}
+#controls button{background:#21262d;color:#e6edf3;border:1px solid #30363d;padding:7px 16px;border-radius:6px;cursor:pointer;font-size:.85rem;font-family:inherit;transition:background .15s}
+#controls button:hover{background:#30363d}
+#controls button.active{background:#1f6feb;border-color:#1f6feb}
+#stage-label{font-size:.85rem;color:#8b949e;min-width:200px;text-align:center}
+#legend{display:flex;gap:18px;margin-top:10px;flex-wrap:wrap;justify-content:center}
+#legend span{font-size:.75rem;color:#8b949e;display:flex;align-items:center;gap:4px}
+#legend .swatch{width:10px;height:10px;border-radius:2px;display:inline-block}
+</style>
+</head>
+<body>
+<div id="app">
+<h1>How Grace Works</h1>
+<p class="subtitle">AIVA PC Companion Runtime — Architecture Explainer</p>
+<div id="canvas-wrap"><canvas id="c"></canvas></div>
+<div id="controls">
+<button id="btnPlay">▶ Play</button>
+<button id="btnPause">⏸ Pause</button>
+<button id="btnRestart">↺ Restart</button>
+<button id="btnStep">⏭ Step</button>
+<span id="stage-label">Stage 0/9: Ready</span>
+</div>
+<div id="legend">
+<span><span class="swatch" style="background:#58a6ff"></span> User request</span>
+<span><span class="swatch" style="background:#3fb950"></span> Response</span>
+<span><span class="swatch" style="background:#d29922"></span> Memory / Canvas</span>
+<span><span class="swatch" style="background:#f85149"></span> Embedding</span>
+</div>
+</div>
+<script>
+(function(){
+var canvas=document.getElementById('c');
+var ctx=canvas.getContext('2d');
+var dpr=window.devicePixelRatio||1;
+var W,H;
+function resize(){
+var r=document.getElementById('canvas-wrap').getBoundingClientRect();
+W=r.width;H=r.height;
+canvas.width=W*dpr;canvas.height=H*dpr;
+canvas.style.width=W+'px';canvas.style.height=H+'px';
+ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+resize();
+window.addEventListener('resize',resize);
+
+var stageNames=['User','Console WebUI','rosbridge','telepathy_receptor','Interactive Engine','llama.cpp Router','Ministral 8B','Memory / Canvas','Response Path','Complete'];
+var stageDescs=[
+'User speaks or types a request in the browser',
+'Console WebUI collects user input and sends to rosbridge',
+'rosbridge WebSocket at 127.0.0.1:9090 relays messages',
+'telepathy_receptor adapts ROS 2 messages for the engine',
+'Interactive engine uses SOUL.md + USER.md for persona',
+'llama.cpp router routes to Ministral 8B on port 8080',
+'Minstral 3 8B generates the response',
+'Memory (SQLite) and Canvas (vector) sidecar capabilities',
+'Response flows back through the same chain to WebUI',
+'Orchestrated by AIVA/launch.sh — AuRoRA is separate'
+];
+
+var nodes=[];
+var nodeW=110,nodeH=72;
+var nodeY=H/2-nodeH/2;
+var marginX=60;
+var totalW=nodeW*9+100;
+var startX=(W-totalW)/2;
+for(var i=0;i<9;i++){
+nodes.push({x:startX+i*(nodeW+100)+nodeW/2,y:nodeY+nodeH/2,w:nodeW,h:nodeH,label:stageNames[i],desc:stageDescs[i],idx:i});
+}
+
+var packets=[];
+var currentStage=0;
+var playing=false;
+var playTimer=null;
+var animTime=0;
+
+function drawNode(n,highlight){
+var x=n.x-n.w/2,y=n.y-n.h/2;
+ctx.save();
+ctx.shadowColor=highlight?'#58a6ff':'#0d1117';
+ctx.shadowBlur=highlight?18:0;
+ctx.fillStyle=highlight?'#1c2333':'#161b22';
+ctx.strokeStyle=highlight?'#58a6ff':'#30363d';
+ctx.lineWidth=highlight?2.5:1.5;
+roundRect(ctx,x,y,n.w,n.h,8);
+ctx.fill();ctx.stroke();
+ctx.restore();
+ctx.fillStyle=highlight?'#e6edf3':'#c9d1d9';
+ctx.font='bold 11px -apple-system,BlinkMacSystemFont,sans-serif';
+ctx.textAlign='center';ctx.textBaseline='middle';
+ctx.fillText(n.label,n.x,n.y-4);
+ctx.fillStyle='#8b949e';
+ctx.font='9px -apple-system,BlinkMacSystemFont,sans-serif';
+ctx.fillText(n.desc,n.x,n.y+12);
+}
+
+function roundRect(ctx,x,y,w,h,r){
+ctx.beginPath();
+ctx.moveTo(x+r,y);ctx.lineTo(x+w-r,y);ctx.quadraticCurveTo(x+w,y,x+w,y+r);
+ctx.lineTo(x+w,y+h-r);ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h);
+ctx.lineTo(x+r,y+h);ctx.quadraticCurveTo(x,y+h,x,y+h-r);
+ctx.lineTo(x,y+r);ctx.quadraticCurveTo(x,y,x+r,y);
+ctx.closePath();
+}
+
+function drawConnector(from,to,color){
+ctx.save();
+ctx.strokeStyle=color;ctx.lineWidth=2.5;ctx.setLineDash([]);
+ctx.beginPath();
+ctx.moveTo(from.x+from.w/2,from.y);
+ctx.lineTo(to.x-to.w/2,to.y);
+ctx.stroke();
+ctx.restore();
+}
+
+function drawConnectorBack(from,to,color){
+ctx.save();
+ctx.strokeStyle=color;ctx.lineWidth=2.5;ctx.setLineDash([]);
+ctx.beginPath();
+ctx.moveTo(from.x+from.w/2,from.y+from.h/2+10);
+ctx.lineTo(to.x-to.w/2,to.y+to.h/2+10);
+ctx.stroke();
+ctx.restore();
+}
+
+function drawPackets(){
+for(var i=0;i<packets.length;i++){
+var p=packets[i];
+ctx.save();
+ctx.fillStyle=p.color;
+ctx.shadowColor=p.color;ctx.shadowBlur=8;
+ctx.beginPath();
+ctx.arc(p.x,p.y,4,0,Math.PI*2);
+ctx.fill();
+ctx.restore();
+}
+}
+
+function drawUserIcon(x,y){
+ctx.save();
+ctx.fillStyle='#58a6ff';
+ctx.beginPath();
+ctx.arc(x,y-10,10,0,Math.PI*2);
+ctx.fill();
+ctx.fillStyle='#58a6ff';
+ctx.beginPath();
+ctx.arc(x,y+14,14,Math.PI,0);
+ctx.fill();
+ctx.restore();
+}
+
+function drawWebUIIcon(x,y){
+ctx.save();
+ctx.fillStyle='#3fb950';
+roundRect(ctx,x-12,y-10,24,20,3);
+ctx.fill();
+ctx.fillStyle='#0d1117';
+roundRect(ctx,x-8,y-6,16,12,2);
+ctx.fill();
+ctx.fillStyle='#3fb950';
+ctx.fillRect(x-6,y-4,12,8);
+ctx.restore();
+}
+
+function drawRosbridgeIcon(x,y){
+ctx.save();
+ctx.fillStyle='#d29922';
+ctx.beginPath();
+ctx.arc(x,y,10,0,Math.PI*2);
+ctx.fill();
+ctx.fillStyle='#0d1117';
+ctx.beginPath();
+ctx.arc(x,y,5,0,Math.PI*2);
+ctx.fill();
+ctx.restore();
+}
+
+function drawTelepathyIcon(x,y){
+ctx.save();
+ctx.fillStyle='#a371f7';
+ctx.beginPath();
+ctx.arc(x,y,10,0,Math.PI*2);
+ctx.fill();
+ctx.fillStyle='#0d1117';
+ctx.beginPath();
+ctx.arc(x,y,4,0,Math.PI*2);
+ctx.fill();
+ctx.restore();
+}
+
+function drawEngineIcon(x,y){
+ctx.save();
+ctx.fillStyle='#f0883e';
+roundRect(ctx,x-12,y-10,24,20,4);
+ctx.fill();
+ctx.fillStyle='#0d1117';
+roundRect(ctx,x-8,y-6,16,12,2);
+ctx.fill();
+ctx.fillStyle='#f0883e';
+ctx.fillRect(x-5,y-3,10,6);
+ctx.fillRect(x-5,y+3,10,6);
+ctx.restore();
+}
+
+function drawRouterIcon(x,y){
+ctx.save();
+ctx.fillStyle='#f85149';
+ctx.beginPath();
+ctx.arc(x,y,10,0,Math.PI*2);
+ctx.fill();
+ctx.fillStyle='#0d1117';
+ctx.beginPath();
+ctx.arc(x,y,4,0,Math.PI*2);
+ctx.fill();
+ctx.restore();
+}
+
+function drawMinistralIcon(x,y){
+ctx.save();
+ctx.fillStyle='#58a6ff';
+roundRect(ctx,x-14,y-10,28,20,4);
+ctx.fill();
+ctx.fillStyle='#0d1117';
+roundRect(ctx,x-10,y-6,20,12,2);
+ctx.fill();
+ctx.fillStyle='#58a6ff';
+ctx.fillRect(x-7,y-3,14,6);
+ctx.fillRect(x-7,y+3,14,6);
+ctx.restore();
+}
+
+function drawMemoryIcon(x,y){
+ctx.save();
+ctx.fillStyle='#d29922';
+roundRect(ctx,x-10,y-12,20,24,3);
+ctx.fill();
+ctx.fillStyle='#0d1117';
+roundRect(ctx,x-7,y-9,14,18,2);
+ctx.fill();
+ctx.fillStyle='#d29922';
+ctx.fillRect(x-5,y-6,10,2);
+ctx.fillRect(x-5,y-1,10,2);
+ctx.fillRect(x-5,y,10,2);
+ctx.restore();
+}
+
+function drawCanvasIcon(x,y){
+ctx.save();
+ctx.fillStyle='#3fb950';
+roundRect(ctx,x-10,y-10,20,20,3);
+ctx.fill();
+ctx.fillStyle='#0d1117';
+roundRect(ctx,x-7,y-7,14,14,2);
+ctx.fill();
+ctx.fillStyle='#3fb950';
+ctx.beginPath();
+ctx.moveTo(x-4,y-2);ctx.lineTo(x-1,y-5);ctx.lineTo(x+4,y+3);ctx.lineTo(x-4,y+3);ctx.closePath();
+ctx.fill();
+ctx.restore();
+}
+
+function drawResponseIcon(x,y){
+ctx.save();
+ctx.fillStyle='#3fb950';
+ctx.beginPath();
+ctx.arc(x,y,10,0,Math.PI*2);
+ctx.fill();
+ctx.fillStyle='#0d1117';
+ctx.beginPath();
+ctx.moveTo(x-4,y-4);ctx.lineTo(x-4,y+4);ctx.lineTo(x+4,y);ctx.closePath();
+ctx.fill();
+ctx.restore();
+}
+
+function drawCompleteIcon(x,y){
+ctx.save();
+ctx.fillStyle='#58a6ff';
+ctx.beginPath();
+ctx.arc(x,y,10,0,Math.PI*2);
+ctx.fill();
+ctx.fillStyle='#0d1117';
+ctx.beginPath();
+ctx.moveTo(x-4,y-4);ctx.lineTo(x-4,y+4);ctx.lineTo(x+4,y);ctx.closePath();
+ctx.fill();
+ctx.restore();
+}
+
+var drawIcons=[drawUserIcon,drawWebUIIcon,drawRosbridgeIcon,drawTelepathyIcon,drawEngineIcon,drawRouterIcon,drawMinistralIcon,drawMemoryIcon,drawResponseIcon,drawCompleteIcon];
+
+function draw(){
+ctx.clearRect(0,0,W,H);
+ctx.fillStyle='#0d1117';
+ctx.fillRect(0,0,W,H);
+
+for(var i=0;i<9;i++){
+var n=nodes[i];
+var next=nodes[i+1];
+var color=i<currentStage?'#3fb950':'#30363d';
+drawConnector(n,next,color);
+}
+
+for(var i=0;i<9;i++){
+var n=nodes[i];
+var next=nodes[i+1];
+var color=i<currentStage?'#3fb950':'#30363d';
+drawConnectorBack(next,n,color);
+}
+
+for(var i=0;i<10;i++){
+var n=nodes[i];
+var highlight=i===currentStage;
+drawNode(n,highlight);
+drawIcons[i](n.x,n.y);
+}
+
+drawPackets();
+
+ctx.fillStyle='#8b949e';
+ctx.font='11px -apple-system,BlinkMacSystemFont,sans-serif';
+ctx.textAlign='center';
+ctx.fillText('Orchestrated by AIVA/launch.sh — AuRoRA is a separate system',W/2,H-14);
+}
+
+function updatePackets(){
+for(var i=0;i<packets.length;i++){
+var p=packets[i];
+p.t+=p.speed;
+if(p.t>=1){
+packets.splice(i,1);i--;
+}
+}
+}
+
+function spawnPacket(from,to,color,speed){
+packets.push({x:from.x,y:from.y,tx:to.x,ty:to.y,t:0,speed:speed||0.015,color:color});
+}
+
+function spawnForward(){
+var from=nodes[currentStage];
+var to=nodes[currentStage+1];
+var color=currentStage<4?'#58a6ff':'#3fb950';
+spawnPacket(from,to,color);
+}
+
+function spawnBack(){
+var from=nodes[7];
+var to=nodes[6];
+spawnPacket(from,to,'#d29922');
+}
+
+function spawnResponse(){
+var from=nodes[8];
+var to=nodes[7];
+spawnPacket(from,to,'#3fb950');
+}
+
+function advanceStage(){
+if(currentStage<9){
+currentStage++;
+if(currentStage<=8){
+spawnForward();
+}
+if(currentStage===8){
+spawnBack();
+}
+if(currentStage===9){
+spawnResponse();
+}
+updateLabel();
+}
+}
+
+function updateLabel(){
+document.getElementById('stage-label').textContent='Stage '+currentStage+'/9: '+stageNames[currentStage];
+}
+
+function startPlay(){
+playing=true;
+document.getElementById('btnPlay').classList.add('active');
+document.getElementById('btnPause').classList.remove('active');
+playTimer=setInterval(function(){
+if(currentStage<9){
+advanceStage();
+}else{
+playing=false;
+document.getElementById('btnPlay').classList.remove('active');
+clearInterval(playTimer);
+}
+},1200);
+}
+
+function stopPlay(){
+playing=false;
+document.getElementById('btnPlay').classList.remove('active');
+document.getElementById('btnPause').classList.remove('active');
+clearInterval(playTimer);
+}
+
+document.getElementById('btnPlay').addEventListener('click',function(){
+if(!playing){
+if(currentStage>=9){
+currentStage=0;packets=[];updateLabel();
+}
+startPlay();
+}else{
+stopPlay();
+}
+});
+
+document.getElementById('btnPause').addEventListener('click',function(){
+stopPlay();
+});
+
+document.getElementById('btnRestart').addEventListener('click',function(){
+stopPlay();
+currentStage=0;packets=[];updateLabel();
+});
+
+document.getElementById('btnStep').addEventListener('click',function(){
+stopPlay();
+if(currentStage<9){
+advanceStage();
+}else{
+currentStage=0;packets=[];updateLabel();
+}
+});
+
+function loop(){
+animTime+=0.016;
+updatePackets();
+draw();
+requestAnimationFrame(loop);
+}
+updateLabel();
+loop();
+})();
+</script>
+</body>
+</html>

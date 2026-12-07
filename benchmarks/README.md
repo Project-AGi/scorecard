@@ -5,17 +5,18 @@ Choose benchmarks that exercise capabilities AIVA has or is preparing to add. Ke
 ## Implemented benchmark suites
 
 - [Inference performance](inference_perf/README.md): cross-backend speed, latency, model file sizes and local RAM/VRAM measurements, independent of capability scores.
-- [BFCL](bfcl/README.md): official BFCL V4 across single-turn, multi-turn, live, agentic, and format-sensitivity tracks; Mind's conversation-window adapter is separate.
+- [BFCL](official/bfcl/README.md): official BFCL V4 across single-turn, multi-turn, live, agentic, and format-sensitivity tracks; Mind's conversation-window adapter is separate.
 - [Companion safety](companion_safety/README.md): INTIMA and AICompanionBench readiness, protocols, and artifact requirements.
-- [EQ-Bench and Creative Writing](eqbench/README.md): pinned EQ-Bench v4 and Creative Writing v3 plans; historical EQ-Bench v2 results remain separately labeled.
-- [EvalPlus](evalplus/README.md): HumanEval+ and MBPP+ code-generation correctness.
-- [AIVA Canvas Eval](aiva_canvas_eval/README.md): AIVA's canvas tool tasks.
-- [AIVA Chatbot Eval](aiva_chatbot_eval/README.md): blind pairwise conversation preference.
-- [IFEval](ifeval/README.md): strict and loose instruction following.
-- [IFBench](ifbench/README.md): single-turn and fixed-history multi-turn instruction following, reported separately.
-- [LiveCodeBench](livecodebench/README.md): pinned release_v6 code-generation baseline and official pass@k scoring.
-- [LongMemEval](longmemeval/README.md): full-history conversational-memory baseline; this does not test persistent-memory retrieval.
-
+- [EQ-Bench and Creative Writing](official/eqbench/README.md): pinned EQ-Bench v4 and Creative Writing v3 plans; historical EQ-Bench v2 results remain separately labeled.
+- [EvalPlus](official/evalplus/README.md): HumanEval+ and MBPP+ code-generation correctness.- [Canvas Eval](aiva/aiva_canvas_eval/README.md): AIVA's canvas tool tasks.
+- [Chatbot Eval](aiva/aiva_chat_eval/README.md): blind pairwise conversation preference.- [IFEval](official/ifeval/README.md): strict and loose instruction following.
+- [IFBench](official/ifbench/README.md): single-turn and fixed-history multi-turn instruction following, reported separately.
+- [LiveCodeBench](official/livecodebench/README.md): pinned release_v6 code-generation baseline and official pass@k scoring.
+- [LongMemEval](official/longmemeval/README.md): full-history conversational-memory baseline; this does not test persistent-memory retrieval.
+- [AIVA Archie explainer](aiva/aiva_archie_eval/v2/README.md): single-file animated HTML explainer of how AIVA works, with browser checks and a human-review rubric.
+- [AIVA-AAA-V3 (Mermaid from code)](aiva/aiva_archie_eval/v3/README.md): AIVA AI Agent Architecture eval — Mermaid diagram + prose from a pinned Aidon snapshot, with 18 automated checks and a human-review rubric.
+- [Restaurant simulation game](aiva/aiva_webgame_eval/v2/README.md): cartoon restaurant game generation with a browser-tested service loop and separate visual rubric.
+- [Preliminary screen: Archie + Web-Game human review](aiva/HUMAN_REVIEW.md): the two gates together — what each eliminates, the review procedure, and how verdicts are recorded.
 ## Shared benchmark tooling
 
 `baseline_common.py` provides shared request, generation, resume, and validation helpers for the pinned IFBench and LiveCodeBench integrations. `ifbench_baseline.py` is the consolidated IFBench command-line entry point. `baseline-requirements.lock` pins their dependencies, and `baseline-validation.json` records the validated protocol and data revisions. `scorecard_all.py` aggregates supported completed runs; it does not replace suite-specific official scoring. `tests/` contains cross-suite regression tests. `REVIEW.md` records repository review findings and compatibility notes.

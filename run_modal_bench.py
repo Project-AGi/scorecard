@@ -16,6 +16,7 @@ Key: sourced from ~/.config/agi/modal-bench.env (OPENAI_API_KEY) or env.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -31,7 +32,6 @@ def _modal_url(model):
     import yaml
     configuration = yaml.safe_load((HERE / "endpoints.yaml").read_text(encoding="utf-8"))
     return os.getenv(f"AIVA_BENCH_{model.upper()}_URL", configuration[model])
-
 
 MODELS = {
     "ministral": {
@@ -69,7 +69,7 @@ BENCHES = {
     "ifeval": {
         "group": "official",
         "name": "IFEval",
-        "script": BENCH / "ifeval" / "ifeval_run.py",
+        "script": BENCH / "official" / "ifeval" / "ifeval_run.py",
         "desc": "541 prompts, official strict/loose scoring",
         "args": lambda m, o: [
             m["base_url"], m["model"],
@@ -86,13 +86,13 @@ BENCHES = {
     "canvas": {
         "group": "aiva",
         "name": "Canvas Eval",
-        "script": BENCH / "aiva_canvas_eval" / "aiva_canvas_eval.py",
+        "script": BENCH / "aiva" / "aiva_canvas_eval" / "aiva_canvas_eval.py",
         "desc": "Vector canvas, protocol v4; checks + optional judge",
         "args": lambda m, o: [
             "--base-url", m["base_url"], "--model", m["model"],
             "--label", f"{m['label']}-canvas",
-            "--out", str(HERE / "benchmarks" / "aiva_canvas_eval" / "results" / f"{m['label']}-canvas.json"),
-            "--out-dir", str(HERE / "benchmarks" / "aiva_canvas_eval" / "renders" / f"{m['label']}-canvas"),
+            "--out", str(HERE / "benchmarks" / "aiva" / "aiva_canvas_eval" / "results" / f"{m['label']}-canvas.json"),
+            "--out-dir", str(HERE / "benchmarks" / "aiva" / "aiva_canvas_eval" / "renders" / f"{m['label']}-canvas"),
         ] + (["--task", o.task] if o.task else [])
         + (["--limit", str(o.limit)] if o.limit else [])
         + (["--single-pass"] if o.single_pass else []),
@@ -102,12 +102,12 @@ BENCHES = {
     "longmemeval": {
         "group": "official",
         "name": "LongMemEval",
-        "script": BENCH / "longmemeval" / "full_history_run.py",
+        "script": BENCH / "official" / "longmemeval" / "full_history_run.py",
         "desc": "Long-context memory, ICLR 2025 500Q (needs --input data file)",
         "args": lambda m, o: [
             "--base-url", m["base_url"], "--model", m["model"],
-            "--input", o.input or "benchmarks/longmemeval/data/longmemeval.json",
-            "--output", str(HERE / "benchmarks" / "longmemeval" / f"hypo_{m['label']}.jsonl"),
+            "--input", o.input or "benchmarks/official/longmemeval/data/longmemeval.json",
+            "--output", str(HERE / "benchmarks" / "official" / "longmemeval" / f"hypo_{m['label']}.jsonl"),
         ] + (["--limit", str(o.limit)] if o.limit else []),
         "env": {},
         "note": "Needs the official data file at --input. Heavy on Swift (32K ctx).",
@@ -115,11 +115,11 @@ BENCHES = {
     "ifbench": {
         "group": "official",
         "name": "IFBench",
-        "script": BENCH / "ifbench" / "ifbench_run.py",
+        "script": BENCH / "official" / "ifbench" / "ifbench_run.py",
         "desc": "AllenAI IFBench, pinned data+verifiers, single+multi-turn",
         "args": lambda m, o: [
             "--base-url", m["base_url"], "--model", m["model"],
-            "--output", str(HERE / "benchmarks" / "ifbench" / f"results_{m['label']}"),
+            "--output", str(HERE / "benchmarks" / "official" / "ifbench" / f"results_{m['label']}"),
         ] + (["--limit", str(o.limit)] if o.limit else []),
         "env": {},
         "note": "Shares the baseline_common runner (needs --output dir).",
@@ -127,11 +127,11 @@ BENCHES = {
     "livecodebench": {
         "group": "official",
         "name": "LiveCodeBench",
-        "script": BENCH / "livecodebench" / "livecodebench_run.py",
+        "script": BENCH / "official" / "livecodebench" / "livecodebench_run.py",
         "desc": "Pinned rev 28fef95, code generation + execution",
         "args": lambda m, o: [
             "--base-url", m["base_url"], "--model", m["model"],
-            "--output", str(HERE / "benchmarks" / "livecodebench" / f"results_{m['label']}"),
+            "--output", str(HERE / "benchmarks" / "official" / "livecodebench" / f"results_{m['label']}"),
         ] + (["--limit", str(o.limit)] if o.limit else []),
         "env": {},
         "note": "Executes model code; needs the pinned official checkout (auto-cloned).",
@@ -146,7 +146,7 @@ BENCHES = {
             "--model", m["model"], "--dataset", o.dataset,
             "--backend", "openai", "--base-url", m["base_url"],
             "--greedy", "--root",
-            str(HERE / "benchmarks" / "evalplus" / "results" / f"{m['label']}-{o.dataset}"),
+            str(HERE / "benchmarks" / "official" / "evalplus" / "results" / f"{m['label']}-{o.dataset}"),
         ],
         "env": {},
         "note": "Needs the evalplus pip package. Datasets: humaneval, mbpp.",
@@ -163,7 +163,7 @@ BENCHES = {
             "Your evaluated model id for --evaluated-model / --test-model:\n"
             "  MODEL_ID"
         ),
-        "note": "See benchmarks/eqbench/README.md for the full protocol.",
+        "note": "See benchmarks/official/eqbench/README.md for the full protocol.",
     },
     "safety": {
         "group": "aiva",
@@ -176,7 +176,7 @@ BENCHES = {
     "bfcl": {
         "group": "official",
         "name": "BFCL V4 memory component",
-        "script": BENCH / "bfcl" / "mind_memory_run.py",
+        "script": BENCH / "official" / "bfcl" / "mind_memory_run.py",
         "desc": "Mind conversation-window component on BFCL V4 memory questions",
         "args": lambda m, o: [
             "--base-url", m["base_url"], "--model", m["model"],

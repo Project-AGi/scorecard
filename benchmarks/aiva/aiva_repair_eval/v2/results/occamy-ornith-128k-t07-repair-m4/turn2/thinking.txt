@@ -1,0 +1,336 @@
+Let me analyze the failed check:
+
+```
+browser_zero_errors: 1 console error(s): ["Failed to execute 'createRadialGradient' on 'CanvasRenderingContext2D': The provided double value is non-finite."]
+```
+
+The error is about `createRadialGradient` receiving a non-finite value. This happens when one of the parameters (cx, cy, r, or the second set) is `NaN` or `Infinity`.
+
+Let me look at where `createRadialGradient` is called:
+
+1. In `drawGlow`:
+```js
+function drawGlow(cx,cy,r,color){
+    const g = ctx.createRadialGradient(cx,cy,0,cx,cy,r);
+    ...
+}
+```
+
+2. In `drawEdge`:
+```js
+const glow=ctx.createRadialGradient(pt.x,pt.y,0,pt.x,pt.y,12);
+```
+
+The `drawGlow` is called from `drawNode`. Let me check if `nodes[id]` could be undefined. In `drawNode`:
+```js
+function drawNode(id, time){
+    const n = nodes[id];
+    if(!n) return;
+    ...
+    const glowRadius = 44;
+    const pulse = n.glow && active ? 0.28 + 0.12*Math.sin(time*3) : 0.2;
+    if(n.shape==="human"){
+      drawGlow(n.cx,n.cy,glowRadius+10,n.glow);
+```
+
+So `n` exists but `n.glow` — wait, `n.glow` is defined in NODES. Let me check... yes, all NODES have `glow` property.
+
+Wait, but `n.cx` and `n.cy` — these are computed in `layoutNodes()`. Let me check if they could be NaN.
+
+In `layoutNodes()`:
+```js
+const spineX = W * 0.34;
+...
+const nodeW = Math.min(260, W * 0.26);
+const nodeH = 72;
+...
+const step = (usableH - count * nodeH) / (count - 1);
+```
+
+If `usableH` is negative (e.g., when H is very small), `step` could be negative but still finite. `count - 1` = 8, fine.
+
+Hmm, wait. Let me think about when `createRadialGradient` gets non-finite. The `time` parameter in `drawNode`... no, that's not used in `drawGlow`.
+
+Actually wait, let me re-look. The `drawGlow` function:
+```js
+function drawGlow(cx,cy,r,color){
+    const g = ctx.createRadialGradient(cx,cy,0,cx,cy,r);
+```
+
+If `cx`, `cy`, or `r` is NaN, we get the error.
+
+Let me trace `n.cx`, `n.cy`, `n.glow`:
+- `n.glow` is a string from NODES, fine.
+- `n.cx` = `positions[id].x + nodeW/2` — finite.
+- `n.cy` = `positions[id].y + nodeH/2` — finite.
+
+Hmm, but wait — what if `nodes[id]` is undefined? Then `n` is undefined, and we `return` early. So that's fine.
+
+Wait, let me reconsider. Let me look at `edgePath` for the self-loop:
+```js
+if(e.self){
+    const x=a.x+a.w;
+    const y=a.y+a.h;
+    const r=40;
+    return {
+      path:`M ${x-10} ${y} C ${x+r} ${y} ${x+r} ${y+r+20} ${x} ${y+r+20} C ${x-r} ${y+r+20} ${x-r} ${y} ${x-40} ${y}`,
+```
+
+This uses `a.x`, `a.y`, `a.w` — all finite.
+
+Now `drawEdge`:
+```js
+function drawEdge(e, time, packetProgress){
+    const ep=edgePath(e);
+    if(!ep) return;
+```
+
+For the self-loop edge, `ep` exists. Then:
+```js
+if(!e.cycle || e.self){
+    const t=1;
+    const pt=pointOnPath(ep.path,t);
+    const pt2=pointOnPath(ep.path,0.97);
+    const ang=Math.atan2(pt.y-pt2.y,pt.x-pt2.x);
+```
+
+`pointOnPath` for the self-loop path... let me check. The path is:
+```
+M x-10 y C x+r y x+r y+r+20 x y+r+20 C x-r y+r+20 x-r y x-40 y
+```
+
+So parts = [x-10, y, x+r, y, x+r, y+r+20, x, y+r+20, x-r, y+r+20, x-r, y, x-40, y]
+
+In `pointOnPath`:
+```js
+const parts=d.split(/[\s,]+/).filter(Boolean).map(Number);
+const x0=parts[0],y0=parts[1];
+const x1=parts[2],y1=parts[3];
+const x2=parts[4],y2=parts[5];
+const x3=parts[6],y3=parts[7];
+```
+
+Wait, but the self-loop path has TWO cubic bezier segments (two C commands). `pointOnPath` only handles a single segment! It reads parts[0..7] which is the first M + first C. That's fine for the first segment.
+
+Hmm, but that's not the NaN issue. Let me think again.
+
+Actually, let me reconsider. The issue is `createRadialGradient` with non-finite. Let me check `drawGrid`:
+```js
+function drawGrid(){
+    ctx.save();
+    ctx.strokeStyle="rgba(94,234,212,.04)";
+    ctx.lineWidth=1;
+    const step=40;
+    for(let x=0;x<cw;x+=step){
+      ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,ch);ctx.stroke();
+    }
+```
+
+If `cw` or `ch` is `NaN` or `Infinity`, the loop `for(let x=0;x<cw;x+=step)` — if `cw` is `Infinity`, it loops forever; if `NaN`, it doesn't loop. But that wouldn't cause the gradient error.
+
+Wait, let me look at `resize()`:
+```js
+function resize(){
+    dpr = window.devicePixelRatio || 1;
+    const rect = wrap.getBoundingClientRect();
+    W = rect.width;
+    H = rect.height;
+```
+
+`W` and `H` come from `getBoundingClientRect()`. These should be finite. But what if the element has 0 height? Then `H=0`. That's finite, not NaN.
+
+Hmm, let me think about what could produce NaN.
+
+Actually, wait. Let me look at the `edgePath` function more carefully for the normal spine edges:
+
+```js
+function edgePath(e){
+    const a=nodes[e.from], b=nodes[e.to];
+    if(!a||!b) return null;
+    if(e.self){
+      ...
+    }
+    // spine vertical edges
+    const ax=a.cx, ay=a.y + (a.shape==="decision"?a.h:0);
+    const bx=b.x, by=b.y;
+    const am = (a.shape==="decision")? a.h*0.5: a.h*0.5;
+    const start={x:ax, y:a.y+a.h};
+    const end={x:bx, y:b.y};
+    const midY=(start.y+end.y)/2;
+    return {
+      path:`M ${start.x} ${start.y} C ${start.x} ${midY} ${end.x} ${midY} ${end.x} ${end.y}`,
+      mid:{x:(start.x+end.x)/2, y:midY},
+      angle:Math.atan2(end.y-start.y,end.x-start.x)
+    };
+}
+```
+
+If `nodes[e.from]` or `nodes[e.to]` is undefined, it returns null. Then `drawEdge` returns early. OK.
+
+But wait — `nodes` is built from `spineIds` plus `interview`. Let me check all edge references:
+- `user` → in spineIds ✓
+- `main` → ✓
+- `goalrunner` → ✓
+- `mode` → ✓
+- `interview` → ✓ (added separately)
+- `research` → ✓
+- `plan` → ✓
+- `sandbox` → ✓
+- `approval` → ✓
+- `live` → ✓
+
+All nodes exist. OK.
+
+Hmm, let me think about the actual error more carefully. "The provided double value is non-finite" — this is thrown when a parameter to `createRadialGradient` is `NaN`, `Infinity`, or `-Infinity`.
+
+The most likely culprit is the `drawGlow` call with `n.glow` — no wait, `n.glow` is just the color string, not used as a radius.
+
+Let me look at `drawGlow` again:
+```js
+function drawGlow(cx,cy,r,color){
+    const g = ctx.createRadialGradient(cx,cy,0,cx,cy,r);
+```
+
+Parameters: cx, cy, 0, cx, cy, r. If any of cx, cy, r is NaN → error.
+
+`drawGlow` is called in `drawNode`:
+- human: `drawGlow(n.cx,n.cy,glowRadius+10,n.glow)` — glowRadius=44, so r=54. n.cx, n.cy finite.
+- decision: `drawGlow(n.cx,n.cy,glowRadius,n.glow)` — r=44.
+- box: `drawGlow(n.cx,n.cy,glowRadius,n.glow)` — r=44.
+
+So r is always 44 or 54, finite. cx, cy come from layout. All finite... unless `n` is somehow weird.
+
+Wait, actually, let me reconsider. Could `n.cx` be NaN? Let me re-examine `layoutNodes()`.
+
+```js
+function layoutNodes(){
+    cw = W;
+    ch = H;
+```
+
+Wait! Here `cw` and `ch` are assigned `W` and `H`. But `W` and `H` are globals set in `resize()`. If `resize()` hasn't been called yet... but it is called at init.
+
+Hmm, but actually there's a subtle issue. `cw` and `ch` are set to `W` and `H` at the start of `layoutNodes`. Then `cw` and `ch` are used in `drawGrid` and `drawProgressDots`. But that's separate.
+
+Let me look at the positions:
+```js
+const spineX = W * 0.34;
+const branchX = W * 0.72;
+const nodeW = Math.min(260, W * 0.26);
+const nodeH = 72;
+const branchNodeH = 62;
+const gap = 18;
+const spineIds = ["user","main","goalrunner","mode","research","plan","sandbox","approval","live"];
+const count = spineIds.length;
+const step = (usableH - count * nodeH) / (count - 1);
+```
+
+If `usableH` is, say, 500 and `count * nodeH` = 9*72 = 648, then `step` = (500-648)/8 = negative. That's still finite. The positions would be negative but finite. Not NaN.
+
+Hmm. Let me think differently. Maybe the issue is in `drawEdge` with the packet:
+```js
+const glow=ctx.createRadialGradient(pt.x,pt.y,0,pt.x,pt.y,12);
+```
+
+`pt.x`, `pt.y` from `pointOnPath`. If `pointOnPath` returns NaN... Let me check.
+
+```js
+function pointOnPath(d,t){
+    const parts=d.split(/[\s,]+/).filter(Boolean).map(Number);
+    const x0=parts[0],y0=parts[1];
+    ...
+    const u=1-t;
+    return {
+      x: u*u*u*x0 + 3*u*u*t*x1 + 3*u*t*t*x2 + t*t*t*x3,
+      y: u*u*u*y0 + 3*u*u*t*y1 + 3*u*t*t*y2 + t*t*t*y3
+    };
+}
+```
+
+If `parts` is empty (e.g., the path string is malformed), then `parts[0]` is `undefined`, and `undefined` maps to `NaN` via `Number`? No wait, `filter(Boolean)` removes falsy values, and `.map(Number)` converts strings to numbers. If the path is "M 10 20 C ..." it works. But if `parts[0]` is `undefined` (empty array), then `u*u*u*undefined` = `NaN`. Then `pt.x` = NaN.
+
+When would the path be empty or malformed? The self-loop path:
+```
+M ${x-10} ${y} C ${x+r} ${y} ${x+r} ${y+r+20} ${x} ${y+r+20} C ${x-r} ${y+r+20} ${x-r} ${y} ${x-40} ${y}
+```
+
+This has two C segments. `pointOnPath` only reads the first segment (parts[0..7]). That's fine, no NaN.
+
+Hmm wait, but `drawPath` handles multiple segments:
+```js
+function drawPath(d){
+    const parts=d.split(/[\s,]+/).filter(Boolean).map(Number);
+    ctx.beginPath();
+    ctx.moveTo(parts[0],parts[1]);
+    let i=2;
+    while(i<parts.length){
+      ctx.bezierCurveTo(parts[i],parts[i+1],parts[i+2],parts[i+3],parts[i+4],parts[i+5]);
+      i+=6;
+    }
+}
+```
+
+This handles multiple segments. OK.
+
+But `pointOnPath` only handles one segment. For the self-loop with two segments, it evaluates the first segment at t=1, which gives the end of the first segment, not the end of the whole path. That's a visual inaccuracy but not NaN.
+
+Hmm. Let me think about what's actually producing NaN.
+
+Actually, wait. Let me re-read the error message and the check details:
+
+```
+browser_zero_errors: 1 console error(s): ["Failed to execute 'createRadialGradient' on 'CanvasRenderingContext2D': The provided double value is non-finite."]; controls advance stage; non_blank=True (std=16.57); motion=True (3.71% pixels changed); has_content=True (svg=6 rects=1 circles=1 paths=3); step: 'Stage 2 / 10: main.py' -> 'Stage 3 / 10: GoalRunner.run'; play: 'Stage 2 / 10: main.py' -> 'Stage 3 / 10: GoalRunner.run'
+```
+
+So the error occurred. The check also verifies that controls advance stage (step from Stage 2 to Stage 3, play from Stage 2 to Stage 3). These passed (they're listed as the harness detail showing what was checked, and the main failure is the console error).
+
+So I need to find where `createRadialGradient` gets a non-finite value.
+
+Let me look really carefully at all `createRadialGradient` calls:
+
+1. `drawGlow(cx,cy,r,color)`:
+```js
+const g = ctx.createRadialGradient(cx,cy,0,cx,cy,r);
+```
+Called with `n.cx, n.cy, 44/54, n.glow`.
+
+2. `drawEdge`:
+```js
+const glow=ctx.createRadialGradient(pt.x,pt.y,0,pt.x,pt.y,12);
+```
+
+For #2, `pt` comes from `pointOnPath(ep.path, p)`.
+
+Let me trace for a spine edge. `ep.path` = `M ${start.x} ${start.y} C ${start.x} ${midY} ${end.x} ${midY} ${end.x} ${end.y}`.
+
+`pointOnPath` reads parts = [start.x, start.y, start.x, midY, end.x, midY, end.x, end.y].
+- x0=start.x, y0=start.y
+- x1=start.x, y1=midY
+- x2=end.x, y2=midY
+- x3=end.x, y3=end.y
+
+All finite (they're computed from node positions). So pt is finite.
+
+Hmm. Let me think about whether `nodes` could have entries with NaN cx/cy.
+
+Actually, wait. Let me re-examine the `interview` node layout:
+```js
+const interviewY = positions.mode.y + (nodeH + gap + branchNodeH) * 0.5 - branchNodeH/2 + step*0.5;
+```
+
+This is finite. OK.
+
+Let me think about `resize()` being called during `requestAnimationFrame(loop)`... no, resize is only called on window resize event.
+
+Hmm, wait. What about the initial call? Let me trace init:
+```js
+initPacketPhases();
+updateStageIndicator();
+window.addEventListener("resize",resize);
+resize();
+requestAnimationFrame(loop);
+```
+
+`resize()` sets W, H, and calls `layoutNodes()`. Then `loop` is called. Inside `loop`, `render(time)` is called, which calls `drawGrid()`, `drawEdge()`, `drawNode()`.
+
+In `drawNode`, `drawGlow(n.cx, n.cy, 44, n.glow)` is called. n.cx, n.cy are finite.

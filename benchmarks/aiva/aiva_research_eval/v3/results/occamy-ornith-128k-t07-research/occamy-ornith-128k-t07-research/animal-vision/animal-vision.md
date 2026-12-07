@@ -1,0 +1,11 @@
+## Animal A
+Photo A shows a thrush-sized bird perched on a branch in a garden [field notes]. The bird displays a brick-red breast, a dark head and back, a prominent white ring around the eye, and a yellow beak [field notes]. These observations match the American robin [S1], described as a large thrush about 25 cm long with a brick-red breast, a dark grey head and back, and a white ring around the eye [S1]. It is found across North America in gardens and lawns, and its diet consists of earthworms and fruit [S1]. It is a common wild bird, not a pet [S1]. The American robin can be told apart from the European robin, which is smaller (about 14 cm), has a brown back, and lacks the white eye-ring [S2].
+
+## Animal B
+Photo B shows a fox-sized mammal standing on grass [field notes]. It has an orange-red coat, pointed ears with dark tips, black legs, and a bushy tail with a white tip [field notes]. These are the defining features of the red fox [S3]. The red fox is found across North America, Europe, and Asia [S3]. It is an omnivore that eats small mammals and fruit [S3]. It is a wild animal, not a pet, and keeping one requires a licence in most places [S3].
+
+## Animal C
+Photo C shows a cat-sized mammal perched on a branch [field notes]. It has reddish-brown fur, a long tail with alternating red and cream rings, a white face mask, and pointed ears [field notes]. These match the red panda [S4]. The red panda lives in the Himalayas and China, in temperate forests [S4]. It eats mostly bamboo and is arboreal (lives in trees) [S4]. It is classified as Endangered [S4]. It is not a pet and needs specialist care [S4].
+
+## Summary
+The three photos identify as the American robin, the red fox, and the red panda. The key distinguishing cue for the robin is the white eye-ring and larger thrush size, which separate it from the similar European robin that is smaller, brown-backed, and eye-ring-less [S2]. The fox is distinguished by its white-tipped bushy tail and black legs [S3]. The red panda is distinguished by its ringed tail and white face mask [S4]. A grounded recommendation: because the red panda is classified as Endangered and requires specialist care rather than private keeping [S4], any injured or found individual should be referred to a licensed wildlife authority or specialist rehabilitation centre instead of being kept informally.

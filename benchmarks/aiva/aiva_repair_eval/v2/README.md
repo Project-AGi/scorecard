@@ -1,0 +1,22 @@
+# AIVA repair eval — v2
+
+Each model repairs **its own** filed failures: the broken HTML plus the
+failed check names/details go back in, up to **2 turns**, and the *same*
+checker from the originating suite (`aiva_archie_eval` or `aiva_webgame_eval`)
+judges every turn. Stop early on a full pass.
+
+Run: `repair_eval.py --base-url ... --model ... --backend ... --suite
+{archie,restaurant} --input <orig output dir> --turns 2 --label ... --output ...`
+(run `--help` for full flags). One generation per turn in `turnN/`, final
+artifact + `label.checks.json` (turns history, orig→final delta) at top level.
+
+Score: **recovery rate** (fail→full pass), partial credit as passed-count
+delta, cost as turns used + elapsed. A model that can't fix its own wiring
+with the error log in context is not a co-work candidate.
+
+`--ship` adds the production-grade tier after functional recovery (≤2 more
+turns, scored separately): zero console *warnings*, keyboard reachability +
+Enter-activation of every control, no overflow at 390/768/1440,
+`prefers-reduced-motion` + `:focus-visible` in CSS, double-action robustness.
+A model can win "recovered" without winning "shippable". Aesthetics stay
+explicitly ungraded.

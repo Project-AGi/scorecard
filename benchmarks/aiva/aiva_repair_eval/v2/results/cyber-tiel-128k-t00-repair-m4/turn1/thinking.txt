@@ -1,0 +1,356 @@
+
+Let me analyze the failed checks and figure out what needs to be fixed.
+
+The checks that are failing:
+1. `mentions_webui`: MISSING: webui
+2. `mentions_rosbridge`: MISSING: rosbridge
+3. `mentions_telepathy`: MISSING: telepathy
+4. `mentions_interactive`: MISSING: interactive
+5. `mentions_llama_cpp`: MISSING: llama.cpp
+6. `mentions_ministral`: MISSING: ministral
+7. `mentions_canvas`: MISSING: canvas
+8. `mentions_launch_sh`: MISSING: launch.sh
+9. `browser_zero_errors`: 1 console error(s): ["Cannot read properties of undefined (reading 'cx')"]; controls advance stage; non_blank=True (std=26.38); motion=True (5.28% pixels changed); has_content=True (svg=5 rects=15 circles=20 paths=24); step: 'Stage 0/17: Ready' -> 'Stage 1/17: User gives a goal'; play: 'Stage 0/17: Ready' -> 'Stage 3/17: GoalRunner starts the loop'
+
+So I need to:
+1. Add mentions of: webui, rosbridge, telepathy, interactive, llama.cpp, ministral, canvas, launch.sh
+2. Fix the console error "Cannot read properties of undefined (reading 'cx')"
+
+Let me look at the error. The error is "Cannot read properties of undefined (reading 'cx')". This happens when accessing `.cx` on an undefined object.
+
+Looking at the code, `BBOX` is populated in `drawNode`. But wait, the error might be in the ambient animation or somewhere.
+
+Let me trace through. The `BBOX` object is populated for each node key in `NODES`. Let me check all the keys:
+- user, main, runner, mode, interview, spec, research, memory, plan, dag, executor, sandbox, verify, repair, approve, live, learnDag, learnCycle
+
+That's 18 nodes.
+
+In `renderPacket`, when `currentStage===0`, it uses `BBOX.user` which exists.
+
+When `currentStage > 0`, it uses `STAGES[currentStage-1]` and accesses `BBOX[s.from]` and `BBOX[s.to]`.
+
+Let me check the STAGES from/to values:
+- Stage 0: from user to main
+- Stage 1: from main to runner
+- Stage 2: from runner to mode
+- Stage 3: from mode to research
+- Stage 4: from research to memory
+- Stage 5: from memory to plan
+- Stage 6: from plan to dag
+- Stage 7: from dag to executor
+- Stage 8: from executor to sandbox
+- Stage 9: from sandbox to verify
+- Stage 10: from verify to repair
+- Stage 11: from repair to executor
+- Stage 12: from repair to approve
+- Stage 13: from approve to live
+- Stage 14: from live to learnDag
+- Stage 15: from learnDag to learnCycle
+- Stage 16: from learnCycle to runner
+
+All these node keys exist in BBOX. So where's the error?
+
+Wait, the check says "svg=5 rects=15 circles=20 paths=24". Hmm, that's the count of SVG elements. Let me think about what's happening.
+
+Actually, the error "Cannot read properties of undefined (reading 'cx')" — let me look at where `.cx` is accessed.
+
+In `renderPacket`:
+```js
+const p = BBOX.user;
+packet.setAttribute("cx", p.cx);
+```
+This is fine if `BBOX.user` exists.
+
+```js
+const a = BBOX[s.from], b = BBOX[s.to];
+```
+Fine.
+
+In `ambientTick`:
+```js
+const s=BBOX[a.f], e=BBOX[a.t];
+```
+Fine.
+
+Hmm, wait. Let me re-read. The error might be happening during initialization. Let me check `drawNode`:
+```js
+BBOX[key] = {x:n.x, y:n.y, w:n.w, h:n.h, cx:n.x+n.w/2, cy:n.y+n.h/2};
+```
+This is fine.
+
+Actually, wait. Let me reconsider. The check harness detail says:
+"step: 'Stage 0/17: Ready' -> 'Stage 1/17: User gives a goal'; play: 'Stage 0/17: Ready' -> 'Stage 3/17: GoalRunner starts the loop'"
+
+So the stage total is 17, but the code has `stageTotal.textContent = "18"` initially and `TOTAL = STAGES.length` which is 17. Wait, let me count STAGES:
+
+```
+{id:0,...}, {id:1,...}, {id:2,...}, {id:3,...}, {id:4,...}, {id:5,...}, {id:6,...}, {id:7,...}, {id:8,...}, {id:9,...}, {id:10,...}, {id:11,...}, {id:12,...}, {id:13,...}, {id:14,...}, {id:15,...}, {id:16,...}
+```
+
+That's 17 stages (id 0-16). So TOTAL = 17. Good, that matches "Stage 0/17".
+
+But the HTML has `<span id="stageTotal">18</span>`. And then JS sets `stageTotal.textContent = TOTAL;` which is 17. So that gets fixed by JS.
+
+Now the error. Let me think about the play function:
+```js
+function play(){
+    if(playing) return;
+    if(currentStage===0){ setStageLabel(1); stageStart=0; }
+    playing=true; stageStart=performance.now();
+    animId=requestAnimationFrame(tick);
+    setControls();
+}
+```
+
+And tick:
+```js
+function tick(now){
+    if(!playing) return;
+    if(stageStart===0) stageStart = now;
+    const t = Math.min(1,(now-stageStart)/STEP_MS);
+    renderPacket(easeInOut(t));
+    ...
+}
+```
+
+Hmm, this seems fine.
+
+Wait, maybe the error is in the harness. The harness does `step` and `play`. Let me think about what could cause "Cannot read properties of undefined (reading 'cx')".
+
+Actually, maybe the issue is that the harness checks happen at specific times. Let me re-read: "controls advance stage; non_blank=True (std=26.38); motion=True (5.28% pixels changed)".
+
+So motion is detected (5.28% pixels changed), which means the animation works. And controls advance stage. So the main functionality works.
+
+The error "Cannot read properties of undefined (reading 'cx')" — this is a runtime error. Let me think about where it could occur.
+
+Actually, maybe it's the ambient animation. When the page loads, `ambientTick` runs via `requestAnimationFrame`. It accesses `BBOX[a.f]` and `BBOX[a.t]`. These should exist.
+
+Hmm, wait. Let me reconsider. Maybe the issue is that `BBOX` is being accessed before it's populated? No, `drawNode` is called before `spawnAmbient`.
+
+Actually, let me reconsider the whole thing. The error might be triggered by the harness interaction. Let me think about the `step` function:
+
+```js
+function step(){
+    pause();
+    if(currentStage < TOTAL){
+      setStageLabel(currentStage+1);
+      renderPacket(1);
+    } else {
+      setStageLabel(0);
+      renderPacket(0);
+    }
+    highlightNode(currentStage);
+}
+```
+
+`renderPacket(1)`:
+```js
+function renderPacket(t){
+    if(currentStage===0){...}
+    const s = STAGES[currentStage-1];
+    const a = BBOX[s.from], b = BBOX[s.to];
+    ...
+}
+```
+
+When `currentStage=1`, `STAGES[0]` = {from:user, to:main}. Fine.
+
+Hmm. Let me think differently. Maybe the error is not in the main flow but somewhere subtle.
+
+Actually, wait. Let me re-read the error more carefully: "Cannot read properties of undefined (reading 'cx')". 
+
+This means something like `undefined.cx`. Where do we read `.cx`?
+- `p.cx` in renderPacket when currentStage===0: `const p = BBOX.user;` — if BBOX.user is undefined... but it's defined.
+- `a.cx` in renderPacket: `const a = BBOX[s.from]`
+- `p.x` etc.
+
+Hmm, actually maybe the issue is that the harness is checking the state right after some interaction, and there's a race condition.
+
+Actually, let me reconsider. Maybe the error occurs because of the `setControls` function:
+```js
+function setControls(){
+    btnPlay.style.display = playing? "none":"";
+    btnPause.style.display = playing? "":"none";
+    btnPlay.querySelector("span").textContent = playing?"":"Play";
+    btnPause.querySelector("span").textContent = playing?"Pause":"";
+}
+```
+
+This is fine.
+
+Let me think about the actual error differently. The harness detail says the error count is 1. So there's exactly one console error. It happens during the test. The test does:
+- step: Stage 0 -> Stage 1
+- play: Stage 0 -> Stage 3
+
+Wait, "play: 'Stage 0/17: Ready' -> 'Stage 3/17: GoalRunner starts the loop'". So play advances from stage 0 to stage 3. That means during play, it goes 0 -> 1 -> 2 -> 3.
+
+Hmm, so the play works. But there's a console error somewhere.
+
+Let me think about the `tick` function again. When play is called:
+```js
+function play(){
+    if(playing) return;
+    if(currentStage===0){ setStageLabel(1); stageStart=0; }
+    playing=true; stageStart=performance.now();
+    animId=requestAnimationFrame(tick);
+    setControls();
+}
+```
+
+`setStageLabel(1)` sets currentStage=1. Then tick runs. In tick:
+```js
+function tick(now){
+    if(!playing) return;
+    if(stageStart===0) stageStart = now;
+    const t = Math.min(1,(now-stageStart)/STEP_MS);
+    renderPacket(easeInOut(t));
+    if(t>=1){
+      if(currentStage < TOTAL){
+        setStageLabel(currentStage+1);
+        stageStart = now;
+      } else {
+        setStageLabel(0);
+        stageStart = now;
+      }
+    }
+    animId = requestAnimationFrame(tick);
+}
+```
+
+This seems fine.
+
+OK here's another thought. Maybe the error is in the harness's own checking, not in my code. But the task says "Fix every failure with the smallest change". The error is "Cannot read properties of undefined (reading 'cx')". 
+
+Let me look very carefully at all `.cx` accesses and see if any could be undefined.
+
+Actually, wait. Let me reconsider `renderPacket`:
+```js
+function renderPacket(t){
+    if(currentStage===0){
+      const p = BBOX.user;
+      packet.setAttribute("cx", p.cx); packet.setAttribute("cy", p.y+10);
+      ...
+    }
+    const s = STAGES[currentStage-1];
+    const a = BBOX[s.from], b = BBOX[s.to];
+    const start = {x:a.cx, y:a.y+a.h};
+    const end = {x:b.cx, y:b.y};
+    ...
+}
+```
+
+`b` is computed but not used. That's fine.
+
+Hmm, let me think about whether `BBOX` could have a missing key. All 18 nodes are drawn. Let me double check the NODES object has all keys referenced in STAGES:
+- user ✓, main ✓, runner ✓, mode ✓, research ✓, memory ✓, plan ✓, dag ✓, executor ✓, sandbox ✓, verify ✓, repair ✓, approve ✓, live ✓, learnDag ✓, learnCycle ✓
+
+All present.
+
+Hmm. Let me reconsider. Maybe the error is happening because of the ambient animation running on a loop, and at some point `BBOX[a.f]` is undefined? No, all ambient loops use valid keys.
+
+Wait, actually, let me reconsider the possibility that the error is a red herring related to timing. The harness might capture the error during a specific frame.
+
+Actually, let me reconsider. Maybe the issue is that when the harness takes a screenshot or checks motion, the `requestAnimationFrame` loop is running, and there's some issue.
+
+Actually, let me step back. The most likely cause of "Cannot read properties of undefined (reading 'cx')" is that somewhere `BBOX[key]` is undefined when accessed. 
+
+Let me look at the ambient loops again:
+```js
+const loops = [
+  ["repair","executor"],
+  ["learnCycle","runner"],
+  ["interview","spec"],
+];
+```
+All valid keys.
+
+Hmm. Let me think about `spawnAmbient` and `ambientTick`. These run continuously. `BBOX` is fully populated. So no issue there.
+
+Wait, maybe the issue is that the harness runs the code and there's an error during the initial `requestAnimationFrame(ambientTick)` — but that accesses BBOX which is populated.
+
+Let me reconsider. Actually, maybe the error is thrown during `setStageLabel` -> `highlightNode` -> something. No.
+
+OK, let me think about this from a different angle. The harness says the error happens but the controls DO advance stage and motion IS detected. So the error is likely a non-fatal one that occurs during some edge case.
+
+Actually, you know what, let me reconsider the `renderPacket` when `currentStage===0`. It accesses `BBOX.user`. That's fine.
+
+But wait — what if the harness calls `step` when `currentStage` is already at TOTAL? Let me trace:
+- currentStage=0, step -> setStageLabel(1), currentStage=1, renderPacket(1). Fine.
+
+What if play is called and it loops back to 0, then continues? When currentStage=TOTAL=17, tick does setStageLabel(0). Then next frame currentStage=0, renderPacket(0) accesses BBOX.user. Fine.
+
+Hmm, I'm not finding the obvious bug. Let me look really carefully at the code once more.
+
+Oh wait! I think I see it. Let me look at `renderPacket` again:
+
+```js
+function renderPacket(t){
+    if(currentStage===0){
+      // sit at user
+      const p = BBOX.user;
+      packet.setAttribute("cx", p.cx); packet.setAttribute("cy", p.y+10);
+      packetCore.setAttribute("cx", p.cx); packetCore.setAttribute("cy", p.y+10);
+      return;
+    }
+    const s = STAGES[currentStage-1];
+    const a = BBOX[s.from], b = BBOX[s.to];
+    ...
+}
+```
+
+This is fine.
+
+Let me look at `posOnLine`:
+```js
+function posOnLine(s,e,t){
+    return { x: s.x + (e.x-s.x)*t, y: s.y + (e.y-s.y)*t };
+}
+```
+Fine.
+
+Hmm, let me reconsider. Maybe the error is in the harness's interaction with the page, and it's related to the fact that the harness might be reading the DOM in a way that triggers something.
+
+Actually, wait. Let me reconsider the whole thing. The error might be thrown during the `play` animation when it loops. Let me trace the loop-back:
+
+When currentStage reaches TOTAL (17), tick does:
+```js
+} else {
+    setStageLabel(0);
+    stageStart = now;
+}
+```
+setStageLabel(0) sets currentStage=0. Then `animId = requestAnimationFrame(tick)`. Next tick: currentStage=0, renderPacket(0). Fine.
+
+OK so no error there.
+
+Let me think about whether the error could be from the CSS or something. No, it's a JS error.
+
+Hmm, let me reconsider. Maybe the issue is that `BBOX` is a plain object and when we do `for(const k in NODES) drawNode(k)`, the order of iteration matters. But all keys are drawn, so BBOX is fully populated.
+
+Actually, wait. Let me reconsider the possibility that the error is thrown during the harness's `play` test. The harness detail says "play: 'Stage 0/17: Ready' -> 'Stage 3/17: GoalRunner starts the loop'". So the harness starts play at stage 0 and checks that after some time it's at stage 3.
+
+During play, the animation runs. When it loops back from stage 17 to stage 0... but the harness checks at stage 3, so it hasn't looped yet.
+
+Hmm. Let me think about the timing. STEP_MS = 1100. The harness probably waits a fixed amount. If it waits ~3.3 seconds, it'd be at stage 3.
+
+OK, I really need to find the actual bug. Let me look at the code character by character for the `.cx` access.
+
+Actually, maybe the bug is subtle: in `renderPacket`, the parameter is `t`, but when called from `tick`, it's `renderPacket(easeInOut(t))`. When `easeInOut(t)` returns a value, and t>=1, renderPacket is called with t=1. Fine.
+
+Wait, actually, let me reconsider. When `currentStage===0` and we call `renderPacket(0)` or `renderPacket(1)`, it returns early. Fine.
+
+Hmm, let me look at the `restart` function:
+```js
+function restart(){
+    pause();
+    setStageLabel(0);
+    renderPacket(0);
+    nodesGroup.querySelectorAll(".node").forEach(g=>g.style.opacity="1");
+}
+```
+Fine.
+
+Let me look at `pause`:
+```js
+function pause(){
+    playing=false;

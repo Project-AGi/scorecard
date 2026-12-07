@@ -406,6 +406,7 @@ def discover_model_files(model_info, processes):
     return paths
 
 
+
 def model_metadata(paths):
     records = []
     for path in paths:
@@ -492,7 +493,7 @@ def save_summary(output, manifest, records, notes):
     table = render_table(groups)
     files = "\n".join(f'- {Path(f["path"]).name}: {f["bytes"]:,} bytes ({f["bytes"] / 2**30:.3f} GiB); SHA-256 `{f["sha256"]}`'
                       for f in manifest["model_files"])
-    (output / "summary.md").write_text(f'# {manifest["label"]}\n\n{files or "File size unavailable; supply --model-file."}\n\n{table}\n\n'
+    (output / "SUMMARY.md").write_text(f'# {manifest["label"]}\n\n{files or "File size unavailable; supply --model-file."}\n\n{table}\n\n'
         "Speeds/latencies shown are medians; memory values are sampled peaks. "
         "A dash means unavailable. See manifest.json and requests.jsonl for settings and individual results.\n")
     return table

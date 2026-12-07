@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1] / "eqbench"
+ROOT = Path(__file__).resolve().parents[1] / "official" / "eqbench"
 SPEC = importlib.util.spec_from_file_location("eqbench_launcher", ROOT / "eqbench_run.py")
 LAUNCHER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(LAUNCHER)

@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>How Grace Works - AIVA Architecture</title>
+    <style>
+        :root {
+            --bg-color: #1a1a2e;
+            --panel-bg: #16213e;
+            --text-color: #e0e0e0;
+            --accent-color: #0f3460;
+            --highlight-color: #e94560;
+            --node-bg: #232342;
+            --line-color: #4a4e69;
+            --success-color: #4caf50;
+            --font-main: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            font-family: var(--font-main);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        header {
+            width: 100%;
+            padding: 15px 20px;
+            background-color: var(--panel-bg);
+            border-bottom: 1px solid var(--line-color);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+        }
+
+        h1 {
+            margin: 0;
+            font-size: 1.5rem;
+            font-weight: 700;
+            color: var(--highlight-color);
+            letter-spacing: 1px;
+            text-transform: uppercase;
+        }
+
+        .subtitle {
+            font-size: 0.9rem;
+            color: #888;
+            margin-top: 4px;
+        }
+
+        #main-display {
+            flex: 1;
+            width: 100%;
+            position: relative;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+        }
+
+        /* The SVG Canvas */
+        #diagram {
+            width: 100%;
+            height: 100%;
+            position: absolute;
+        }
+
+        /* Controls */
+        #controls {
+            width: 100%;
+            padding: 20px;
+            background-color: var(--panel-bg);
+            border-top: 1px solid var(--line-color);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 15px;
+        }
+
+        .control-bar {
+            display: flex;
+            gap: 15px;
+            align-items: center;
+        }
+
+        button {
+            background-color: var(--accent-color);
+            border: 1px solid #4a4e69;
+            color: white;
+            padding: 10px 20px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-family: var(--font-main);
+            font-weight: 600;
+            transition: all 0.2s;
+            text-transform: uppercase;
+            font-size: 0.85rem;
+            letter-spacing: 0.5px;
+        }
+
+        button:hover {
+            background-color: var(--highlight-color);
+            border-color: var(--highlight-color);
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        #stage-indicator {
+            font-family: monospace;
+            font-size: 1.1rem;
+            background: var(--node-bg);
+            padding: 8px 15px;
+            border-radius: 4px;
+            border-left: 4px solid var(--highlight-color);
+        }
+
+        /* Legend */
+        #legend {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            background: rgba(22, 33, 62, 0.9);
+            padding: 15px;
+            border-radius: 8px;
+            border: 1px solid var(--line-color);
+            font-size: 0.85rem;
+            max-width: 300px;
+            pointer-events: none;
+        }
+
+        #legend h3 {
+            margin-top: 0;
+            color: var(--highlight-color);
+            border-bottom: 1px solid #4a4e69;
+            padding-bottom: 5px;
+        }
+
+        #legend ul {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+        }
+
+        #legend li {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background-color: #888;
+        }
+
+        /* SVG Styles */
+        .node-rect { fill: var(--node-bg); stroke: #4a4e69; stroke-width: 2; rx: 6; ry: 6; }
+        .node-label { fill: #fff; font-size: 14px; font-weight: 600; text-anchor: middle; dominant-baseline: middle; }
+        .node-desc { fill: #aaa; font-size: 11px; text-anchor: middle; dominant-baseline: middle; }
+        .node-icon { fill: #6c757d; }
+        
+        .connection-line { fill: none; stroke: var(--line-color); stroke-width: 2; }
+        .connection-line.active { stroke: var(--highlight-color); stroke-width: 3; }
+        
+        .packet { fill: var(--highlight-color); filter: drop-shadow(0 0 5px var(--highlight-color)); }
+        .packet-group { opacity: 0; }
+
+        /* Tooltip */
+        #tooltip {
+            position: absolute;
+            background: rgba(0,0,0,0.8);
+            color: white;
+            padding: 8px;
+            border-radius: 4px;
+            font-size: 12px;
+            pointer-events: none;
+            display: none;
+            max-width: 200px;
+            z-index: 100;
+            border: 1px solid var(--highlight-color);
+        }
+
+        /* Responsive adjustments */
+        @media (max-width: 768px) {
+            #diagram { transform: scale(0.6); transform-origin: center; }
+            header { flex-direction: column; align-items: flex-start; gap: 5px; }
+        }
+    </style>
+</head>
+<body>
+
+<header>
+    <div>
+        <h1>How Grace Works</h1>
+        <div class="subtitle">AIVA PC Companion Runtime Explainer</div>
+    </div>
+    <div id="legend">
+        <h3>System Legend</h3>
+        <ul>
+            <li><span class="dot" style="background:var(--highlight-color)"></span> Active Data</li>
+            <li><span class="dot" style="background:#4caf50"></span> Response Path</li>
+            <li><span class="dot" style="background:#2196f3"></span> Memory Store</li>
+            <li><span class="dot" style="background:#ff9800"></span> Sidecars</li>
+        </ul>
+    </div>
+</header>
+
+<div id="main-display">
+    <!-- SVG Diagram Container -->
+    <svg id="diagram" viewBox="0 0 1000 500" preserveAspectRatio="xMidYMid meet">
+        <!-- Definitions for filters and markers -->
+        <defs>
+            <linearGradient id="nodeGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" style="stop-color:#2c2c50;stop-opacity:1" />
+                <stop offset="100%" style="stop-color:#1a1a2e;stop-opacity:1" />
+            </linearGradient>
+            <filter id="glow">
+                <feGaussianBlur stdDeviation="2.5" result="coloredBlur"/>
+                <feMerge>
+                    <feMergeNode in="coloredBlur"/>
+                    <feMergeNode in="SourceGraphic"/>
+                </feMerge>
+            </filter>
+        </defs>
+
+        <!-- Connection Lines (Drawn under nodes) -->
+        <path id="line-1" class="connection-line" d="M150 250 L250 250" />
+        <path id="line-2" class="connection-line" d="M350 250 L450 250" />
+        <path id="line-3" class="connection-line" d="M550 250 L650 250" />
+        <path id="line-4" class="connection-line" d="M750 250 L850 250" />
+        
+        <!-- Loop Line to Memory -->
+        <path id="line-memory" class="connection-line" d="M550 250 L550 350 L850 350 L850 250" fill="none" stroke-dasharray="5,5"/>
+        
+        <!-- Response Path Line -->
+        <path id="line-response" class="connection-line" d="M450 250 L450 350 L150 350 L150 250" fill="none" stroke-dasharray="5,5" style="stroke: #4caf50;"/>
+
+        <!-- NODES -->
+        
+        <!-- 1. User -->
+        <g transform="translate(100, 200)" id="node-1">
+            <rect width="100" height="100" class="node-rect" rx="10" ry="10" fill="url(#nodeGrad)"/>
+            <!-- Icon: Person -->
+            <path class="node-icon" d="M30,40 Q30,30 40,30 L60,30 Q70,30 70,40 L70,50 L50,50 L50,40 L70,40 L70,60 Q70,70 60,70 L40,70 Q30,70 30,60 L30,50 L50,50 L50,70 L30,70 Q20,70 20,60 L20,50 Q20,40 30,40 Z M50,80 Q35,80 35,90 L65,90 Q75,90 75,80 L50,80 Z" fill="#aaa"/>
+            <text x="50" y="120" class="node-label">USER</text>
+            <text x="50" y="135" class="node-desc">Speaks/Types</text>
+        </g>
+
+        <!-- 2. WebUI -->
+        <g transform="translate(250, 200)" id="node-2">
+            <rect width="100" height="100" class="node-rect" rx="10" ry="10" fill="url(#nodeGrad)"/>
+            <!-- Icon: Browser Window -->
+            <rect x="20" y="20" width="60" height="40" rx="4" stroke="#aaa" fill="none"/>
+            <line x1="20" y1="25" x2="80" y2="25" stroke="#aaa" stroke-width="2"/>
+            <circle cx="30" cy="25" r="3" fill="#aaa"/>
+            <circle cx="40" cy="25" r="3" fill="#aaa"/>
+            <circle cx="50" cy="25" r="3" fill="#aaa"/>
+            <rect x="30" y="35" width="40" height="20" rx="2" fill="#aaa"/>
+            <text x="50" y="120" class="node-label">WebUI</text>
+            <text x="50" y="135" class="node-desc">Browser Config</text>
+        </g>
+
+        <!-- 3. rosbridge -->
+        <g transform="translate(450, 200)" id="node-3">
+            <rect width="100" height="100" class="node-rect" rx="10" ry="10" fill="url(#nodeGrad)"/>
+            <!-- Icon: Bridge -->
+            <path d="M20,30 L80,30 L80,40 L20,40 Z" fill="#aaa"/>
+            <path d="M30,40 L30,60 L70,60 L70,40 Z" fill="#aaa"/>
+            <line x1="40" y1="50" x2="60" y2="50" stroke="#222" stroke-width="2"/>
+            <text x="50" y="120" class="node-label">rosbridge</text>
+            <text x="50" y="135" class="node-desc">WebSocket 9090</text>
+        </g>
+
+        <!-- 4. telepathy_receptor -->
+        <g transform="translate(550, 200)" id="node-4">
+            <rect width="100" height="100" class="node-rect" rx="10" ry="10" fill="url(#nodeGrad)"/>
+            <!-- Icon: Radio/Telepathy -->
+            <circle cx="50" cy="50" r="20" stroke="#aaa" fill="none" stroke-width="3"/>
+            <path d="M35,50 Q40,40 50,40 Q60,40 65,50" stroke="#aaa" fill="none" stroke-width="3"/>
+            <line x1="30" y1="50" x2="70" y2="50" stroke="#aaa" stroke-width="3"/>
+            <text x="50" y="120" class="node-label">telepathy</text>
+            <text x="50" y="135" class="node-desc">ROS2 Adapter</text>
+        </g>
+
+        <!-- 5. Interactive Engine -->
+        <g transform="translate(750, 200)" id="node-5">
+            <rect width="100" height="100" class="node-rect" rx="10" ry="10" fill="url(#nodeGrad)"/>
+            <!-- Icon: Brain/Gear -->
+            <path d="M30,30 L70,30 L70,70 L30,70 Z" stroke="#aaa" fill="none"/>
+            <circle cx="50" cy="50" r="15" stroke="#aaa" fill="none"/>
+            <text x="50" y="120" class="node-label">interactive</text>
+            <text x="50" y="135" class="node-desc">Persona & Profile</text>
+        </g>
+
+        <!-- 6. llama.cpp router -->
+        <g transform="translate(850, 200)" id="node-6">
+            <rect width="100" height="100" class="node-rect" rx="10" ry="10" fill="url(#nodeGrad)"/>
+            <!-- Icon: Router/Traffic -->
+            <rect x="25" y="25" width="50" height="10" fill="#aaa"/>
+            <rect x="25" y="40" width="50" height="10" fill="#aaa"/>
+            <rect x="25" y="55" width="50" height="10" fill="#aaa"/>
+            <text x="50" y="120" class="node-label">llama.cpp</text>
+            <text x="50" y="135" class="node-desc">Router 8080</text>
+        </g>
+
+        <!-- 7. Ministral (Model) -->
+        <g transform="translate(970, 200)" id="node-7">
+            <circle cx="50" cy="50" r="40" class="node-rect" fill="url(#nodeGrad)"/>
+            <!-- Icon: Text/Model -->
+            <text x="50" y="55" text-anchor="middle" font-size="20" fill="#aaa" font-weight="bold">M</text>
+            <text x="50" y="120" class="node-label">Ministral</text>
+            <text x="50" y="135" class="node-desc">3 8B Chat</text>
+        </g>
+
+        <!-- 8. Memory -->
+        <g transform="translate(550, 350)" id="node-8">
+            <rect width="100" height="100" class="node-rect" rx="10" ry="10" fill="url(#nodeGrad)"/>
+            <!-- Icon: Database -->
+            <ellipse cx="50" cy="35" rx="40" ry="10" fill="#aaa"/>
+            <rect x="20" y="35" width="60" height="35" rx="4" fill="#aaa"/>
+            <ellipse cx="50" cy="65" rx="40" ry="10" fill="#aaa"/>
+            <text x="50" y="120" class="node-label">Memory</text>
+            <text x="50" y="135" class="node-desc">SQLite Memory</text>
+        </g>
+
+        <!-- 9. Sidecars (Canvas) -->
+        <g transform="translate(850, 350)" id="node-9">
+            <rect width="100" height="100" class="node-rect" rx="10" ry="10" fill="url(#nodeGrad)"/>
+            <!-- Icon: Canvas/Paint -->
+            <rect x="25" y="35" width="50" height="30" fill="#aaa"/>
+            <circle cx="35" cy="50" r="5" fill="#e94560"/>
+            <circle cx="50" cy="45" r="5" fill="#4caf50"/>
+            <circle cx="35" cy="55" r="5" fill="#2196f3"/>
+            <text x="50" y="120" class="node-label">Canvas</text>
+            <text x="50" y="135" class="node-desc">Imaging Sidecar</text>
+        </g>
+
+        <!-- ANIMATION PATHS -->
+        <g id="packet-group">
+            <!-- Dots will be injected here by JS -->
+        </g>
+
+    </svg>
+    
+    <div id="tooltip"></div>
+</div>
+
+<div id="controls">
+    <div id="stage-indicator">Stage 0/9: Ready</div>
+    <div class="control-bar">
+        <button id="btn-step" onclick="stepForward()">Step</button>
+        <button id="btn-play" onclick="togglePlay()">Play</button>
+        <button id="btn-restart" onclick="restart()">Restart</button>
+    </div>
+    <div style="font-size: 0.8rem; color: #666; text-align: center; margin-top: 10px;">
+        ORCHESTRATED BY AIVA/launch.sh
+    </div>
+</div>
+
+<script>
+    // Configuration
+    const totalStages = 9;
+    let currentStage = 0;
+    let isPlaying = false;
+    let playInterval;
+    
+    // DOM Elements
+    const stageDisplay = document.getElementById('stage-indicator');
+    const packetGroup = document.getElementById('packet-group');
+    const tooltip = document.getElementById('tooltip');
+    const lines = document.querySelectorAll('.connection-line');
+
+    // Definitions of the flow
+    const flow = [
+        {
+            stage: 1,
+            label: "User Input",
+            activeNode: 1,
+            line: 1,
+            desc: "User speaks or types input."
+        },
+        {
+            stage: 2,
+            label: "WebUI Processing",
+            activeNode: 2,
+            line: 1,
+            desc: "WebUI handles local appearance prefs."
+        },
+        {
+            stage: 3,
+            label: "rosbridge",
+            activeNode: 3,
+            line: 2,
+            desc: "WebSocket bridge to ROS 2."
+        },
+        {
+            stage: 4,
+            label: "telepathy_receptor",
+            activeNode: 4,
+            line: 3,
+            desc: "Adapter node receives ROS 2 messages."
+        },
+        {
+            stage: 5,
+            label: "Interactive Engine",
+            activeNode: 5,
+            line: 4,
+            desc: "Uses SOUL.md persona + USER.md profile."
+        },
+        {
+            stage: 6,
+            label: "llama.cpp Router",
+            activeNode: 6,
+            line: null, // Just sits here
+            desc: "Routes to Ministral 3 8B chat."
+        },
+        {
+            stage: 7,
+            label: "Ministral Generation",
+            activeNode: 7,
+            line: 5, // Imaginary line to right
+            desc: "LLM generates response text."
+        },
+        {
+            stage: 8,
+            label: "Memory & Canvas",
+            activeNode: 8, // Memory
+            line: null,
+            desc: "SQLite Memory + Canvas Sidecars."
+        },
+        {
+            stage: 9,
+            label: "Response Return",
+            activeNode: 1, // Back to start
+            line: null,
+            desc: "Response travels back to WebUI."
+        }
+    ];
+
+    // State Logic
+    function updateDisplay() {
+        stageDisplay.textContent = `Stage ${currentStage}/${totalStages}: ${flow[currentStage-1]?.label || "Ready"}`;
+        stageDisplay.style.borderColor = currentStage > 0 ? "var(--highlight-color)" : "#4a4e69";
+
+        // Reset visuals
+        document.querySelectorAll('.node-rect').forEach(el => el.style.fill = 'var(--node-bg)');
+        document.querySelectorAll('.node-rect').forEach(el => el.style.stroke = '#4a4e69');
+        document.querySelectorAll('.connection-line').forEach(el => el.classList.remove('active'));
+        
+        // Deactivate packets
+        packetGroup.innerHTML = '';
+
+        if (currentStage === 0) return;
+
+        const data = flow[currentStage - 1];
+        
+        // Highlight Node
+        const nodeEl = document.getElementById(`node-${data.activeNode}`);
+        if (nodeEl) {
+            // Highlight the rect of the group
+            const rect = nodeEl.querySelector('rect');
+            rect.style.fill = 'var(--highlight-color)';
+            rect.style.stroke = '#fff';
+            
+            // Show Tooltip
+            tooltip.style.display = 'block';
+            tooltip.textContent = data.desc;
+            tooltip.style.left = '20%'; // Simple centering logic
+            tooltip.style.top = '20%';
+        }
+
+        // Highlight Line
+        if (data.line) {
+            const lineEl = document.getElementById(`line-${data.line}`);
+            if (lineEl) lineEl.classList.add('active');
+        }
+
+        // Animate Packet if it's not the final return stage
+        if (currentStage < 9) {
+            createPacket(data.activeNode, data.line);
+        }
+    }
+
+    function createPacket(startNode, lineId) {
+        const packet = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+        packet.setAttribute("r", "5");
+        packet.setAttribute("class", "packet");
+        
+        // Get coordinates roughly
+        const node = document.getElementById(`node-${startNode}`);
+        const rect = node.querySelector('rect');
+        const bbox = rect.getBBox();
+        
+        packet.setAttribute("cx", bbox.x + bbox.width + 10);
+        packet.setAttribute("cy", bbox.y + bbox.height / 2);
+
+        // Animate via SMIL or CSS? CSS is easier for single file.
+        // We will use requestAnimationFrame for a custom simple animation loop
+        let x = bbox.x + bbox.width + 10;
+        let y = bbox.y + bbox.height / 2;
+        const speed = 5;
+        
+        // Determine destination
+        let destX = x;
+        let destY = y;
+        
+        // Simple logic based on line ID
+        if (lineId === 1) destX = 260; // WebUI x
+        if (lineId === 2) destX = 460; // rosbridge x
+        if (lineId === 3) destX = 560; // telepathy x
+        if (lineId === 4) destX = 760; // interactive x
+        if (lineId === 5) destX = 860; // llama x
+        
+        // For memory, we go down
+        if (startNode === 5 && currentStage === 8) {
+             destX = 560; destY = 400;
+        }
+
+        packetGroup.appendChild(packet);
+
+        let frameCount = 0;
+        function animate() {
+            frameCount++;
+            if (frameCount > 20) {
+                // Move along line
+                if (lineId === 1) x += speed;
+                if (lineId === 2) x += speed;
+                if (lineId === 3) x += speed;
+                if (lineId === 4) x += speed;
+                if (lineId === 5) x += speed;
+                if (lineId === null && startNode === 5 && currentStage === 8) {
+                    y += 2; destY = 400;
+                }
+            }
+
+            packet.setAttribute("cx", x);
+            packet.setAttribute("cy", y);
+
+            if (Math.abs(x - destX) > 5 || Math.abs(y - destY) > 5) {
+                requestAnimationFrame(animate);
+            } else {
+                // Packet arrived
+                if (lineId !== null) {
+                    // Move to next node start
+                    x += 10;
+                    packet.setAttribute("cx", x);
+                } else {
+                     if (currentStage === 8) {
+                         // Move to Canvas
+                         destX = 860; destY = 400;
+                         packet.setAttribute("cx", x); // Reset to start of memory
+                         packetGroup.appendChild(packet);
+                         // Animate to Canvas
+                         let cX = x; let cY = y;
+                         let cFrame = 0;
+                         function animateToCanvas() {
+                             cFrame++;
+                             cX += (860 - cX) * 0.1;
+                             cY += (400 - cY) * 0.1;
+                             packet.setAttribute("cx", cX);
+                             packet.setAttribute("cy", cY);
+                             if (cFrame < 20) requestAnimationFrame(animateToCanvas);
+                         }
+                         animateToCanvas();
+                     }
+                }
+            }
+        }
+        animate();
+    }
+
+    function stepForward() {
+        if (currentStage < totalStages) {
+            currentStage++;
+            updateDisplay();
+            if (isPlaying) togglePlay(); // Stop on step
+        }
+    }
+
+    function togglePlay() {
+        if (isPlaying) {
+            clearInterval(playInterval);
+            isPlaying = false;
+            document.getElementById('btn-play').textContent = "Play";
+        } else {
+            isPlaying = true;
+            document.getElementById('btn-play').textContent = "Pause";
+            if (currentStage === 0) currentStage = 1;
+            playInterval = setInterval(() => {
+                if (currentStage < totalStages) {
+                    currentStage++;
+                    updateDisplay();
+                } else {
+                    togglePlay();
+                }
+            }, 1500);
+        }
+    }
+
+    function restart() {
+        currentStage = 0;
+        isPlaying = false;
+        clearInterval(playInterval);
+        document.getElementById('btn-play').textContent = "Play";
+        updateDisplay();
+    }
+
+    // Initialize
+    updateDisplay();
+
+    // Mouse tracking for tooltip
+    document.getElementById('main-display').addEventListener('mousemove', (e) => {
+        tooltip.style.left = e.clientX + 15 + 'px';
+        tooltip.style.top = e.clientY + 15 + 'px';
+    });
+
+</script>
+</body>
+</html>

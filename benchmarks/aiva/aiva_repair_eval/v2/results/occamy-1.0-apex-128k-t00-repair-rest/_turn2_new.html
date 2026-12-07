@@ -1,0 +1,1538 @@
+Looking at the failures:
+
+1. `seat_customer` - `seatCustomer()` doesn't call `updateMenuButtons()`, so menu buttons stay disabled after seating
+2. `wrong_dish_rejected` - Related: menu buttons need proper state management
+3. `browser_scenario_completed` - Times out waiting for `[data-dish=""]` — menu buttons always have `data-dish` set to a dish key, never empty. The harness expects `data-dish=""` when no table is selected (disabled state)
+
+The fix: In `updateMenuButtons()`, set `data-dish=""` when the button is disabled (no valid table selected), and add `updateMenuButtons()` call to `seatCustomer()`.
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Little Olive Bistro</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;font-family:Georgia,'Times New Roman',serif;background:#3a2218}
+#gameCanvas{display:block;width:100%;height:100%;position:absolute;top:0;left:0}
+#hud{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;display:flex;flex-direction:column;justify-content:space-between}
+#hud>*{pointer-events:auto}
+#topBar{display:flex;justify-content:space-between;align-items:flex-start;padding:10px 14px;gap:8px;flex-wrap:wrap}
+#statusPanel{background:rgba(62,36,22,.88);border:2px solid #c7956a;border-radius:10px;padding:8px 14px;color:#f5e6d3;font-size:13px;line-height:1.6;min-width:200px;box-shadow:0 4px 12px rgba(0,0,0,.4)}
+#statusPanel .row{display:flex;justify-content:space-between;gap:12px}
+#statusPanel .label{color:#c7956a;font-size:11px;text-transform:uppercase;letter-spacing:.5px}
+#statusPanel .val{font-weight:bold;color:#ffd700;font-size:14px}
+#controls{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;padding:8px 10px 12px;background:linear-gradient(to top,rgba(44,26,15,.95),rgba(44,26,15,.7),transparent)}
+#controls button{font-family:Georgia,serif;font-size:13px;font-weight:bold;border:2px solid #c7956a;border-radius:8px;padding:7px 14px;cursor:pointer;transition:all .15s;min-width:44px;min-height:44px;display:flex;align-items:center;justify-content:center;gap:4px}
+#controls button:active{transform:scale(.95)}
+.btn-table{background:#8b5e3c;color:#f5e6d3}
+.btn-table:hover:not(:disabled){background:#a0704f;border-color:#ffd700}
+.btn-table.active{background:#c7956a;border-color:#ffd700;color:#3a2218}
+.btn-table.free{background:#5a8a4a;border-color:#8bc34a}
+.btn-table.ordered{background:#c7956a;border-color:#ffd700}
+.btn-table.cooking{background:#d4a574;border-color:#ff8c00}
+.btn-table.ready{background:#e8c547;border-color:#ffd700;animation:pulse 1s infinite}
+.btn-table.eating{background:#6b8e5a;border-color:#8bc34a}
+.btn-menu{background:#5a3a28;color:#f5e6d3}
+.btn-menu:hover:not(:disabled){background:#7a5a48;border-color:#ffd700}
+.btn-menu:disabled{opacity:.4;cursor:not-allowed}
+.btn-serve{background:#c75b39;color:#fff;font-size:15px;padding:9px 22px}
+.btn-serve:hover:not(:disabled){background:#e06b49;border-color:#ffd700}
+.btn-serve:disabled{opacity:.4;cursor:not-allowed}
+.btn-game{background:#3a6a8a;color:#fff}
+.btn-game:hover{background:#4a8aaa;border-color:#ffd700}
+#tableGrid{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+#menuGrid{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+#orderBubble{position:absolute;pointer-events:none;font-size:13px;color:#3a2218;background:rgba(255,255,255,.92);border:2px solid #c7956a;border-radius:8px;padding:4px 10px;font-weight:bold;opacity:0;transition:opacity .2s;white-space:nowrap}
+#orderBubble.visible{opacity:1}
+#waitingQueue{position:absolute;right:10px;top:50%;transform:translateY(-50%);background:rgba(62,36,22,.85);border:2px solid #c7956a;border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:6px;align-items:center}
+.queue-customer{width:40px;height:40px;border-radius:50%;background:#e8d5c0;border:2px solid #c7956a;display:flex;align-items:center;justify-content:center;font-size:20px;position:relative}
+.queue-customer .order-icon{font-size:14px;position:absolute;bottom:-2px;right:-2px;background:#fff;border-radius:50%;width:18px;height:18px;display:flex;align-items:center;justify-content:center;border:1px solid #c7956a}
+#patienceBar{position:absolute;pointer-events:none;width:40px;height:6px;background:#333;border-radius:3px;overflow:hidden}
+#patienceBar .fill{height:100%;background:#8bc34a;transition:width .3s,background .3s}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(255,215,0,.4)}50%{box-shadow:0 0 0 6px rgba(255,215,0,0)}}
+@keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+.shake{animation:shake .3s}
+#overlay{position:absolute;top:0;left:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;z-index:20}
+#overlay .panel{background:linear-gradient(135deg,rgba(62,36,22,.96),rgba(90,58,40,.96));border:3px solid #c7956a;border-radius:16px;padding:30px 40px;max-width:520px;width:90%;text-align:center;color:#f5e6d3;box-shadow:0 8px 32px rgba(0,0,0,.6)}
+#overlay h1{font-size:32px;color:#ffd700;margin-bottom:6px;text-shadow:2px 2px 4px rgba(0,0,0,.5)}
+#overlay .subtitle{font-size:14px;color:#c7956a;margin-bottom:16px}
+#overlay .instructions{font-size:13px;line-height:1.7;color:#e8d5c0;margin-bottom:20px;text-align:left}
+#overlay .instructions b{color:#ffd700}
+#overlay button{font-family:Georgia,serif;font-size:18px;font-weight:bold;border:2px solid #ffd700;border-radius:10px;padding:10px 32px;background:linear-gradient(to bottom,#c75b39,#a04830);color:#fff;cursor:pointer;transition:all .2s}
+#overlay button:hover{background:linear-gradient(to bottom,#e06b49,#c75b39);transform:scale(1.05)}
+#endPanel h2{font-size:28px;color:#ffd700;margin-bottom:12px}
+#endPanel .stats{display:grid;grid-template-columns:1fr 1fr;gap:8px 20px;margin:16px 0;font-size:15px}
+#endPanel .stat{display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid rgba(199,149,106,.3)}
+#endPanel .stat .k{color:#c7956a}
+#endPanel .stat .v{color:#ffd700;font-weight:bold}
+#endPanel .grade{font-size:20px;color:#e8c547;margin:12px 0}
+.hidden{display:none!important}
+#serveHint{position:absolute;bottom:140px;left:50%;transform:translateX(-50%);background:rgba(255,215,0,.9);color:#3a2218;font-weight:bold;font-size:13px;padding:5px 14px;border-radius:8px;opacity:0;transition:opacity .3s;pointer-events:none}
+#serveHint.visible{opacity:1}
+@media(max-width:480px){
+  #statusPanel{min-width:auto;font-size:11px;padding:6px 10px}
+  #statusPanel .val{font-size:12px}
+  #controls button{font-size:11px;padding:5px 8px;min-width:38px;min-height:38px}
+  .btn-serve{font-size:13px;padding:7px 16px}
+  #overlay .panel{padding:20px 24px}
+  #overlay h1{font-size:24px}
+  #overlay .instructions{font-size:12px}
+  #overlay button{font-size:15px;padding:8px 24px}
+  #waitingQueue{right:4px;padding:4px;gap:4px}
+  .queue-customer{width:32px;height:32px;font-size:16px}
+}
+</style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+<div id="hud">
+  <div id="topBar">
+    <div id="statusPanel">
+      <div class="row"><span class="label">Day</span><span class="val" id="sDay">1</span></div>
+      <div class="row"><span class="label">Cash</span><span class="val" id="sCash">$100</span></div>
+      <div class="row"><span class="label">Served</span><span class="val" id="sServed">0</span></div>
+      <div class="row"><span class="label">Lost</span><span class="val" id="sLost">0</span></div>
+      <div class="row"><span class="label">Reputation</span><span class="val" id="sRep">50</span></div>
+      <div class="row"><span class="label">Time</span><span class="val" id="sClock">0:00</span></div>
+      <div class="row"><span class="label">Waiting</span><span class="val" id="sWaiting">0</span></div>
+    </div>
+    <div id="game-status" class="hidden"></div>
+  </div>
+  <div id="orderBubble"></div>
+  <div id="waitingQueue"></div>
+  <div id="serveHint">Click a table to seat a customer</div>
+  <div id="controls">
+    <div id="tableGrid"></div>
+    <div id="menuGrid"></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center">
+      <button id="serve-order" class="btn-serve" disabled>Serve</button>
+      <button id="pause-game" class="btn-game">Pause</button>
+      <button id="restart-game" class="btn-game">Restart</button>
+    </div>
+  </div>
+</div>
+<div id="overlay">
+  <div class="panel" id="welcomePanel">
+    <h1>🫒 Little Olive Bistro</h1>
+    <div class="subtitle">A cozy Mediterranean dining experience</div>
+    <div class="instructions">
+      <b>How to play:</b><br>
+      1️⃣ Click a <b>free table</b> (green) to seat the next waiting customer.<br>
+      2️⃣ Check their <b>order bubble</b>, then click the matching <b>menu dish</b> to start cooking.<br>
+      3️⃣ Wait for the dish to finish, then click <b>Serve</b> to deliver it.<br>
+      4️⃣ Customers pay and leave — earn cash and boost your reputation!<br><br>
+      ⏳ Each customer has <b>30 seconds</b> of patience. If they wait too long, they leave angry!<br>
+      🍲 <b>Soup</b> ($8, 3s) · 🍝 <b>Pasta</b> ($12, 4s) · 🥗 <b>Salad</b> ($6, 2s)<br><br>
+      Survive the <b>90-second</b> dinner rush. Good luck, chef!
+    </div>
+    <button id="start-day">Start Day 1</button>
+  </div>
+  <div class="panel hidden" id="endPanel">
+    <h2>Day Complete!</h2>
+    <div class="grade" id="endGrade"></div>
+    <div class="stats" id="endStats"></div>
+    <button id="end-start-day">Start Next Day</button>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+const canvas=document.getElementById('gameCanvas');
+const ctx=canvas.getContext('2d');
+
+const DISHES={
+  soup:{name:'Soup',price:8,cookTime:3,color:'#E8A845',icon:'🍲',emoji:'🍲'},
+  pasta:{name:'Pasta',price:12,cookTime:4,color:'#D4A574',icon:'🍝',emoji:'🍝'},
+  salad:{name:'Salad',price:6,cookTime:2,color:'#6BAF47',icon:'🥗',emoji:'🥗'}
+};
+const DISH_KEYS=['soup','pasta','salad'];
+const PATIENCE_MAX=30;
+const DAY_DURATION=90;
+const REPUTATION_MAX=100;
+const REPUTATION_MIN=0;
+const REPUTATION_START=50;
+const CASH_START=100;
+const ARRIVE_INTERVAL=9000;
+const ARRIVE_FIRST_DELAY=1500;
+
+let W,H,scale=1;
+let lastTime=0;
+let accumulator=0;
+const TICK=1/60;
+
+let state={};
+let animFrame=null;
+let particles=[];
+let floatTexts=[];
+
+function resize(){
+  W=window.innerWidth;
+  H=window.innerHeight;
+  canvas.width=W;
+  canvas.height=H;
+  scale=Math.min(W/1440,H/900);
+}
+window.addEventListener('resize',resize);
+resize();
+
+function initGameState(){
+  return {
+    phase:'welcome',
+    cash:CASH_START,
+    day:1,
+    served:0,
+    lost:0,
+    clock:0,
+    reputation:REPUTATION_START,
+    waitingQueue:[],
+    tables:[
+      {id:1,state:'free',order:null,patience:PATIENCE_MAX,maxPatience:PATIENCE_MAX,cookingProgress:0,cookingTime:0,cookDish:null,seatedTime:0,tableX:0,tableY:0,chairAngle:0},
+      {id:2,state:'free',order:null,patience:PATIENCE_MAX,maxPatience:PATIENCE_MAX,cookingProgress:0,cookingTime:0,cookDish:null,seatedTime:0,tableX:0,tableY:0,chairAngle:0},
+      {id:3,state:'free',order:null,patience:PATIENCE_MAX,maxPatience:PATIENCE_MAX,cookingProgress:0,cookingTime:0,cookDish:null,seatedTime:0,tableX:0,tableY:0,chairAngle:0},
+      {id:4,state:'free',order:null,patience:PATIENCE_MAX,maxPatience:PATIENCE_MAX,cookingProgress:0,cookingTime:0,cookDish:null,seatedTime:0,tableX:0,tableY:0,chairAngle:0},
+    ],
+    nextCustomerId:1,
+    nextTableId:1,
+    selectedTableId:null,
+    lastArriveTime:0,
+    chefAnim:0,
+    chefCookAnim:0,
+    plantSway:0,
+    lampGlow:0,
+    smokeParticles:[],
+    customerBounce:0,
+  };
+}
+
+function randomDish(){return DISH_KEYS[Math.floor(Math.random()*DISH_KEYS.length)];}
+
+function addWaitingCustomer(){
+  const s=state;
+  if(s.waitingQueue.length>=5)return;
+  const id=s.nextCustomerId++;
+  const order=randomDish();
+  s.waitingQueue.push({id,order,patience:PATIENCE_MAX,seated:false,tableId:null,animOffset:Math.random()*Math.PI*2});
+}
+
+function startDay(){
+  state=initGameState();
+  state.phase='running';
+  state.lastArriveTime=performance.now();
+  state.waitingQueue=[];
+  // one customer immediately
+  setTimeout(()=>{if(state.phase==='running')addWaitingCustomer();},ARRIVE_FIRST_DELAY);
+  document.getElementById('welcomePanel').classList.add('hidden');
+  document.getElementById('endPanel').classList.add('hidden');
+  document.getElementById('overlay').classList.add('hidden');
+  updateHUD();
+}
+
+function endDay(){
+  state.phase='ended';
+  showEndPanel();
+}
+
+function showEndPanel(){
+  const s=state;
+  const grade=getGrade();
+  document.getElementById('endGrade').textContent=grade;
+  const stats=document.getElementById('endStats');
+  stats.innerHTML='';
+  addStatRow(stats,'Day',s.day);
+  addStatRow(stats,'Cash Earned','$'+s.cash);
+  addStatRow(stats,'Customers Served',s.served);
+  addStatRow(stats,'Customers Lost',s.lost);
+  addStatRow(stats,'Reputation',s.reputation);
+  addStatRow(stats,'Time',formatTime(s.clock));
+  document.getElementById('overlay').classList.remove('hidden');
+  document.getElementById('welcomePanel').classList.add('hidden');
+  document.getElementById('endPanel').classList.remove('hidden');
+}
+
+function addStatRow(container,key,val){
+  const div=document.createElement('div');
+  div.className='stat';
+  div.innerHTML='<span class="k">'+key+'</span><span class="v">'+val+'</span>';
+  container.appendChild(div);
+}
+
+function getGrade(){
+  const s=state;
+  const score=s.served*10-s.lost*5+Math.floor(s.reputation/10);
+  if(score>=80)return '⭐⭐⭐ SSS — Legendary!';
+  if(score>=60)return '⭐⭐ SS — Excellent!';
+  if(score>=40)return '⭐ S — Great Job!';
+  if(score>=20)return 'A — Good Effort';
+  if(score>=10)return 'B — Keep Practicing';
+  return 'C — Try Again!';
+}
+
+function formatTime(sec){
+  const m=Math.floor(sec/60);
+  const s=Math.floor(sec%60);
+  return m+':'+(s<10?'0':'')+s;
+}
+
+function seatCustomer(tableId){
+  const s=state;
+  const table=s.tables.find(t=>t.id===tableId);
+  if(!table||table.state!=='free')return false;
+  if(s.waitingQueue.length===0)return false;
+  const customer=s.waitingQueue.shift();
+  customer.seated=true;
+  customer.tableId=tableId;
+  table.state='ordered';
+  table.order=customer.order;
+  table.patience=PATIENCE_MAX;
+  table.maxPatience=PATIENCE_MAX;
+  table.seatedTime=0;
+  s.selectedTableId=tableId;
+  updateTableButtons();
+  updateMenuButtons();
+  updateOrderBubble();
+  updateServeButton();
+  updateWaitingQueue();
+  updateStatusPanel();
+  return true;
+}
+
+function startCooking(dishKey){
+  const s=state;
+  if(s.selectedTableId===null)return;
+  const table=s.tables.find(t=>t.id===s.selectedTableId);
+  if(!table)return;
+  if(table.state!=='ordered')return;
+  if(table.order!==dishKey)return;
+  // matching dish — start cooking
+  table.state='cooking';
+  table.cookDish=dishKey;
+  table.cookingTime=DISHES[dishKey].cookTime;
+  table.cookingProgress=0;
+  updateTableButtons();
+  updateMenuButtons();
+  updateServeButton();
+  updateOrderBubble();
+}
+
+function serveDish(){
+  const s=state;
+  if(s.selectedTableId===null)return;
+  const table=s.tables.find(t=>t.id===s.selectedTableId);
+  if(!table||table.state!=='ready')return;
+  // serve the dish
+  const dish=DISHES[table.order];
+  s.cash+=dish.price;
+  s.served++;
+  s.reputation=Math.min(REPUTATION_MAX,s.reputation+5);
+  // particles
+  for(let i=0;i<8;i++){
+    particles.push(createCoinParticle(table.tableX,table.tableY,dish.color));
+  }
+  floatTexts.push({x:table.tableX,y:table.tableY-20,text:'+$'+dish.price,color:'#ffd700',life:1.5,maxLife:1.5,vy:-40});
+  // reset table
+  table.state='free';
+  table.order=null;
+  table.cookDish=null;
+  table.cookingProgress=0;
+  table.cookingTime=0;
+  table.patience=PATIENCE_MAX;
+  s.selectedTableId=null;
+  updateTableButtons();
+  updateMenuButtons();
+  updateServeButton();
+  updateOrderBubble();
+  updateWaitingQueue();
+  updateStatusPanel();
+}
+
+function createCoinParticle(x,y,color){
+  return {
+    x:x+(Math.random()-0.5)*40,
+    y:y+(Math.random()-0.5)*20,
+    vx:(Math.random()-0.5)*60,
+    vy:-Math.random()*80-30,
+    life:1.0,
+    maxLife:1.0,
+    color:color,
+    size:4+Math.random()*4,
+    type:'coin'
+  };
+}
+
+function updateCustomerPatience(dt){
+  const s=state;
+  for(let i=s.waitingQueue.length-1;i>=0;i--){
+    const c=s.waitingQueue[i];
+    c.patience-=dt;
+    if(c.patience<=0){
+      s.waitingQueue.splice(i,1);
+      s.lost++;
+      s.reputation=Math.max(REPUTATION_MIN,s.reputation-8);
+      // angry particles
+      for(let j=0;j<5;j++){
+        particles.push({
+          x:W*0.3+Math.random()*40,y:H*0.5+Math.random()*20,
+          vx:(Math.random()-0.5)*50,vy:-Math.random()*60,
+          life:1.0,maxLife:1.0,color:'#ff4444',size:3+Math.random()*3,type:'angry'
+        });
+      }
+      floatTexts.push({x:W*0.3,y:H*0.5,text:'😡 Left!',color:'#ff4444',life:1.5,maxLife:1.5,vy:-30});
+    }
+  }
+  // seated customers patience
+  for(const t of s.tables){
+    if(t.state==='ordered'||t.state==='cooking'||t.state==='ready'){
+      t.patience-=dt;
+      if(t.patience<=0){
+        // customer leaves angry
+        s.lost++;
+        s.reputation=Math.max(REPUTATION_MIN,s.reputation-8);
+        // particles
+        for(let j=0;j<5;j++){
+          particles.push(createAngryParticle(t.tableX,t.tableY));
+        }
+        floatTexts.push({x:t.tableX,y:t.tableY-20,text:'😡 Left!',color:'#ff4444',life:1.5,maxLife:1.5,vy:-30});
+        t.state='free';
+        t.order=null;
+        t.cookDish=null;
+        t.cookingProgress=0;
+        t.cookingTime=0;
+        t.patience=PATIENCE_MAX;
+        if(s.selectedTableId===t.id)s.selectedTableId=null;
+      }
+    }
+    if(t.state==='cooking'){
+      t.cookingProgress+=dt;
+      if(t.cookingProgress>=t.cookingTime){
+        t.cookingProgress=t.cookingTime;
+        t.state='ready';
+      }
+    }
+    if(t.state==='eating'){
+      t.seatedTime+=dt;
+      if(t.seatedTime>=1.5){
+        // finished eating, leave
+        const dish=DISHES[t.order];
+        s.cash+=dish.price;
+        s.served++;
+        s.reputation=Math.min(REPUTATION_MAX,s.reputation+5);
+        for(let j=0;j<6;j++){
+          particles.push(createCoinParticle(t.tableX,t.tableY,dish.color));
+        }
+        floatTexts.push({x:t.tableX,y:t.tableY-20,text:'+$'+dish.price,color:'#ffd700',life:1.5,maxLife:1.5,vy:-40});
+        t.state='free';
+        t.order=null;
+        t.cookDish=null;
+        t.cookingProgress=0;
+        t.cookingTime=0;
+        t.patience=PATIENCE_MAX;
+        t.seatedTime=0;
+        if(s.selectedTableId===t.id)s.selectedTableId=null;
+      }
+    }
+  }
+}
+
+function createAngryParticle(x,y){
+  return {
+    x:x+(Math.random()-0.5)*40,
+    y:y+(Math.random()-0.5)*20,
+    vx:(Math.random()-0.5)*50,
+    vy:-Math.random()*60-20,
+    life:1.0,maxLife:1.0,
+    color:'#ff4444',
+    size:3+Math.random()*3,
+    type:'angry'
+  };
+}
+
+function updateParticles(dt){
+  for(let i=particles.length-1;i>=0;i--){
+    const p=particles[i];
+    p.x+=p.vx*dt;
+    p.y+=p.vy*dt;
+    p.vy+=120*dt;
+    p.life-=dt/p.maxLife;
+    if(p.life<=0)particles.splice(i,1);
+  }
+  for(let i=floatTexts.length-1;i>=0;i--){
+    const f=floatTexts[i];
+    f.y+=f.vy*dt;
+    f.life-=dt/f.maxLife;
+    if(f.life<=0)floatTexts.splice(i,1);
+  }
+}
+
+function update(dt){
+  if(state.phase!=='running')return;
+  state.clock+=dt;
+  state.chefAnim+=dt*2;
+  state.chefCookAnim+=dt*3;
+  state.plantSway+=dt*1.5;
+  state.lampGlow+=dt*2;
+  state.customerBounce+=dt*4;
+  // customer arrival
+  if(state.clock*1000-state.lastArriveTime>ARRIVE_INTERVAL){
+    state.lastArriveTime=state.clock*1000;
+    addWaitingCustomer();
+    updateWaitingQueue();
+  }
+  updateCustomerPatience(dt);
+  updateParticles(dt);
+  // check day end
+  if(state.clock>=DAY_DURATION){
+    endDay();
+  }
+  updateStatusPanel();
+}
+
+function updateStatusPanel(){
+  const s=state;
+  const el=document.getElementById('game-status');
+  if(el){
+    el.setAttribute('data-phase',s.phase);
+    el.setAttribute('data-cash',s.cash);
+    el.setAttribute('data-day',s.day);
+    el.setAttribute('data-served',s.served);
+    el.setAttribute('data-lost',s.lost);
+    el.setAttribute('data-clock',Math.floor(s.clock));
+    el.setAttribute('data-reputation',s.reputation);
+    el.setAttribute('data-waiting',s.waitingQueue.length);
+  }
+  document.getElementById('sDay').textContent=s.day;
+  document.getElementById('sCash').textContent='$'+s.cash;
+  document.getElementById('sServed').textContent=s.served;
+  document.getElementById('sLost').textContent=s.lost;
+  document.getElementById('sRep').textContent=s.reputation;
+  document.getElementById('sClock').textContent=formatTime(s.clock);
+  document.getElementById('sWaiting').textContent=s.waitingQueue.length;
+}
+
+function updateTableButtons(){
+  const grid=document.getElementById('tableGrid');
+  grid.innerHTML='';
+  for(const t of state.tables){
+    const btn=document.createElement('button');
+    btn.className='btn-table';
+    btn.setAttribute('data-table',t.id);
+    btn.setAttribute('data-state',t.state);
+    btn.setAttribute('data-order',t.order||'');
+    btn.setAttribute('data-patience',Math.max(0,Math.floor(t.patience)));
+    const dishName=t.order?DISHES[t.order].icon+' '+DISHES[t.order].name:'';
+    btn.textContent=t.state==='free'?'Table '+t.id:(dishName||'Table '+t.id);
+    if(t.state==='free')btn.classList.add('free');
+    if(t.state==='ordered')btn.classList.add('ordered');
+    if(t.state==='cooking')btn.classList.add('cooking');
+    if(t.state==='ready')btn.classList.add('ready');
+    if(t.state==='eating')btn.classList.add('eating');
+    if(state.selectedTableId===t.id)btn.classList.add('active');
+    btn.addEventListener('click',()=>handleTableClick(t.id));
+    grid.appendChild(btn);
+  }
+}
+
+function handleTableClick(tableId){
+  if(state.phase!=='running')return;
+  const s=state;
+  const table=s.tables.find(t=>t.id===tableId);
+  if(!table)return;
+  if(table.state==='free'){
+    // seat next waiting customer
+    if(s.waitingQueue.length>0){
+      seatCustomer(tableId);
+    }
+  } else if(table.state==='ordered'||table.state==='cooking'||table.state==='ready'){
+    // select this table for serving
+    s.selectedTableId=tableId;
+    updateTableButtons();
+    updateMenuButtons();
+    updateServeButton();
+    updateOrderBubble();
+  } else if(table.state==='eating'){
+    s.selectedTableId=tableId;
+    updateTableButtons();
+    updateMenuButtons();
+    updateServeButton();
+    updateOrderBubble();
+  }
+}
+
+function updateMenuButtons(){
+  const grid=document.getElementById('menuGrid');
+  grid.innerHTML='';
+  const selectedTable=state.selectedTableId!==null?state.tables.find(t=>t.id===state.selectedTableId):null;
+  const needsDish=selectedTable&&selectedTable.state==='ordered';
+  for(const key of DISH_KEYS){
+    const dish=DISHES[key];
+    const btn=document.createElement('button');
+    btn.className='btn-menu';
+    btn.setAttribute('data-dish',needsDish?key:'');
+    const isMatching=needsDish&&selectedTable.order===key;
+    btn.disabled=!needsDish;
+    btn.textContent=dish.icon+' '+dish.name+' ($'+dish.price+')';
+    if(isMatching){
+      btn.style.borderColor='#ffd700';
+      btn.style.background='#7a5a48';
+    }
+    btn.addEventListener('click',()=>handleMenuClick(key));
+    grid.appendChild(btn);
+  }
+}
+
+function handleMenuClick(dishKey){
+  if(state.phase!=='running')return;
+  startCooking(dishKey);
+}
+
+function updateServeButton(){
+  const btn=document.getElementById('serve-order');
+  const selectedTable=state.selectedTableId!==null?state.tables.find(t=>t.id===state.selectedTableId):null;
+  const canServe=selectedTable&&selectedTable.state==='ready';
+  btn.disabled=!canServe;
+  btn.textContent=canServe?'Serve '+DISHES[selectedTable.order].icon:'Serve';
+}
+
+function updateWaitingQueue(){
+  const q=document.getElementById('waitingQueue');
+  q.innerHTML='';
+  for(const c of state.waitingQueue){
+    const div=document.createElement('div');
+    div.className='queue-customer';
+    const dish=DISHES[c.order];
+    div.innerHTML=dish.emoji+'<span class="order-icon">'+dish.emoji+'</span>';
+    q.appendChild(div);
+  }
+  if(state.waitingQueue.length===0){
+    q.innerHTML='<div style="color:#c7956a;font-size:12px;padding:4px">No waiters</div>';
+  }
+}
+
+function updateOrderBubble(){
+  const bubble=document.getElementById('orderBubble');
+  const s=state;
+  let text='';
+  if(s.selectedTableId!==null){
+    const table=s.tables.find(t=>t.id===s.selectedTableId);
+    if(table&&table.order){
+      const dish=DISHES[table.order];
+      text=dish.emoji+' '+dish.name+' — click the menu dish!';
+      if(table.state==='cooking')text='Cooking '+dish.emoji+'... '+Math.ceil(table.cookingTime-table.cookingProgress)+'s';
+      if(table.state==='ready')text=dish.emoji+' Ready! Click Serve!';
+    }
+  } else {
+    // show next order info if a table is free
+    const freeTable=s.tables.find(t=>t.state==='free');
+    if(freeTable&&s.waitingQueue.length>0){
+      const next=s.waitingQueue[0];
+      const dish=DISHES[next.order];
+      text='Next customer wants '+dish.emoji+' '+dish.name+'. Click a free table!';
+    }
+  }
+  if(text){
+    bubble.textContent=text;
+    bubble.classList.add('visible');
+  } else {
+    bubble.classList.remove('visible');
+  }
+}
+
+function updateHUD(){
+  updateStatusPanel();
+  updateTableButtons();
+  updateMenuButtons();
+  updateServeButton();
+  updateWaitingQueue();
+  updateOrderBubble();
+}
+
+// ============ RENDERING ============
+
+function render(){
+  ctx.clearRect(0,0,W,H);
+  ctx.save();
+  ctx.scale(scale,scale);
+  drawSky();
+  drawBuilding();
+  drawInterior();
+  drawCharacters();
+  drawParticles();
+  drawFloatTexts();
+  ctx.restore();
+}
+
+function drawSky(){
+  const s=state;
+  // warm sunset sky
+  const grad=ctx.createLinearGradient(0,0,0,H);
+  grad.addColorStop(0,'#87CEEB');
+  grad.addColorStop(0.3,'#B0E0E6');
+  grad.addColorStop(0.6,'#F5D6A8');
+  grad.addColorStop(1,'#E8C547');
+  ctx.fillStyle=grad;
+  ctx.fillRect(0,0,W,H);
+  // sun
+  const sunX=W*0.75;
+  const sunY=H*0.18;
+  ctx.save();
+  ctx.globalAlpha=0.3;
+  ctx.fillStyle='#FFD700';
+  ctx.beginPath();
+  ctx.arc(sunX,sunY,80,0,Math.PI*2);
+  ctx.fill();
+  ctx.globalAlpha=0.6;
+  ctx.fillStyle='#FFA500';
+  ctx.beginPath();
+  ctx.arc(sunX,sunY,55,0,Math.PI*2);
+  ctx.fill();
+  ctx.globalAlpha=1;
+  ctx.fillStyle='#FFD700';
+  ctx.beginPath();
+  ctx.arc(sunX,sunY,40,0,Math.PI*2);
+  ctx.fill();
+  ctx.restore();
+  // distant hills
+  ctx.fillStyle='#6BAF47';
+  ctx.beginPath();
+  ctx.moveTo(0,H*0.55);
+  ctx.quadraticCurveTo(W*0.15,H*0.45,W*0.3,H*0.52);
+  ctx.quadraticCurveTo(W*0.5,H*0.48,W*0.7,H*0.53);
+  ctx.quadraticCurveTo(W*0.85,H*0.46,W,H*0.5);
+  ctx.lineTo(W,H*0.55);
+  ctx.lineTo(0,H*0.55);
+  ctx.fill();
+  ctx.fillStyle='#5A9A3A';
+  ctx.beginPath();
+  ctx.moveTo(0,H*0.58);
+  ctx.quadraticCurveTo(W*0.2,H*0.52,W*0.4,H*0.56);
+  ctx.quadraticCurveTo(W*0.6,H*0.53,W*0.8,H*0.57);
+  ctx.lineTo(W,H*0.6);
+  ctx.lineTo(0,H*0.6);
+  ctx.fill();
+  // olive trees in background
+  drawOliveTree(W*0.08,H*0.52,0.7);
+  drawOliveTree(W*0.92,H*0.53,0.8);
+  drawOliveTree(W*0.85,H*0.56,0.6);
+}
+
+function drawOliveTree(x,y,s){
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.scale(s,s);
+  // trunk
+  ctx.fillStyle='#6B4423';
+  ctx.fillRect(-3,-20,6,20);
+  // foliage
+  ctx.fillStyle='#4A7C59';
+  ctx.beginPath();
+  ctx.arc(0,-28,14,0,Math.PI*2);
+  ctx.fill();
+  ctx.fillStyle='#3D6B4F';
+  ctx.beginPath();
+  ctx.arc(-6,-24,10,0,Math.PI*2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(6,-24,10,0,Math.PI*2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawBuilding(){
+  const s=state;
+  const cx=W/2;
+  const cy=H*0.5;
+  // building footprint
+  const bw=700;
+  const bh=380;
+  const bx=cx-bw/2;
+  const by=cy-bh/2+20;
+  // exterior walls (warm stucco)
+  ctx.fillStyle='#F5E6D3';
+  ctx.fillRect(bx,by,bw,bh);
+  // terracotta trim at top
+  ctx.fillStyle='#C75B39';
+  ctx.fillRect(bx,by,bw,12);
+  ctx.fillStyle='#A84830';
+  ctx.fillRect(bx,by+12,bw,4);
+  // roof tiles (visible at top)
+  ctx.fillStyle='#D4755A';
+  for(let i=0;i<bw;i+=20){
+    ctx.beginPath();
+    ctx.arc(bx+i+10,by-2,10,Math.PI,0);
+    ctx.fill();
+  }
+  ctx.fillStyle='#C75B39';
+  for(let i=0;i<bw;i+=20){
+    ctx.beginPath();
+    ctx.arc(bx+i+10,by-2,10,Math.PI,0);
+    ctx.fill();
+  }
+  // window frames (decorative, on exterior walls)
+  ctx.fillStyle='#8B5E3C';
+  // left side window
+  ctx.fillRect(bx+20,by+40,50,40);
+  ctx.fillStyle='#F5E6D3';
+  ctx.fillRect(bx+24,by+44,42,32);
+  ctx.fillStyle='#8B5E3C';
+  ctx.fillRect(bx+43,by+44,4,32);
+  ctx.fillRect(bx+24,by+58,42,4);
+  // right side window
+  ctx.fillRect(bx+bw-70,by+40,50,40);
+  ctx.fillStyle='#F5E6D3';
+  ctx.fillRect(bx+bw-66,by+44,42,32);
+  ctx.fillStyle='#8B5E3C';
+  ctx.fillRect(bx+bw-47,by+44,4,32);
+  ctx.fillRect(bx+bw-66,by+58,42,4);
+  // door
+  ctx.fillStyle='#6B4423';
+  ctx.fillRect(bx+bw/2-25,by+bh-80,50,80);
+  ctx.fillStyle='#8B5E3C';
+  ctx.fillRect(bx+bw/2-21,by+bh-76,42,72);
+  // door arch
+  ctx.fillStyle='#8B5E3C';
+  ctx.beginPath();
+  ctx.arc(bx+bw/2,by+bh-76,21,Math.PI,0);
+  ctx.fill();
+  ctx.fillStyle='#6B4423';
+  ctx.beginPath();
+  ctx.arc(bx+bw/2,by+bh-76,17,Math.PI,0);
+  ctx.fill();
+  // sign
+  ctx.fillStyle='#5A3A28';
+  ctx.fillRect(bx+bw/2-40,by+20,80,20);
+  ctx.fillStyle='#ffd700';
+  ctx.font='bold 11px Georgia';
+  ctx.textAlign='center';
+  ctx.fillText('Little Olive Bistro',bx+bw/2,by+34);
+  // stucco texture (subtle dots)
+  ctx.fillStyle='rgba(0,0,0,0.03)';
+  for(let i=0;i<200;i++){
+    const dx=bx+Math.random()*bw;
+    const dy=by+Math.random()*bh;
+    ctx.beginPath();
+    ctx.arc(dx,dy,1.5,0,Math.PI*2);
+    ctx.fill();
+  }
+}
+
+function drawInterior(){
+  const s=state;
+  const cx=W/2;
+  const cy=H*0.5;
+  const bw=700;
+  const bh=380;
+  const bx=cx-bw/2;
+  const by=cy-bh/2+20;
+  // floor (tiled, isometric-ish)
+  const floorY=by+80;
+  const floorH=bh-80;
+  // floor base
+  ctx.fillStyle='#D4A574';
+  ctx.fillRect(bx+10,floorY,bw-20,floorH);
+  // tiles
+  const tileSize=40;
+  const tileW=tileSize;
+  const tileH=tileSize/2;
+  ctx.strokeStyle='rgba(0,0,0,0.12)';
+  ctx.lineWidth=1;
+  for(let row=0;row<8;row++){
+    for(let col=0;col<18;col++){
+      const tx=bx+20+col*tileW-row*tileW/2;
+      const ty=floorY+row*tileH;
+      // skip if out of bounds
+      if(tx<bx+10||tx>bx+bw-10)continue;
+      ctx.fillStyle=(row+col)%2===0?'#D4A574':'#C7956A';
+      ctx.beginPath();
+      ctx.moveTo(tx,ty);
+      ctx.lineTo(tx+tileW/2,ty+tileH/2);
+      ctx.lineTo(tx,ty+tileH);
+      ctx.lineTo(tx-tileW/2,ty+tileH/2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+  // back wall (inside)
+  ctx.fillStyle='#E8D5C0';
+  ctx.fillRect(bx+10,by+80,bw-20,10);
+  // back wall shelf (kitchen area, left side)
+  ctx.fillStyle='#8B5E3C';
+  ctx.fillRect(bx+20,by+90,180,8);
+  ctx.fillStyle='#6B4423';
+  ctx.fillRect(bx+20,by+98,180,4);
+  // bottles on shelf
+  ctx.fillStyle='#4A7C59';
+  ctx.fillRect(bx+30,by+78,8,12);
+  ctx.fillStyle='#6B4423';
+  ctx.fillRect(bx+50,by+78,8,12);
+  ctx.fillStyle='#8B5E3C';
+  ctx.fillRect(bx+70,by+78,8,12);
+  // kitchen area (left side)
+  drawKitchen(bx+20,by+110,200,250);
+  // dining area (right side)
+  drawDiningArea(bx+230,by+110,440,250);
+  // counter/divider
+  ctx.fillStyle='#8B5E3C';
+  ctx.fillRect(bx+215,by+100,12,260);
+  ctx.fillStyle='#6B4423';
+  ctx.fillRect(bx+215,by+100,12,4);
+  // hanging lamps
+  drawLamp(bx+120,by+85);
+  drawLamp(bx+400,by+85);
+  drawLamp(bx+560,by+85);
+  // plants
+  drawPottedPlant(bx+15,by+100,0.8);
+  drawPottedPlant(bx+bw-55,by+100,0.9);
+  drawPottedPlant(bx+bw-30,by+300,0.7);
+  // floor plant
+  drawFloorPlant(bx+20,by+320,1.0);
+}
+
+function drawKitchen(x,y,w,h){
+  const s=state;
+  // counter
+  ctx.fillStyle='#8B5E3C';
+  ctx.fillRect(x,y,w,h*0.4);
+  ctx.fillStyle='#6B4423';
+  ctx.fillRect(x,y+h*0.4,w,6);
+  // stove
+  ctx.fillStyle='#444';
+  ctx.fillRect(x+10,y+10,60,40);
+  ctx.fillStyle='#333';
+  ctx.fillRect(x+12,y+12,56,36);
+  // burners
+  ctx.fillStyle='#666';
+  ctx.beginPath();
+  ctx.arc(x+25,y+25,8,0,Math.PI*2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x+45,y+25,8,0,Math.PI*2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x+35,y+38,6,0,Math.PI*2);
+  ctx.fill();
+  // pot on stove
+  ctx.fillStyle='#888';
+  ctx.fillRect(x+18,y-5,24,12);
+  ctx.fillStyle='#666';
+  ctx.fillRect(x+20,y-8,20,4);
+  // steam
+  if(s.phase==='running'||s.phase==='paused'){
+    ctx.strokeStyle='rgba(255,255,255,0.4)';
+    ctx.lineWidth=2;
+    const t=s.chefCookAnim;
+    for(let i=0;i<3;i++){
+      ctx.beginPath();
+      ctx.moveTo(x+30+i*5,y-12);
+      ctx.quadraticCurveTo(x+25+i*5+Math.sin(t+i)*5,y-20,x+30+i*5+Math.sin(t*1.3+i)*3,y-28);
+      ctx.stroke();
+    }
+  }
+  // chef character
+  drawChef(x+50,y+50,1.0);
+  // kitchen shelves with pots
+  ctx.fillStyle='#8B5E3C';
+  ctx.fillRect(x+100,y+15,80,6);
+  ctx.fillStyle='#6B4423';
+  ctx.fillRect(x+100,y+21,80,4);
+  // pots hanging
+  ctx.fillStyle='#777';
+  ctx.beginPath();
+  ctx.arc(x+115,y+10,10,0,Math.PI*2);
+  ctx.fill();
+  ctx.fillStyle='#555';
+  ctx.beginPath();
+  ctx.arc(x+140,y+10,10,0,Math.PI*2);
+  ctx.fill();
+  // oven
+  ctx.fillStyle='#555';
+  ctx.fillRect(x+110,y+40,70,50);
+  ctx.fillStyle='#333';
+  ctx.fillRect(x+114,y+44,62,42);
+  ctx.fillStyle='#666';
+  ctx.fillRect(x+118,y+48,54,8);
+  // oven glow
+  ctx.fillStyle='rgba(255,140,0,0.15)';
+  ctx.fillRect(x+118,y+58,54,28);
+}
+
+function drawChef(x,y,s){
+  const s2=state;
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.scale(s,s);
+  // body
+  ctx.fillStyle='#fff';
+  ctx.fillRect(-12,0,24,35);
+  // apron
+  ctx.fillStyle='#C75B39';
+  ctx.fillRect(-10,10,20,25);
+  // head
+  ctx.fillStyle='#E8D5C0';
+  ctx.beginPath();
+  ctx.arc(0,-8,12,0,Math.PI*2);
+  ctx.fill();
+  // chef hat
+  ctx.fillStyle='#fff';
+  ctx.beginPath();
+  ctx.arc(0,-18,10,Math.PI,0);
+  ctx.fill();
+  ctx.fillRect(-10,-20,20,6);
+  // eyes
+  ctx.fillStyle='#333';
+  ctx.beginPath();
+  ctx.arc(-4,-8,2,0,Math.PI*2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(4,-8,2,0,Math.PI*2);
+  ctx.fill();
+  // smile
+  ctx.strokeStyle='#C75B39';
+  ctx.lineWidth=1.5;
+  ctx.beginPath();
+  ctx.arc(0,-4,5,0,Math.PI);
+  ctx.stroke();
+  // arms
+  const armAnim=Math.sin(s2.chefAnim)*3;
+  ctx.fillStyle='#E8D5C0';
+  ctx.fillRect(-18,5+armAnim,6,20);
+  ctx.fillRect(12,5-armAnim,6,20);
+  ctx.restore();
+}
+
+function drawDiningArea(x,y,w,h){
+  const s=state;
+  // tables and chairs
+  const tables=[
+    {id:1,x:x+60,y:y+40},
+    {id:2,x:x+200,y:y+30},
+    {id:3,x:x+340,y:y+40},
+    {id:4,x:x+130,y:y+130},
+  ];
+  for(const t of tables){
+    const table=s.tables.find(t=>t.id===t.id);
+    // save table position for particles
+    if(table){
+      table.tableX=t.x;
+      table.tableY=t.y;
+    }
+    drawTable(t.x,t.y,table||null);
+  }
+}
+
+function drawTable(x,y,table){
+  const s=state;
+  // chair behind
+  ctx.fillStyle='#6B4423';
+  ctx.fillRect(x-28,y-8,8,20);
+  ctx.fillRect(x+20,y-8,8,20);
+  // table top (cloth)
+  ctx.fillStyle='#F0EDE8';
+  ctx.beginPath();
+  ctx.ellipse(x,y,32,14,0,0,Math.PI*2);
+  ctx.fill();
+  ctx.fillStyle='#E8E5E0';
+  ctx.beginPath();
+  ctx.ellipse(x,y+2,30,12,0,0,Math.PI*2);
+  ctx.fill();
+  // table cloth drape
+  ctx.fillStyle='#D8D5D0';
+  ctx.beginPath();
+  ctx.ellipse(x,y+6,28,8,0,Math.PI,0);
+  ctx.fill();
+  // table leg
+  ctx.fillStyle='#8B5E3C';
+  ctx.fillRect(x-4,y+4,8,16);
+  // chair front
+  ctx.fillStyle='#8B5E3C';
+  ctx.fillRect(x-24,y+12,6,14);
+  ctx.fillRect(x+18,y+12,6,14);
+  // plate/food on table if ordered/cooking/ready/eating
+  if(table&&table.order){
+    const dish=DISHES[table.order];
+    // plate
+    ctx.fillStyle='#fff';
+    ctx.beginPath();
+    ctx.arc(x,y-2,10,0,Math.PI*2);
+    ctx.fill();
+    ctx.strokeStyle='#ccc';
+    ctx.lineWidth=1;
+    ctx.stroke();
+    // food
+    ctx.fillStyle=dish.color;
+    if(table.order==='soup'){
+      ctx.beginPath();
+      ctx.ellipse(x,y-2,7,5,0,0,Math.PI*2);
+      ctx.fill();
+    } else if(table.order==='pasta'){
+      ctx.beginPath();
+      ctx.arc(x,y-3,6,0,Math.PI*2);
+      ctx.fill();
+      ctx.strokeStyle='#D4A574';
+      ctx.lineWidth=1;
+      for(let i=0;i<4;i++){
+        ctx.beginPath();
+        ctx.arc(x-3+i*2,y-4,2,0,Math.PI*2);
+        ctx.stroke();
+      }
+    } else if(table.order==='salad'){
+      ctx.fillStyle='#6BAF47';
+      ctx.beginPath();
+      ctx.ellipse(x,y-2,8,5,0,0,Math.PI*2);
+      ctx.fill();
+      ctx.fillStyle='#4A7C59';
+      ctx.beginPath();
+      ctx.arc(x-3,y-3,2,0,Math.PI*2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(x+3,y-2,2,0,Math.PI*2);
+      ctx.fill();
+    }
+    // cooking animation
+    if(table.state==='cooking'){
+      ctx.fillStyle='rgba(255,140,0,0.3)';
+      ctx.beginPath();
+      ctx.ellipse(x,y,14,8,0,0,Math.PI*2);
+      ctx.fill();
+      // steam
+      const t=s.chefCookAnim;
+      ctx.strokeStyle='rgba(255,255,255,0.5)';
+      ctx.lineWidth=1.5;
+      for(let i=0;i<3;i++){
+        ctx.beginPath();
+        ctx.moveTo(x-4+i*4,y-8);
+        ctx.quadraticCurveTo(x-6+i*4+Math.sin(t+i)*3,y-14,x-4+i*4+Math.sin(t*1.3+i)*2,y-18);
+        ctx.stroke();
+      }
+    }
+    if(table.state==='ready'){
+      // glow
+      ctx.fillStyle='rgba(255,215,0,0.3)';
+      ctx.beginPath();
+      ctx.ellipse(x,y,16,10,0,0,Math.PI*2);
+      ctx.fill();
+    }
+  }
+  // customer sitting at table
+  if(table&&(table.state==='ordered'||table.state==='cooking'||table.state==='ready'||table.state==='eating')){
+    drawCustomerSitting(x,y+10,table,s);
+  }
+}
+
+function drawCustomerSitting(x,y,table,s){
+  ctx.save();
+  ctx.translate(x,y);
+  const dish=DISHES[table.order];
+  // body
+  ctx.fillStyle='#5A7A9A';
+  ctx.fillRect(-10,0,20,18);
+  // head
+  ctx.fillStyle='#E8D5C0';
+  ctx.beginPath();
+  ctx.arc(0,-8,10,0,Math.PI*2);
+  ctx.fill();
+  // hair
+  ctx.fillStyle='#4A3728';
+  ctx.beginPath();
+  ctx.arc(0,-12,8,Math.PI,0);
+  ctx.fill();
+  // eyes
+  ctx.fillStyle='#333';
+  ctx.beginPath();
+  ctx.arc(-3,-8,1.5,0,Math.PI*2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(3,-8,1.5,0,Math.PI*2);
+  ctx.fill();
+  // mouth
+  if(table.state==='eating'){
+    ctx.strokeStyle='#C75B39';
+    ctx.lineWidth=1.5;
+    ctx.beginPath();
+    ctx.arc(0,-3,4,0,Math.PI);
+    ctx.stroke();
+  } else if(table.state==='ordered'||table.state==='cooking'){
+    ctx.strokeStyle='#C75B39';
+    ctx.lineWidth=1.5;
+    ctx.beginPath();
+    ctx.arc(0,-4,3,0,Math.PI);
+    ctx.stroke();
+  } else {
+    ctx.strokeStyle='#C75B39';
+    ctx.lineWidth=1.5;
+    ctx.beginPath();
+    ctx.arc(0,-4,3,0,Math.PI);
+    ctx.stroke();
+  }
+  // patience indicator
+  const patiencePct=table.patience/table.maxPatience;
+  ctx.fillStyle='rgba(0,0,0,0.3)';
+  ctx.fillRect(-12,-22,24,4);
+  ctx.fillStyle=patiencePct>0.5?'#8bc34a':patiencePct>0.25?'#ffc107':'#ff4444';
+  ctx.fillRect(-12,-22,24*patiencePct,4);
+  // order bubble
+  if(table.state==='ordered'||table.state==='cooking'||table.state==='ready'){
+    const bubbleX=18;
+    const bubbleY=-18;
+    ctx.fillStyle='rgba(255,255,255,0.92)';
+    ctx.strokeStyle='#c7956a';
+    ctx.lineWidth=1.5;
+    ctx.beginPath();
+    ctx.roundRect(bubbleX,bubbleY,36,20,4);
+    ctx.fill();
+    ctx.stroke();
+    // bubble tail
+    ctx.fillStyle='rgba(255,255,255,0.92)';
+    ctx.beginPath();
+    ctx.moveTo(bubbleX,bubbleY+4);
+    ctx.lineTo(bubbleX-6,bubbleY+10);
+    ctx.lineTo(bubbleX,bubbleY+14);
+    ctx.fill();
+    ctx.strokeStyle='#c7956a';
+    ctx.beginPath();
+    ctx.moveTo(bubbleX,bubbleY+4);
+    ctx.lineTo(bubbleX-6,bubbleY+10);
+    ctx.lineTo(bubbleX,bubbleY+14);
+    ctx.stroke();
+    ctx.font='bold 10px Georgia';
+    ctx.fillStyle='#3a2218';
+    ctx.textAlign='center';
+    ctx.fillText(dish.emoji+' '+dish.name,bubbleX+18,bubbleY+14);
+  }
+  ctx.restore();
+}
+
+function drawCharacters(){
+  // waiting customers in queue area (right side of scene)
+  const s=state;
+  if(s.waitingQueue.length>0){
+    const qx=W*0.82;
+    const qy=H*0.45;
+    for(let i=0;i<s.waitingQueue.length;i++){
+      const c=s.waitingQueue[i];
+      const dish=DISHES[c.order];
+      const offset=Math.sin(s.customerBounce+i*1.5)*3;
+      drawWaitingCustomer(qx,qy+i*45+offset,c,dish,i);
+    }
+  }
+}
+
+function drawWaitingCustomer(x,y,c,dish,i){
+  ctx.save();
+  ctx.translate(x,y);
+  // body
+  ctx.fillStyle=i%2===0?'#7A5A8A':'#5A8A6A';
+  ctx.fillRect(-10,0,20,22);
+  // head
+  ctx.fillStyle='#E8D5C0';
+  ctx.beginPath();
+  ctx.arc(0,-8,10,0,Math.PI*2);
+  ctx.fill();
+  // hair
+  ctx.fillStyle='#4A3728';
+  ctx.beginPath();
+  ctx.arc(0,-12,8,Math.PI,0);
+  ctx.fill();
+  // eyes
+  ctx.fillStyle='#333';
+  ctx.beginPath();
+  ctx.arc(-3,-8,1.5,0,Math.PI*2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(3,-8,1.5,0,Math.PI*2);
+  ctx.fill();
+  // mouth (waiting = slight frown)
+  ctx.strokeStyle='#C75B39';
+  ctx.lineWidth=1.5;
+  ctx.beginPath();
+  ctx.arc(0,-3,3,Math.PI,0);
+  ctx.stroke();
+  // order bubble
+  const bubbleX=16;
+  const bubbleY=-20;
+  ctx.fillStyle='rgba(255,255,255,0.92)';
+  ctx.strokeStyle='#c7956a';
+  ctx.lineWidth=1.5;
+  ctx.beginPath();
+  ctx.roundRect(bubbleX,bubbleY,36,20,4);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle='rgba(255,255,255,0.92)';
+  ctx.beginPath();
+  ctx.moveTo(bubbleX,bubbleY+4);
+  ctx.lineTo(bubbleX-6,bubbleY+10);
+  ctx.lineTo(bubbleX,bubbleY+14);
+  ctx.fill();
+  ctx.strokeStyle='#c7956a';
+  ctx.beginPath();
+  ctx.moveTo(bubbleX,bubbleY+4);
+  ctx.lineTo(bubbleX-6,bubbleY+10);
+  ctx.lineTo(bubbleX,bubbleY+14);
+  ctx.stroke();
+  ctx.font='bold 10px Georgia';
+  ctx.fillStyle='#3a2218';
+  ctx.textAlign='center';
+  ctx.fillText(dish.emoji+' '+dish.name,bubbleX+18,bubbleY+14);
+  ctx.restore();
+}
+
+function drawPottedPlant(x,y,s){
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.scale(s,s);
+  // pot
+  ctx.fillStyle='#C75B39';
+  ctx.fillRect(-8,0,16,12);
+  ctx.fillStyle='#A84830';
+  ctx.fillRect(-10,-2,20,4);
+  // leaves
+  ctx.fillStyle='#4A7C59';
+  for(let i=0;i<5;i++){
+    const angle=-Math.PI/2+(i-2)*0.4;
+    const len=14+Math.sin(state.plantSway+i)*2;
+    ctx.beginPath();
+    ctx.ellipse(Math.cos(angle)*len*0.5,-8+Math.sin(angle)*len*0.3,6,3,angle,0,Math.PI*2);
+    ctx.fill();
+  }
+  ctx.fillStyle='#3D6B4F';
+  ctx.beginPath();
+  ctx.arc(0,-10,8,0,Math.PI*2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawFloorPlant(x,y,s){
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.scale(s,s);
+  // pot
+  ctx.fillStyle='#C75B39';
+  ctx.fillRect(-12,0,24,16);
+  ctx.fillStyle='#A84830';
+  ctx.fillRect(-14,-2,28,4);
+  // tall leaves
+  ctx.fillStyle='#4A7C59';
+  for(let i=0;i<7;i++){
+    const angle=-Math.PI/2+(i-3)*0.35;
+    const len=20+Math.sin(state.plantSway+i*0.8)*3;
+    ctx.beginPath();
+    ctx.ellipse(Math.cos(angle)*len*0.4,-12+Math.sin(angle)*len*0.4,5,2.5,angle,0,Math.PI*2);
+    ctx.fill();
+  }
+  ctx.fillStyle='#3D6B4F';
+  ctx.beginPath();
+  ctx.arc(0,-14,10,0,Math.PI*2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawLamp(x,y){
+  const s=state;
+  // chain
+  ctx.strokeStyle='#666';
+  ctx.lineWidth=2;
+  ctx.beginPath();
+  ctx.moveTo(x,y);
+  ctx.lineTo(x,y+20);
+  ctx.stroke();
+  // lamp shade
+  ctx.fillStyle='#C75B39';
+  ctx.beginPath();
+  ctx.moveTo(x-12,y+20);
+  ctx.lineTo(x+12,y+20);
+  ctx.lineTo(x+8,y+12);
+  ctx.lineTo(x-8,y+12);
+  ctx.closePath();
+  ctx.fill();
+  // glow
+  ctx.fillStyle='rgba(255,200,100,0.15)';
+  ctx.beginPath();
+  ctx.arc(x,y+25,20+Math.sin(state.lampGlow)*2,0,Math.PI*2);
+  ctx.fill();
+  // light
+  ctx.fillStyle='#FFD700';
+  ctx.beginPath();
+  ctx.arc(x,y+20,3,0,Math.PI*2);
+  ctx.fill();
+}
+
+function drawParticles(){
+  for(const p of particles){
+    ctx.save();
+    ctx.globalAlpha=p.life/p.maxLife;
+    if(p.type==='coin'){
+      ctx.fillStyle=p.color;
+      ctx.beginPath();
+      ctx.arc(p.x,p.y,p.size,0,Math.PI*2);
+      ctx.fill();
+      ctx.fillStyle='rgba(255,255,255,0.4)';
+      ctx.beginPath();
+      ctx.arc(p.x-1,p.y-1,p.size*0.5,0,Math.PI*2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle=p.color;
+      ctx.beginPath();
+      ctx.arc(p.x,p.y,p.size,0,Math.PI*2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+function drawFloatTexts(){
+  for(const f of floatTexts){
+    ctx.save();
+    ctx.globalAlpha=f.life/f.maxLife;
+    ctx.font='bold 16px Georgia';
+    ctx.fillStyle=f.color;
+    ctx.textAlign='center';
+    ctx.strokeStyle='rgba(0,0,0,0.5)';
+    ctx.lineWidth=3;
+    ctx.strokeText(f.text,f.x,f.y);
+    ctx.fillText(f.text,f.x,f.y);
+    ctx.restore();
+  }
+}
+
+// ============ GAME LOOP ============
+
+function loop(timestamp){
+  if(!lastTime)lastTime=timestamp;
+  let dt=(timestamp-lastTime)/1000;
+  lastTime=timestamp;
+  if(dt>0.1)dt=0.1;
+  accumulator+=dt;
+  while(accumulator>=TICK){
+    update(TICK);
+    accumulator-=TICK;
+  }
+  render();
+  animFrame=requestAnimationFrame(loop);
+}
+
+// ============ EVENT HANDLERS ============
+
+document.getElementById('start-day').addEventListener('click',()=>{
+  startDay();
+});
+
+document.getElementById('end-start-day').addEventListener('click',()=>{
+  state.day++;
+  startDay();
+});
+
+document.getElementById('pause-game').addEventListener('click',()=>{
+  if(state.phase==='running'){
+    state.phase='paused';
+    document.getElementById('pause-game').textContent='Resume';
+  } else if(state.phase==='paused'){
+    state.phase='running';
+    document.getElementById('pause-game').textContent='Pause';
+  }
+  updateStatusPanel();
+});
+
+document.getElementById('restart-game').addEventListener('click',()=>{
+  state=initGameState();
+  state.phase='welcome';
+  document.getElementById('overlay').classList.remove('hidden');
+  document.getElementById('welcomePanel').classList.remove('hidden');
+  document.getElementById('endPanel').classList.add('hidden');
+  document.getElementById('pause-game').textContent='Pause';
+  updateStatusPanel();
+  updateTableButtons();
+  updateMenuButtons();
+  updateServeButton();
+  updateWaitingQueue();
+  updateOrderBubble();
+});
+
+// keyboard accessibility
+document.addEventListener('keydown',(e)=>{
+  if(e.key==='Enter'||e.key===' '){
+    if(document.activeElement===document.getElementById('start-day')){
+      e.preventDefault();
+      startDay();
+    } else if(document.activeElement===document.getElementById('end-start-day')){
+      e.preventDefault();
+      state.day++;
+      startDay();
+    } else if(document.activeElement===document.getElementById('pause-game')){
+      e.preventDefault();
+      document.getElementById('pause-game').click();
+    } else if(document.activeElement===document.getElementById('restart-game')){
+      e.preventDefault();
+      document.getElementById('restart-game').click();
+    } else if(document.activeElement===document.getElementById('serve-order')){
+      e.preventDefault();
+      serveDish();
+    }
+  }
+  // number keys for tables
+  if(e.key>='1'&&e.key<='4'&&state.phase==='running'){
+    handleTableClick(parseInt(e.key));
+  }
+  // m key for menu, d key for dish selection
+  if(e.key==='m'&&state.phase==='running'){
+    // cycle menu focus
+  }
+});
+
+// ============ INIT ============
+
+function init(){
+  state=initGameState();
+  // position tables
+  const cx=W/2;
+  const cy=H*0.5;
+  const bw=700;
+  const bh=380;
+  const bx=cx-bw/2;
+  const by=cy-bh/2+20;
+  const tables=[
+    {id:1,x:bx+80,y:by+120},
+    {id:2,x:bx+240,y:by+100},
+    {id:3,x:bx+400,y:by+120},
+    {id:4,x:bx+160,y:by+220},
+  ];
+  for(let i=0;i<state.tables.length;i++){
+    if(tables[i]){
+      state.tables[i].tableX=tables[i].x;
+      state.tables[i].tableY=tables[i].y;
+    }
+  }
+  updateStatusPanel();
+  updateTableButtons();
+  updateMenuButtons();
+  updateServeButton();
+  updateWaitingQueue();
+  updateOrderBubble();
+  // start loop
+  lastTime=0;
+  animFrame=requestAnimationFrame(loop);
+}
+
+// roundRect polyfill
+if(!CanvasRenderingContext2D.prototype.roundRect){
+  CanvasRenderingContext2D.prototype.roundRect=function(x,y,w,h,r){
+    if(typeof r==='number')r={tl:r,tr:r,br:r,bl:r};
+    this.moveTo(x+r.tl,y);
+    this.lineTo(x+w-r.tr,y);
+    this.quadraticCurveTo(x+w,y,x+w,y+r.tr);
+    this.lineTo(x+w,y+h-r.br);
+    this.quadraticCurveTo(x+w,y+h,x+w-r.br,y+h);
+    this.lineTo(x+r.bl,y+h);
+    this.quadraticCurveTo(x,y+h,x,y+h-r.bl);
+    this.lineTo(x,y+r.tl);
+    this.quadraticCurveTo(x,y,x+r.tl,y);
+    this.closePath();
+    return this;
+  };
+}
+
+init();
+})();
+</script>
+</body>
+</html>

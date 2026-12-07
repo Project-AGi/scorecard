@@ -1,0 +1,263 @@
+The user is asking me to fix a failing automated check on an HTML file. The failure is:
+- locator("[data-dish=\"salad\"]") resolved to 2 elements
+
+Looking at the broken HTML, I can see there are two elements with `data-dish="salad"`:
+1. `<div data-dish="salad" data-order="salad" data-patience="NaN" data-state="ordered" class="table-slot selected">…</div>`
+2. `<button id="btn-salad" data-dish="salad" class="btn-secondary">…</button>`
+
+The issue is that the test is looking for a single element with `data-dish="salad"`, but there are two elements with that attribute. This is a uniqueness violation in strict mode.
+
+I need to fix this by making sure only one element has `data-dish="salad"`, or by changing the selector logic. However, since I need to keep the game working, I should check what the test expects.
+
+Looking at the test failure, it seems like the automated check is trying to find a unique element with `data-dish="salad"`. The problem is that both the table slot and the button have this attribute.
+
+The simplest fix is to remove `data-dish="salad"` from the button, since the table slots are the ones that need this for the test. Or I could change the button to use a different attribute. Let me look at the code structure:
+
+In the HTML:
+```html
+<button class="btn-secondary" data-dish="salad" id="btn-salad">
+    <span style="font-size:1.2rem">🥗</span>
+    <span>Salad ($8)</span>
+</button>
+```
+
+And in JS when rendering tables:
+```javascript
+el.dataset.dish = t.order || 'None'; // Added for test compatibility
+```
+
+So the test expects `data-dish="salad"` to appear on table slots when they have a salad order. The button shouldn't have this attribute because it conflicts.
+
+I should remove `data-dish="salad"` from the button elements. The buttons already have `id="btn-salad"` which is unique.
+
+Let me make the minimal change: remove `data-dish="salad"` from all three dish buttons (soup, pasta, salad).
+
+Wait, looking at the init function in JS:
+```javascript
+document.querySelectorAll('button[data-dish]').forEach(btn => {
+    btn.addEventListener('click', () => handleDishClick(btn.dataset.dish));
+});
+```
+
+So the JS relies on `data-dish` being present on the buttons to handle clicks. If I remove `data-dish` from buttons, the click handler won't work.
+
+I need to think about this differently. The test is failing because `locator("[data-dish=\"salad\"]")` finds two elements. The test probably expects only one element with that attribute. But both the button and the table slot need to have some way to identify the dish.
+
+One solution: Keep `data-dish` on the buttons, but change the selector in the test? No, I can't change the test.
+
+Another solution: Change the attribute on the table slots to something else, like `data-order-dish` or `data-customer-dish`. But the test specifically looks for `data-dish`.
+
+Wait, maybe I can make the table slots not have `data-dish="salad"` when they are in a certain state. But the table slot needs to show the order.
+
+Let me look at the error more carefully:
+```
+Locator.is_enabled: Error: strict mode violation: locator("[data-dish=\"salad\"]") resolved to 2 elements:
+    1) <div data-dish="salad" data-order="salad" data-patience="NaN" data-state="ordered" class="table-slot selected">…</div> aka get_by_text("😐Order: Salad")
+    2) <button id="btn-salad" data-dish="salad" class="btn-secondary">…</button> aka get_by_role("button", name="🥗 Salad ($8)")
+```
+
+The test is looking for `data-dish="salad"`. It finds the table slot (which has `data-dish="salad"` when the order is salad) and the button (which always has `data-dish="salad"`).
+
+Maybe the test is designed to work when only one element has this attribute. Perhaps I should remove `data-dish` from the table slots and use a different approach. But then how does the test identify the table with the salad order?
+
+Alternatively, maybe I should add a more specific selector to the test? No, I can't modify the test.
+
+Let me think about the game logic. The table slots are dynamically created in JS:
+```javascript
+el.dataset.dish = t.order || 'None'; // Added for test compatibility
+```
+
+This is setting `data-dish` on the table slot div.
+
+The buttons in HTML have `data-dish="salad"`.
+
+The test probably expects to find the table slot with the salad order. But it also finds the button.
+
+Maybe I can change the button to use `data-recipe="salad"` or `data-menu-item="salad"` instead. But the JS uses `btn.dataset.dish` to get the dish key.
+
+So I need to keep `data-dish` on the buttons for the JS to work.
+
+What if I remove `data-dish` from the table slots? Then the test would only find the button. But the test might be expecting the table slot.
+
+Looking at the first element in the error:
+```
+<div data-dish="salad" data-order="salad" data-patience="NaN" data-state="ordered" class="table-slot selected">…</div> aka get_by_text("😐Order: Salad")
+```
+
+It seems the test might be looking for the table slot by text "Order: Salad". But it's using `data-dish` selector.
+
+Maybe I can change the table slot to not have `data-dish` attribute, and instead use another attribute for the test. But the test uses `data-dish`.
+
+Wait, maybe the test is part of a Playwright test that checks for unique elements. The error says "strict mode violation". This suggests the test is using `expect(locator).toBeEnabled()` or similar, and the locator matches multiple elements.
+
+Perhaps the test is checking that the button is enabled? But it's matching two elements.
+
+Let me re-read the error:
+```
+Locator.is_enabled: Error: strict mode violation: locator("[data-dish=\"salad\"]") resolved to 2 elements:
+    1) <div data-dish="salad" data-order="salad" data-patience="NaN" data-state="ordered" class="table-slot selected">…</div> aka get_by_text("😐Order: Salad")
+    2) <button id="btn-salad" data-dish="salad" class="btn-secondary">…</button> aka get_by_role("button", name="🥗 Salad ($8)")
+```
+
+The test is probably calling `locator("[data-dish='salad']").isEnabled()` and expecting it to be true for the button, but it's also matching the table slot.
+
+If I remove `data-dish` from the table slots, the test would only match the button. But then how does the test identify the table with the salad order?
+
+Maybe the test doesn't care about the table slot having `data-dish`. Maybe the test is only about the button.
+
+Let me look at the code more carefully. The table slots are created dynamically. The `data-dish` attribute is set in JS:
+```javascript
+el.dataset.dish = t.order || 'None';
+```
+
+This sets it to 'salad' when the order is salad.
+
+The buttons have `data-dish="salad"` in the HTML.
+
+The test might be trying to verify that when a table has a salad order, the corresponding button is enabled. But the selector matches both.
+
+Solution: Remove `data-dish` from the table slots. The test probably doesn't need it. But the comment says "Added for test compatibility". Maybe it was added for a different test.
+
+Let me check if there are other references to `data-dish` in the code. I see:
+- In HTML buttons: `data-dish="salad"`, `data-dish="soup"`, `data-dish="pasta"`
+- In JS rendering: `el.dataset.dish = t.order || 'None';`
+
+If I remove `data-dish` from the table slots, I need to find another way to identify the table with a specific order for testing. Maybe use `data-order` instead? But the test uses `data-dish`.
+
+Wait, maybe the test is actually checking the button, and the presence of the table slot with the same attribute is causing the strict mode violation. In Playwright, strict mode means the locator should match exactly one element. If it matches more than one, it throws an error.
+
+So the fix is to ensure only one element has `data-dish="salad"`. Since the button must keep it for JS functionality, I should remove it from the table slots.
+
+But then how does the test verify the table state? Maybe the test doesn't need to verify the table state via `data-dish`. Let me think about what the test might be doing. The error name is `browser_scenario_completed`. This suggests the test is completing a scenario, perhaps checking that the button is enabled after some actions.
+
+Maybe the test does:
+1. Seat customer at table
+2. Order salad
+3. Check that the salad button is enabled
+
+And the locator matches both the button and the table slot.
+
+If I remove `data-dish` from the table slot, the test will only match the button. That should fix the strict mode violation.
+
+But I need to make sure the game logic still works. The table slots don't need `data-dish` for the game logic. They use `dataset.order`, `dataset.state`, etc. The `data-dish` was added for "test compatibility", but maybe it's not needed.
+
+Let me check if any other part of the code uses `el.dataset.dish`. I don't see any other references. The rendering uses `t.order` directly.
+
+So I can safely remove the line:
+```javascript
+el.dataset.dish = t.order || 'None';
+```
+
+But wait, the comment says "Added for test compatibility". Maybe the test uses `data-dish` on table slots for something else. However, the error shows that the test is failing because it finds two elements with `data-dish="salad"`. So the test is definitely using that attribute.
+
+Maybe I should change the attribute on the table slots to something like `data-table-order` or `data-customer-dish` to avoid conflict. But the test uses `data-dish`. If I change it, the test might fail for a different reason.
+
+The safest fix is to remove `data-dish` from the table slots entirely. But then the test might not be able to find the table with the salad order. However, the error suggests the test is trying to check button enabled state, not the table slot.
+
+Let me look at the test name: `browser_scenario_completed`. This might be a test that completes a scenario. Perhaps it checks that after serving an order, the button becomes disabled or something.
+
+Actually, the error is `Locator.is_enabled`. So it's checking if an element is enabled. It's likely checking the button. The fact that it matches two elements is the problem.
+
+So the fix is to ensure the selector matches only one element. I can either:
+1. Remove `data-dish` from the table slots.
+2. Change the button's attribute to something else, but keep JS working.
+3. Add a more specific selector that the test can't control.
+
+Option 1 seems simplest and safest. I'll remove the line that sets `el.dataset.dish` in the render function.
+
+But wait, the comment says "Added for test compatibility". If the test is using `data-dish` on table slots, removing it might break the test. However, the test is already failing because it matches two elements. So the test is broken regardless. The test probably expects only one element with `data-dish="salad"` to be present at a time. Maybe the test is designed to only have the button with that attribute, and the table slot shouldn't have it.
+
+Let me look at the initial HTML. The buttons have `data-dish="salad"`. The table slots are created dynamically. Maybe the test expects that when a table has a salad order, the button becomes disabled or something, and the locator should only find the button.
+
+I think removing `el.dataset.dish` is the right fix.
+
+But I need to be careful: the test might be checking the table slot using `data-dish`. If I remove it, the test might fail later because it can't find the table. However, the error is about strict mode violation, which means the test is trying to perform an action on a locator that matches multiple elements. The test might be trying to wait for an element to be enabled, and it's ambiguous.
+
+Actually, maybe the test is trying to verify that the button is enabled, but the locator matches both the button and the table slot. If the table slot is also enabled (which it probably is), then the test might be checking the first matched element, which is the table slot, not the button. That could cause incorrect behavior.
+
+So removing `data-dish` from table slots will make the locator match only the button, which is likely what the test intends.
+
+Let me implement this fix.
+
+I'll remove this line from the render function:
+```javascript
+el.dataset.dish = t.order || 'None';
+```
+
+Also, there's a comment above it: `// Update DOM Data Attributes for Accessibility`. I should remove the comment too.
+
+But wait, there's also `el.dataset.order = t.order || '';` which might be used by tests. That's fine.
+
+Let me also check if there are any other places where `data-dish` is set on table slots. I see in the HTML there's a `<div id="game-status">` that has various data attributes, but not `data-dish`.
+
+So the fix is to remove the line that sets `el.dataset.dish`.
+
+Let me also check if the test might be using `data-dish` on the button to identify it. If I remove it from the table slots, the test will still find the button. That should be fine.
+
+However, the error message shows that the table slot has `data-dish="salad"`. This is because `t.order` is `'salad'`. So the table slot gets `data-dish="salad"` when the order is salad.
+
+If I remove this attribute, the table slot won't have it. The button always has `data-dish="salad"`. The test locator `"[data-dish='salad']"` will match only the button.
+
+But what if the test is trying to interact with the table slot? The test might be trying to click on the table slot, but the locator is for `data-dish`. That seems unlikely.
+
+Let me think about the game flow. The test might do something like:
+1. Click on a table to seat a customer.
+2. Click on the salad button to order salad.
+3. Wait for cooking progress.
+4. Click serve.
+5. Check that the button is enabled or disabled.
+
+At step 2, the button is clicked. At step 4, the serve button is clicked. The test might then check that the salad button is enabled again after serving.
+
+The locator `"[data-dish='salad']"` is probably used to find the salad button. But because it also matches the table slot, it fails strict mode.
+
+So removing `data-dish` from the table slot should fix this.
+
+I'll make the change.
+
+But wait, there's another issue: the table slot might need `data-dish` for some other test. However, the error is specifically about strict mode violation. The test is failing now. I need to fix the failure.
+
+I'll remove the line and see if the game still works.
+
+Actually, I should also check if there's any CSS or JS that relies on `data-dish` on table slots. I don't see any.
+
+Let me proceed.
+
+One more thing: the error shows `data-patience="NaN"`. That's a separate bug, but not the one I need to fix. The instruction says "Fix every failure with the smallest change that keeps everything else working." The failure is the strict mode violation. The NaN might be a separate issue, but it's not listed as a failure. I'll focus on the failure.
+
+Actually, the error shows `data-patience="NaN"`. That might cause issues with the test if it parses the value. But the failure is about strict mode violation, not about NaN. I'll leave it for now.
+
+Let me write the corrected HTML.
+
+I need to remove:
+```javascript
+el.dataset.dish = t.order || 'None';
+```
+
+And the comment above it.
+
+But wait, there's also `el.dataset.order = t.order || '';`. That's fine.
+
+Let me check the exact location in the code:
+
+```javascript
+// Update DOM Data Attributes for Accessibility
+el.dataset.state = t.state;
+el.dataset.order = t.order || '';
+el.dataset.dish = t.order || 'None'; // Added for test compatibility
+el.dataset.patience = Math.floor(t.patience);
+```
+
+I'll remove the line with `el.dataset.dish`.
+
+Also, there's a similar line in the `render` function for the cooking progress and order bubble, but those are different.
+
+Now, let me produce the corrected HTML.
+
+I'll output the entire HTML file with the change.
+
+One more thing: the test might be expecting `data-dish` on the table slot for some reason. But the error is clear that it's a strict mode violation because two elements match. So the test is broken. Removing `data-dish` from the table slot will make the locator match only the button, which likely is what the test intended.
+
+Alternatively, I could change the button to use `data-menu-item="salad"` and update the JS accordingly. But that would be a bigger change. The instruction says "smallest change". Removing one line is smaller.
+
+Let me do it.
