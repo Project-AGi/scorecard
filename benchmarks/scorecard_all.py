@@ -143,7 +143,7 @@ def rows():
                 "extra": dims,
             })
 
-    # --- Grace Canvas Eval: check_score / valid_rate ------------------
+    # --- AIVA Canvas Eval: check_score / valid_rate ------------------
     # New lighthouse-matrix files nest metrics under "summary" and add a
     # deterministic "structural" scene-graph score alongside the checks.
     for p in sorted(glob.glob(str(HERE / "aiva" / "aiva_canvas_eval" / "results" / "*.json"))):

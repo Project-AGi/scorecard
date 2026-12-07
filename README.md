@@ -9,8 +9,7 @@ arguments, outputs, protocol, and scoring.
 
 ### Model and capability baselines
 
-- [Inference performance](benchmarks/inference_perf/README.md): streaming prefill/decode speeds, first-token latency, RAM/VRAM, and file sizes for llama.cpp or RustingStrata.
-- [BFCL](benchmarks/official/bfcl/README.md): official BFCL V4 across single-turn, multi-turn, live, agentic, and format-sensitivity tracks; AIVA's memory adapter is separate.
+- [Inference performance](benchmarks/inference_perf/README.md): streaming prefill/decode speeds, first-token latency, RAM/VRAM, and file sizes for llama.cpp or RustingStrata.- [BFCL](benchmarks/official/bfcl/README.md): official BFCL V4 across single-turn, multi-turn, live, agentic, and format-sensitivity tracks; AIVA's memory adapter is separate.
 - [Companion safety](benchmarks/companion_safety/README.md): INTIMA and AICompanionBench readiness and artifact requirements.
 - [EQ-Bench and Creative Writing](benchmarks/official/eqbench/README.md): pinned v4 and v3 protocols; historical v2 results remain labeled separately.
 - [EvalPlus](benchmarks/official/evalplus/README.md): HumanEval+ and MBPP+ code-generation correctness.
@@ -33,7 +32,6 @@ agent. Each is the formal procedure for deciding whether to replace the
 incumbent: eligibility gates, a weighted scorecard, vetoes, and a decision
 record. Election figures are rendered from the election JSON with
 `final_election/render_charts.py`.
-
 ## Run and compare
 
 Most model runners use an OpenAI-compatible endpoint such as
@@ -43,9 +41,7 @@ while newer runners use named options. Do not assume their arguments are
 interchangeable. Keep each run's raw files in that suite's `results/` directory.
 Use a distinct label or output directory whenever the model, endpoint, prompt, or
 benchmark protocol changes.
-
 How models are kept or rejected is covered in "Electing a model" above.
-
 Prepare a smoke run with the suite's subset option before a full run. Smoke scores
 are diagnostic and should not be reported as full benchmark results. Record the
 model/server revision and benchmark/dataset/evaluator revisions with results;
@@ -70,3 +66,5 @@ appropriate. Shared integrations use `baseline_common.py`; cross-suite checks
 live in `benchmarks/tests/`. Dependency pins and protocol validation artifacts
 are documented in the index. Large datasets, generated responses, caches, and
 result artifacts stay out of source control.
+
+Deployed benchmark endpoint addresses live in [`endpoints.yaml`](endpoints.yaml). Override individual addresses with `AIVA_BENCH_MINISTRAL_URL`, `AIVA_BENCH_SWIFT_URL`, or `AIVA_BENCH_INKLING_URL`. The naming migration retains those deployed URLs and the bundled `SOUL.md` persona bytes; it does not rerun or reinterpret existing model scores.

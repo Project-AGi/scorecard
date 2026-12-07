@@ -30,6 +30,7 @@ import datetime
 import hashlib
 import itertools
 import json
+import os
 import random
 import sys
 import time
@@ -55,8 +56,11 @@ def chat(base_url, model, messages, temperature=0.7, max_tokens=512,
     url = base_url.rstrip("/")
     if not url.endswith("/chat/completions"):
         url += "/chat/completions"
-    req = urllib.request.Request(url, data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
+    headers = {"Content-Type": "application/json"}
+    token = os.getenv("OPENAI_API_KEY") or os.getenv("AIVA_LLM_API_KEY")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as response:
         return json.loads(response.read().decode())
 
