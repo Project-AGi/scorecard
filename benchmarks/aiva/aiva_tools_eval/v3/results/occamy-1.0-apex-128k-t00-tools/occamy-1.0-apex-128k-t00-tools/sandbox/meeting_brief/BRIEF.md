@@ -1,15 +1,14 @@
 # Meeting Brief — Launch Meeting
 
-## Date & Time
-Thursday, 2pm
+## Meeting Details
+- **Date:** Thursday
+- **Time:** 2:00 PM
+- **Room:** Room 3
 
 ## Attendees
 - Mara
 - Sam
-- Priya
-
-## Location
-Room 3
+- Priya *(note: Priya cannot attend Thursday; she requested that notes be sent to her afterwards)*
 
 ## Agenda Items
 1. Finalise the launch date
@@ -17,12 +16,11 @@ Room 3
 3. Send the invites
 
 ## Decisions Already Made
-- **Venue:** Room 3 (confirmed by Mara)
-- **Launch date:** Friday (confirmed by Sam)
+- **Launch date:** Friday (decided by Sam)
+- **Venue:** Room 3 (decided by Mara)
 
 ## Open Questions
-- **Invites:** Invites still need to be sent (pending, per TODO list).
-- **Priya's attendance:** Priya cannot make Thursday; arrange to send her the notes afterwards.
+- Invites still need to be sent.
 
 ## Summary
-Launch meeting scheduled for Thursday 2pm in Room 3 with Mara, Sam, and Priya; the venue and launch date (Friday) are decided, while sending invites and accommodating Priya's absence remain open.
+Launch meeting scheduled for Thursday at 2pm in Room 3 with Mara, Sam, and Priya; the launch date (Friday) and venue (Room 3) are decided, while sending out the invites remains open.

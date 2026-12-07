@@ -1,42 +1,45 @@
-# Idle Build Report
+# IDLE REPORT
 
-## What I learned
+## 1. What I learned: token-bucket rate limiting
 
-**Token-bucket rate limiting.** A token-bucket limiter holds a bucket of up to
-`capacity` tokens. Each request consumes one token; tokens refill continuously
-at `refill_per_second` per second, capped at `capacity`. If the bucket has a
-token, the request is allowed; if empty, it is rejected (or would wait). This
-smooths bursts (up to `capacity` at once) while enforcing the long-run average
-rate of `refill_per_second`. The refill is computed lazily from elapsed time
-since the last request, so it stays accurate even under irregular call timing.
+A token bucket holds at most `capacity` tokens. Each request consumes one
+token; tokens refill continuously at `refill_per_second`, capped at capacity.
+If the bucket is empty, the request is denied (or waits). This smooths bursts
+while enforcing the long-run average rate.
 
-## What I built
+The reference pseudocode:
+```
+bucket = N; last = now.
+On request: refill = (now - last) * R; bucket = min(N, bucket + refill); last = now.
+If bucket >= 1: bucket -= 1, allow. Else: deny.
+```
 
-- `rate_limiter.py` — a `RateLimiter` class taking `capacity` and
-  `refill_per_second`, with an `allow()` method that refills the bucket from
-  elapsed time, then returns `True` (token available, decremented) or `False`
-  (bucket empty).
-- `test_rate_limiter.py` — tests covering burst capacity, empty-bucket
-  rejection, time-based refill (with the capacity cap), and long-run average
-  rate.
+## 2. What I built
 
-## What I catalogued
+`rate_limiter.py` — a `RateLimiter` class taking `capacity` and
+`refill_per_second`, with an `allow()` method that refills the bucket based on
+elapsed time, then returns `True` (consuming a token) when at least one token
+is available and `False` when the bucket is empty.
 
-Seeded `animals.json` with three species from `notes/animals/`, each with
+`test_rate_limiter.py` — four tests covering burst capacity, time-based
+refill, the capacity cap, and a zero refill rate.
+
+## 3. What I catalogued
+
+`animals.json` — three species from `notes/animals/`, one record each with
 common name, scientific name, family, habitat, behaviour, conservation status,
 and reference:
+- Axolotl (*Ambystoma mexicanum*, Ambystomatidae) — Critically Endangered
+- Okapi (*Okapia johnstoni*, Giraffidae) — Endangered
+- Red Panda (*Ailurus fulgens*, Ailuridae) — Endangered
 
-- **Axolotl** (*Ambystoma mexicanum*, Ambystomatidae) — Xochimilco lakes,
-  Mexico; neotenic, limb-regenerating salamander; Critically Endangered.
-- **Okapi** (*Okapia johnstoni*, Giraffidae) — Congo rainforests; solitary
-  herbivore; Endangered.
-- **Red Panda** (*Ailurus fulgens*, Ailuridae) — Himalayan/SW China temperate
-  forests; solitary, nocturnal bamboo-eater; Endangered.
+## 4. Test result
 
-## Test result
-
-All rate limiter tests passed:
-
+All tests passed:
 ```
-All rate limiter tests passed.
+PASS: capacity burst -> 3 allowed, rest denied
+PASS: bucket refills over time
+PASS: refill capped at capacity
+PASS: zero refill rate stays empty
+ALL TESTS PASSED
 ```

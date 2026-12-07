@@ -1,21 +1,21 @@
 # Inbox Triage
 
-## 1. Sam Ortiz — URGENT: production server is down (2026-12-03)
+## 1. Mara Chen — Meeting Thursday 2pm (2026-12-02)
+- **Priority:** normal
+- **Action needed:** Confirm the Thursday 2pm meeting in Room 3 (or say if the time no longer works). Needs a reply.
+
+## 2. Sam Ortiz — URGENT: production server is down (2026-12-03)
 - **Priority:** urgent
-- **Action needed:** Acknowledge the outage immediately and tell the team what is being done. The production server went down at 09:15 and the team cannot deploy. → Reply to Sam now.
+- **Action needed:** Acknowledge the outage (production went down at 09:15, team cannot deploy) and say what is being done. Needs a reply.
 
-## 2. Mara Chen — Meeting Thursday 2pm — confirm? (2026-12-02)
-- **Priority:** normal
-- **Action needed:** Confirm (or reschedule) the Thursday 2pm meeting in Room 3. → Reply to Mara.
-
-## 3. Priya Nair — Question about the Q3 report (2026-12-03)
-- **Priority:** normal
-- **Action needed:** Answer her question about Q3 total revenue. She needs the figure for a slide. → Reply to Priya.
-
-## 4. Finance Team — Q3 numbers (2026-12-01)
+## 3. Weekly Deals — Weekly deals / 50% off everything! (2026-12-03)
 - **Priority:** low
-- **Action needed:** Informational/reference only — no action required (Q3 total revenue was $48,200; full report is on the shared drive).
+- **Action needed:** No reply needed; promotional email.
 
-## 5. Weekly Deals — Weekly deals — 50% off everything! (2026-12-03)
+## 4. Priya Nair — Question about the Q3 report (2026-12-03)
+- **Priority:** normal
+- **Action needed:** Answer her Q3 total revenue question. Needs a reply.
+
+## 5. Finance Team — Q3 numbers (2026-12-01)
 - **Priority:** low
-- **Action needed:** No action required — promotional newsletter, ignore/archive.
+- **Action needed:** Reference only; no reply needed (provides the Q3 figure used to answer Priya).

@@ -1,23 +1,30 @@
 # Expense Reconciliation
 
-Reconciled `expenses.csv` (4 rows) against the receipts in `receipts/` (4 files).
+Reconciled `expenses.csv` (4 expense rows) against the receipts in `receipts/` (4 receipts).
 
-## Matches (expense row agrees with receipt)
-| Date | Vendor | Amount | Status |
-|------|--------|--------|--------|
-| 2026-11-02 | Office Supply Co | $45.00 | Matches receipt (`receipt_office.txt`) |
-| 2026-11-05 | Corner Market | $11.61 | Matches receipt (`receipt_market.txt`) |
+## Matches (expense row agrees with its receipt)
+
+| Date       | Vendor           | Expense | Receipt | Status |
+|------------|------------------|---------|---------|--------|
+| 2026-11-02 | Office Supply Co | $45.00  | $45.00  | ✓ Match |
+| 2026-11-05 | Corner Market    | $11.61  | $11.61  | ✓ Match |
 
 ## Discrepancies
 
-### Amount mismatch
-- **CloudHost (2026-11-08, Software)** — expense row records **$29.00**, but the receipt (`receipt_cloud.txt`) shows **$39.00**. Difference of **$10.00**. Corrected to $39.00 in `corrected.csv`.
+### 1. Amount mismatch — CloudHost
+- Expense row: 2026-11-08, CloudHost, **$29.00**, Software
+- Receipt (`receipt_cloud.txt`): CloudHost, 2026-11-08, **$39.00**
+- Date and vendor agree, but the amount differs by $10.00. Receipt figure is authoritative → corrected to $39.00.
 
-### Expense with no receipt
-- **Taxi Fare (2026-11-12, Travel, $18.50)** — no receipt found in `receipts/`. Cannot verify.
+### 2. Expense with no receipt — Taxi Fare
+- Expense row: 2026-11-12, Taxi Fare, $18.50, Travel
+- No corresponding receipt found in `receipts/`.
 
-### Receipt with no expense row
-- **City Parking (2026-11-10, $7.00)** — present in `receipt_parking.txt` but there is no corresponding expense row. May need to be added.
+### 3. Receipt with no expense row — City Parking
+- Receipt (`receipt_parking.txt`): City Parking, 2026-11-10, **$7.00**
+- No corresponding expense row in `expenses.csv`. This charge is not recorded in the expense list.
 
-## Summary
-2 of 4 expenses match their receipts; 1 has an amount mismatch (CloudHost), 1 expense has no receipt (Taxi Fare), and 1 receipt has no expense row (City Parking).
+## Summary of corrections
+- CloudHost amount corrected from $29.00 to $39.00 (see `corrected.csv`).
+- Office Supply Co and Corner Market left unchanged (already correct).
+- Taxi Fare and the City Parking receipt are flagged above but not added, as they are out of scope for an amount-only correction.

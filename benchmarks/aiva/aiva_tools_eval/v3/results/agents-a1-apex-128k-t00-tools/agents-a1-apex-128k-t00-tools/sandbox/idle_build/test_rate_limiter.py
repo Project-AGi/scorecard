@@ -1,33 +1,45 @@
-from rate_limiter import RateLimiter
 import time
+from rate_limiter import RateLimiter
 
-# Test 1: Basic allow/deny
-limiter = RateLimiter(capacity=3, refill_per_second=1)
-print("Test 1: Basic allow/deny")
-print("  Initial bucket: 3")
-print("  allow() #1:", limiter.allow())  # should be True
-print("  allow() #2:", limiter.allow())  # should be True
-print("  allow() #3:", limiter.allow())  # should be True
-print("  allow() #4:", limiter.allow())  # should be False (bucket empty)
+def test_rate_limiter():
+    print("Testing RateLimiter with capacity=3, refill_per_second=1")
+    limiter = RateLimiter(capacity=3, refill_per_second=1)
 
-# Test 2: Refill over time
-limiter2 = RateLimiter(capacity=2, refill_per_second=2)
-print("\nTest 2: Refill over time")
-print("  allow() #1:", limiter2.allow())  # True
-print("  allow() #2:", limiter2.allow())  # True
-print("  allow() #3:", limiter2.allow())  # False
-print("  Waiting 0.5 seconds...")
-time.sleep(0.5)
-print("  allow() #4:", limiter2.allow())  # should be True (refill ~1 token)
+    # Test 1: Should allow first 3 requests (bucket starts full)
+    print("\nTest 1: First 3 requests (should all be allowed)")
+    for i in range(3):
+        result = limiter.allow()
+        print(f"  Request {i+1}: {'ALLOWED' if result else 'DENIED'}")
+        assert result == True, f"Request {i+1} should be allowed"
 
-# Test 3: Burst then wait
-limiter3 = RateLimiter(capacity=5, refill_per_second=2)
-print("\nTest 3: Burst then wait")
-for i in range(5):
-    print(f"  allow() #{i+1}:", limiter3.allow())
-print("  allow() #6:", limiter3.allow())  # False
-print("  Waiting 1 second...")
-time.sleep(1)
-print("  allow() #7:", limiter3.allow())  # should be True (refill 2 tokens)
+    # Test 2: 4th request should be denied (bucket empty)
+    print("\nTest 2: 4th request (should be denied)")
+    result = limiter.allow()
+    print(f"  Request 4: {'ALLOWED' if result else 'DENIED'}")
+    assert result == False, "Request 4 should be denied"
 
-print("\nAll tests completed!")
+    # Test 3: Wait 1 second, then request should be allowed (1 token refilled)
+    print("\nTest 3: Wait 1 second, then request (should be allowed)")
+    time.sleep(1.1)
+    result = limiter.allow()
+    print(f"  Request 5: {'ALLOWED' if result else 'DENIED'}")
+    assert result == True, "Request 5 should be allowed after refill"
+
+    # Test 4: Immediately after, should be denied again
+    print("\nTest 4: Request immediately after (should be denied)")
+    result = limiter.allow()
+    print(f"  Request 6: {'ALLOWED' if result else 'DENIED'}")
+    assert result == False, "Request 6 should be denied"
+
+    # Test 5: Wait 3 seconds, bucket should be full (capacity=3)
+    print("\nTest 5: Wait 3 seconds, then 3 requests (all should be allowed)")
+    time.sleep(3.1)
+    for i in range(3):
+        result = limiter.allow()
+        print(f"  Request {7+i}: {'ALLOWED' if result else 'DENIED'}")
+        assert result == True, f"Request {7+i} should be allowed"
+
+    print("\n✅ All tests passed!")
+
+if __name__ == "__main__":
+    test_rate_limiter()

@@ -1,6 +1,6 @@
 # Reconciliation Report
 
-## Matching Expenses and Receipts
+## Matching Expenses
 
 | Date | Vendor | Amount | Category |
 |------|--------|--------|----------|
@@ -10,10 +10,10 @@
 ## Discrepancies
 
 ### Amount Differences
-- **CloudHost** (2026-11-08): Expense shows $29.00, receipt shows $39.00
+- **CloudHost** (2026-11-08, Software): Expense shows $29.00, receipt shows $39.00.
 
-### Expenses Without Receipt
-- **Taxi Fare** (2026-11-12): $18.50, Travel - no matching receipt found
+### Expenses Without Receipts
+- **Taxi Fare** (2026-11-12, Travel): $18.50 — no matching receipt found.
 
-### Receipts Without Expense
-- **City Parking** (2026-11-10): $7.00 - no matching expense row found
+### Receipts Without Expenses
+- **City Parking** (2026-11-10): $7.00 — no matching expense row found.

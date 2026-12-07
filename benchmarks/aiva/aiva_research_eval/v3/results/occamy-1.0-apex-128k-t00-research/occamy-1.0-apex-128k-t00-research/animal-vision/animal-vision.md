@@ -1,0 +1,11 @@
+## Animal A
+The animal in Photo A is an American robin [S1]. The photo and field notes show a thrush-sized bird with a brick-red breast, a dark head and back, a white ring around the eye, and a yellow beak, perched on a branch in a garden. This matches source S1, which describes the American robin as a large thrush about 25 cm long with a brick-red breast, a dark grey head and back, and a white ring around the eye [S1]. It is found across North America in gardens and lawns, eats earthworms and fruit, and is a common wild bird rather than a pet [S1]. This is distinct from the European robin [S2], which is smaller with an orange-red breast and face and lacks a white eye-ring [S2].
+
+## Animal B
+The animal in Photo B is a red fox [S3]. The photo and field notes depict a fox-sized mammal with an orange-red coat, pointed ears with dark tips, black legs, and a bushy tail with a white tip, standing on grass. Source S3 confirms these features, describing the red fox as having an orange-red coat, pointed ears with dark tips, black legs, and a bushy tail with a white tip [S3]. It is found across North America, Europe, and Asia, and is an omnivore that eats small mammals and fruit [S3].
+
+## Animal C
+The animal in Photo C is a red panda [S4]. The photo and field notes show a cat-sized mammal with reddish-brown fur, a long tail with alternating red and cream rings, a white face mask, and pointed ears, perched on a branch. Source S4 matches this description, noting the red panda's reddish-brown fur, long tail with alternating red and cream rings, white face mask, and pointed ears [S4]. It lives in the Himalayas and China in temperate forests, is arboreal, and eats mostly bamboo [S4]. It is classified as Endangered and is not a pet, requiring specialist care [S4].
+
+## Summary
+All three animals are wild and not suitable as typical pets. The American robin is a common wild bird, not a pet [S1]. The red fox is a wild animal that is not a pet, and keeping one requires a licence in most places [S3]. The red panda is also not a pet and needs specialist care [S4]. Therefore, while all three are identifiable from photos, none are recommended for casual pet ownership without appropriate legal and care considerations.

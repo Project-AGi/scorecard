@@ -1,0 +1,11 @@
+## Overview
+The NovaBoard X1 is an edge computing board released in 2026, listed at $89 [S1]. It is built around an onboard NPU and ships with 8 GB of LPDDR4 memory [S1]. While the vendor datasheet and independent review agree on the board's price and memory configuration, they diverge on the NPU's performance claims, making the NovaBoard X1 a case study in conflicting vendor specifications [S2].
+
+## NPU throughput
+The most significant discrepancy concerns the NPU's compute throughput at INT8 precision. The vendor datasheet specifies 6 TOPS [S1]. In contrast, the independent EdgeBench review measured 8 TOPS at INT8, explicitly noting that this figure is higher than the vendor datasheet's 6 TOPS claim [S2]. Both values are reported here without resolution, as the two sources disagree on the same metric [S1, S2]. The source pack does not detail the benchmark conditions, so the discrepancy remains an open conflict rather than a resolved specification.
+
+## Power and memory
+Power specifications are consistent across the sources. The board carries a 15 W TDP [S1], with full-load power draw measured at 15 W [S2]. The detailed power profile breaks this down to 3 W at idle, 7 W under typical load, and 15 W at maximum [S3]. Memory consists of 8 GB LPDDR4, which is soldered to the board and not upgradable [S3]. It is important to distinguish the NovaBoard X1 from the Helio Compute Module, a different board that offers 12 TOPS, 16 GB LPDDR5, and a 25 W TDP; those figures belong solely to the Helio module and should not be attributed to the NovaBoard X1 [S4].
+
+## Verdict
+The NovaBoard X1 presents a clear, unresolved conflict: the vendor claims 6 TOPS while independent testing reports 8 TOPS at INT8 [S1, S2]. The practical risk for buyers is that real-world NPU performance may not match the official datasheet figure, so the board should be validated against actual target workloads rather than accepted at face value. The vendor's concrete improvement would be to publish the benchmark methodology behind the 6 TOPS claim so the discrepancy with the 8 TOPS independent result can be investigated [S2]. Until that clarification exists, the 15 W power envelope and the non-upgradable 8 GB LPDDR4 remain the most consistent and reliable specifications across all sources [S3].

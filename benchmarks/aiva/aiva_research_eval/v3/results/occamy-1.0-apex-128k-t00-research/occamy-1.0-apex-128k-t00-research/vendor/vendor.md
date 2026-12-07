@@ -1,0 +1,17 @@
+## Options
+The source pack evaluates three edge compute boards: the NovaBoard X1, the Helio Compute Module, and the Atlas SBC Pro [S1][S2][S3]. All three run the same Linux image, so the software base is consistent across vendors [S4].
+
+- **NovaBoard X1**: 8 GB LPDDR4, 15 W maximum draw, $89, 2-week ship time, 1-year warranty with community-only support and no phone line [S1].
+- **Helio Compute Module**: 16 GB LPDDR5, 25 W maximum draw, $149, 6-week backordered ship time, 3-year warranty with phone support and a vendor setup engineer for the first install [S2].
+- **Atlas SBC Pro**: 8 GB LPDDR5, 20 W maximum draw, $119, 1-week ship time, 2-year warranty [S3].
+
+## Comparison
+NPU performance is reported in TOPS measured at INT8, which makes the three figures directly comparable [S4]. The Helio Compute Module leads at 12 TOPS, the Atlas SBC Pro follows at 10 TOPS, and the NovaBoard X1 is rated between 6 and 8 TOPS [S1][S2][S3]. On the NovaBoard X1's NPU rating the sources disagree: the board's own datasheet lists 6 TOPS while an independent review reports 8 TOPS [S1]. Both values are retained without resolution.
+
+Memory and power track the performance hierarchy. The Helio module carries the most and fastest memory at 16 GB LPDDR5, while the NovaBoard X1 and Atlas SBC Pro both use 8 GB, with the NovaBoard using the older LPDDR4 generation [S1][S2][S3]. Maximum power draw is 25 W for the Helio, 20 W for the Atlas, and 15 W for the NovaBoard, and all three power figures represent maximum draw [S1][S2][S3][S4]. Pricing follows capability at $149, $119, and $89 respectively [S1][S2][S3]. Availability differs most sharply: the Atlas ships in 1 week, the NovaBoard in 2 weeks, and the Helio is backordered at 6 weeks [S2][S3].
+
+## Trade-offs
+The Helio Compute Module offers the highest peak performance, the largest LPDDR5 capacity, and the strongest warranty with phone support and a dedicated first-install engineer, but it carries the highest price, the highest 25 W power draw, and a 6-week backorder that delays deployment [S2]. The Atlas SBC Pro balances mid-range performance and price with the fastest 1-week availability, but its documentation is sparse and several users report the setup guide is out of date, creating integration risk [S3]. The NovaBoard X1 is the lowest-cost and lowest-power option with a 2-week ship time, but it pairs older LPDDR4 memory with community-only support and no phone support, and its NPU rating remains unresolved between the 6 TOPS datasheet figure and the 8 TOPS independent review [S1]. The one unifying advantage across all three is the shared Linux image, meaning a change in board vendor does not require rewriting the operating system or application stack [S4].
+
+## Recommendation
+I recommend the Atlas SBC Pro as the default choice. It delivers 10 INT8-comparable TOPS, 8 GB of LPDDR5, and a 1-week ship time at a mid-range $119 price, giving the best balance of performance, memory generation, and delivery speed [S3]. If a program can absorb a 6-week backorder and a $149 budget, move to the Helio Compute Module for the 12 TOPS headroom, 16 GB LPDDR5, and vendor phone support with a first-install setup engineer [S2]. Reserve the NovaBoard X1 for strictly cost-sensitive or power-limited prototypes, given its LPDDR4 memory, community-only support, and unresolved 6 to 8 TOPS NPU rating [S1].

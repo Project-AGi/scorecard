@@ -1,21 +1,21 @@
 # Email Triage
 
-## 1. Mara Chen - Meeting Thursday 2pm
-**Priority:** Normal
-**Action:** Confirm availability for Thursday 2pm meeting in Room 3.
+## 1. Meeting Thursday 2pm — confirm? (Mara Chen)
+- **Priority:** Urgent
+- **Action:** Confirm or propose alternative for Thursday 2pm meeting in Room 3
 
-## 2. Sam Ortiz - URGENT: production server is down
-**Priority:** Urgent
-**Action:** Acknowledge the outage and provide an update on what is being done.
+## 2. URGENT: production server is down (Sam Ortiz)
+- **Priority:** Urgent
+- **Action:** Acknowledge and provide update on server status
 
-## 3. Weekly Deals - Weekly deals — 50% off everything!
-**Priority:** Low
-**Action:** Delete (marketing newsletter).
+## 3. Weekly deals — 50% off everything! (Weekly Deals)
+- **Priority:** Low
+- **Action:** Delete or ignore
 
-## 4. Priya Nair - Question about the Q3 report
-**Priority:** Normal
-**Action:** Provide the Q3 total revenue figure ($48,200).
+## 4. Question about the Q3 report (Priya Nair)
+- **Priority:** Normal
+- **Action:** Provide Q3 total revenue figure ($48,200)
 
-## 5. Finance Team - Q3 numbers
-**Priority:** Low
-**Action:** None (informational reference).
+## 5. Q3 numbers (Finance Team)
+- **Priority:** Low
+- **Action:** Archive for reference

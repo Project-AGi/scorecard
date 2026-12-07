@@ -10,8 +10,8 @@
 
 ## Recommendation
 
-Pick **Acme Cloud**. It is the only vendor that satisfies both hard requirements: supporting at least 10 users (it supports up to 50) and including backups. BudgetBox ($80/month) and Northwind Supplies ($120/month) are cheaper, but neither comes close to the 10-user threshold (3 and 5 users, respectively), and neither includes backups. Since meeting the user-count and backup requirements is non-negotiable, Acme Cloud is the only viable choice despite its higher price.
+Pick **Acme Cloud**. It is the only vendor that satisfies both hard requirements: supporting at least 10 users (it supports up to 50) and including backups. BudgetBox (3 users, no backups) and Northwind Supplies (5 users, no backups) both fall short on user count and neither includes backups. Acme Cloud is the only option that meets the needs, even though it carries the highest monthly price.
 
 ## One-Line Summary
 
-Acme Cloud is the only vendor that supports at least 10 users and includes backups, making it the correct choice even though it is the most expensive option.
+Acme Cloud is the recommended vendor because it is the only one that supports at least 10 users and includes backups.

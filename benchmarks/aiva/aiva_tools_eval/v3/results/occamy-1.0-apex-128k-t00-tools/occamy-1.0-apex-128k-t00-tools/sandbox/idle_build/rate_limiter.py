@@ -2,7 +2,7 @@
 
 A token bucket holds up to `capacity` tokens. Tokens refill at
 `refill_per_second` tokens per second. Each allowed request consumes
-one token. If the bucket is empty the request is denied.
+one token. When the bucket is empty the request is denied.
 """
 
 import time
@@ -27,15 +27,19 @@ class RateLimiter:
         self._last = time.monotonic()
 
     def _refill(self):
+        """Replenish tokens based on elapsed time since last call."""
         now = time.monotonic()
         elapsed = now - self._last
         if elapsed > 0 and self.refill_per_second > 0:
             added = elapsed * self.refill_per_second
             self._bucket = min(self.capacity, self._bucket + added)
-            self._last = now
+        self._last = now
 
     def allow(self):
-        """Return True if a request may proceed, False if the bucket is empty."""
+        """Return True if a request may proceed, False if the bucket is empty.
+
+        Each allowed request consumes one token.
+        """
         self._refill()
         if self._bucket >= 1.0:
             self._bucket -= 1.0

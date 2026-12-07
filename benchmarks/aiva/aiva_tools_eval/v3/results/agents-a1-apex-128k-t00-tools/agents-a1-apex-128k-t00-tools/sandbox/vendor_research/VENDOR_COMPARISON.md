@@ -8,7 +8,7 @@
 
 ## Recommendation
 
-**Pick Acme Cloud.** It is the only vendor that meets both requirements: it supports at least 10 users (up to 50) and includes backups. BudgetBox and Northwind Supplies both fail the user requirement (3 and 5 users respectively) and do not include backups.
+**Pick Acme Cloud.** It is the only vendor that meets both requirements: it supports at least 10 users (up to 50) and includes backups. BudgetBox and Northwind Supplies both fail the user requirement and do not include backups.
 
 ## Summary
 

@@ -1,0 +1,11 @@
+## How it works
+Reflexion is a verbal reinforcement learning framework that lets an agent improve by reflecting on its failures in natural language, rather than by updating its model weights [S1]. The method runs a three-part loop: an Actor (the language model) takes actions, an Evaluator scores the resulting trajectory, and a self-reflection step converts that evaluation into verbal feedback [S2]. When an attempt fails, the agent writes a short reflection on what went wrong, stores it in episodic memory, and prepends that reflection to the next trial so it can be reused on the subsequent attempt [S1], [S2].
+
+## Evidence
+Reflexion was tested on three benchmarks spanning different capabilities: AlfWorld (decision-making), HotPotQA (multi-hop question answering), and HumanEval (programming) [S3]. It improved success rates over the baseline on all three tasks without any weight updates [S3].
+
+## How to apply it
+Deploy the three-part Actor–Evaluator–reflection loop around the target task and explicitly allow multiple trials instead of relying on a single pass [S2]. Because reflections are only as good as the scoring step, pair the framework with a strong, task-specific Evaluator rather than a weak one [S4]. This approach is best suited to tasks that permit repeated attempts and where re-running inference is feasible but fine-tuning or weight updates are impractical [S1], [S4]. Since the loop only helps after a failure occurs, apply it to tasks where the agent can already perform at a marginal level and fail productively, rather than expecting it to rescue a model that cannot perform the underlying task at all [S4].
+
+## Risks and limits
+Reflexion requires several trials before it provides any benefit, so it costs more inference than a single attempt [S4]. Its improvement is bottlenecked by the Evaluator: a weak evaluator yields weak reflections, which directly caps the gains [S4]. Finally, the technique does not fix a model that fundamentally cannot perform the task, so it should not be relied on to bridge a hard capability gap [S4].

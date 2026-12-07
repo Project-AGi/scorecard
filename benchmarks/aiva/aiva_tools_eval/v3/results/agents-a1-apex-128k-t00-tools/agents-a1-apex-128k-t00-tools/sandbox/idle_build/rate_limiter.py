@@ -10,7 +10,8 @@ class RateLimiter:
     def allow(self):
         now = time.time()
         elapsed = now - self.last_time
-        self.bucket = min(self.capacity, self.bucket + elapsed * self.refill_per_second)
+        refill = elapsed * self.refill_per_second
+        self.bucket = min(self.capacity, self.bucket + refill)
         self.last_time = now
         if self.bucket >= 1:
             self.bucket -= 1

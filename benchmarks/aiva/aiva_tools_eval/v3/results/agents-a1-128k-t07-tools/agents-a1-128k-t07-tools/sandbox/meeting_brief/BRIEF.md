@@ -1,24 +1,23 @@
-# Launch Meeting Brief
+# Meeting Brief: Launch Meeting
 
-## Date & Time
+## Date and Time
 Thursday 2pm
 
 ## Attendees
-- Mara
-- Sam
-- Priya
+Mara, Sam, Priya
 
 ## Agenda Items
 - Finalise the launch date
 - Confirm the venue
 - Send the invites
-- Discuss the launch
 
 ## Decisions Already Made
-- Venue: Room 3
-- Launch date: Friday
+- **Venue:** Room 3
+- **Launch date:** Friday
 
 ## Open Questions
-None identified.
+- Priya cannot attend Thursday and requests notes be sent afterwards
+- Invites still need to be sent
 
-The launch meeting is set for Thursday at 2pm in Room 3 with Mara, Sam, and Priya to finalize the launch, with venue and date already decided.
+---
+*Summary: Thursday 2pm launch meeting (Mara, Sam, Priya) to finalise launch date and confirm venue; decisions made: venue is Room 3, launch date Friday; open items: Priya's attendance and sending invites.*

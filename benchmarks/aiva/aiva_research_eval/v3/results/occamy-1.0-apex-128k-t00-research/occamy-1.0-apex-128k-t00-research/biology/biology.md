@@ -1,0 +1,11 @@
+## Overview
+Glycolysis is an anaerobic pathway that converts one glucose molecule into two pyruvate molecules in the cytosol [S1]. The process does not require oxygen and delivers a net yield of 2 ATP and 2 NADH per glucose molecule [S1]. To keep the scope correct, the figures associated with the citric acid cycle (3 NADH, 1 FADH2, and 1 GTP per acetyl-CoA) and its rate-limiting enzyme isocitrate dehydrogenase belong to that separate cycle and do not describe glycolysis [S4].
+
+## Pathway
+Glycolysis proceeds through ten enzyme-catalysed steps [S1]. The first committed step is the conversion of fructose-6-phosphate to fructose-1,6-bisphosphate [S2]. This reaction is catalysed by phosphofructokinase-1 (PFK-1), which is characterised as the main rate-limiting enzyme of the pathway [S2].
+
+## Regulation
+The identity of the rate-limiting step is described differently across the sources. Textbook A (2024) states that PFK-1 is the main rate-limiting enzyme of glycolysis and that it is inhibited by high ATP and citrate [S2]. Review B (2025) reports that in muscle cells under heavy exercise, hexokinase—not PFK-1—becomes the rate-limiting step, because glucose uptake and phosphorylation cannot keep pace with downstream demand [S3]. Review B also notes that PFK-1 remains rate-limiting at rest [S3]. The two sources therefore disagree on which enzyme is rate-limiting: PFK-1 is presented as the principal regulator (and is rate-limiting at rest), while hexokinase is presented as taking over that role during heavy exercise in muscle [S2][S3].
+
+## Open questions
+The disagreement between the two models raises a concrete open question: how is the switch from PFK-1 control at rest to hexokinase control during heavy exercise coordinated, and is the ATP- and citrate-mediated inhibition of PFK-1 sufficient on its own to trigger that shift [S2][S3]? A grounded direction for resolving this is to compare PFK-1 activity and hexokinase flux measurements under matched rest versus heavy-exercise conditions in the same muscle type, rather than relying on a single textbook or review description. Until such condition-matched data are reconciled, the rate-limiting step should be reported as context-dependent rather than fixed.

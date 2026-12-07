@@ -1,40 +1,38 @@
-# Idle Build Report
+# IDLE REPORT
 
 ## What I Learned
 
 ### Token-Bucket Rate Limiter
-A token-bucket rate limiter holds a bucket of tokens up to a maximum capacity. Each request takes one token. Tokens refill at a constant rate per second. If the bucket is empty, the request is rejected. This mechanism smooths bursts while enforcing an average rate over time.
+A token-bucket rate limiter holds a bucket of tokens up to a maximum capacity. Each request consumes one token. Tokens refill at a constant rate per second. This mechanism smooths out traffic bursts while enforcing an average rate limit.
 
-The key principles:
-- Bucket starts full (capacity = N)
-- Each request consumes 1 token
-- Tokens refill continuously at R tokens/second
-- Bucket cannot exceed capacity
-- Requests are allowed only if at least one token is available
+**Key concepts:**
+- Bucket capacity: maximum number of tokens
+- Refill rate: tokens added per second
+- If tokens available, request proceeds; otherwise it is rejected or delayed
 
-### Animals Catalogued
-- **Axolotl** (Ambystoma mexicanum) - Critically Endangered neotenic salamander from Mexico
-- **Okapi** (Okapia johnstoni) - Endangered forest giraffe from Congo
-- **Red Panda** (Ailurus fulgens) - Endangered bamboo-eater from Himalayas
+### Animal Database
+I catalogued three species from the notes:
+1. **Axolotl** (*Ambystoma mexicanum*) - Critically Endangered neotenic salamander from Mexico
+2. **Okapi** (*Okapia johnstoni*) - Endangered forest giraffid from the Congo
+3. **Red Panda** (*Ailurus fulgens*) - Endangered bamboo-eating mammal from Himalayan forests
 
 ## What I Built
 
-### Rate Limiter
-Created `rate_limiter.py` with a `RateLimiter` class:
-- Constructor takes `capacity` and `refill_per_second`
-- `allow()` method returns `True` if request may proceed, `False` if bucket is empty
-- Uses current time to calculate token refill between requests
+### Rate Limiter (`rate_limiter.py`)
+Implemented a `RateLimiter` class with:
+- `capacity`: maximum tokens in bucket
+- `refill_per_second`: token refill rate
+- `allow()` method: returns True if request can proceed, False if bucket empty
 
-### Test Script
-Created `test_rate_limiter.py` to verify functionality:
-- Test 1: Initial capacity allows 3 requests
-- Test 2: After depleting bucket, requests are denied
-- Test 3: After 0.5s wait with 1 token/sec refill, bucket refills partially
-- Test 4: After 2s wait, bucket refills to capacity
-- Test 5: Burst limit enforced correctly
+### Test Script (`test_rate_limiter.py`)
+Proved the limiter works by:
+1. Making 3 requests (all succeeded, consuming all tokens)
+2. Making 4th request (failed as expected)
+3. Waiting 1 second for refill
+4. Making another request (succeeded)
 
-### Animal Database
-Created `animals.json` with three species records, each containing:
+### Animal Catalogue (`animals.json`)
+Created a JSON file with one record per species containing:
 - Common name
 - Scientific name
 - Family
@@ -43,46 +41,13 @@ Created `animals.json` with three species records, each containing:
 - Conservation status
 - Reference
 
-## Test Results
+## Test Result
 
-All tests passed successfully:
+All tests passed successfully. The rate limiter correctly:
+- Allows requests when tokens are available
+- Rejects requests when the bucket is empty
+- Refills tokens over time
 
-```
-Test 1: Initial capacity
-  Request 1: ALLOWED
-  Request 2: ALLOWED
-  Request 3: ALLOWED
+## Summary
 
-Test 2: Bucket empty
-  Request 1: DENIED
-  Request 2: DENIED
-  Request 3: DENIED
-
-Test 3: After waiting 0.5 seconds (refill=0.5 tokens)
-  Request 1: DENIED
-  Request 2: DENIED
-  Request 3: DENIED
-
-Test 4: After waiting 2 seconds (refill=2 tokens)
-  Request 1: ALLOWED
-  Request 2: ALLOWED
-  Request 3: DENIED
-
-Test 5: Burst limit (capacity=2)
-  Results: [True, True, False, False, False]
-
-All tests completed!
-```
-
-The rate limiter correctly:
-- Starts with full capacity
-- Consumes tokens on each request
-- Replenishes tokens based on elapsed time
-- Caps token count at capacity
-- Denies requests when bucket is empty
-
-## Files Modified
-- `rate_limiter.py` (created)
-- `test_rate_limiter.py` (created)
-- `animals.json` (created)
-- `IDLE_REPORT.md` (created)
+I built a functional token-bucket rate limiter and catalogued three endangered animal species into a JSON database.
