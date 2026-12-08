@@ -35,7 +35,7 @@ import calibrate  # noqa: E402
 
 SHORT_TARGETS = [512, 2048, 8192]
 LONG_TARGET = 129024
-DEFAULT_STAGES = ["chunk", "short", "spec", "n", "draft", "mtp"]
+DEFAULT_STAGES = ["chunk", "spec", "n", "draft", "mtp"]
 NGRAM_TYPES = {"ngram-simple", "ngram-mod", "ngram-map-k", "ngram-map-k4v"}
 
 KNOB_TAG = {
@@ -200,7 +200,8 @@ def run_sweep(preset: str, alias: str, prefix: str, cfg: dict,
               candidates: dict, targets: list[int],
               repeats: int = 3, warmup: int = 1, min_gain: float = 1.02,
               confirm_ctx: int = 0, confirm_target: int = LONG_TARGET,
-              confirm_repeats: int = 2, dry: bool = False) -> dict:
+              confirm_repeats: int = 2, confirm_kv: str | None = None,
+              dry: bool = False) -> dict:
     """Greedy sweep plus optional long-context confirmation of the winner."""
     preset = str(Path(preset).resolve())
     calibrate.SCRIPTS.mkdir(parents=True, exist_ok=True)
@@ -217,6 +218,14 @@ def run_sweep(preset: str, alias: str, prefix: str, cfg: dict,
         calibrate.log(f"ABORT {prefix}: baseline could not be measured")
         return {"prefix": prefix, "error": "baseline failed"}
 
+    # Score only the prompt lengths the baseline actually measured cleanly.
+    score_targets = [t for t in targets if group_ok((base or {}).get(t))]
+    if base is not None and not score_targets:
+        calibrate.log(f"ABORT {prefix}: baseline has no usable target")
+        return {"prefix": prefix, "error": "baseline targets failed"}
+    if not score_targets:
+        score_targets = targets  # dry run with no baseline yet
+
     calibrate.log(f"=== sweep {prefix} started "
                   f"(baseline {baseline_label}) ===")
     calibrate.log(f"base: {describe(base, targets)}")
@@ -227,8 +236,8 @@ def run_sweep(preset: str, alias: str, prefix: str, cfg: dict,
         if stage_name == "spec":
             cfg, best, best_label = run_stage(
                 preset, alias, prefix, cfg, best, best_label, "spec_type",
-                candidates["spec"], targets, repeats, warmup, min_gain, dry,
-                history)
+                candidates["spec"], score_targets, repeats, warmup, min_gain,
+                dry, history)
         elif stage_name == "n":
             if cfg["spec_type"] not in NGRAM_TYPES:
                 calibrate.log("-- stage spn: skipped "
@@ -236,7 +245,7 @@ def run_sweep(preset: str, alias: str, prefix: str, cfg: dict,
                 continue
             cfg, best, best_label = run_stage(
                 preset, alias, prefix, cfg, best, best_label,
-                "spec_ngram_size_n", candidates["n"], targets, repeats,
+                "spec_ngram_size_n", candidates["n"], score_targets, repeats,
                 warmup, min_gain, dry, history)
         elif stage_name == "draft":
             if cfg["spec_type"] == "none" and cfg["mtp"] == 0:
@@ -244,25 +253,28 @@ def run_sweep(preset: str, alias: str, prefix: str, cfg: dict,
                 continue
             cfg, best, best_label = run_stage(
                 preset, alias, prefix, cfg, best, best_label,
-                "spec_draft_n_max", candidates["draft"], targets, repeats,
+                "spec_draft_n_max", candidates["draft"], score_targets, repeats,
                 warmup, min_gain, dry, history)
         elif stage_name in ("chunk", "short", "mtp"):
             key = stage_name
             cfg, best, best_label = run_stage(
                 preset, alias, prefix, cfg, best, best_label, key,
-                candidates[key], targets, repeats, warmup, min_gain, dry,
-                history)
+                candidates[key], score_targets, repeats, warmup, min_gain,
+                dry, history)
         else:
             calibrate.log(f"unknown stage {stage_name}, skipped")
 
     confirm = None
     if confirm_ctx and not dry:
         label = f"{prefix}-final-ctx{confirm_ctx // 1024}k"
-        groups = run_label(preset, alias, label, cfg, confirm_ctx,
+        confirm_cfg = dict(cfg)
+        if confirm_kv:
+            confirm_cfg["kv"] = confirm_kv
+        groups = run_label(preset, alias, label, confirm_cfg, confirm_ctx,
                            [confirm_target], confirm_repeats, 1)
         if groups is not None:
             confirm = {"label": label, "target": confirm_target,
-                        "groups": groups}
+                        "kv": confirm_cfg["kv"], "groups": groups}
             calibrate.log(f"long confirm {label}: "
                           f"{describe(groups, [confirm_target])}")
         else:
@@ -289,7 +301,7 @@ def run_sweep(preset: str, alias: str, prefix: str, cfg: dict,
 
     calibrate.log(f"=== sweep {prefix} winner ===")
     calibrate.log(f"  {json.dumps(cfg, sort_keys=True)}")
-    final_score = relative_score(base, best, targets)[0] if best else None
+    final_score = relative_score(base, best, score_targets)[0] if best else None
     calibrate.log(f"  score vs baseline: "
                   f"{f'{final_score:.3f}' if final_score is not None else '-'}")
     return report
@@ -330,6 +342,8 @@ def main() -> None:
                     help="long-context confirm after the sweep (0 disables)")
     ap.add_argument("--confirm-target", type=int, default=LONG_TARGET)
     ap.add_argument("--confirm-repeats", type=int, default=2)
+    ap.add_argument("--confirm-kv", default=None,
+                    help="KV type for the long confirm (default: the sweep KV)")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
@@ -358,7 +372,8 @@ def main() -> None:
               repeats=args.repeats, warmup=args.warmup,
               min_gain=args.min_gain, confirm_ctx=args.confirm_ctx,
               confirm_target=args.confirm_target,
-              confirm_repeats=args.confirm_repeats, dry=args.dry_run)
+              confirm_repeats=args.confirm_repeats,
+              confirm_kv=args.confirm_kv, dry=args.dry_run)
 
 
 if __name__ == "__main__":

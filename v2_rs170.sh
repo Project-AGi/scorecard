@@ -27,7 +27,7 @@ if [[ $# -gt 0 ]]; then shift; fi
 case "$MODE" in
   a|b|c|all|smoke) ;;
   -h|--help|help)
-    sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 0
     ;;
   *)

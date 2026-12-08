@@ -98,8 +98,8 @@ These already existed in 1.6.1 but were chosen before the engine changed:
 
 1. **`--kv` / `--k --v`** — `q2` and `turbo4/3/2` (CUDA) shrink KV to ~19–28% of
    f16. The 256K rows above use q4; re-test 129K/256K with `q2` and `turbo4`.
-   Also worth one mixed run (`--k f16 --v q4`) since only V usually needs the
-   precision.
+   Also worth one mixed run (`--k q8 --v q4`) since only V usually needs the
+   precision; mode C exposes it as `--kv-variants mixk8`.
 2. **`--mtp 0/1/2`** — 1.6.1 rejected MTP on most 35B winners (offload spill),
    but 1.7.0 changed verify width and calibration. Re-check at 8K and 129K.
 3. **`--spec-type` / n-gram** — `none`, `suffix`, `ngram-simple`,
@@ -108,7 +108,9 @@ These already existed in 1.6.1 but were chosen before the engine changed:
    `ngram-cache` / `--lookup-cache-static` could help warm turns.
 4. **`--chunk 256/2048/4096`** — chunk trades prefill speed against VRAM; the
    1.7.0 calibrate changed when a non-default chunk is searched.
-5. **`--short 16/32/64`** — only affects prompts below the threshold.
+5. **`--short 16/32/64`** — only affects prompts below the threshold, and the
+   perf protocol's smallest prompt is 512 tokens, so this stage is **off by
+   default** in mode B (`--stages short` runs it for a custom target set).
 6. **`STRATA_KV_HOST=all`** — CUDA only; moves KV to host RAM and frees VRAM for
    experts. Sparse-attention models (Qwen4) gain; dense-attention models lose
    at long context. Worth one 256K run per family.
@@ -161,17 +163,22 @@ labels by context window). Mode B's score is
 512/2K/8K; a candidate must beat the incumbent by >2% to replace it. Decode is
 reported but does not decide the winner.
 
-The 128K gate uses `--kv q4` for every model; the 16K shape keeps the model's
-calibrated KV (`f16` for `ink`/`cav`/`swi`, `q4` for the rest). Mode `b` uses
-the 16K KV. This is deliberate: it matches the earlier per-model short runs and
-the requirement's "128K ctx + q4 KV" gate.
+After a batch, `benchmarks/inference_perf/summarize_170.py` prints the refreshed
+Markdown table from the `170*` labels (knobs come from `<prefix>-sweep.json`
+when mode B has run).
+
+The 128K gate uses `--kv q4` for every model. The 16K shape uses the model's
+1.6.1 short-run KV: `f16` for `ink`/`cav`/`swi` and `q4` for the other seven.
+For `oap`/`orn`/`a1` the 1.5.2 short rows were `f16`, so their 1.7.0 short row
+changes shape as well as engine; the q4 shape matches their 129K/256K rows and
+the single-card target. Mode `b` re-sweeps at the 16K KV.
 
 ### Proposed run order
 
 | Phase | Work | Cost | Script |
 |---|---|---|---|
 | A | 1.7.0 **confirm** at each 1.6.1 winner shape: 512 / 2K / 8K / 129K / 256K, all 10 models | ~5–7 h | `./v2_rs170.sh a` |
-| B | targeted 1.7.0 re-sweep on the top four (`gsq`, `udq4kxl`, `caveling`, `inkling`): mtp 0/1/2, spec type, n, draft-n, chunk, short | ~2 h | `./v2_rs170.sh b` |
+| B | targeted 1.7.0 re-sweep on the top four (`gsq`, `udq4kxl`, `caveling`, `inkling`): mtp 0/1/2, spec type, n, draft-n, chunk (`--short` is off: every measured prompt is above its threshold) | ~1.5–2 h | `./v2_rs170.sh b` |
 | C | 256K KV variants on the single-card leaders: q2 / turbo4 / host-KV (mixed K-V via `--kv-variants mixk8`) | ~1–2 h | `./v2_rs170.sh c` |
 | D | 32K / 64K prompt points + one warm two-turn TTFT run for the finalists | ~1–2 h | not scripted (needs a warm-turn harness) |
 | E | rewrite this file with the 1.7.0 winners; carry the Archie opt temp unchanged unless an eval rerun is done | minutes | manual |

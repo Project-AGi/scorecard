@@ -185,7 +185,7 @@ def mode_b(models: list[dict], dry: bool):
                 targets=[512, 2048, 8192],
                 repeats=3, warmup=1, min_gain=1.02,
                 confirm_ctx=LONG_CTX, confirm_target=LONG_TARGET,
-                confirm_repeats=2, dry=dry)
+                confirm_repeats=2, confirm_kv=m["kv_long"], dry=dry)
         except Exception as exc:
             calibrate.log(f"ERROR sweep {m['name']}: "
                           f"{type(exc).__name__}: {exc}")
