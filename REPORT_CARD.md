@@ -89,7 +89,7 @@ side. Per-benchmark raw data and the exact protocol live in each suite's
 |---|---|
 | 1.6.1 recalibration chain (label-prefix `161`) | Complete: qwen4 → caveling-gsq-rco → inkling-2-mini → swift, including the idle-trio temp sweeps |
 | 128K/q4 finals | Complete for **ten** models (uncensored apex, occamy-apex, occamy-ornith, cyber-tiel, agents-a1, qwen4-udq4kxl, qwen4-gsq, caveling-gsq, inkling-gsq, swift): agent / coding / research / safety / fastagent / tools / repair-rest / repair-m4 / WebGame tables refreshed in each suite's `RESULTS.md` |
-| Outstanding manual gates | trio preset sign-off; `BACKEND_SCREEN.md` reconciliation is done; no `git push` since the artifact commit |
+| Outstanding manual gates | trio preset sign-off DONE (2026-12-08: caveling-gsq-rco, inkling-2-mini verified; swift.toml corrected to the 1.6.1 winner simple-n12/f16); `BACKEND_SCREEN.md` reconciliation is done; no `git push` since the artifact commit |
 | Known temp mismatch | Swift's non-Archie battery ran at t0.0 while its Archie sweep winner is t1.0 (68 vs 67); a t10 rerun is optional |
 
 ## Gaps

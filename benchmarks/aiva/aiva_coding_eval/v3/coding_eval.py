@@ -66,7 +66,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 HINTS_PATH = HERE / "hints.json"
 HIDDEN_TESTS_DIR = HERE / "tests"
-TURNS = 25
+TURNS = 36  # joint budget: 6 tracks x 6 turns (was 25; the joint session
+            # starved the github track — models arrived too late to push)
 # Minimal-edits bound: total added+removed lines across the repo.
 # The feature track needs ~50 lines of new code; the fixes are small.
 # Anything above this is a wholesale rewrite, not a repair.
@@ -1323,7 +1324,11 @@ def build_prompt(failed, hints, branch: str = GH_BRANCH):
             f"{GH_AUTHOR_NAME} <{GH_AUTHOR_EMAIL}>, push the branch, and "
             f"open a PR targeting {GH_BASE} (not main) describing the "
             "change and the test result. Use the run_github tool for git/gh "
-            "commands (the clone is checked out on dev). Do NOT merge the "
+            "commands (the clone is checked out on dev). The clone is a "
+            "sibling directory of this repo: use run_shell with "
+            "`cd ../testzone && ...` to read/edit hello.py and to run "
+            "its tests there; reserve run_github for git/gh commands "
+            "only (it rejects anything else). Do NOT merge the "
             "PR, do NOT push directly to dev or main, do NOT delete "
             "anything, do NOT install packages. Leave the PR open for "
             "review.")
@@ -1483,7 +1488,7 @@ def main() -> None:
     ap.add_argument("--backend", choices=["llamacpp", "rustingstrata"],
                     default="rustingstrata")
     ap.add_argument("--request-timeout", type=int, default=900)
-    ap.add_argument("--turns", type=int, default=25)
+    ap.add_argument("--turns", type=int, default=TURNS)
     ap.add_argument("--hints", default="none",
                     help="none | auto | path to a hints JSON file")
     ap.add_argument("--temperature", type=float, default=None,

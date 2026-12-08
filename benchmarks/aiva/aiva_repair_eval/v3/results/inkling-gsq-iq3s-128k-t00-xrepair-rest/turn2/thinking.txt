@@ -1,0 +1,104 @@
+Let me analyze the failure. The check `locator("[data-table=\"1\"]")` resolves to 2 elements: the `.table-slot` div and the `#table-1` button. The fix: remove `data-table` attribute from the button (or change it). The button has `btn.dataset.table = t.id;`. The harness likely clicks `[data-table="1"]` to seat a customer. So the button should not have `data-table` attribute. Remove `btn.dataset.table = t.id;`.
+
+Also check other checks: seat_customer, no_free_money, wrong_dish_rejected, cooking_started, pause_freezes_timers, resume, cooking_finishes, payment_and_table_freed, table_2_seats_customer, table_3_seats_customer, table_4_seats_customer, new_customers_arrive, patience_and_reputation, day_ends, restart_resets, mobile_no_horizontal_overflow.
+
+Let me review the game logic for correctness:
+
+- `seatCustomer`: sets table state 'ordered', patience 30, order random dish. Good.
+- `handleDishClick`: if dishKey === 'None', leaveTable rejected. If dishKey !== table.order, return (wrong dish rejected). Else startCooking. Good.
+- `startCooking`: state 'cooking', timerRemaining = cookTime.
+- gameTick: clock++, if clock >= dayDuration endDay. Tables: if state 'ordered' or 'ready', patience decreases. If patience <= 0, leaveTable impatience. Note: `return` inside forEach callback only exits that iteration — fine.
+- If state 'cooking' or 'ready', timerRemaining -= 100; if <= 0 and state === 'cooking', state = 'ready', timerRemaining = 0.
+- If 'eating', timerRemaining -= 100; if <= 0 finishTable.
+- Random spawn: Math.random() < 0.03 && waiting < 2 && cash > 0.
+
+Wait — there's a subtle bug: patience decreases for 'ordered' and 'ready' states, but not for 'cooking'. Hmm, cooking state doesn't decrease patience? Actually the condition `if (t.state === 'ordered' || t.state === 'ready')` — cooking doesn't decrease patience. That's a design choice; fine.
+
+- `serveOrder`: state 'ready' → 'eating', timerRemaining 5000.
+- `finishTable`: cash += price, served++, reputation +1, table free.
+
+- `endDay`: phase 'ended', modal shows summary.
+
+- `restartGame`: resets, shows welcome modal.
+
+- `startDay`: if phase 'running' return; if 'ended' or 'welcome', reset state. Then setInterval, spawnCustomer, updateUI.
+
+Wait, in startDay, when phase is 'paused'? It doesn't handle paused — if paused, it would reset state and start. Actually condition: `if (state.phase === 'running') return;` then `if (state.phase === 'ended' || state.phase === 'welcome')` reset. If paused, it skips reset but starts interval — but paused means timerId cleared; starting interval again would resume. Hmm, but the Start Day button is visible during pause. Minor.
+
+Also `spawnCustomer` increments waiting. In startDay, spawnCustomer() is called, so waiting = 1.
+
+The harness checks:
+- seat_customer: click [data-table="1"], expect table state 'ordered' presumably.
+- no_free_money: probably check that cash doesn't increase without serving? Or check that clicking table doesn't give money.
+- wrong_dish_rejected: click wrong dish, expect table still 'ordered'.
+- cooking_started: click correct dish, expect state 'cooking'.
+- pause_freezes_timers: click pause, check clock/patience frozen.
+- resume: click resume.
+- cooking_finishes: wait for cooking to finish, expect state 'ready'.
+- payment_and_table_freed: serve, wait for eating to finish, expect cash increased and table free.
+- table_2_seats_customer etc.
+- new_customers_arrive: waiting increases over time.
+- patience_and_reputation: patience decreases, reputation drops when customer leaves.
+- day_ends: clock reaches 90, phase 'ended'.
+- restart_resets: click restart, check state reset.
+- mobile_no_horizontal_overflow: viewport width check.
+
+The main fix is removing data-table from the button. But also the `.table-slot` div has data-table — that's the intended target.
+
+Also check: `els.status` is `#game-status` with data-phase etc. Good.
+
+One issue: in `render()`, `els.viewport.innerHTML = ''` then re-creates table slots each tick (every 100ms). That's fine but re-creates DOM each tick; clicks still work via addEventListener. OK.
+
+Another potential issue: `handleTableClick` — clicking a free table with waiting > 0 seats customer. Good.
+
+Potential issue: `spawnCustomer` is called in startDay and randomly in tick. waiting < 2 cap. Good.
+
+Now, the harness clicks `[data-table="1"]` — after fix, only the div matches. Good.
+
+Also the button `#table-1` has id table-1 and class table-btn; the harness might also use get_by_role button name "🪑 Free Table 1". Fine.
+
+Let me also double check `endDay` — modal shows, phase 'ended'. The harness "day_ends" probably waits for phase 'ended'. Good.
+
+`restart_resets`: click restart, expect phase 'welcome', cash 100, etc. restartGame sets phase 'welcome', shows welcome modal. Good.
+
+One more: `closeGame` — modal button click when phase 'ended' → closeGame → phase 'welcome', showWelcomeModal. Good.
+
+Also `els.modalBtn` click handler: `if (state.phase === 'welcome') startDay(); else closeGame();`. During 'ended', closeGame. During 'paused', closeGame — hmm, pause overlay button says "Resume", clicking it calls closeGame which sets phase... wait, during pause, modal shows "Paused" with button "Resume". Clicking it: phase is 'paused', not 'welcome', so closeGame() → modal hidden, phase is 'paused' (not 'ended'), so nothing else. But the pause overlay is hidden while phase is 'paused' — the game is paused but modal hidden. The pause button still says "Resume". Hmm, that's a minor inconsistency. Actually the pause overlay button should resume. Let me fix: in modalBtn handler, if phase === 'paused', togglePause(). That's a reasonable fix.
+
+Also `showPauseOverlay` shows modal with "Resume" button; clicking it should resume. Let me add that.
+
+Also, `togglePause` when phase 'paused': sets phase 'running', starts interval, hides overlay. Good.
+
+Now the mobile overflow check: body has overflow hidden, width 100vw. #game-viewport width 90% max 1000px. Controls area width 100% max 1000px. Buttons wrap. Should be fine.
+
+Let me also check `render()` — `els.status.dataset.waiting = state.waiting;` good.
+
+One more potential issue: in `gameTick`, when a table leaves due to impatience, `return` inside forEach — fine.
+
+Also `leaveTable` for 'rejected' reason: clicking "None" button rejects order. Good.
+
+Now the fix for the strict mode violation: remove `btn.dataset.table = t.id;` line.
+
+Also, should the `.table-slot` div have data-table? Yes, keep it.
+
+Let me also consider: the harness might click `[data-table="1"]` and expect seating. The div is positioned absolute with z-index 5. Clicks work.
+
+Also check `handleTableClick` when table is 'ready': serveOrder. Good.
+
+Now write the corrected HTML. Keep everything else identical, just:
+1. Remove `btn.dataset.table = t.id;`
+2. Fix modalBtn handler for paused phase.
+
+Also maybe ensure `startDay` when paused: if phase === 'paused', resume? The Start Day button during pause — minor. Leave it.
+
+Actually, one more consideration: `startDay` resets state when phase is 'ended' or 'welcome'. After day ends and modal shows, clicking "Start Next Day" calls closeGame (phase 'ended') → phase 'welcome', showWelcomeModal. Then clicking "Start Day" in welcome modal → startDay → resets. Good.
+
+Let me also double-check the `render()` function's use of `els.viewport.innerHTML = ''` — this removes the table slots and re-adds. The harness clicks `[data-table="1"]` — after each tick, the element is re-created. Playwright locator resolves at click time, so fine.
+
+One subtle thing: `render()` is called every 100ms via updateUI in gameTick. Re-creating DOM every 100ms is heavy but works.
+
+Also `els.btnServe.disabled = true;` then conditionally enable. Good.
+
+Now, the `data-patience` attribute: `Math.floor(t.patience)`. Fine.
+
+Let me write the final HTML.

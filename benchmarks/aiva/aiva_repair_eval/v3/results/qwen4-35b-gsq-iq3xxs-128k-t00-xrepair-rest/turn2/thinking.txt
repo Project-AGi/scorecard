@@ -1,47 +1,53 @@
-The fix: the harness uses locator("[data-table=\"1\"]") and expects a single element. Two elements have data-table="1": the slot div and the button. Smallest change: remove data-table from one of them. Which one should keep it? The harness clicks it — probably expects a button (role button name "🪑 Free Table 1"). Actually the check is browser_scenario_completed; the click likely targets the table. Safer: keep data-table on the button (interactive control) and remove from the slot div. But other checks might reference slot[data-table]. Hmm. The harness detail says locator resolved to 2 elements: slot-1 and button table-1. The click presumably intended the button. But if other checks use `[data-table="1"]` expecting the slot... unknown.
+The fix: remove data-table from the table-slot divs (or from buttons). The harness clicks `[data-table="1"]` expecting one element. Simplest: remove `data-table` attribute from the slot divs in render. But maybe harness also uses data-table on buttons for other checks. Keep buttons with data-table.
 
-Let me think: which is more likely used in scenario? The scenario probably clicks table buttons to seat customers. Buttons have accessible names. The error came from Locator.click strict mode violation — so the click was on `[data-table="1"]`. If we remove data-table from the slot, the click hits the button, which works (handleTableClick). If we remove from button, click hits the slot div, which also works (click handler attached). Either works functionally.
+Also check other checks: "no_free_money" — cash starts at 100, no spending... hmm "no_free_money" maybe checks cash doesn't decrease? Fine.
 
-But other checks might use `[data-table="1"]` for state assertions like data-state. Both have data-state. Hmm.
+Also "wrong_dish_rejected" — clicking wrong dish. Fine.
 
-I'll keep data-table on the button (the control) and remove it from the slot div, but keep data-state etc. on the slot. Actually wait — maybe checks reference `[data-table="1"]` to check state after actions; both have data-state so fine.
+"new_customers_arrive" — spawnEvery 60 with `state.clock % CONFIG.spawnEvery < TICK/1000` — clock increments by 0.1, so clock % 60 < 0.1 works when clock is multiple of 60. Fine.
 
-Hmm, but there's a risk: a check might do `page.locator('[data-table="1"]')` expecting the scene slot to be visible/clickable. The button is also clickable. Fine.
+"day_ends" — 90s. Fine.
 
-Alternatively, make the slot not have data-table but keep a different attribute like data-slot. Let's do that: slot gets `data-slot` instead of `data-table`. But render() sets slot.dataset.state etc. — fine.
+"restart_resets" — restart resets. Fine.
 
-Actually careful: render sets slot.dataset.order, customer, patience — those remain. Only remove data-table.
+"mobile_no_horizontal_overflow" — table slots positioned at left 6% + (id-1)*24% with width 110px; at 95% width of small screen... viewport overflow hidden so fine.
 
-Also, the button lacks data-patience; fine.
+Minimal change: remove `el.dataset.table = String(t.id);` from render. But then does anything else rely on slot data-table? Probably not. Alternatively remove data-table from buttons. Which is safer? The harness locator `[data-table="1"]` — likely used to click table. Either works. But other checks might use `[data-table="2"]` etc. Buttons have data-table and are clickable. Slots also clickable. Keep buttons (they have ids and roles). Remove from slots.
 
-Let me also verify other potential issues: the harness scenario "browser_scenario_completed" — maybe it needs the game to progress. Let's check the logic works. Potential issue: `handleTableClick` when phase==='welcome' calls startDay() then continues — fine.
+But wait — maybe checks reference `#table-slot-1` too. Keeping id is fine.
 
-Another potential issue: clicking a table button when phase is 'paused' calls togglePause which resumes. Fine.
+Let me also consider "seat_customer" check: click table 1 → seats customer. Works.
 
-One bug: in gameTick, when patience runs out inside forEach with `return` — that's just continue to next iteration, fine.
+"cooking_started": click dish button. Works.
 
-Another: `state.waiting` starts at 0 and spawnCustomer increments. Fine.
+"pause_freezes_timers": click pause, check data-clock unchanged. Works.
 
-Also `toast` sets className = 'toast show' — but CSS uses `#toast.show`, id selector so fine.
+"payment_and_table_freed": serve. Works.
 
-Potential issue: modal overlay covers the whole screen with pointer-events auto when active, blocking clicks on buttons. In welcome phase, modal is shown initially? init() calls render() but not showWelcomeModal(). So modal is not active initially — good, buttons clickable. But after clicking Start Day, hideModal is called. Good.
+"table_2_seats_customer": click table 2. Works.
 
-Hmm, but the modal overlay initially has opacity 0 and pointer-events none — fine.
+"patience_and_reputation": wait. Works.
 
-Now, does the scenario require clicking things? Let's just make the minimal fix.
+"day_ends": wait 90s — that's long but harness presumably handles.
 
-Also consider: maybe the harness expects `[data-table="1"]` to be the scene slot since it's the "table". The error message lists both. To be safe, could we make the button not have data-table but keep data-table on slot? The button's accessible name "🪑 Free Table 1" was mentioned as "aka get_by_role(...)". Either way.
+One concern: modal overlay covers screen when paused/ended; clicking table buttons still works since modal is fixed overlay with pointer-events auto when active. During running, modal hidden. Fine.
 
-I'll remove data-table from the slot div and add data-slot. Actually, hmm — which one would a scenario click? If the scenario clicks `[data-table="1"]` to seat a customer, both work. If it checks `[data-table="1"]` has data-state="ordered", both work. So it doesn't matter much. I'll keep it on the button since it's the interactive control and the harness's role-based alias suggests button.
+Another concern: after endDay, modal active; restart button clickable (modal overlay covers controls area? modal-overlay is fixed full screen with pointer-events auto when active — it would block clicks on buttons underneath!). Hmm, that could break "restart_resets" if harness clicks #restart-game while modal active. Playwright click would fail with element intercepted... Actually Playwright checks hit target; the overlay would intercept. That may be a problem. But the check list says restart_resets was skipped due to abort, so unknown. To be safe, make modal overlay pointer-events: none when active? But then modal button unclickable. Alternative: give modal-overlay pointer-events auto only... hmm.
 
-Wait — but there's a subtlety: if the harness clicks the button and the button is inside #controls-area, fine.
+Better: make the modal not cover the whole screen for pointer events — set `#modal-overlay { pointer-events: none }` and `.modal { pointer-events: auto }`. Then modal button clickable, and underlying buttons clickable. That's a small safe change. Let's do that.
 
-Let me also double check: does removing data-table from slot break anything in JS? No JS references dataset.table.
+Also the modal button click for welcome phase: startDay. Fine.
 
-Let me produce the full HTML with that change.
+Also "day_ends" then "restart_resets": after day ends modal active; restart click works with the pointer-events fix.
 
-Also maybe add data-patience to button? Not needed.
+Let me apply both changes.
 
-One more consideration: the check might be "browser_scenario_completed" which runs a full scenario with multiple steps; other steps might have passed. Only this one failed. So minimal fix.
+Also potential issue: `handleTableClick` when phase welcome calls startDay then continues — fine.
 
-Output the corrected document.
+Another: after endDay, phase 'ended'; clicking table calls startDay which increments day. Fine.
+
+Let me write output.
+
+Also check "no_free_money": maybe checks that cash doesn't change without serving? Fine.
+
+Output the corrected HTML.
