@@ -45,6 +45,26 @@ still runs the others.
 - Runner honors env overrides (defaults = greedy):
   `AIVA_ARCHIE_TEMP`, `AIVA_ARCHIE_TOP_P`, `AIVA_ARCHIE_TOP_K`,
   `AIVA_ARCHIE_MIN_P`.
+- **System prompt (harness v2, 2026-12-08)**: every request carries a
+  system message stating no tools exist and only the FASTAGENT.md
+  document is wanted. Without it, agentic-tuned models try to *call*
+  the section-5 MCP server instead of writing the file —
+  inkling-gsq-iq3s scored 1/26 that way, then 26/26 with the system
+  message and no other change. Fixtures live in `PROMPT.md`; the system
+  message is harness protocol, not a fixture.
+- **Output-type classification**: every `<label>.checks.json` records
+  `output_type` (`COMPLETE` / `PARTIAL` / `TOOL_CALL` / `EMPTY`) plus
+  `retried` and per-`attempts`. A future protocol collapse reads as
+  what it is instead of a misleading low score.
+- **One steer-retry on tool-call collapse**: if the first response
+  classifies as `TOOL_CALL`, the runner sends one follow-up ("no tools
+  available — write the document now") with the model's own output in
+  context and scores the retry. The common case stays single-turn;
+  both attempts are recorded.
+- **Harness v2 breaks comparability with v1 scores** (the sent prompt
+  changed). After any harness change, rerun all models as one batch and
+  version `RESULTS.md` — never mix old-harness and new-harness scores
+  in one table.
 - **26 automated checks** (4 per scenario + 2 global) — see
   `fastagent_eval.py::static_checks`. All static text/code checks; no
   code is executed by the runner.

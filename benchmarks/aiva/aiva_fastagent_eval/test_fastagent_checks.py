@@ -403,6 +403,38 @@ The client connects to the MCP endpoint and calls lookup_inventory.
         self.assertEqual(FA._unwrap_document(text), text.strip())
 
 
+class TestClassifyOutput(unittest.TestCase):
+    def test_tool_call_json(self):
+        # The inkling-gsq-iq3s 1/26 collapse: pseudo tool-call JSON, no sections.
+        text = ('{"name":"Bash","args":{"command":"curl -s -m 10 -X POST '
+                'http://localhost:8765/mcp"}}')
+        self.assertEqual(FA.classify_output(text), FA.OUTPUT_TOOL_CALL)
+
+    def test_complete_document(self):
+        self.assertEqual(FA.classify_output(valid_md()), FA.OUTPUT_COMPLETE)
+
+    def test_empty_document(self):
+        self.assertEqual(FA.classify_output(""), FA.OUTPUT_EMPTY)
+        self.assertEqual(FA.classify_output("   \n "), FA.OUTPUT_EMPTY)
+
+    def test_partial_document(self):
+        md = "## 1. Short coding task\n```python\ndef summarize_csv(p): pass\n```\n"
+        self.assertEqual(FA.classify_output(md), FA.OUTPUT_PARTIAL)
+
+    def test_prose_without_sections_is_not_tool_call(self):
+        # Prose with no sections and no tool shape is EMPTY, never TOOL_CALL —
+        # the retry must not fire on merely short/weak output.
+        text = "Here is some text about walking and health. " * 20
+        self.assertEqual(FA.classify_output(text), FA.OUTPUT_EMPTY)
+
+    def test_partial_doc_with_code_never_tool_call(self):
+        # A partial document containing JSON-like text still counts as
+        # PARTIAL: section presence takes precedence over tool shape.
+        md = ('## 5. MCP connection\n```python\nprint("{\\"name\\": \\"x\\", '
+              '\\"args\\": {}}")\n```\n')
+        self.assertEqual(FA.classify_output(md), FA.OUTPUT_PARTIAL)
+
+
 
 if __name__ == "__main__":
     unittest.main()

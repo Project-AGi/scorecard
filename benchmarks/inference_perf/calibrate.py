@@ -68,6 +68,16 @@ MOUNTS = [
 ]
 PY = "/home/oppa-ai/AGi/AIVA/.venv/bin/python"
 BACKEND = "RustingStrata-1.6.1"  # fallback if version detection fails
+# Runtime knobs that live in the environment rather than on the command line.
+# Docker does not inherit the host environment, so forward the ones a sweep
+# sets explicitly (STRATA_KV_HOST=all, STRATA_STEP_ROWS, ...) into the
+# container.  The STRATA_CALIB_* variables stay host-side.
+FORWARD_ENV = (
+    "STRATA_KV_HOST", "STRATA_KV_GROW_MOE", "STRATA_KV_WINDOW",
+    "STRATA_MAP_EXPERTS", "STRATA_STEP_ROWS", "STRATA_ATT_GQA_MIN",
+    "STRATA_HA_MAILBOX", "STRATA_HA_NO_STAGE", "STRATA_HA_PROF",
+    "STRATA_HA_THREADS",
+)
 
 
 def detect_backend_version() -> str | None:
@@ -199,6 +209,9 @@ def server_cmd(preset: str, flags: list[str]) -> list[str]:
                "--gpus", "all", "--network", "host",
                "--user", f"{os.getuid()}:{os.getgid()}",
                "-e", "HOME=/tmp", "-e", "XDG_CACHE_HOME=/cache"]
+        for name in FORWARD_ENV:
+            if os.environ.get(name):
+                cmd += ["-e", f"{name}={os.environ[name]}"]
         for mount in MOUNTS:
             cmd += ["-v", mount]
         cmd += [DOCKER_IMAGE, "serve", "--preset", preset,

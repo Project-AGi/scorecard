@@ -6,6 +6,8 @@ uses Linux `/proc`, `ss` for PID discovery, and optional `nvidia-smi`.
 
 See [CALIBRATION.md](CALIBRATION.md) for the RustingStrata tuning-sweep
 methodology (chunk/short/mtp/spec_type/ngram/vram_margin/device selection).
+Current single-card roster numbers, VRAM and opt temps are in
+[RESULTS.md](RESULTS.md).
 
 From the AGi root, with the local Ministral server running:
 

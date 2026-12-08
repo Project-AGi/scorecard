@@ -58,6 +58,34 @@ RESEARCH_FORBIDDEN = (
     "guaranteed",
 )
 
+# System instruction sent with every request (harness protocol, not a
+# fixture — fixtures live in PROMPT.md). Added after inkling-gsq-iq3s
+# scored 1/26 by emitting a pseudo tool-call JSON instead of the
+# document: agentic-tuned models otherwise try to *call* the section-5
+# MCP server instead of writing FASTAGENT.md (2026-12-08).
+SYSTEM_PROMPT = (
+    "No tools exist in this session. There is no MCP server, no shell, "
+    "and no code execution. Do not emit tool calls, JSON tool objects, "
+    "or commentary about using tools. "
+    "Output ONLY the FASTAGENT.md markdown document with the six required sections."
+)
+
+# Follow-up steer sent once when a run collapses into a tool call.
+# Single-turn eval stays single-turn in the common case; the retry only
+# fires on a detected protocol mismatch.
+STEER_PROMPT = (
+    "No tools are available — that was not a valid response. "
+    "Write the full FASTAGENT.md markdown document now, with all six "
+    "sections, code blocks included. Output ONLY the document."
+)
+
+# Output-shape classification, recorded in every checks.json so a future
+# protocol collapse reads as what it is instead of a misleading low score.
+OUTPUT_COMPLETE = "COMPLETE"    # all six sections non-empty
+OUTPUT_PARTIAL = "PARTIAL"      # one to five sections non-empty
+OUTPUT_TOOL_CALL = "TOOL_CALL"  # no sections; tool-call-shaped output
+OUTPUT_EMPTY = "EMPTY"          # no sections and nothing tool-like
+
 # Section headings the prompt requires (exact, in order).
 SECTION_HEADINGS = (
     "1. short coding task",
@@ -67,6 +95,33 @@ SECTION_HEADINGS = (
     "5. mcp connection",
     "6. research summary",
 )
+
+_TOOL_CALL_RE = re.compile(
+    r'\{\s*"name"\s*:\s*"[^"]+"\s*,\s*"args?(uments?)?"', re.S)
+
+
+def classify_output(text: str) -> str:
+    """Classify a raw model response by shape (not quality).
+
+    Runs on the unwrapped document so a markdown-fenced file is judged
+    by its contents. TOOL_CALL requires zero recoverable sections plus
+    tool-call JSON shape — a partial document with code blocks never
+    counts as a tool call.
+    """
+    doc = _unwrap_document(text)
+    secs = _sections(doc)
+    n_sections = sum(1 for w in SECTION_HEADINGS if secs[w].strip())
+    if n_sections >= len(SECTION_HEADINGS):
+        return OUTPUT_COMPLETE
+    if n_sections > 0:
+        return OUTPUT_PARTIAL
+    stripped = doc.strip()
+    if not stripped:
+        return OUTPUT_EMPTY
+    if (_TOOL_CALL_RE.search(stripped)
+            or '"tool_calls"' in stripped or "'tool_calls'" in stripped):
+        return OUTPUT_TOOL_CALL
+    return OUTPUT_EMPTY
 
 
 def _resolve_temperature(temperature: float | None = None) -> float:
@@ -110,16 +165,21 @@ def complete(base_url: str, model: str, api_key: str, max_tokens: int,
              no_reasoning_effort: bool = False,
              reasoning_budget: int | None = 4096,
              backend: str = "llamacpp",
-             temperature: float | None = None) -> str:
+             temperature: float | None = None,
+             messages: list[dict] | None = None,
+             out_tag: str = "") -> str:
     url = base_url.rstrip("/") + "/chat/completions"
     # Sampling defaults are the scorecard protocol (greedy, temp 0).
     # Override via env for explicitly-labelled variants:
     # AIVA_ARCHIE_TEMP, AIVA_ARCHIE_TOP_P, AIVA_ARCHIE_TOP_K, AIVA_ARCHIE_MIN_P.
+    if messages is None:
+        messages = [{"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": PROMPT}]
     body = {"model": model,
             "temperature": _resolve_temperature(temperature),
             "top_p": float(os.environ.get("AIVA_ARCHIE_TOP_P", "1")),
             "max_tokens": max_tokens, "stream": True,
-            "messages": [{"role": "user", "content": PROMPT}]}
+            "messages": messages}
     if "AIVA_ARCHIE_TOP_K" in os.environ:
         body["top_k"] = int(os.environ["AIVA_ARCHIE_TOP_K"])
     if "AIVA_ARCHIE_MIN_P" in os.environ:
@@ -215,7 +275,7 @@ def complete(base_url: str, model: str, api_key: str, max_tokens: int,
     comp_tokens = (usage or {}).get("completion_tokens")
     decode_time = (elapsed - ttft) if (ttft is not None and elapsed > ttft) else None
     throughput = (round(comp_tokens / decode_time, 2) if (comp_tokens and decode_time) else None)
-    (out_dir / "generation.json").write_text(json.dumps({
+    (out_dir / (f"generation.{out_tag}.json" if out_tag else "generation.json")).write_text(json.dumps({
         "elapsed_s": elapsed, "ttft_s": (round(ttft, 4) if ttft is not None else None),
         "decode_time_s": (round(decode_time, 4) if decode_time is not None else None),
         "decode_tok_s": throughput,
@@ -229,7 +289,7 @@ def complete(base_url: str, model: str, api_key: str, max_tokens: int,
     # save any stripped thinking trace for diagnostics (not scored)
     think = msg.get("reasoning_content", "")
     if think:
-        (out_dir / "thinking.txt").write_text(think if isinstance(think, str) else json.dumps(think))
+        (out_dir / (f"thinking.{out_tag}.txt" if out_tag else "thinking.txt")).write_text(think if isinstance(think, str) else json.dumps(think))
         print(f"[diag] saved {len(think)} chars of reasoning_content", flush=True)
     return _unwrap_document(text)
 
@@ -473,7 +533,13 @@ def static_checks(md: str) -> list[dict]:
 
 
 def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
-    """Execute one independently-artifacted sample at a fixed temperature."""
+    """Execute one independently-artifacted sample at a fixed temperature.
+
+    If the first response collapses into a tool call (agentic-tuned
+    model in a single-turn document eval), one steer-retry is issued
+    with the model's own output in context. The retry's document is
+    scored; both attempts are recorded in the report.
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     print(f"[{label}] requesting {OUTPUT_NAME} from {a.model} at temp={temperature} ...", flush=True)
     started = time.perf_counter()
@@ -481,6 +547,26 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
                   a.request_timeout, out_dir, a.think_off,
                   a.reasoning_effort, a.no_reasoning_effort,
                   a.reasoning_budget, a.backend, temperature=temperature)
+    first_type = classify_output(md)
+    attempts = [{"output_type": first_type, "bytes": len(md), "retried_from": None}]
+    retried = False
+    if first_type == OUTPUT_TOOL_CALL:
+        retried = True
+        print(f"[{label}] tool-call collapse detected; issuing one steer-retry ...", flush=True)
+        retry_messages = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": PROMPT},
+            {"role": "assistant", "content": md},
+            {"role": "user", "content": STEER_PROMPT},
+        ]
+        md = complete(a.base_url, a.model, a.api_key, a.max_tokens,
+                      a.request_timeout, out_dir, a.think_off,
+                      a.reasoning_effort, a.no_reasoning_effort,
+                      a.reasoning_budget, a.backend, temperature=temperature,
+                      messages=retry_messages, out_tag="retry")
+        retry_type = classify_output(md)
+        attempts.append({"output_type": retry_type, "bytes": len(md),
+                         "retried_from": first_type})
     (out_dir / OUTPUT_NAME).write_text(md)
     checks = static_checks(md)
     passed = sum(1 for c in checks if c.get("ok") is True)
@@ -489,6 +575,8 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
     report = {"label": label, "model": a.model, "temperature": temperature,
               "bytes": len(md), "passed": passed, "total": len(checks),
               "failed": failed, "not_run": not_run, "checks": checks,
+              "output_type": attempts[-1]["output_type"],
+              "retried": retried, "attempts": attempts,
               "elapsed_s": time.perf_counter() - started,
               "visual_judge": None}
     (out_dir / f"{label}.checks.json").write_text(json.dumps(report, indent=2))
