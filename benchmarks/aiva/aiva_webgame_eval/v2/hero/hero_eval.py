@@ -314,11 +314,11 @@ def main():
     # v2 protocol defaults (see README.md): 32K ctx/output, reasoning 4096.
     ap.add_argument('--max-tokens', type=int, default=32768)
     ap.add_argument('--reasoning-budget', type=int, default=4096)
-    # Retest temperature: the model's Archie-determined optimum temp (the
+    # Sampling temperature: the model's Archie-determined optimum temp (the
     # winning sampling of the t0/t0.7/t1.0 pre-search). Default None keeps
     # the v2 baseline: env AIVA_ARCHIE_TEMP, else greedy 0.
     ap.add_argument('--temperature', type=float, default=None,
-                    help="sampling temperature for a retest at the model's Archie optimum temp")
+                    help="sampling temperature (128K finals standard: the model's Archie optimum temp)")
     ap.add_argument('--reasoning-effort', default='medium')
     ap.add_argument('--backend', choices=['llamacpp','rustingstrata'], default='llamacpp')
     ap.add_argument('--request-timeout', type=int, default=1800)

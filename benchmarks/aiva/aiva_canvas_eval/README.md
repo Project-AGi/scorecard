@@ -58,6 +58,8 @@ Useful flags: `--tier 1` (repeatable) to run one tier, `--limit N`,
 `--task T1-lighthouse` (repeatable) to select exact scene IDs,
 `--temperature` (default 0), `--judge-base-url`/`--judge-model` to add an
 optional multimodal judge that scores the rendered image against the brief.
+128K finals standard: single run at the model's Archie optimum temp — pass
+`--temperature` explicitly, since the runner default is greedy 0.
 When this scorecard checkout sits inside the AGi workspace, the harness finds
 the AGi source checkout automatically; set `AGI_REPO` when it is elsewhere.
 Rendering also requires a Console checkout at `AGI_REPO/console` containing

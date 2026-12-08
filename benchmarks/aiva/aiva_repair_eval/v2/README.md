@@ -9,6 +9,9 @@ Run: `repair_eval.py --base-url ... --model ... --backend ... --suite
 {archie,restaurant} --input <orig output dir> --turns 2 --label ... --output ...`
 (run `--help` for full flags). One generation per turn in `turnN/`, final
 artifact + `label.checks.json` (turns history, orig→final delta) at top level.
+Temperature: single run at the model's Archie optimum temp, supplied via
+`AIVA_ARCHIE_TEMP` (the runner takes the transport default and records no
+temperature in the artifact — the `t00`/`t07`/`t10` label tag is the record).
 
 Score: **recovery rate** (fail→full pass), partial credit as passed-count
 delta, cost as turns used + elapsed. A model that can't fix its own wiring

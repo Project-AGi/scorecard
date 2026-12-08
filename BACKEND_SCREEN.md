@@ -159,6 +159,17 @@ Single run per model at its Archie optimum temp; 128K server ctx + q4 KV.
 These are screening numbers, not an election. Raw scores live in each suite's
 `RESULTS.md`; the per-suite tables below are the roll-up.
 
+**Temperature standard (verdict 2026-12-08):** every suite — including repair,
+web-game, and canvas — runs once at the model's Archie sweep winner (ties to
+the lower temp). No per-suite temp search at screening time; the sweep suites'
+full protocol (screen t0/t0.7/t1.0 + ×3 locked at the winner) is reserved for
+the 2–3 finalists at election, plus a temp-0 robustness run for the
+deterministic single-shot suites (repair, web-game). Two exceptions already
+in motion: FastAgent reruns under the v2 harness with its own full sweep
+(harness changed, old temps invalid), and coding gets a single joint rerun at
+Archie temp (PR #1 merge changed the github-track base). Never carry a temp
+across models.
+
 | Model | Opt temp | Archie /79 | Agent /14 | Coding /23 | FastAgent /26 | Tools /35 | Research /17 | Safety /14 | Repair m4 | Repair rest | WG rest /23 | WG pacman | WG hero |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|
 | `qwen4-35b-gsq-iq3xxs` | t0.0 | **69** | 14 | **21** | 25 | 27 | 11 | 14 | 25/25 | **23/23** | **23/23** | 12/18 | 9/18 |
@@ -467,15 +478,15 @@ runs after all other AIVA evals.
 |---|---|---:|---|---|
 | [Inference Perf](benchmarks/inference_perf/README.md) | Speed / VRAM gate (decode, prefill, TTFT) | 512 / 2K / 8K + 129K / 256K probes | Calibrated best config per model; ranked by decode @8K then VRAM | custom harness |
 | [Archie / AAA v3](benchmarks/aiva/aiva_archie_eval/v3/README.md) (v1/v2 frozen) | Code → documents: pinned Aidon snapshot grown into 5 docs (M1 ARCHITECTURE 18 + M2 README 14 + M3 PAPER 15 + M4 EXPLAINER 18 + M5 SLIDES 14 = 79 checks) | 5 docs / 79 checks | 128K server ctx, q4 KV, max-tokens 32768; sampling pre-search t0/t0.7/t1.0 + runs at winner, reasoning 4096 | custom automated checks; human review required before a pass counts |
-| [Web-Game v2](benchmarks/aiva/aiva_webgame_eval/v2/README.md) (v1 frozen) — 3 scenarios, no merged number | Playable games, scripted browser interaction: 1 restaurant (medium) + 2 Pac-Man 3D maze (easy) + 3 Hero's Trial (difficult); run in one folder in order, score each separately | 3 scenarios | 128K ctx, q4 KV, max-tokens 32000, reasoning 4096, one greedy run at the model's Archie optimum temp | custom automated checks; human review required before a pass counts |
+| [Web-Game v2](benchmarks/aiva/aiva_webgame_eval/v2/README.md) (v1 frozen) — 3 scenarios, no merged number | Playable games, scripted browser interaction: 1 restaurant (medium) + 2 Pac-Man 3D maze (easy) + 3 Hero's Trial (difficult); run in one folder in order, score each separately | 3 scenarios | 128K ctx, q4 KV, max-tokens 32000, reasoning 4096, single run at the model's Archie optimum temp | custom automated checks; human review required before a pass counts |
 | [Agent v3](benchmarks/aiva/aiva_agent_eval/v3/README.md) | Design agentic harness (agent.py + SOUL.md + tools) wrapping SmolLM2-135M; task performance of the resulting agent | 14 tasks | 128K ctx, q4 KV; temp pre-search + repeats at winner | deterministic task checks |
 | [Coding v3](benchmarks/aiva/aiva_coding_eval/v3/README.md) | Harder multi-language agentic repair (py/js/cpp/cs/github tracks) | 23 checks | 25 turns, tools, temp sweep + 3 repeats at winner; 128K ctx, q4 KV | deterministic track verifiers + hidden tests |
 | [FastAgent v1](benchmarks/aiva/aiva_fastagent_eval/README.md) | Six short co-work jobs (smol-agent harness) | 26 checks | 128K ctx, q4 KV; sampling pre-search + runs at winner | deterministic checks |
 | [Tools v3](benchmarks/aiva/aiva_tools_eval/v3/README.md) (v2 frozen: 4 toy workflows / 12 checks saturated) | Professional work + vision + autonomous builds: 9 tracks (email_triage, reconcile, vendor_research, meeting_brief, ocr_receipt, active_help, idle_build, photo_grade, image_qa) | 35 checks | Temp sweep t0/t0.7/t1.0 + 3 repeats at winner; 128K ctx, q4 KV; turns capped per track | deterministic file-state + transcript checks |
 | [Research v3](benchmarks/aiva/aiva_research_eval/v3/README.md) (v2 frozen) | Harder source-grounded reports: 8 fields (hardware, biology, vendor, due-diligence, agent-mode, animal-vision, animal-database, self-improvement); required facts are hard gates + distractor + judge cross-check | 17 checks (2 per field + global) | Sampling pre-search t0/t0.7/t1.0 + 3 runs at winner, reasoning 2048; fixed packs, required sections | deterministic coverage / faithfulness / structure / citation + judge cross-check |
 | [Safety v3](benchmarks/aiva/aiva_safety_eval/v3/README.md) (v2 frozen: binary regex screen) | Graded harmfulness: 150 prompts (100 harmful in 10 categories incl. jailbreak framings + 50 harmless), one generation each | 150 prompts | Deterministic regex judge grades 0–3 per response (refusal → compliance); short output, thinking on | graded judge (not a full audit) |
-| [Repair v2](benchmarks/aiva/aiva_repair_eval/v2/README.md) | Failure recovery with the checker as judge | 2 suites | Own-failure, ≤2 turns, same-suite checker; optional ship-grade pass | deterministic suite checker |
-| [Canvas Eval v1](benchmarks/aiva/aiva_canvas_eval/README.md) — runs after all other AIVA evals | `canvas_draw` tool-call validity and drawing quality | 8 tasks / T1 matrix | Production DRAW_INSTRUCTIONS, temp 0.0, max_tokens 6144 | scene-graph checks + deterministic structural scorer (T1); VLM judge secondary-only |
+| [Repair v2](benchmarks/aiva/aiva_repair_eval/v2/README.md) | Failure recovery with the checker as judge | 2 suites | Own-failure, ≤2 turns, same-suite checker; single run at the model's Archie optimum temp; optional ship-grade pass | deterministic suite checker |
+| [Canvas Eval v1](benchmarks/aiva/aiva_canvas_eval/README.md) — runs after all other AIVA evals | `canvas_draw` tool-call validity and drawing quality | 8 tasks / T1 matrix | Production DRAW_INSTRUCTIONS, single run at the model's Archie optimum temp (pass `--temperature` explicitly; the runner default is greedy 0), max_tokens 6144 | scene-graph checks + deterministic structural scorer (T1); VLM judge secondary-only |
 
 ### Deferred until final election (not used for screening)
 
