@@ -145,5 +145,29 @@ class TestWaitPhase(unittest.TestCase):
         self.assertIn('"welcome"', page.last_expr)
 
 
+class TestSkippedAfterAbort(unittest.TestCase):
+    def test_no_missing_when_complete(self):
+        recorded = list(PACMAN.CANONICAL_BROWSER_CHECKS)
+        self.assertEqual(PACMAN._skipped_after_abort(recorded), [])
+
+    def test_early_abort_backfills_rest(self):
+        # qwen4-udq4kxl pacman 4/7 shape: scenario died at #start-game —
+        # everything downstream must come back failed-skipped.
+        recorded = ["welcome_state", "four_ghosts_and_dpad"]
+        missing = PACMAN._skipped_after_abort(recorded)
+        self.assertIn("start_game", missing)
+        self.assertIn("game_ends", missing)
+        self.assertNotIn("welcome_state", missing)
+
+    def test_skipped_never_includes_terminal_or_tail(self):
+        missing = PACMAN._skipped_after_abort([])
+        self.assertNotIn("browser_scenario_completed", missing)
+        self.assertNotIn("zero_browser_errors", missing)
+        self.assertNotIn("no_network_requests", missing)
+
+    def test_canonical_count(self):
+        self.assertEqual(len(PACMAN.CANONICAL_BROWSER_CHECKS), 14)
+
+
 if __name__ == "__main__":
     unittest.main()

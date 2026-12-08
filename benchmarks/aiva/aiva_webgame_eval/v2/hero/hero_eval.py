@@ -112,6 +112,40 @@ def static_checks(html):
         {'name': 'inline_style_script', 'ok': '<style' in html.lower() and '<script' in html.lower()},
     ]
 
+# Canonical middle-scenario checks (browser-only, in run order). Excludes
+# the two static checks (always recorded by the caller), the terminal
+# browser_scenario_completed marker (recorded on abort), and the two
+# finally-block checks (zero_browser_errors, no_network_requests — always
+# recorded). Used to backfill failed-skipped entries when the scenario
+# aborts mid-run, so the denominator stays constant across models.
+CANONICAL_BROWSER_CHECKS = (
+    "welcome_state",
+    "start_game",
+    "strong_enemy_blocks",
+    "hero_moves",
+    "chest_opens",
+    "dpad_moves_hero",
+    "attack_works",
+    "power_grows",
+    "pause_freezes_timers",
+    "resume",
+    "boss_or_win",
+    "game_ends",
+    "restart_resets",
+    "mobile_no_horizontal_overflow",
+)
+
+
+def _skipped_after_abort(recorded_names):
+    """Canonical browser checks missing after a mid-scenario abort.
+
+    Pure function (no browser needed) — unit-tested in
+    test_hero_checks.py.
+    """
+    seen = set(recorded_names)
+    return [n for n in CANONICAL_BROWSER_CHECKS if n not in seen]
+
+
 def browser_checks(path):
     from playwright.sync_api import sync_playwright
     checks, errors, network = [], [], []
@@ -298,6 +332,9 @@ def browser_checks(path):
             record('mobile_no_horizontal_overflow', page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
         except Exception as exc:
             record('browser_scenario_completed', False, str(exc)[:1200])
+            for name in _skipped_after_abort([c['name'] for c in checks]):
+                record(name, False,
+                       f'skipped: scenario aborted before this check ({str(exc)[:200]})')
         finally:
             record('zero_browser_errors', not errors, '; '.join(errors)[:1500])
             record('no_network_requests', not network, '; '.join(network)[:1500])
@@ -357,6 +394,15 @@ def main():
         checks += browser_checks(path)
     except Exception as exc:
         checks.append({'name':'browser_available','ok':False,'detail':str(exc)})
+    if any(c['name'] == 'browser_available' and not c.get('ok') for c in checks):
+        # The browser itself never launched (broken environment, not a
+        # model failure). Banking a partial score here once produced 2/3
+        # "results" that looked like model failures — abort loudly with no
+        # report instead, so a rerun in a healthy env is the only next step.
+        print('ABORT: browser unavailable, no score banked: ' +
+              next(c['detail'] for c in checks if c['name'] == 'browser_available'),
+              flush=True)
+        raise SystemExit(2)
     report = {'label':args.label,'model':args.model,'prompt_sha256':hashlib.sha256(PROMPT.encode()).hexdigest(),
               'settings':{'max_tokens':args.max_tokens,'reasoning_budget':args.reasoning_budget,
                           'reasoning_effort':args.reasoning_effort if args.backend == 'llamacpp' else None,

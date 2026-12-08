@@ -36,9 +36,20 @@ real review is performed. See the shared
 [preliminary screen review](../../AIVA_SCREEN_HUMAN_REVIEW.md) for how
 Archie and Web-Game together form the screen.
 
-Partial scores are never ranked against complete ones: a run that dies
-mid-scenario keeps only the checks it actually passed, so check
-`scenario_complete` in the checks file before quoting a number.
+Partial scores are never ranked against complete ones.
+
+When a scenario aborts mid-run, the checks it never reached are
+backfilled as failed `skipped:` entries (detail
+`skipped: scenario aborted before this check (...)`), so the denominator
+stays constant across models (restaurant: 24 total = 2 static + 19
+middle + terminal + 2 tail; pacman/hero: 19 total = 2 static + 14
+middle + terminal + 2 tail). Check `scenario_complete` in the checks
+file before quoting a number.
+
+If the browser itself never launched (broken environment), the runner
+prints `ABORT: browser unavailable, no score banked: ...`, exits with
+code 2, and writes no checks file — nothing is banked until a rerun in
+a healthy environment.
 
 ## Results
 

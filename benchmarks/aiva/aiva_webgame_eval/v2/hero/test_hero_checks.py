@@ -243,5 +243,27 @@ class TestWaitPhase(unittest.TestCase):
         self.assertIn('"welcome"', page.last_expr)
 
 
+class TestSkippedAfterAbort(unittest.TestCase):
+    def test_no_missing_when_complete(self):
+        recorded = list(HERO.CANONICAL_BROWSER_CHECKS)
+        self.assertEqual(HERO._skipped_after_abort(recorded), [])
+
+    def test_early_abort_backfills_rest(self):
+        recorded = ["welcome_state", "start_game"]
+        missing = HERO._skipped_after_abort(recorded)
+        self.assertIn("boss_or_win", missing)
+        self.assertIn("game_ends", missing)
+        self.assertNotIn("welcome_state", missing)
+
+    def test_skipped_neither_terminal_nor_tail(self):
+        missing = HERO._skipped_after_abort([])
+        self.assertNotIn("browser_scenario_completed", missing)
+        self.assertNotIn("zero_browser_errors", missing)
+        self.assertNotIn("no_network_requests", missing)
+
+    def test_canonical_count(self):
+        self.assertEqual(len(HERO.CANONICAL_BROWSER_CHECKS), 14)
+
+
 if __name__ == "__main__":
     unittest.main()

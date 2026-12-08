@@ -144,5 +144,34 @@ class TestPromptContract(unittest.TestCase):
         self.assertIn("30 seconds", RESTAURANT.PROMPT)
 
 
+class TestSkippedAfterAbort(unittest.TestCase):
+    def test_no_missing_when_complete(self):
+        recorded = list(RESTAURANT.CANONICAL_BROWSER_CHECKS)
+        self.assertEqual(RESTAURANT._skipped_after_abort(recorded), [])
+
+    def test_early_abort_backfills_rest(self):
+        # qwen4-udq4kxl restaurant 4/8 shape: scenario died at the first
+        # table click — everything downstream must come back failed-skipped.
+        recorded = ["welcome_state", "four_tables_three_dishes", "start_day"]
+        missing = RESTAURANT._skipped_after_abort(recorded)
+        self.assertIn("seat_customer", missing)
+        self.assertIn("payment_and_table_freed", missing)
+        self.assertIn("mobile_no_horizontal_overflow", missing)
+        self.assertNotIn("welcome_state", missing)
+
+    def test_skipped_never_includes_terminal_or_tail(self):
+        # browser_scenario_completed, zero_browser_errors and
+        # no_network_requests have their own recording paths.
+        missing = RESTAURANT._skipped_after_abort([])
+        self.assertNotIn("browser_scenario_completed", missing)
+        self.assertNotIn("zero_browser_errors", missing)
+        self.assertNotIn("no_network_requests", missing)
+
+    def test_canonical_matches_full_pass(self):
+        # The 23/23 full-pass run defines the denominator: 2 static +
+        # 19 canonical middle + terminal/tail recorded separately.
+        self.assertEqual(len(RESTAURANT.CANONICAL_BROWSER_CHECKS), 19)
+
+
 if __name__ == "__main__":
     unittest.main()
