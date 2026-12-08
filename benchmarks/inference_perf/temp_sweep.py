@@ -4,7 +4,7 @@
 Runs every Archie v3 milestone once at each temperature (default 0.0,
 0.7, 1.0), sums the M1-M5 pass counts per temp, and picks the winner
 (highest total; ties prefer the lower temperature — the same rule the
-M1 runner uses internally and v2_marathon.sh used). This is the sweep
+M1 runner uses internally). This is the sweep
 that produces the "opt-t00" / "opt-t07" labels in the finals: Web-Game
 then retests at the winner temp.
 
@@ -22,11 +22,11 @@ Finished runs are never overwritten (skip on re-run, so resume is just
 re-invoking).
 
 Examples:
-  temp_sweep.py --preset models/rustingstrata/agents-a1-apex.toml
-  temp_sweep.py --preset models/rustingstrata/qwen4-gsq.toml \\
+  temp_sweep.py --preset /home/oppa-ai/AGi/models/rustingstrata/agents-a1-apex.toml
+  temp_sweep.py --preset /home/oppa-ai/AGi/models/rustingstrata/qwen4-35b-gsq-iq3xxs.toml \\
       --chunk 4096 --spec-type ngram-mod --spec-ngram-size-n 6 --mtp 0 \\
       --kv q4 --device 0
-  temp_sweep.py --preset models/rustingstrata/cyber-tiel.toml --dry-run
+  temp_sweep.py --preset /home/oppa-ai/AGi/models/rustingstrata/cyber-tiel.toml --dry-run
 """
 from __future__ import annotations
 
@@ -61,14 +61,21 @@ def temp_str(temp: float) -> str:
 
 
 def run_milestone(milestone: str, runner: Path, base_url: str, model: str,
-                  label: str, out_dir: Path, backend: str, budget: int,
+                  label: str, out_root: Path, backend: str, budget: int,
                   temp: float) -> dict | None:
-    """Run one milestone once at a fixed temp; return its checks report."""
-    checks_path = out_dir / f"{label}.checks.json"
+    """Run one milestone once at a fixed temp; return its checks report.
+
+    The milestone runners write to ``--output <dir>/<label>/`` themselves, so
+    pass the sweep root as ``--output`` and look for the checks file one
+    level down. (Passing ``out_root / label`` would nest the label twice and
+    the completion check would never match.)
+    """
+    run_dir = out_root / label
+    checks_path = run_dir / f"{label}.checks.json"
     if checks_path.exists():
         calibrate.log(f"SKIP {label} (complete)")
         return json.loads(checks_path.read_text())
-    out_dir.mkdir(parents=True, exist_ok=True)
+    run_dir.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
     env["AIVA_ARCHIE_TEMP"] = str(temp)
     env["AIVA_ARCHIE_TOP_P"] = "1.0"
@@ -76,15 +83,16 @@ def run_milestone(milestone: str, runner: Path, base_url: str, model: str,
     env["AIVA_ARCHIE_MIN_P"] = "0"
     cmd = [PY, str(runner), "--base-url", base_url, "--model", model,
            "--backend", backend, "--reasoning-budget", str(budget),
-           "--label", label, "--output", str(out_dir), "--single-run"]
-    calibrate.log(f"run {label} (m{milestone} temp={temp})")
+           "--label", label, "--output", str(out_root), "--single-run"]
+    calibrate.log(f"run {label} ({milestone} temp={temp})")
     rc = subprocess.run(cmd, env=env, capture_output=True, text=True)
-    if rc.returncode != 0:
-        calibrate.log(f"  {label} rc={rc.returncode} (see {out_dir})")
-        (out_dir / "stderr.log").write_text(rc.stderr[-4000:])
-        (out_dir / "stdout.log").write_text(rc.stdout[-4000:])
     if checks_path.exists():
+        # Milestone runners exit non-zero when any check fails (their
+        # diagnostic convention); the checks file is the real result.
         return json.loads(checks_path.read_text())
+    calibrate.log(f"  {label} rc={rc.returncode} (see {run_dir})")
+    (run_dir / "stderr.log").write_text(rc.stderr[-4000:])
+    (run_dir / "stdout.log").write_text(rc.stdout[-4000:])
     calibrate.log(f"  {label}: no checks.json produced")
     return None
 
@@ -118,6 +126,9 @@ def main() -> None:
     ap.add_argument("--draft-model", default=None)
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
+    # Resolve to an absolute path: calibrate.server_cmd only rewrites the
+    # preset into its container path when it is an absolute host path.
+    args.preset = str(Path(args.preset).resolve())
 
     calibrate.SCRIPTS.mkdir(parents=True, exist_ok=True)
     model_alias = calibrate.alias_from_preset(args.preset)
@@ -166,7 +177,7 @@ def main() -> None:
                 label = f"{label_prefix}-t{temp_str(temp)}-{n}"
                 report = run_milestone(
                     n, runner, calibrate.BASE, model_alias, label,
-                    out_root / label, args.backend, args.budget, temp)
+                    out_root, args.backend, args.budget, temp)
                 if report is None:
                     detail[n] = None
                     continue

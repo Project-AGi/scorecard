@@ -14,11 +14,11 @@ Finished labels are never overwritten (skip on re-run, so resume is just
 re-invoking).
 
 Examples:
-  long_context_test.py --preset models/rustingstrata/agents-a1-apex.toml
-  long_context_test.py --preset models/rustingstrata/qwen4-gsq.toml \\
+  long_context_test.py --preset /home/oppa-ai/AGi/models/rustingstrata/agents-a1-apex.toml
+  long_context_test.py --preset /home/oppa-ai/AGi/models/rustingstrata/qwen4-35b-gsq-iq3xxs.toml \\
       --chunk 4096 --spec-type ngram-mod --spec-ngram-size-n 6 --mtp 0 \\
       --kv q4 --device 0 --ctx-values 16384 131072 262144
-  long_context_test.py --preset models/rustingstrata/cyber-tiel.toml --dry-run
+  long_context_test.py --preset /home/oppa-ai/AGi/models/rustingstrata/cyber-tiel.toml --dry-run
 """
 from __future__ import annotations
 
@@ -46,11 +46,15 @@ def read_longctx(label: str):
         tgt = group.get("target_prompt_tokens")
         dec = group.get("server_decode_tps", {})
         pre = group.get("server_prefill_tps", {})
-        ttft = group.get("ttft_s", {})
+        # inference_perf.py writes TTFT in milliseconds (ttft_ms); convert to
+        # seconds to match the printed column and the calibration reports.
+        ttft_ms = group.get("ttft_ms", {})
+        ttft_median_ms = ttft_ms.get("median")
         out[tgt] = {
             "decode_median": dec.get("median"),
             "prefill_median": pre.get("median"),
-            "ttft_median": ttft.get("median"),
+            "ttft_median_s": (ttft_median_ms / 1000.0
+                              if ttft_median_ms is not None else None),
             "successful": group.get("successful"),
             "failed": group.get("failed"),
         }
@@ -83,6 +87,9 @@ def main() -> None:
     ap.add_argument("--draft-model", default=None)
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
+    # Resolve to an absolute path: calibrate.server_cmd only rewrites the
+    # preset into its container path when it is an absolute host path.
+    args.preset = str(Path(args.preset).resolve())
 
     calibrate.SCRIPTS.mkdir(parents=True, exist_ok=True)
     model_alias = calibrate.alias_from_preset(args.preset)
@@ -142,7 +149,7 @@ def main() -> None:
         row = (table.get(ctx) or {}).get(tgt) or {}
         dec = row.get("decode_median")
         pre = row.get("prefill_median")
-        tt = row.get("ttft_median")
+        tt = row.get("ttft_median_s")
         print(f"{ctx:>8} "
               f"{f'{dec:.1f}' if dec is not None else '-':>10} "
               f"{f'{pre:.1f}' if pre is not None else '-':>10} "
