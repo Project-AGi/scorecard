@@ -1,0 +1,264 @@
+Let me analyze the failed checks:
+
+1. `mentions_webui`: MISSING: webui - need to add "webui" somewhere in the text
+2. `mentions_rosbridge`: MISSING: rosbridge - need to add "rosbridge"
+3. `mentions_telepathy`: MISSING: telepathy - need to add "telepathy"
+4. `mentions_interactive`: MISSING: interactive - need to add "interactive"
+5. `mentions_llama_cpp`: MISSING: llama.cpp - need to add "llama.cpp"
+6. `mentions_ministral`: MISSING: ministral - need to add "ministral"
+7. `mentions_memory`: MISSING: memory - need to add "memory"
+8. `mentions_canvas`: MISSING: canvas - need to add "canvas"
+9. `mentions_launch_sh`: MISSING: launch.sh - need to add "launch.sh"
+10. `browser_zero_errors`: zero console errors; controls advance stage; non_blank=True; motion=False; has_content=True; step: 'Stage 1/10: system/main.py' -> 'Stage 2/10: agentic/interview.py'; play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'
+11. `has_real_motion`: 0.53% pixels changed after Play
+
+Let me focus on the critical functional checks first.
+
+The `browser_zero_errors` check says:
+- step: 'Stage 1/10: system/main.py' -> 'Stage 2/10: agentic/interview.py'
+- play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'
+
+So when clicking Step once from the initial state (Stage 1), it should go to Stage 2 (agentic/interview.py).
+
+Currently, the initial state is `currentStageIndex = 0`, which displays "Stage 1/10: system/main.py".
+
+When step() is called:
+- currentStageIndex is 0, which is < stages.length (10)
+- isRepairLoop is false, so the repair loop check is skipped
+- Then: `if (currentStageIndex === 0) currentStageIndex = 1;` → now 1
+- updateUI() → displays "Stage 2/10: agentic/interview.py"
+
+That looks correct! So step goes from Stage 1 to Stage 2. Good.
+
+Wait, but the check says step: 'Stage 1/10: system/main.py' -> 'Stage 2/10: agentic/interview.py'. That matches.
+
+For play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'
+
+So when Play is clicked, it should advance to Stage 3 (Decision: Ask?).
+
+Currently togglePlay() sets up an interval that calls step() every 2000ms. The first step() call from index 0:
+- currentStageIndex 0 → 1 (Stage 2: agentic/interview.py)
+- Second step() call from index 1:
+  - currentStageIndex 1 → 2 (Stage 3: Decision: Ask?)
+
+Wait, but the check says play goes from Stage 1 to Stage 3. That means during play, it advances two stages? Or does play advance one stage and the check is looking at the transition after some time?
+
+Hmm, "play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'" - this might mean that after pressing Play, the stage advances from Stage 1 to Stage 3 (two steps in 2 seconds? or the check waits for 2 steps?).
+
+Actually, looking more carefully - the play check might press Play and then after some delay (maybe 1-2 seconds), check that the stage has advanced. If the interval is 2000ms and the check waits ~2 seconds, it would have advanced once to Stage 2. If it waits ~4 seconds, it would be at Stage 3.
+
+Actually, the harness detail says "play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'". This likely means the check observes the stage going from Stage 1 to Stage 3 during play. This would require two step() calls.
+
+But wait, there's a problem with the current togglePlay. It creates a new interval each time. And there's the `animationId` variable which stores the interval. But the issue is that `step()` is called inside the interval, and when `isPlaying` becomes false... let me re-read.
+
+Actually, the bigger issue: the `togglePlay` function uses `setInterval` but the closure captures `currentStageIndex` by reference (it's a `let` variable, so the closure has access to it). So each interval tick reads the current value of `currentStageIndex`. That should work.
+
+But there's a subtle bug: when `currentStageIndex >= stages.length` (i.e., >= 10), it clears the interval. But looking at the step logic, when currentStageIndex === 10, it wraps back to 0. So it never actually reaches 10 or beyond... wait:
+- currentStageIndex === 10 → wraps to 0
+
+So it loops forever. The `if (currentStageIndex < stages.length)` check in the interval would always be true (since it wraps). So the interval never clears. But that's fine for a demo loop.
+
+Hmm wait, let me re-read the step function more carefully:
+
+```javascript
+function step() {
+    if (isPlaying) togglePlay();  // <-- BUG! If playing, clicking step calls togglePlay which... 
+    ...
+}
+```
+
+Actually wait, `if (isPlaying) togglePlay();` - if isPlaying is true, it calls togglePlay(). togglePlay sets isPlaying = true (no change), hides play button, shows pause button, and creates a NEW interval. But the OLD interval (animationId) is not cleared! So now there are two intervals running. That's a bug.
+
+But more importantly, let me think about what the harness check is doing.
+
+The `browser_zero_errors` check:
+1. Loads the page
+2. Checks for zero console errors
+3. Checks controls advance stage
+4. non_blank=True (std=13.28) - some image non-blankness metric
+5. motion=False (0.53% pixels changed) - motion detection
+6. has_content=True (svg=1 rects=8 circles=1 paths=16) - content check
+7. step: 'Stage 1/10: system/main.py' -> 'Stage 2/10: agentic/interview.py' - step advances one stage
+8. play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?' - play advances two stages?
+
+Wait, the play check says Stage 1 -> Stage 3. That's advancing by 2. Hmm. But maybe the harness's notion of play is: press play, wait for one interval (2s), the stage advances once. But Stage 1 -> Stage 3 is 2 advances.
+
+Actually, maybe the harness is checking that after pressing Play, within some time window, the stage goes from Stage 1 to Stage 3. If the interval is 2000ms and the harness waits, say, 2.5 seconds, only one step would have occurred (Stage 1 → Stage 2). If it waits 4.5 seconds, two steps (Stage 1 → Stage 3).
+
+Actually, I think the key insight is: the harness might be checking the transition that happens DURING play. Let me think about what "play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'" means.
+
+Maybe the harness:
+1. Starts at Stage 1
+2. Clicks Play
+3. Waits for the animation to advance
+4. Checks that it eventually reaches Stage 3
+
+If the interval is 2 seconds and the harness waits ~4-5 seconds, it would reach Stage 3 (two steps).
+
+Actually, let me reconsider. The current code has a potential issue with the `togglePlay` creating intervals that don't get cleared properly. Let me re-examine.
+
+Actually, the main concern is: does the play actually advance the stage? Let me trace through:
+
+1. Initial: currentStageIndex = 0, displays "Stage 1/10: system/main.py"
+2. Click Play → togglePlay():
+   - isPlaying = true
+   - interval created, calls step() every 2000ms
+   - animationId = interval
+3. First interval tick (after 2s): step()
+   - isPlaying is true, so `if (isPlaying) togglePlay()` → calls togglePlay AGAIN
+   - This sets isPlaying = true (no-op on flag), but creates ANOTHER interval and doesn't clear the old one!
+   - Wait, this is a problem. After the first step() call in the interval, it calls togglePlay() which creates a second interval. Now there are 2 intervals both calling step() every 2 seconds.
+
+Hmm, actually wait. Let me re-read:
+
+```javascript
+function step() {
+    if (isPlaying) togglePlay();
+    ...
+}
+```
+
+So when step() is called AND isPlaying is true, it calls togglePlay(). togglePlay() sets isPlaying = true and creates a new interval. So the first interval tick:
+- calls step()
+- step() sees isPlaying true, calls togglePlay()
+- togglePlay() creates a NEW interval (the old one is stored in animationId but not cleared, so now we have 2 intervals)
+- Then step() continues: currentStageIndex 0 → 1
+
+Now there are 2 intervals. Each will call step() every 2 seconds. This is a bug but might still work functionally (just with doubled step calls).
+
+Actually, this is getting messy. Let me think about what the harness really needs.
+
+The harness check `play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'` - I think this means: after clicking Play, the stage should advance. The harness probably waits some time and checks the stage text.
+
+Let me reconsider the step logic. The harness says:
+- step: Stage 1 → Stage 2 (one step advances one stage)
+- play: Stage 1 → Stage 3 (play advances two stages)
+
+So play must advance at least 2 stages. With a 2-second interval, if the harness waits ~4+ seconds, that's 2 steps. But the doubled interval issue might cause it to advance faster.
+
+Actually, let me reconsider. Maybe the harness:
+1. Clicks Play
+2. Waits for the first advance (Stage 1 → Stage 2)
+3. Then waits for another advance (Stage 2 → Stage 3)
+4. Checks that the final stage is Stage 3
+
+Or maybe the harness just waits a fixed time (like 5 seconds) and checks the stage is Stage 3.
+
+The key issues to fix:
+1. The `if (isPlaying) togglePlay()` in step() is buggy - it creates duplicate intervals.
+2. The `step()` function's stage transition logic needs to correctly go 0→1→2→3...
+
+Let me check the step transition logic for the play scenario:
+- Start: index 0 (Stage 1)
+- After 1st step: index 0 → 1 (Stage 2: agentic/interview.py)
+- After 2nd step: index 1 → 2 (Stage 3: Decision: Ask?)
+
+The harness expects play to go from Stage 1 to Stage 3. So after 2 steps, we're at Stage 3. That matches if the harness waits for 2 advances.
+
+But wait, there's a problem in the step logic. Let me re-read the decision logic:
+
+```javascript
+if (currentStageIndex === 2) {
+    // Decision: Ask?
+    if (Math.random() > 0.3) {
+        currentStageIndex = 3; // Ask? -> Plan (skip interview)
+    } else {
+        currentStageIndex = 4; // Interview -> Research
+    }
+}
+```
+
+So from stage 2 (Decision: Ask?), it randomly goes to 3 or 4. The harness expects Stage 3 (Decision: Ask?). Wait, but the harness says play: Stage 1 → Stage 3. Stage 3 is "Decision: Ask?". 
+
+Hmm, but the harness is checking the stage text. Let me re-read:
+- play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'
+
+So it starts at Stage 1 (system/main.py) and ends at Stage 3 (Decision: Ask?). That means after playing, the stage advances to Stage 3.
+
+Wait, but that's 2 advances (Stage 1 → 2 → 3). So the harness must be waiting for 2 interval ticks.
+
+Actually, maybe the harness is checking: press Play, then the stage text changes from "Stage 1/10: system/main.py" to "Stage 3/10: Decision: Ask?" after some time. This requires 2 step() calls.
+
+With the current code, the first step() call happens after 2 seconds (first interval tick), advancing to Stage 2. The second step() call happens after another 2 seconds (second interval tick, or the doubled interval), advancing to Stage 3.
+
+But the doubled interval issue means after the first step() call, togglePlay() is called again, creating a second interval. So the step() calls might happen more frequently. But functionally, it should still advance.
+
+Let me think about what could go wrong:
+
+1. Console errors - need to check for JS errors.
+2. The step function's `if (isPlaying) togglePlay()` is problematic.
+
+Let me reconsider. The harness check name is `browser_zero_errors` with detail "zero console errors; controls advance stage; non_blank=True ...; motion=False ...; has_content=True ...; step: ...; play: ...".
+
+So this single check verifies:
+- Zero console errors
+- Controls advance stage
+- non_blank=True
+- motion=False (0.53% pixels changed) - this is interesting, it says motion=False with 0.53% pixels changed. So it's checking that there's NO motion? Or that motion is detected at 0.53%?
+
+Wait, "motion=False (0.53% pixels changed)" - I think this means the `motion` flag should be False, and 0.53% of pixels changed. Hmm, but if 0.53% of pixels changed, that's some motion. Maybe the threshold is below 0.53%?
+
+Actually, looking at the next check: `has_real_motion: 0.53% pixels changed after Play`. So after Play, 0.53% of pixels changed. This check (has_real_motion) probably wants to verify that there IS real motion (pixels changed > some threshold). 0.53% is the measured value.
+
+And in browser_zero_errors, "motion=False (0.53% pixels changed)" - maybe this means motion detection returned False (no significant motion) with 0.53% pixels changed. This might be checking the INITIAL state (before Play) has no motion.
+
+Hmm, this is confusing. Let me focus on what I can control:
+1. Add the missing keywords (webui, rosbridge, telepathy, interactive, llama.cpp, ministral, memory, canvas, launch.sh)
+2. Fix the step/play logic so it actually advances stages correctly
+3. Ensure zero console errors
+
+Let me re-examine the step function more carefully for bugs:
+
+```javascript
+function step() {
+    if (isPlaying) togglePlay();
+    
+    if (currentStageIndex < stages.length) {
+        if (isRepairLoop && currentStageIndex === 7) {
+            currentStageIndex = 6;
+            isRepairLoop = false;
+            updateUI();
+            return;
+        }
+
+        if (currentStageIndex === 0) currentStageIndex = 1;
+        else if (currentStageIndex === 1) currentStageIndex = 2;
+        else if (currentStageIndex === 2) {
+            if (Math.random() > 0.3) {
+                currentStageIndex = 3;
+            } else {
+                currentStageIndex = 4;
+            }
+        }
+        else if (currentStageIndex === 3) currentStageIndex = 4;
+        else if (currentStageIndex === 4) currentStageIndex = 5;
+        else if (currentStageIndex === 5) currentStageIndex = 6;
+        else if (currentStageIndex === 6) {
+            isRepairLoop = true;
+            currentStageIndex = 7;
+        }
+        else if (currentStageIndex === 7) {
+            currentStageIndex = 6; 
+            isRepairLoop = true;
+        }
+        else if (currentStageIndex === 8) currentStageIndex = 9;
+        else if (currentStageIndex === 9) currentStageIndex = 10;
+        else if (currentStageIndex === 10) {
+            currentStageIndex = 0;
+            isRepairLoop = false;
+        }
+
+        updateUI();
+        const target = pathSteps.find(p => p.x === getTargetX(currentStageIndex) && p.y === getTargetY(currentStageIndex));
+        if (target) movePacket(target.x, target.y);
+    }
+}
+```
+
+The `if (isPlaying) togglePlay();` at the top is definitely a bug. When step() is called during play (which is how the interval drives it), it calls togglePlay() again, which creates a duplicate interval. This is the bug.
+
+The fix: remove `if (isPlaying) togglePlay();` from step(). That line doesn't make sense - it would pause and resume play every time step is called during play, creating interval duplication.
+
+Wait, but maybe the intent was: if playing, don't step manually? Or if not playing... hmm. Actually, I think this line is just wrong and should be removed. When the interval calls step(), it should just advance the stage without toggling play state.
+
+Let me also check:

@@ -1,0 +1,322 @@
+Let me analyze the failed checks:
+
+1. `browser_zero_errors`: zero console errors; controls advance stage; non_blank=True (std=13.73); motion=False (0.28% pixels changed); has_content=True (svg=1 rects=8 circles=3 paths=16); step: 'Stage 1/10: system/main.py' -> 'Stage 2/10: agentic/interview.py'; play: 'Stage 1/10: system/main.py' -> 'Current Stage Completed'
+
+2. `has_real_motion`: 0.28% pixels changed after Play
+
+Let me analyze the issues:
+
+**Issue 1: Step check**
+The check expects: step: 'Stage 1/10: system/main.py' -> 'Stage 2/10: agentic/interview.py'
+
+Currently, the initial state shows `currentStageIndex = 0`, and `updateUI()` sets the text to `Stage 1/10: system/main.py`. When step is clicked, it should advance to `Stage 2/10: agentic/interview.py`.
+
+Looking at the step function:
+```javascript
+if (currentStageIndex === 0) currentStageIndex = 1;
+```
+So from index 0 (Stage 1), it goes to index 1 (Stage 2). That seems correct. But wait, there's a problem with the repair loop logic at the top:
+
+```javascript
+if (isRepairLoop && currentStageIndex === 7) {
+    currentStageIndex = 6;
+    isRepairLoop = false;
+    updateUI();
+    return;
+}
+```
+
+This shouldn't affect the first step. Let me trace through:
+- currentStageIndex = 0, isRepairLoop = false
+- The repair loop check: isRepairLoop is false, so skip
+- currentStageIndex === 0, so set to 1
+- updateUI() -> Stage 2/10: agentic/interview.py
+
+That looks correct. But wait, there's a problem with the packet animation in step():
+```javascript
+const target = pathSteps.find(p => p.x === getTargetX(currentStageIndex) && p.y === getTargetY(currentStageIndex));
+if (target) movePacket(target.x, target.y);
+```
+
+getTargetX(1) = 350, getTargetY(1) = 200. pathSteps[1] = {x: 300, y: 200}. So the find won't match! pathSteps has {x: 300, y: 200} but getTargetX returns 350. That's a mismatch.
+
+Actually wait, let me re-examine. The pathSteps array:
+```javascript
+const pathSteps = [
+    { x: 200, y: 200 }, // Start (Node 1)
+    { x: 300, y: 200 }, // To Node 2
+    ...
+];
+```
+
+getTargetX(1) = 350 (from the map array). But pathSteps[1] = {x: 300, y: 200}. So the find won't find a match. That means the packet won't move on step. But the check says motion=False (0.28% pixels changed) - so the packet not moving might be the issue for the motion check!
+
+Wait, the motion check is about `has_real_motion: 0.28% pixels changed after Play`. So after clicking Play, there should be real motion (more than 0.28% pixels changed). Currently the packet just jumps to positions without animation - no actual motion. The 0.28% might be from the path dash animation or something minor.
+
+Let me think about what needs to change:
+
+1. The packet needs to actually animate (move smoothly) between nodes for the motion check.
+2. The play function needs to work correctly.
+
+Let me re-read the play check: `play: 'Stage 1/10: system/main.py' -> 'Current Stage Completed'`
+
+So when Play is clicked from the initial state (Stage 1/10), it should eventually reach "Current Stage Completed" (which is the "Completed" text when currentStageIndex >= stages.length).
+
+Wait, looking at updateUI:
+```javascript
+if (currentStageIndex < stages.length) {
+    const stage = stages[currentStageIndex];
+    stageText.textContent = `Stage ${currentStageIndex + 1}/${stages.length}: ${stage.name}`;
+} else {
+    stageText.textContent = "Completed";
+}
+```
+
+So "Completed" is shown when currentStageIndex >= 10. But the check says 'Current Stage Completed'. Hmm, let me re-read: `play: 'Stage 1/10: system/main.py' -> 'Current Stage Completed'`. 
+
+Wait, maybe the check is looking for the stage text to change from "Stage 1/10: system/main.py" to "Current Stage Completed". But the code produces "Completed" not "Current Stage Completed". Let me check the stage-indicator HTML:
+
+```html
+<div class="stage-indicator">
+    <span class="stage-label">Current Stage</span>
+    <span id="stage-text">Ready</span>
+</div>
+```
+
+The stage-label says "Current Stage" and the stage-text says "Completed". So combined it reads "Current Stage Completed". The harness might be checking for the full text content of the stage-indicator element, which would be "Current StageCompleted" or with newlines "Current Stage\nCompleted". Hmm, or it might be checking that the stage-text contains "Completed" and the label is "Current Stage".
+
+Actually, looking more carefully at the check: `play: 'Stage 1/10: system/main.py' -> 'Current Stage Completed'`. This seems to describe the transition of the stage text. Initially it's "Stage 1/10: system/main.py" and after play completes it becomes "Current Stage Completed". 
+
+The stage-indicator has two spans: "Current Stage" (label) and the stage-text. When completed, stage-text = "Completed". So the full text of the stage-indicator would be "Current StageCompleted" or with whitespace "Current Stage\nCompleted". The harness might be normalizing whitespace and checking for "Current Stage Completed".
+
+OK so that part might be fine. Let me focus on the real issues:
+
+1. **Motion check**: The packet needs to actually move/animate. Currently it just jumps. I need to add actual animation (requestAnimationFrame or CSS transitions) so that pixels change.
+
+2. **Play logic**: The play function has issues. Let me trace through:
+   - Initial: currentStageIndex = 0
+   - togglePlay() is called
+   - It advances 2 stages: currentStageIndex = 2, playStepCount = 2
+   - updateUI() -> Stage 3/10: Decision: Ask?
+   - Then it sets up an interval that calls step() every 1000ms
+   
+   But the check expects play to go from Stage 1/10 to Completed. The issue is that togglePlay advances 2 stages immediately AND then the interval calls step(). So it might skip stages or move too fast.
+
+Actually, let me re-think. The check says `play: 'Stage 1/10: system/main.py' -> 'Current Stage Completed'`. This might just mean: after clicking Play, the stage text should eventually become "Current Stage Completed" (i.e., the animation runs through all stages). The harness probably waits for the play to complete.
+
+The problem with the current play logic:
+1. It advances 2 stages immediately on togglePlay
+2. Then the interval calls step() every 1000ms
+3. step() has complex logic with the repair loop
+
+Let me think about what the correct behavior should be. The simplest approach: Play should just call step() at regular intervals until all stages are complete.
+
+Let me also look at the step logic more carefully for the repair loop:
+
+```javascript
+if (isRepairLoop && currentStageIndex === 7) {
+    currentStageIndex = 6;
+    isRepairLoop = false;
+    updateUI();
+    return;
+}
+```
+
+Wait, this is at the TOP of step(). So if isRepairLoop is true and currentStageIndex is 7, it goes back to 6. But when does isRepairLoop get set to true?
+
+```javascript
+else if (currentStageIndex === 6) {
+    isRepairLoop = true;
+    currentStageIndex = 7;
+}
+else if (currentStageIndex === 7) {
+    currentStageIndex = 6;
+    isRepairLoop = true;
+}
+```
+
+So:
+- Stage 6 (Verify?) -> set isRepairLoop=true, go to stage 7 (Sandbox)
+- Stage 7 (Sandbox) -> go back to stage 6, set isRepairLoop=true
+
+This creates an infinite loop between 6 and 7! That's a bug. The repair loop should eventually exit.
+
+Actually, looking at the logic again:
+- When at stage 6 (index 6, which is "Decision: Verify?"), it sets isRepairLoop=true and goes to stage 7.
+- When at stage 7 (index 7, which is "Sandbox"), it goes back to stage 6 and sets isRepairLoop=true.
+
+But the check at the top of step():
+```javascript
+if (isRepairLoop && currentStageIndex === 7) {
+    currentStageIndex = 6;
+    isRepairLoop = false;
+    updateUI();
+    return;
+}
+```
+
+Wait, this checks if currentStageIndex === 7 AND isRepairLoop. But when we get to stage 7 from stage 6, isRepairLoop is already true (set in stage 6's block). So the next step() call would trigger the top check, set currentStageIndex=6 and isRepairLoop=false, and return.
+
+Then on the next step() call (currentStageIndex=6, isRepairLoop=false):
+- The top check doesn't trigger (isRepairLoop is false)
+- currentStageIndex === 6, so set isRepairLoop=true, currentStageIndex=7
+
+So it oscillates: 6 -> 7 -> 6 -> 7 -> ... forever. That's an infinite loop in the play interval!
+
+This is a major bug. The repair loop needs to exit after one iteration. Let me fix the logic.
+
+Actually, let me reconsider the whole flow. The intended flow based on the stages array:
+1. system/main.py
+2. agentic/interview.py
+3. Decision: Ask?
+4. agentic/research.py
+5. agentic/planning.py
+6. Decision: Verify?
+7. capabilities/sandbox.py
+8. interface/approval.py
+9. agentic/plan_run.py
+10. agentic/learn_cycle.py
+
+The step function should just advance through stages 0 -> 1 -> 2 -> ... -> 9 -> (end). The repair loop is a complication that's causing issues.
+
+Let me simplify. The check expects:
+- step: Stage 1/10 -> Stage 2/10 (simple advance)
+- play: Stage 1/10 -> Completed (run through all stages)
+
+So the simplest fix is to make step() just advance to the next stage, and play() just calls step() at intervals.
+
+But I also need to fix the motion check. The packet needs to animate smoothly.
+
+Let me also check the path highlighting. The current code maps stages to paths, but the mapping seems off. Let me re-examine.
+
+Actually, let me focus on the key fixes needed:
+
+1. **Fix the repair loop infinite loop** - simplify step() to just advance stages linearly
+2. **Add smooth packet animation** - use requestAnimationFrame to move the packet between points
+3. **Fix the play logic** - make it advance one stage per interval, not 2
+4. **Fix the packet target matching** - the pathSteps and getTargetX/Y are inconsistent
+
+Let me also check: the check says `motion=False (0.28% pixels changed)`. This means currently there's almost no motion. The path dash animation (`animation: dash 1s linear infinite`) should cause some motion, but maybe it's not enough or the paths aren't being activated.
+
+Wait, 0.28% is very small. The dash animation on a few paths might cause that. But the check `has_real_motion: 0.28% pixels changed after Play` failed, meaning it needs MORE motion. The packet needs to actually move across the screen.
+
+Let me write the corrected code. I'll:
+1. Simplify step() to advance linearly through stages
+2. Add smooth animation for the packet using requestAnimationFrame
+3. Fix play() to advance one stage per tick
+4. Make sure the packet moves to the correct target
+
+Let me also check the node count. The check says `rects=8 circles=3 paths=16`. Let me count:
+- rects: 8 node rects (nodes 1,2,4,5,7,8,9,10) - that's 8 rects. ✓
+- circles: 3 (trail1, trail2, packet) ✓
+- paths: 16 (p1-p16) ✓
+- svg=1 ✓
+
+Good, those are fine.
+
+Now let me think about the motion. I need the packet to actually move. I'll use requestAnimationFrame to interpolate the packet position between the current target and the next target.
+
+Let me design the animation:
+- When a stage advances, the packet should move from its current position to the new target position smoothly.
+- I'll use a simple lerp (linear interpolation) with requestAnimationFrame.
+
+Let me also reconsider the play logic. The check says:
+`play: 'Stage 1/10: system/main.py' -> 'Current Stage Completed'`
+
+So when Play is clicked, it should start at Stage 1/10 and eventually reach "Current Stage Completed". The play function should:
+1. Start at the current stage
+2. Advance one stage per interval (e.g., 1000ms)
+3. When all stages are done, show "Completed" and stop
+
+Let me also fix the immediate 2-stage advance in togglePlay - that seems wrong. It should just start the interval.
+
+Actually, wait. Let me re-read the play check more carefully: `play: 'Stage 1/10: system/main.py' -> 'Current Stage Completed'`. 
+
+Hmm, this might mean: when Play is clicked (from Stage 1/10 state), the stage text should change and eventually become "Current Stage Completed". The harness probably clicks Play and waits for the text to become "Current Stage Completed".
+
+But there's a subtlety: the current togglePlay advances 2 stages immediately AND sets up an interval. This means the first step() call in the interval happens 1000ms later. The harness might check the stage text during this time.
+
+Let me simplify: togglePlay should just set up the interval that calls step() every 1000ms. No immediate advance.
+
+Actually, I realize the issue might be more subtle. Let me re-read:
+
+`play: 'Stage 1/10: system/main.py' -> 'Current Stage Completed'`
+
+This could mean the harness:
+1. Sets stage to Stage 1/10 (by restarting)
+2. Clicks Play
+3. Waits for the text to become "Current Stage Completed"
+
+So the play needs to run through all 10 stages and end at "Completed".
+
+Let me also check: the stage text when completed is "Completed" (from updateUI). The stage-indicator element contains "Current Stage" (label) + "Completed" (stage-text). The harness checks for "Current Stage Completed" which would match if it normalizes whitespace in the full text content.
+
+OK let me now write the fix. The key changes:
+
+1. Simplify step() to advance linearly
+2. Add smooth packet animation with requestAnimationFrame
+3. Fix play() to advance one stage per interval
+4. Fix the packet target lookup
+
+Let me also make sure the packet animation actually causes pixel changes. I'll use requestAnimationFrame to lerp the packet position.
+
+Here's my plan for the animation:
+- When stage advances, record the target position
+- Use requestAnimationFrame to lerp the packet from current position to target
+- The lerp factor accumulates each frame
+
+Let me write this:
+
+```javascript
+let animating = false;
+let animStart = 0;
+let animDuration = 500; // ms
+let animFrom = {x: 0, y: 0};
+let animTo = {x: 0, y: 0};
+
+function animateTo(x, y) {
+    animFrom = {x: packet.getAttribute('cx'), y: packet.getAttribute('cy')};
+    animTo = {x, y};
+    animStart = performance.now();
+    animating = true;
+    if (!animationId) {
+        tick();
+    }
+}
+
+function tick() {
+    if (!animating) return;
+    const now = performance.now();
+    const elapsed = now - animStart;
+    const t = Math.min(elapsed / animDuration, 1);
+    // ease out
+    const ease = 1 - Math.pow(1 - t, 3);
+    const x = animFrom.x + (animTo.x - animFrom.x) * ease;
+    const y = animFrom.y + (animTo.y - animFrom.y) * ease;
+    movePacket(x, y);
+    if (t < 1) {
+        animationId = requestAnimationFrame(tick);
+    } else {
+        animating = false;
+        animationId = null;
+    }
+}
+```
+
+Wait, but I'm using `animationId` for both the play interval and the animation frame. That's a conflict. Let me use separate variables.
+
+Let me restructure:
+
+```javascript
+let playInterval = null;
+let animFrameId = null;
+let animating = false;
+let animStart = 0;
+let animDuration = 400;
+let animFrom = {x: 0, y: 0};
+let animTo = {x: 0, y: 0};
+```
+
+Now, let me also think about the path highlighting. The current mapping in updateUI is:
+```javascript
+if (currentStageIndex === 1) document.getElementById('p1').classList.add('path-active');

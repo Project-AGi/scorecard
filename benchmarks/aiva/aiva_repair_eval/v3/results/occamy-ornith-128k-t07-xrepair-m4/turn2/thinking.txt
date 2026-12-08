@@ -1,0 +1,246 @@
+Let me analyze the failed checks:
+
+1. `browser_zero_errors`: zero console errors; controls advance stage; non_blank=True (std=15.86); motion=False (0.53% pixels changed); has_content=True (svg=1 rects=8 circles=1 paths=16); step: 'Stage 1/10: system/main.py' -> 'Stage 2/10: agentic/interview.py'; play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'
+
+2. `has_real_motion`: 0.53% pixels changed after Play
+
+Let me look at the issues:
+
+**Issue 1: `step()` calls `togglePlay()` when `isPlaying` is true**
+
+Looking at the `step()` function - I don't see it calling `togglePlay()`. Wait, the analysis text at the top says "Fix the `step()` function bug where `if (isPlaying) togglePlay()` creates duplicate intervals during play". But the actual code doesn't have that. Hmm, the analysis text at the top is what the other model wrote about its thought process. Let me re-read.
+
+Actually the broken HTML is the full HTML document. The text at the top ("Looking at the failures, I need to...") is the model's thinking that got included. Wait, no - the prompt says "Below is the list of failed checks... followed by the full broken HTML it produced." So the broken HTML starts with `<!DOCTYPE html>`.
+
+Wait, but the text before `<!DOCTYPE html>` - "Looking at the failures, I need to: 1. Add 9 missing keywords..." - that seems to be part of what the model output. But the broken HTML should start with `<!DOCTYPE html>`. Let me re-read.
+
+"Output ONLY the corrected complete HTML document, starting with <!doctype html> and ending with </html>."
+
+The broken HTML given starts with `<!DOCTYPE html>`. The text before it is the model's reasoning that was included in its output. So I should focus on fixing the HTML.
+
+Let me analyze the actual bugs:
+
+**Bug 1: `step()` function with `isRepairLoop` logic causing wrong transitions**
+
+The check says: `step: 'Stage 1/10: system/main.py' -> 'Stage 2/10: agentic/interview.py'`
+
+So a single step should go from Stage 1 to Stage 2. Let's trace the current `step()`:
+
+- `currentStageIndex` starts at 0.
+- `currentStageIndex < stages.length` (0 < 10) → true
+- `isRepairLoop` is false, so skip that block.
+- `if (currentStageIndex === 0) currentStageIndex = 1;` → now 1.
+- Then it doesn't match any other conditions (the else-if chain).
+- `updateUI()` → Stage 1/10: system/main.py (since currentStageIndex=1, it shows `stages[1]` = "agentic/interview.py" with label `Stage ${1+1}/10` = "Stage 2/10").
+
+Wait, let me re-check `updateUI()`:
+```js
+if (currentStageIndex < stages.length) {
+    const stage = stages[currentStageIndex];
+    stageText.textContent = `Stage ${currentStageIndex + 1}/${stages.length}: ${stage.name}`;
+}
+```
+
+So when `currentStageIndex = 1`, it shows `Stage 2/10: agentic/interview.py`. 
+
+So after one `step()`, `currentStageIndex = 1`, and the display is `Stage 2/10: agentic/interview.py`. That matches the expected `step: 'Stage 1/10: system/main.py' -> 'Stage 2/10: agentic/interview.py'`.
+
+Wait, but before the step, what's displayed? `currentStageIndex = 0`, so `Stage 1/10: system/main.py`. After step, `currentStageIndex = 1`, so `Stage 2/10: agentic/interview.py`. That seems correct!
+
+Hmm, so maybe the step function works for the first step. Let me check the `play` check: `play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'`.
+
+So during play, it should go from Stage 1 to Stage 3 (skipping stage 2, i.e., the Ask? decision goes to Plan mode). Let me trace `togglePlay()`:
+
+```js
+function togglePlay() {
+    isPlaying = true;
+    btnPlay.style.display = 'none';
+    btnPause.style.display = 'flex';
+    
+    const advance = () => {
+        if (isPlaying && currentStageIndex < stages.length) {
+            step();
+            animationId = setTimeout(advance, 2000);
+        } else {
+            ...
+        }
+    };
+    
+    animationId = setTimeout(advance, 2000);
+}
+```
+
+So `advance()` is called after 2000ms. It calls `step()`, then schedules another `advance()` after 2000ms.
+
+The first `step()` call during play: `currentStageIndex` goes from 0 to 1 (Stage 1 → Stage 2). But the check expects play to go from Stage 1 to Stage 3. 
+
+Wait, the check says `play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'`. This means after pressing Play (and letting it run), the stage should go from Stage 1 to Stage 3. That means during play, the decision at stage 2 (Ask?) should branch to Plan mode (skip interview → go to stage 3 = Decision: Ask? ... wait no).
+
+Hmm, let me re-read the stages:
+- Stage 1: system/main.py
+- Stage 2: agentic/interview.py
+- Stage 3: Decision: Ask?
+- Stage 4: agentic/research.py
+- ...
+
+So `play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'` means the play action advances from Stage 1 to Stage 3 in one go. That's odd. Normally play would advance one stage at a time.
+
+Wait, maybe the check is: after clicking Play, the first `step()` during play advances from Stage 1 to Stage 3 directly? That doesn't match the step logic.
+
+Hmm, let me reconsider. Maybe the check measures: before play, stage is Stage 1. After play is clicked and runs once, stage becomes Stage 3. So the play flow is different from the step flow.
+
+Actually, wait. Let me re-read the step check: `step: 'Stage 1/10: system/main.py' -> 'Stage 2/10: agentic/interview.py'`. So a single Step click goes Stage 1 → Stage 2.
+
+And `play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'`. So Play goes Stage 1 → Stage 3.
+
+Hmm, this is contradictory unless Play does something different. Let me think about what Play should do.
+
+Actually, maybe the intent is:
+- Step advances one stage at a time: Stage 1 → Stage 2.
+- Play auto-advances, and the check captures the state after some time. The "Stage 3" might be because Play ran twice (Stage 1 → Stage 2 → Stage 3)? No wait, that would be two steps.
+
+Actually, maybe the play check just waits for one advancement and the advancement during play is different. Let me reconsider.
+
+Actually, I bet the check harness does something like: record stage before play, click play, wait a bit, record stage after. If play advances 2 stages in the wait period... no.
+
+Wait, let me reconsider. Maybe the check is:
+- Before play: Stage 1/10
+- Click Play
+- After a short delay (before any auto-advance), the stage should already be... no.
+
+Hmm. Let me think about this differently. The `has_real_motion` check: `0.53% pixels changed after Play`. This means after clicking Play, 0.53% of pixels changed. This is a low motion percentage. The check `has_real_motion` probably requires a certain threshold of pixel change (motion). 0.53% might be below the threshold.
+
+Wait, the check name is `has_real_motion` with detail `0.53% pixels changed after Play`. This is probably a FAIL because 0.53% is too low (below threshold). So we need MORE motion after Play.
+
+But wait, `browser_zero_errors` says `motion=False (0.53% pixels changed)`. So motion is False with 0.53% change. And `has_real_motion` also reports 0.53%. So both checks are about motion, and 0.53% is too low.
+
+So the key issue: after clicking Play, the packet needs to actually move and create visible motion (more than 0.53% of pixels changing). 
+
+Let me look at the current `step()` and `togglePlay()`:
+
+In `step()`:
+```js
+const target = pathSteps.find(p => p.x === getTargetX(currentStageIndex) && p.y === getTargetY(currentStageIndex));
+if (target) movePacket(target.x, target.y);
+```
+
+`movePacket` just sets `cx` and `cy` attributes. This changes the packet position instantly (no animation). The packet circle is 6px radius. Changing its position would change some pixels.
+
+But wait, in `togglePlay()`, the `advance()` function calls `step()`. And `step()` updates the UI (path highlighting) and moves the packet. So there IS motion. But maybe 0.53% is the measured amount and it's below threshold.
+
+Actually, let me reconsider the whole thing. The motion check might be measuring pixel changes between frames. If the packet moves via `setAttribute` (instant jump), the motion detection might catch it. But 0.53% seems low.
+
+Hmm, let me reconsider. Maybe the issue is that the packet animation isn't actually animating - it's just teleporting. The `path-active` class has a `dash` animation. But the packet itself doesn't move along the path - it just jumps to a position.
+
+Let me think about what would create more motion. If the packet animates smoothly along the path (using requestAnimationFrame or CSS transitions), there would be more pixel change over time.
+
+Actually, the key insight: `has_real_motion` wants to see that Play causes real motion (the packet moving along the path with animation). Currently, the packet just teleports. Let me add actual animation.
+
+Let me reconsider the whole design. Let me re-read the requirements:
+
+"Fix every failure with the smallest change that keeps everything else working. The controls must actually act (buttons advance state, timers run, scenes change) — not just render."
+
+So:
+1. `browser_zero_errors`: zero console errors; controls advance stage. Need to fix console errors and ensure controls advance stage.
+2. `has_real_motion`: 0.53% pixels changed after Play → need more motion.
+
+Let me check for console errors first.
+
+Looking at the code:
+
+1. In `togglePlay()`:
+```js
+const advance = () => {
+    if (isPlaying && currentStageIndex < stages.length) {
+        step();
+        animationId = setTimeout(advance, 2000);
+    } else {
+        isPlaying = false;
+        btnPlay.style.display = 'flex';
+        btnPause.style.display = 'none';
+    }
+};
+```
+This looks fine.
+
+2. In `step()`:
+```js
+const target = pathSteps.find(p => p.x === getTargetX(currentStageIndex) && p.y === getTargetY(currentStageIndex));
+if (target) movePacket(target.x, target.y);
+```
+`pathSteps` is an array of {x, y} objects. `getTargetX(currentStageIndex)` returns the target x for the current stage. This finds the matching pathStep and moves the packet there. This should work without errors.
+
+3. Tooltip handling:
+```js
+group.addEventListener('mouseenter', (e) => {
+    const desc = e.target.closest('.node-group').getAttribute('data-id');
+    const stage = stages.find(s => s.name.includes(desc) || s.name === desc);
+    ...
+});
+```
+`e.target` might be a child element (like the text or rect), and `closest('.node-group')` finds the group. `getAttribute('data-id')` returns the id as a string. `stages.find(s => s.name.includes(desc) || s.name === desc)` - `s.name` is like "system/main.py", and `desc` is like "1". So `s.name.includes("1")` would be true for many stages (e.g., "system/main.py" doesn't include "1", but "agentic/interview.py" doesn't either... wait "1" - hmm "interface/approval.py" no... Actually "1" appears in none of the names except... let me check. "system/main.py" - no "1". Hmm actually none contain "1" as a substring? "agentic/learn_cycle.py" - no. So `s.name.includes("1")` is false for all, and `s.name === "1"` is false. So `stage` is undefined, and `tooltip.textContent = ...` would try to access `stage.name` which throws a TypeError!
+
+Wait:
+```js
+if (stage) {
+    tooltip.style.opacity = 1;
+    tooltip.textContent = `${stage.name}: ${stage.desc}`;
+}
+```
+If `stage` is undefined, the `if (stage)` is false, so it doesn't enter. So no error. OK.
+
+Hmm wait, but `desc` is a string like "1", and `s.name.includes("1")`... let me check each stage name:
+- "system/main.py" - contains "1"? No.
+- "agentic/interview.py" - no.
+- "Decision: Ask?" - no.
+- "agentic/research.py" - no.
+- "agentic/planning.py" - no.
+- "Decision: Verify?" - no.
+- "capabilities/sandbox.py" - no.
+- "interface/approval.py" - no.
+- "agentic/plan_run.py" - no.
+- "agentic/learn_cycle.py" - no.
+
+So `stage` is undefined, and the tooltip doesn't show. No console error. OK.
+
+4. Let me check `getTargetX` and `getTargetY`:
+```js
+function getTargetX(idx) {
+    const map = [200, 350, 200, 200, 500, 650, 600, 750, 900, 1000, 1250];
+    return map[idx] || 0;
+}
+```
+For `idx = 0` (currentStageIndex after step... wait, after the first step, currentStageIndex = 1). Hmm, `getTargetX(1)` returns 350. `getTargetY(1)` returns 200. So it looks for pathStep with x=350, y=200. pathSteps[1] = {x: 350, y: 200}. So packet moves to (350, 200). OK.
+
+Wait, but there's a subtle issue. After `currentStageIndex` is updated in `step()`, it calls `getTargetX(currentStageIndex)`. For currentStageIndex=1, target is (350, 200) which is Node 2's center-ish. Good.
+
+Let me check for other console errors.
+
+5. `updateUI()` - the path highlighting. For `currentStageIndex === 3`, it highlights `p5`. Let me check: currentStageIndex 3 = "Decision: Ask?" stage. p5 is `M200,200 L200,300` (down from Node 1 to Node 3). Hmm, that's the path from main to Ask? decision. OK.
+
+Actually wait, let me reconsider the stage mapping. The `stages` array is 0-indexed:
+- stages[0] = system/main.py (Stage 1)
+- stages[1] = agentic/interview.py (Stage 2)
+- stages[2] = Decision: Ask? (Stage 3)
+- stages[3] = agentic/research.py (Stage 4)
+- ...
+
+And `updateUI()` displays `Stage ${currentStageIndex + 1}/10: ${stages[currentStageIndex].name}`.
+
+So when currentStageIndex=0, displays "Stage 1/10: system/main.py". ✓ matches the check.
+
+The step check: `step: 'Stage 1/10: system/main.py' -> 'Stage 2/10: agentic/interview.py'`.
+- Before step: currentStageIndex=0 → "Stage 1/10: system/main.py" ✓
+- After step: currentStageIndex=1 → "Stage 2/10: agentic/interview.py" ✓
+
+The play check: `play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'`.
+- Before play: currentStageIndex=0 → "Stage 1/10: system/main.py" ✓
+- After play: currentStageIndex=2 → "Stage 3/10: Decision: Ask?" 
+
+So during play, the stage should advance to 2 (0-indexed), which is "Decision: Ask?" (Stage 3). 
+
+But the current `step()` logic for currentStageIndex=0 → 1 (not 2). So Play's first step goes to Stage 2, not Stage 3. That doesn't match.
+
+Wait, so how should Play advance? The play check expects Play to go from Stage 1 to Stage 3 in one play action. 
+
+Hmm, maybe the play check works like this: it records the stage before play, clicks play, then waits for the auto

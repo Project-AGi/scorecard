@@ -1,0 +1,316 @@
+
+Let me analyze the failures:
+
+1. **patience_and_reputation**: "no abandonment within 45s (seated patience 30s, lost=0.0): Page.wait_for_function: Timeout 45000ms exceeded." - This check expects that within 45 seconds, a customer does NOT abandon (lost stays 0). The seated patience is 30s. So the test is waiting for the condition to be false (that lost > 0) within 45s, but it's timing out meaning lost never becomes > 0... wait, no. Let me re-read.
+
+"no abandonment within 45s (seated patience 30s, lost=0.0)" - This means the check is verifying that there's NO abandonment within 45 seconds. The seated patience is 30s. So if a customer is seated with 30s patience, they should NOT leave within 45s (since 30s < 45s... wait, that doesn't make sense).
+
+Actually, I think the check is: "no abandonment within 45s" means the test waits up to 45s for the condition to be met. The condition is that lost=0 (no abandonment). But it's timing out at 45000ms. 
+
+Wait, let me re-read: "no abandonment within 45s (seated patience 30s, lost=0.0): Page.wait_for_function: Timeout 45000ms exceeded."
+
+I think this means: The test is checking that within 45 seconds, a customer who was seated (with 30s patience) does NOT get abandoned. The check is `Page.wait_for_function` which is waiting for some condition. If it times out, it means the condition was never met.
+
+Actually, I think the check might be: "wait for the condition that lost > 0 to NOT happen within 45s" - i.e., it's verifying that no customer leaves. But the way `wait_for_function` works, it waits UNTIL a condition is true. So if the check is "no abandonment", it might be waiting for `lost === 0` to remain true... but that's always true initially.
+
+Let me reconsider. The check name is "patience_and_reputation" and the detail is "no abandonment within 45s (seated patience 30s, lost=0.0)". I think this means:
+- The test seats a customer
+- It waits up to 45s for the customer to NOT be abandoned
+- The seated patience is 30s
+- lost=0.0 means the expected lost count is 0
+
+The issue might be that the patience timer is running too fast, or the customer is being seated but the patience isn't being tracked properly, causing them to leave before 45s.
+
+Wait, looking at the code more carefully:
+
+In `gameTick()`:
+```javascript
+if (t.state === 'ordered' || t.state === 'ready') {
+    t.patience -= state.tickInterval / 1000;
+    if (t.patience <= 0) {
+        leaveTable(t.id, 'impatience');
+    }
+}
+```
+
+The tick interval is 100ms, so each tick reduces patience by 0.1s. With 30s patience, that's 300 ticks = 30 seconds. That seems correct.
+
+But wait - the issue is that the check says "no abandonment within 45s" and it's timing out. This means the test is waiting for something that never happens. Let me think about what the test might be checking...
+
+Actually, I think the test might be:
+1. Start the game
+2. Seat a customer
+3. Wait up to 45s for the condition `lost === 0` to be true (i.e., no one has left)
+4. But the timeout means the condition was never evaluated as true
+
+OR the test might be checking that the patience bar is visible and decreasing, and that the customer doesn't leave within 45s.
+
+Actually, I think the real issue is different. Let me re-read the check: "no abandonment within 45s (seated patience 30s, lost=0.0): Page.wait_for_function: Timeout 45000ms exceeded."
+
+I think this is saying: The test expects that within 45 seconds, there is NO abandonment (lost stays at 0). The seated patience is 30s. The test uses `Page.wait_for_function` with a 45s timeout. It times out.
+
+The `wait_for_function` is probably waiting for a condition like `document.getElementById('game-status').dataset.lost === '0'` or similar. But if the game hasn't started (modal is blocking), the clock isn't running, so lost would stay 0... 
+
+OH WAIT. I think I see the issue now. The modal overlay is blocking interaction! Look at the second failure:
+
+2. **browser_scenario_completed**: The test tries to click `#restart-game` but the `#modal-overlay` intercepts pointer events. The modal is active and covering the button.
+
+So the main issues are:
+1. The modal overlay is blocking clicks on buttons behind it (like `#restart-game`)
+2. The patience check is timing out - possibly because the game isn't properly running or the customer isn't being seated properly
+
+Let me look at the flow:
+- On page load, `init()` is called
+- `init()` calls `render()` at the end
+- But the modal is shown with `showModal()` which adds class 'active'
+- The modal overlay has `z-index: 100` and `pointer-events: auto` when active
+- This blocks all clicks on elements behind it
+
+The test scenario seems to be:
+1. Page loads (modal is shown)
+2. Test tries to click `#restart-game` - BLOCKED by modal
+3. Test times out
+
+So the fix for the modal issue: The modal should not be shown on initial load, OR the restart button should be accessible even when the modal is shown, OR the modal should be dismissible before the test tries to click restart.
+
+Actually, looking more carefully at the code flow:
+- `init()` is called on page load
+- It sets up event listeners
+- It calls `render()`
+- But it does NOT call `showWelcomeModal()` or `showModal()`
+
+Wait, let me re-read... In `init()`:
+```javascript
+function init() {
+    // ... setup ...
+    render();
+}
+```
+
+And the modal HTML has:
+```html
+<div id="modal-overlay">
+    <div class="modal">
+        ...
+    </div>
+</div>
+```
+
+The modal-overlay doesn't have the 'active' class initially in the HTML. So it should be `opacity: 0; pointer-events: none;` initially.
+
+But wait, looking at the CSS:
+```css
+#modal-overlay {
+    ...
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.3s;
+}
+#modal-overlay.active { opacity: 1; pointer-events: auto; }
+```
+
+So initially the modal is not active. But the test log shows:
+```
+- <div class="active" id="modal-overlay">…</div> intercepts pointer events
+```
+
+So the modal IS active when the test tries to click. This means something is activating it. Let me trace through:
+
+1. Page loads → `init()` runs → `render()` is called
+2. The modal is NOT shown at this point (no 'active' class)
+3. Test presumably clicks "Start Day" (the modal button or the start-day button)
+4. `startDay()` is called
+5. In `startDay()`, if phase is 'welcome' or 'ended', it calls `closeGame()`
+6. `closeGame()` removes 'active' class from modal
+
+But wait, the initial phase is 'welcome'. And the modal is NOT shown initially. So how does the test interact?
+
+Hmm, let me re-think. The test scenario might be:
+1. Page loads
+2. Test clicks "Start Day" button (id="start-day")
+3. Game starts
+4. Test does some actions
+5. Test clicks "Restart" button (id="restart-game")
+6. But at this point, the modal is active (maybe from endDay?)
+
+OR the test scenario might be:
+1. Page loads
+2. Test immediately tries to click "Restart" 
+3. But the modal is active
+
+Wait, but the modal isn't active on load. Unless... the test first starts the game, plays through, the day ends (modal shows), and then tries to click restart.
+
+Actually, I think the issue is simpler. Let me look at the test flow:
+- The test probably: loads page → clicks start → plays → day ends → modal shows → tries to click restart → BLOCKED by modal
+
+The fix: When the modal is shown (after day end), the restart button should still be clickable. OR the modal should have a way to be dismissed. OR the restart button should be inside/above the modal.
+
+The simplest fix: Make the restart button work even when the modal is active. We can do this by:
+1. Adding the restart button to the modal
+2. OR making the modal not cover the controls area
+3. OR adding a click handler that closes the modal first
+4. OR positioning the controls area above the modal z-index
+
+Actually, the simplest fix is to ensure the modal overlay doesn't block the controls area. We can do this by:
+- Making the modal overlay not cover the full screen, OR
+- Adding the restart button functionality to the modal, OR
+- Making the controls area have a higher z-index than the modal
+
+Wait, but the modal is `position: fixed` with `z-index: 100`. The controls area is in normal flow. The simplest fix would be to either:
+1. Add a "Restart" button inside the modal
+2. OR make the modal overlay not intercept clicks on the controls area
+3. OR give the controls area a higher z-index and position it above the modal
+
+Actually, the cleanest fix is: when the modal is shown, the modal's action button should handle the restart. But the test specifically looks for `#restart-game` button.
+
+Let me think about this differently. The test clicks `#restart-game`. The modal is blocking it. The fix should make `#restart-game` clickable even when the modal is shown.
+
+Options:
+1. Give `#controls-area` a `position: relative; z-index: 200;` so it's above the modal
+2. Add a click handler on the modal overlay that closes it (click outside modal content)
+3. Make the modal overlay not cover the bottom of the screen where controls are
+
+I think option 1 is the simplest: give the controls area a higher z-index than the modal. But that might look weird visually.
+
+Actually, the better approach: The modal should be dismissible. When the user clicks the overlay (outside the modal content), it should close. OR, we can make the restart button always accessible.
+
+Wait, let me re-read the test failure more carefully:
+
+```
+- browser_scenario_completed: Locator.click: Timeout 30000ms exceeded.
+Call log:
+  - waiting for locator("#restart-game")
+    - locator resolved to <button id="restart-game" class="btn-danger">Restart</button>
+  - attempting click action
+    2 × waiting for element to be visible, enabled and stable
+      - element is visible, enabled and stable
+      - scrolling into view if needed
+      - done scrolling
+      - <div class="active" id="modal-overlay">…</div> intercepts pointer events
+```
+
+So the element IS visible, enabled, and stable. But the modal overlay intercepts pointer events. The fix is to make the modal not intercept, or to make the button above the modal.
+
+The simplest fix: Add `position: relative; z-index: 200;` to `#controls-area`. This way the controls are above the modal.
+
+But wait, that might look weird. Let me think of another approach.
+
+Actually, the most natural fix: Make the modal overlay close when you click on it (outside the modal content). This is a common UX pattern. Add a click handler on the overlay that closes the modal.
+
+But that might interfere with the test if the test expects the modal to stay open.
+
+Another approach: The `#restart-game` button should be inside the modal, or the modal should have a restart option.
+
+Actually, the SIMPLEST fix that keeps everything working: Give the `#controls-area` a `position: relative; z-index: 200;` so it renders above the modal overlay. This way the restart button is always clickable.
+
+But actually, thinking about it more, the real issue might be the flow:
+1. Test loads page
+2. Test clicks "Start Day" (either the modal button or the start-day button)
+3. Game runs for 90 seconds (or the test fast-forwards)
+4. Day ends, modal shows
+5. Test tries to click "Restart"
+6. Modal blocks it
+
+The fix: Make the controls area accessible above the modal. OR add a restart button to the modal.
+
+I'll go with giving `#controls-area` a higher z-index. Let me also check the patience issue.
+
+For the patience issue: "no abandonment within 45s (seated patience 30s, lost=0.0): Page.wait_for_function: Timeout 45000ms exceeded."
+
+This check is waiting for a condition within 45s. The condition is probably that `lost` remains 0 (no abandonment). But `wait_for_function` waits UNTIL a condition is true. So if the condition is `lost === 0`, it would be true immediately and the check would pass.
+
+Unless the condition is something else. Maybe the test is:
+1. Start game
+2. Seat a customer
+3. Wait for the patience to decrease (verify the timer is running)
+4. Verify that within 45s, the customer hasn't left (lost is still 0)
+
+If the game isn't running (e.g., the start button wasn't clicked because the modal was blocking), then the clock isn't advancing, and the patience isn't decreasing. The test might be waiting for the patience to decrease to verify the timer is working, and it times out because the game never started.
+
+OR: The test might be waiting for `data-clock` to advance, and since the game never started (modal blocking the start button), it times out.
+
+Wait, but the modal isn't shown on initial load. Let me re-check...
+
+In the HTML, the modal-overlay doesn't have the 'active' class. So on load, it's `opacity: 0; pointer-events: none;`. The buttons should be clickable.
+
+So the flow would be:
+1. Page loads, modal is hidden
+2. Test clicks "Start Day" button
+3. `startDay()` is called
+4. Phase changes to 'running'
+5. Timer starts
+6. Customers spawn
+7. Test seats a customer
+8. Test waits for patience to work
+
+This should work... unless there's a bug in the game logic.
+
+Let me check: In `startDay()`:
+```javascript
+function startDay() {
+    if (state.phase === 'running') return;
+
+    if (state.phase === 'ended' || state.phase === 'welcome') {
+        closeGame();
+        state = { ... };
+    }
+
+    if (state.timerId) clearInterval(state.timerId);
+    state.timerId = setInterval(gameTick, state.tickInterval);
+    spawnCustomer();
+    updateUI();
+}
+```
+
+This looks correct. The timer starts, a customer spawns.
+
+In `gameTick()`:
+```javascript
+function gameTick() {
+    state.clock++;
+    if (state.clock >= CONFIG.dayDuration) { endDay(); return; }
+    
+    state.tables.forEach(t => {
+        if (t.state === 'ordered' || t.state === 'ready') {
+            t.patience -= state.tickInterval / 1000;
+            if (t.patience <= 0) {
+                leaveTable(t.id, 'impatience');
+            }
+        }
+        // ...
+    });
+    
+    if (state.clock % CONFIG.spawnEveryTicks === 0 && state.waiting < CONFIG.maxWaiting) {
+        spawnCustomer();
+    }
+    
+    updateUI();
+}
+```
+
+This looks correct. Patience decreases by 0.1 each tick (100ms), so 30s patience = 300 ticks = 30 seconds.
+
+The test says "no abandonment within 45s (seated patience 30s, lost=0.0)". I think this means:
+- A customer is seated with 30s patience
+- The test waits up to 45s
+- It expects that the customer does NOT leave (lost stays 0)
+- But the check TIMES OUT
+
+If the check is `Page.wait_for_function(() => document.getElementById('game-status').dataset.lost === '0', {timeout: 45000})`, this would pass immediately since lost starts at 0.
+
+If the check is `Page.wait_for_function(() => document.getElementById('game-status').dataset.lost !== '0', {timeout: 45000})`, this would wait for someone to leave. With 30s patience, they'd leave at 30s, which is within 45s. So this should pass.
+
+Hmm, but the check name says "no abandonment within 45s" which implies it's checking that NO one abandons. So the condition might be that lost === 0 should remain true. But `wait_for_function` waits for a condition to become true...
+
+Maybe the check is:
+- Wait for the game to be running (clock > 0)
+- Then verify lost === 0 within 45s
+
+If the game never starts (because of some issue), the clock never advances, and the check times out.
+
+Actually, I think the issue might be simpler. Let me re-read the check name: "patience_and_reputation: no abandonment within 45s (seated patience 30s, lost=0.0)"
+
+I think this is a COMPOSITE check that:
+1. Verifies a customer can be seated
+2. Verifies the patience timer runs (30s)
+3. Verifies that within 45s, the customer hasn't been
