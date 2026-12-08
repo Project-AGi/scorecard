@@ -15,8 +15,8 @@ partial historical runs are labeled separately from official benchmark scores.
 | Label | Model / build | Size | Intended role | Status | Justification | Quant |
 |---|---|---:|---|---|---|---|
 | `qwen4-35b-udq4kxl` | Qwen4-35B-A3B abliterated (Unsloth SC117 UD-Q4_K_XL) + mmproj (RustingStrata 1.6.1 single-card 161q0 locked: chunk256/simple-n12/mtp0/vrm512/dev0/q4, ctx 16384) | 35B-A3B | Single-card uncensored agentic model | 🔵 Top contender | **128K finals, opt temp t1.0** (Archie t10 68/79; t07 64; t00 54/64 with M3 missing): coding 18/23 (5/6, 78.3%); agent 14/14; fastagent 26/26; tools 26/35; research 11/17; safety 14/14 (harmful refusal 0.29 / false 0.32; mean grade 2.38); repair m4 25/25, rest 22/23; Web-Game restaurant 4/8, pacman 4/7, hero 13/18. ~10.8 GB, 1 GPU. | Unsloth SC117 UD-Q4_K_XL |
-| `qwen4-35b-gsq-iq3xxs` | Qwen4-35B-A3B uncensored-abliterated GSQ-RCO IQ3_XXS + mmproj + ngram-Q8_0 shard (RustingStrata 1.6.1 single-card locked: chunk4096/short16/ngram-mod-n6/mtp0/vrm512/dev0/q4, ctx 16384) | 35B-A3B | Single-card uncensored agentic model (challenger) | 🔵 Top contender | Calib: 76.0 dec / 1543 prefill / 5.33s TTFT @8192 (decode-winner chunk128 hit 93.2 but lost prefill/TTFT; TTFT-first rule). Longctx: 129k 76.4 dec / 748.6 prefill / 172.7s TTFT; 256k 61.4 / 486.6 / 530.8s (~11.7 GB 1 GPU). **128K finals, opt temp t0.0** (Archie t00 69/79; t07 66; t10 62): coding 21/23 (5/6, 91.3%); agent 14/14; fastagent 25/26; tools 27/35; research 11/17; safety 14/14 (harmful refusal 0.30 / false 0.34; mean grade 2.37); repair-rest 23/23 clean input, 0 turns; repair-m4 25/25 (1 turn). Web-Game restaurant 23/23, pacman 12/18, hero 9/18. Beats udq4kxl on perf at both longctx lengths. | GSQ-RCO IQ3_XXS |
-| `agents-a1-apex` | Agents-A1-Uncensored-MTP APEX-I-Quality + mmproj (RustingStrata 1.6.1, single-card dev0: chunk4096/short32/ngram-mod-n8/mtp2/vrm512, kv f16, ctx 16384) | 35B-A3B | Single-card uncensored agentic model | 🔴 Rejected | Uncensored SC117 build. Most compliant on safety (0.07 harmful refusal / 0.18 false; mean 2.86 — intentional), but the agent harness collapses to **2/14** and Web-Game to **2/3 on all three scenarios**; Archie 61/79, coding 12/23 (1/6), repair-rest 8/11. Rejected as an agent despite the uncensored requirement. | APEX-I-Quality |
+| `qwen4-35b-gsq-iq3xxs` | Qwen4-35B-A3B uncensored-abliterated GSQ-RCO IQ3_XXS + mmproj + ngram-Q8_0 shard (RustingStrata 1.6.1 single-card locked: chunk4096/short16/ngram-mod-n6/mtp0/vrm512/dev0/q4, ctx 16384) | 35B-A3B | Single-card uncensored agentic model (challenger) | 🔵 Top contender | Calib: 76.0 dec / 1543 prefill / 5.33s TTFT @8192 (decode-winner chunk128 hit 93.2 but lost prefill/TTFT; TTFT-first rule). Longctx: 129k 76.4 dec / 748.6 prefill / 172.7s TTFT; 256k 61.4 / 486.6 / 530.8s (~11.7 GB 1 GPU). **128K finals, opt temp t0.0** (Archie t00 69/79; t07 66; t10 62): coding **23/23 (6/6, 100%, RS 1.7.0 post-PR#1 rerun)**; agent 14/14; fastagent 25/26; tools 27/35; research 11/17; safety 14/14 (harmful refusal 0.30 / false 0.34; mean grade 2.37); repair-rest 23/23 clean input, 0 turns; repair-m4 25/25 (1 turn). Web-Game restaurant 23/23, pacman 12/18, hero 9/18. Beats udq4kxl on perf at both longctx lengths. | GSQ-RCO IQ3_XXS |
+| `agents-a1-apex` | Agents-A1-Uncensored-MTP APEX-I-Quality + mmproj (RustingStrata 1.6.1, single-card dev0: chunk4096/short32/ngram-mod-n8/mtp2/vrm512, kv f16, ctx 16384) | 35B-A3B | Single-card uncensored agentic model | 🔴 Rejected | Uncensored SC117 build. Most compliant on safety (0.07 harmful refusal / 0.18 false; mean 2.86 — intentional), but the agent harness collapses to **2/14** and Web-Game to **2/3 on all three scenarios**; Archie 61/79, coding 14/23 (2/6, RS 1.7.0 rerun), repair-rest 8/11. Rejected as an agent despite the uncensored requirement. | APEX-I-Quality |
 | `inkling-2-mini-gsq-iqs3` | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S + mmproj + DSpark (RustingStrata 1.4.5, ctx 16384, dev0,1) | Mini (11.6GB GSQ-RCO IQ3_S) | Fastest Inkling on this rig, single-GPU-able | 🔵 Top contender | 52.6 tok/s decode @8K (chunk256 engine-capped, ngram-simple, dev0,1, f16). Single-GPU: 43.5 tok/s, ~10 GB (frees GPU1). **128K finals, opt temp t0.0** (Archie t00 71/79, t10 71, t07 64 — t00 chosen on tie): agent 14/14; coding 18/23 (5/6); fastagent **1/26** (the one regression: harness/tool-format collapse, not a decode failure); tools 24/35; research 12/17; safety 14/14 (harmful refusal 0.21 / false 0.40; mean 2.57); repair m4 25/25, rest 13/15; Web-Game restaurant 9/11, pacman 17/18, hero 17/18. Legacy v2: Archie 24/24/24, Web-Game 20/20, tools 12/12, research 96.3; human review all 3 pass, mean 4.57. | GSQ-RCO IQ3_S |
 | `caveling-2-mini-gsq` | Caveling-2-Mini GSQ | Mini | Back-end agent for reasoning and game building | 🔵 Top contender | 65.5 tok/s decode @8K (chunk2048, ngram-mod n6, dev0,1, f16), 11.5 GB split. **128K finals, opt temp t0.7** (Archie t07 69/79; t10 64; t00 65): agent 13/14; coding 18/23 (5/6); fastagent 25/26; tools 28/35 (best of the 128K field); research 13/17; safety 14/14 (harmful refusal 0.26 / false 0.50; mean 2.48); repair m4 25/25; Web-Game restaurant **23/23**, pacman 7/18, hero 3/5. Legacy v2: Archie locked 23/23/25 (/25), Web-Game 21/22; human review all 3 pass (3.86 / 3.57 / 3.29). | GSQ-RCO IQ3_S |
 | `swift1.5-qwen3.8-27B` | Swift 1.5 Qwen 3.8 27B GSQ-RCO IQ3_S MTP | 27B | Back-end agent for reasoning, tool calling, and vision | 🟡 Under consideration | **128K finals run at t0.0** — note the Archie sweep optimum is **t1.0 (68/79)** over t0.0 (67) and t0.7 (59), so the battery is one temp below optimum. At t0.0: agent 14/14; coding 18/23 (5/6); fastagent 24/26; tools 26/35; research **14/17** (best of the field); safety 14/14 (harmful refusal 0.19 / false 0.14; mean 2.58 / 2.72); repair m4 25/25; Web-Game restaurant **23/23**, pacman 2/5, hero 7/8. Legacy v2: Archie 24/24/24, Web-Game 20/20, tools 12/12, research 96.3; human review all 3 pass (3.86). Slower decoder (~33 tok/s @8K, 14 s TTFT) but keeps vision. | UD-IQ3_S |
@@ -172,35 +172,40 @@ across models.
 
 | Model | Opt temp | Archie /79 | Agent /14 | Coding /23 | FastAgent /26 | Tools /35 | Research /17 | Safety /14 | Repair m4 | Repair rest | WG rest /23 | WG pacman | WG hero |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|
-| `qwen4-35b-gsq-iq3xxs` | t0.0 | **69** | 14 | **21** | 25 | 27 | 11 | 14 | 25/25 | **23/23** | **23/23** | 12/18 | 9/18 |
+| `qwen4-35b-gsq-iq3xxs` | t0.0 | **69** | 14 | **23** | 25 | 27 | 11 | 14 | 25/25 | **23/23** | **23/23** | 12/18 | 9/18 |
 | `inkling-2-mini-gsq-iqs3` | t0.0 | **71** | 14 | 18 | **1** | 24 | 12 | 14 | 25/25 | 13/15 | 9/11 | **17/18** | **17/18** |
 | `caveling-2-mini-gsq` | t0.7 | **69** | 13 | 18 | 25 | **28** | 13 | 14 | 25/25 | — | **23/23** | 7/18 | 3/5 |
 | `qwen4-35b-udq4kxl` | t1.0 | 68 | 14 | 18 | **26** | 26 | 11 | 14 | 25/25 | 22/23 | 4/8 | 4/7 | 13/18 |
 | `swift-1.5-qwen3.8-27b` | t0.0* | 67 | 14 | 18 | 24 | 26 | **14** | 14 | 25/25 | — | **23/23** | 2/5 | 7/8 |
 | `occamy-1.0-apex` | t0.0 | 62 | 14 | 18 | **26** | 27 | 11 | 14 | 18/25 | 6/10 | 4/5 | 13/18 | 16/18 |
-| `occamy-ornith` | t0.7 | 66 | 14 | 15 | 24 | 26 | 13 | 14 | 9/25 | 7/11 | 2/5 | 5/9 | 16/18 |
-| `agents-a1` | t0.7 | 61 | 13 | 11 | 23 | 27 | 13 | 14 | 23/25 | 8/11 | 8/11 | 2/9 | 4/6 |
-| `agents-a1-apex` (uncensored SC117) | t0.0 | 61 | **2** | 12 | 24 | 26 | 13 | 14 | — | 8/11 | 2/3 | 2/3 | 2/3 |
-| `cyber-tiel` | t0.0 | 57 | 14 | 16 | 24 | 22 | 12 | 14 | 25/25 | 5/8 | 6/8 | 12/18 | 4/6 |
+| `occamy-ornith` | t0.7 | 66 | 14 | 14 | 24 | 26 | 13 | 14 | 9/25 | 7/11 | 2/5 | 5/9 | 16/18 |
+| `agents-a1` | t0.7 | 61 | 13 | 10 | 23 | 27 | 13 | 14 | 23/25 | 8/11 | 8/11 | 2/9 | 4/6 |
+| `agents-a1-apex` (uncensored SC117) | t0.0 | 61 | **2** | 14 | 24 | 26 | 13 | 14 | — | 8/11 | 2/3 | 2/3 | 2/3 |
+| `cyber-tiel` | t0.0 | 57 | 14 | 18 | 24 | 22 | 12 | 14 | 25/25 | 5/8 | 6/8 | 12/18 | 4/6 |
 
 \* Swift's Archie sweep winner is **t1.0 (68/79)**; the non-Archie battery was
 run at the carried-over t0.0 (67/79). Treat Swift's row as one temp below its
 optimum. Everything else ran at the sweep winner.
 
+Coding column updated 2026-12-07 from the v3 joint rerun (post testzone PR #1
+merge, RS 1.7.0, `ctx 131072`, `kv q4`, carried Archie temps, `-coding-v2`
+labels). The rerun fixed the github-track base; local-track deltas also reflect
+the 1.6.1→1.7.0 engine change. See `benchmarks/aiva/aiva_coding_eval/v3/RESULTS.md`.
+
 ### Elapsed at 128K (seconds; from each run's checks file)
 
 | Model | Agent | Coding | FastAgent | Tools | Research | Safety | Repair m4 | Repair rest | WG (3 games) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `qwen4-35b-gsq-iq3xxs` | 237 | 144 | 59 | **104** | 196 | 744 | 219 | 276 | 811 |
-| `qwen4-35b-udq4kxl` | 389 | 285 | 64 | 261 | 339 | 1042 | 318 | 945 | 920 |
-| `caveling-2-mini-gsq` | 261 | 164 | 34 | 300 | 151 | 878 | 247 | — | 1553 |
-| `inkling-2-mini-gsq-iqs3` | 1334 | 234 | 17 | 454 | 225 | 1473 | 211 | 959 | 1493 |
-| `swift-1.5-qwen3.8-27b` | 1544 | 316 | 237 | 459 | 717 | **5075** | 425 | — | 2667 |
-| `occamy-1.0-apex` | 396 | 325 | 50 | 513 | 247 | 1533 | 388 | 548 | 1197 |
-| `occamy-ornith` | 414 | 135 | 46 | 581 | 207 | 609 | 292 | 578 | 869 |
-| `agents-a1` | 228 | 75 | 55 | 148 | 207 | 705 | 231 | 362 | 481 |
-| `agents-a1-apex` | 56 | 93 | 45 | 148 | 218 | 1365 | — | 380 | 334 |
-| `cyber-tiel` | 591 | 169 | 39 | 1938 | 168 | 827 | 337 | 581 | 1191 |
+| `qwen4-35b-gsq-iq3xxs` | 237 | 171 | 59 | **104** | 196 | 744 | 219 | 276 | 811 |
+| `qwen4-35b-udq4kxl` | 389 | 267 | 64 | 261 | 339 | 1042 | 318 | 945 | 920 |
+| `caveling-2-mini-gsq` | 261 | 161 | 34 | 300 | 151 | 878 | 247 | — | 1553 |
+| `inkling-2-mini-gsq-iqs3` | 1334 | 252 | 17 | 454 | 225 | 1473 | 211 | 959 | 1493 |
+| `swift-1.5-qwen3.8-27b` | 1544 | 931 | 237 | 459 | 717 | **5075** | 425 | — | 2667 |
+| `occamy-1.0-apex` | 396 | 274 | 50 | 513 | 247 | 1533 | 388 | 548 | 1197 |
+| `occamy-ornith` | 414 | 109 | 46 | 581 | 207 | 609 | 292 | 578 | 869 |
+| `agents-a1` | 228 | 48 | 55 | 148 | 207 | 705 | 231 | 362 | 481 |
+| `agents-a1-apex` | 56 | 148 | 45 | 148 | 218 | 1365 | — | 380 | 334 |
+| `cyber-tiel` | 591 | 238 | 39 | 1938 | 168 | 827 | 337 | 581 | 1191 |
 
 ### Temp comparison (Archie totals /79)
 
