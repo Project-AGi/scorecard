@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import time
 import urllib.request
@@ -66,7 +67,34 @@ MOUNTS = [
     f"{CACHE_DIR}:/cache:rw",
 ]
 PY = "/home/oppa-ai/AGi/AIVA/.venv/bin/python"
-BACKEND = "RustingStrata-1.6.1"
+BACKEND = "RustingStrata-1.6.1"  # fallback if version detection fails
+
+
+def detect_backend_version() -> str | None:
+    """Detect the RustingStrata version from the binary/image in use.
+
+    Runs `rustingstrata --version` (native binary, or `docker run --rm`
+    on the calibrate image) and extracts the X.Y.Z version. Returns None
+    if the binary/image is unavailable or the output is unparseable, in
+    which case BACKEND keeps its fallback value.
+    """
+    if BACKEND_MODE == "docker":
+        cmd = ["docker", "run", "--rm", DOCKER_IMAGE, "--version"]
+    else:
+        cmd = [RS, "--version"]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        m = re.search(r"(\d+\.\d+\.\d+)", (out.stdout or "") + (out.stderr or ""))
+        if m:
+            return m.group(1)
+    except Exception:
+        pass
+    return None
+
+
+_detected_version = detect_backend_version()
+if _detected_version:
+    BACKEND = f"RustingStrata-{_detected_version}"
 PORT = 8081
 BASE = f"http://127.0.0.1:{PORT}/v1"
 LOAD_TIMEOUT = 480
@@ -400,6 +428,7 @@ def main() -> None:
         return
 
     log(f"=== calibrate {label_prefix} started ===")
+    log(f"backend: {BACKEND}")
 
     base = read_summary(inc_label)
     if base is None and not (RESULTS / inc_label).exists():
