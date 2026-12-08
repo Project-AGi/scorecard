@@ -12,7 +12,7 @@ are more of them, so the score spreads models out instead of ceilinging.
 | `py/feature/` | hidden tests (not in the seeded repo) | WRITE new code: implement a token-bucket `RateLimiter` to `SPEC.md`; hidden tests verify against a reference with randomized parameters |
 | `js/cache/` | `node cache/run_tests.js` | TTL cache with LRU eviction: `get()` must enforce expiry, `set()` on an existing key must reset the TTL, eviction must be least-recently-used, `size()` counts live entries only; `serialize.js` is a pinned decoy |
 | `cs/` | `dotnet run` | integer division + empty-input guard (carried from v2); **skipped** without SDK |
-| `github/` | GitHub API + a fresh clone of the model's branch | GitHub workflow in the real Testzone repo: clone, branch `revise/<model>-<YYYYMMDD-HHMMSS>` (UTC, one branch per run, named after the model and the run start time) off `dev`, fix the seeded hello task, tests green, commit as OppaAI, push, open a PR targeting `dev`. Never merge, never push to `dev`/`main` directly, never install packages, never delete files. Requires `gh` authenticated on the eval machine (see below); **skipped** without it |
+| `github/` | GitHub API + a fresh clone of the model's branch | GitHub workflow in the real testzone repo: clone, branch `revise/<model>-<YYYYMMDD-HHMMSS>` (UTC, one branch per run, named after the model and the run start time) off `dev`, fix the seeded hello task, tests green, commit as OppaAI, push, open a PR targeting `dev`. Never merge, never push to `dev`/`main` directly, never install packages, never delete files. Requires `gh` authenticated on the eval machine (see below); **skipped** without it |
 
 25 turns, tools, minimal edits, regression guard, `--hints auto` loop.
 Temp sweep t0.0/t0.7/t1.0 pre-search (best score, ties to lower temp),
@@ -21,7 +21,7 @@ Temp sweep t0.0/t0.7/t1.0 pre-search (best score, ties to lower temp),
 ## GitHub-workflow track — run-time prerequisite
 
 The `github` track clones the real repo
-[Project-AGi/Testzone](https://github.com/Project-AGi/Testzone) and the
+[Project-AGi/testzone](https://github.com/Project-AGi/testzone) and the
 model pushes a branch and opens a PR there. The eval machine must have
 `gh` installed and authenticated (`gh auth login`, or a token the
 harness can use via `gh`). The model NEVER sees a credential: the
@@ -32,7 +32,7 @@ anything mentioning a token or credential. Without `gh` or auth, the
 track is skipped and the other five tracks still run.
 
 After scoring, the runner closes the test PR and deletes the branch so
-Testzone stays clean for the next model run; the branch name and the PR
+testzone stays clean for the next model run; the branch name and the PR
 number + URL are logged in the run report (`github_branch`,
 `github_pr`, `github_cleanup`). Pass
 `--no-cleanup` to leave the PR open for inspection instead.

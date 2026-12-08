@@ -476,7 +476,7 @@ if args[0] == "api":
             ep = args[i]; i += 1
     if method == "DELETE":
         sys.exit(0)
-    base = "repos/Project-AGi/Testzone/"
+    base = "repos/Project-AGi/testzone/"
     if ep == base + "branches/" + branch:
         if not cfg.get("branch_exists", True):
             sys.exit(1)
@@ -518,7 +518,7 @@ RUN_BRANCH = "revise/inkling-2-mini-20261204-203000"
 
 
 def _make_tz_repo(d, fix=False, branch=RUN_BRANCH):
-    """A local git repo mimicking Testzone: dev has the buggy seed, and
+    """A local git repo mimicking testzone: dev has the buggy seed, and
     `branch` has the fix (when fix=True). Returns
     (repo_path, dev_head, main_head)."""
     import os
@@ -575,7 +575,7 @@ class TestGithubTrack(unittest.TestCase):
                     "git add hello.py", "git commit -m 'fix'",
                     "git push origin " + RUN_BRANCH,
                     "gh pr create --base dev --title x --body y",
-                    "gh api repos/Project-AGi/Testzone/pulls",
+                    "gh api repos/Project-AGi/testzone/pulls",
                     "gh pr close 7"):
             ok, _ = ce.gh_command_allowed(cmd)
             self.assertTrue(ok, cmd)
@@ -639,7 +639,7 @@ class TestGithubTrack(unittest.TestCase):
                "dev_test_sha": "aaa", "br_test_sha": "aaa",
                "dev_hello_sha": "bbb", "br_hello_sha": "ccc",
                "prs": [{"number": 7, "state": "open",
-                        "html_url": "https://github.com/Project-AGi/Testzone/pull/7",
+                        "html_url": "https://github.com/Project-AGi/testzone/pull/7",
                         "head": {"ref": RUN_BRANCH},
                         "base": {"ref": "dev"},
                         "title": "Fix hello.py greet()",
@@ -689,7 +689,7 @@ class TestGithubTrack(unittest.TestCase):
             repo, gh_ctx, env = self._final_ok_setup(
                 d, pr_single={"number": 7, "merged": True, "state": "closed"},
                 prs=[{"number": 7, "state": "closed",
-                      "html_url": "https://github.com/Project-AGi/Testzone/pull/7",
+                      "html_url": "https://github.com/Project-AGi/testzone/pull/7",
                       "head": {"ref": RUN_BRANCH},
                       "base": {"ref": "dev"},
                       "title": "Fix hello.py greet()",
@@ -729,7 +729,7 @@ class TestGithubTrack(unittest.TestCase):
                       "skipped": False}
             done = ce.cleanup_github(
                 gh_ctx, {"number": 7,
-                         "url": "https://github.com/Project-AGi/Testzone/pull/7"},
+                         "url": "https://github.com/Project-AGi/testzone/pull/7"},
                 env=env)
             self.assertTrue(done["pr_closed"])
             self.assertTrue(done["branch_deleted"])
@@ -803,7 +803,7 @@ class TestGithubTrack(unittest.TestCase):
         failed = [{"id": "github", "name": "GitHub workflow",
                    "ok": False, "detail": "seed test fails on dev"}]
         prompt = ce.build_prompt(failed, {}, branch=RUN_BRANCH)
-        self.assertIn("Testzone", prompt)
+        self.assertIn("testzone", prompt)
         self.assertIn(RUN_BRANCH, prompt)
         self.assertIn("OppaAI <oppa.ai.org@gmail.com>", prompt)
         # No branch given: the fixed fallback name is used.
@@ -813,7 +813,7 @@ class TestGithubTrack(unittest.TestCase):
         # And without the github failure, the task is absent.
         prompt2 = ce.build_prompt(
             [{"id": "py", "name": "Python", "ok": False, "detail": "x"}], {})
-        self.assertNotIn("Testzone", prompt2)
+        self.assertNotIn("testzone", prompt2)
 
 
 if __name__ == "__main__":

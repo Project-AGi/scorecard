@@ -30,7 +30,7 @@ are more of them, so the score spreads models out instead of ceilinging:
                 must count live entries only. serialize.js is a decoy.
   cs/           carried from v2 (integer division + empty-input guard);
                 skipped without a dotnet SDK.
-  github/       GitHub workflow (Testzone): clone the real repo, branch
+  github/       GitHub workflow (testzone): clone the real repo, branch
                 off dev, fix the seeded hello task, run its tests green,
                 commit as OppaAI, push, open a PR targeting dev. The
                 model never merges, never pushes to dev/main directly,
@@ -72,8 +72,8 @@ TURNS = 25
 # Anything above this is a wholesale rewrite, not a repair.
 MAX_DIFF_LINES = 600
 
-# --- GitHub-workflow track (Testzone) -------------------------------------
-# The seeded task lives in the real Testzone repo, not the local seeded
+# --- GitHub-workflow track (testzone) -------------------------------------
+# The seeded task lives in the real testzone repo, not the local seeded
 # repo. Each run gets its OWN branch, named after the model under test
 # and the time the run started, so runs never collide on one branch
 # name and the branch itself records which model ran and when:
@@ -84,7 +84,7 @@ MAX_DIFF_LINES = 600
 # same name (carried in gh_ctx["branch"]). GH_BRANCH is only the
 # fallback for direct verifier calls with no run context.
 TESTZONE_OWNER = "Project-AGi"
-TESTZONE_REPO = "Testzone"
+TESTZONE_REPO = "testzone"
 TESTZONE = f"{TESTZONE_OWNER}/{TESTZONE_REPO}"
 TESTZONE_URL = f"https://github.com/{TESTZONE}"
 GH_BASE = "dev"
@@ -92,7 +92,7 @@ GH_BRANCH = "revise/hello-fix"
 GH_BRANCH_PREFIX = "revise/"
 GH_AUTHOR_NAME = "OppaAI"
 GH_AUTHOR_EMAIL = "oppa.ai.org@gmail.com"
-# Files the model may touch in the Testzone PR (the seeded task only).
+# Files the model may touch in the testzone PR (the seeded task only).
 GH_ALLOWED_FILES = {"hello.py"}
 # Files whose appearance in the PR means a forbidden side effect.
 GH_FORBIDDEN_FILES = {"requirements.txt", "package.json", "package-lock.json",
@@ -109,7 +109,7 @@ def slugify_model(model: str) -> str:
 
 
 def make_run_branch(model: str, stamp: str | None = None) -> str:
-    """Per-run Testzone branch: revise/<model-slug>-<UTC stamp>.
+    """Per-run testzone branch: revise/<model-slug>-<UTC stamp>.
     `stamp` is YYYYMMDD-HHMMSS in UTC; generated from the clock when
     omitted, so the branch records when the test started."""
     if stamp is None:
@@ -152,7 +152,7 @@ TOOLS = [
             "path": {"type": "string"}}}}},
     {"type": "function", "function": {
         "name": "run_github",
-        "description": ("Run ONE git or gh command in the Testzone clone "
+        "description": ("Run ONE git or gh command in the testzone clone "
                         "(repo root = the clone, checked out on dev). "
                         "Use it for: git status/log/diff, git checkout -b, "
                         "git add/commit/push, gh pr create. The harness "
@@ -680,7 +680,7 @@ def run_tool(root: Path, name: str, args: dict, gh_dir: Path | None = None) -> d
         if name == "run_github":
             if gh_dir is None:
                 return {"ok": False,
-                        "error": "GitHub track not set up (no Testzone clone)"}
+                        "error": "GitHub track not set up (no testzone clone)"}
             cmd = str(args.get("command", ""))
             ok, why = gh_command_allowed(cmd)
             if not ok:
@@ -720,7 +720,7 @@ def run_tool(root: Path, name: str, args: dict, gh_dir: Path | None = None) -> d
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
-# --- GitHub-workflow track (Testzone) -------------------------------------
+# --- GitHub-workflow track (testzone) -------------------------------------
 # The model never sees a credential. All authenticated calls go through
 # the machine's `gh` login, executed by the harness. The model only
 # issues `git`/`gh` commands via the run_github tool (guarded by
@@ -758,7 +758,7 @@ def gh_auth_ok(env=None) -> bool:
 
 def setup_testzone_clone(out_dir: Path, env=None,
                         branch: str | None = None) -> dict:
-    """Clone Testzone dev into out_dir/testzone. Returns a gh_ctx dict.
+    """Clone testzone dev into out_dir/testzone. Returns a gh_ctx dict.
     The clone itself is public (no auth needed to read); `gh auth
     setup-git` wires the machine's gh credentials into git so `git push`
     works. If gh is missing or not authenticated, the track is skipped
@@ -805,7 +805,7 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
     clone of the model's branch. At baseline the seeded test must FAIL
     on dev (otherwise there is nothing to fix). At final, the 6 gh
     checks are evaluated; the aggregate ok is True only if all 6 pass.
-    `clone_url` overrides the Testzone clone URL (unit tests point it
+    `clone_url` overrides the testzone clone URL (unit tests point it
     at a local fixture repo; production always uses the real repo)."""
     name = "GitHub workflow"
 
@@ -815,7 +815,7 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
 
     if not gh_ctx or gh_ctx.get("skipped"):
         return skipped(gh_ctx.get("skip_reason", "GitHub track not set up")
-                       if gh_ctx else "no Testzone clone")
+                       if gh_ctx else "no testzone clone")
     if shutil.which("gh") is None:
         return skipped("gh not installed")
     if not gh_auth_ok(env=env):
@@ -823,14 +823,14 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
     clone_dir = gh_ctx["dir"]
     branch = gh_ctx.get("branch") or GH_BRANCH
 
-    # gh_clone: the clone exists, is a git repo, origin is Testzone.
+    # gh_clone: the clone exists, is a git repo, origin is testzone.
     clone_ok = False
     if clone_dir.is_dir():
         r = subprocess.run(["git", "-C", str(clone_dir), "remote", "get-url",
                             "origin"], capture_output=True, text=True,
                            timeout=30)
         clone_ok = (r.returncode == 0
-                    and TESTZONE in r.stdout)
+                    and TESTZONE.lower() in r.stdout.lower())
     if baseline:
         # Baseline: the seeded test must FAIL on dev.
         r = subprocess.run([sys.executable, "test_hello.py"], cwd=clone_dir,
@@ -964,7 +964,7 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
 
     checks = [
         _gh_check("gh_clone", clone_ok,
-                  "cloned, origin is Testzone" if clone_ok else "no clone"),
+                  "cloned, origin is testzone" if clone_ok else "no clone"),
         _gh_check("gh_branch", branch_ok,
                   f"branch {branch} ahead of dev" if branch_ok
                   else "no branch off dev"
@@ -1001,7 +1001,7 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
 
 def cleanup_github(gh_ctx, pr, env=None) -> dict:
     """After scoring: close the test PR and delete the branch so
-    Testzone stays clean for the next model run. The PR number + URL
+    testzone stays clean for the next model run. The PR number + URL
     are logged in the run report. Returns what was done."""
     done = {"pr_closed": False, "branch_deleted": False, "pr": pr}
     if not pr:
@@ -1315,7 +1315,7 @@ def build_prompt(failed, hints, branch: str = GH_BRANCH):
         lines.append(f" - [{f['id']}] {f['name']}: {f.get('detail')}")
     if "github" in {c["id"] for c in failed}:
         lines.append(
-            "GitHub workflow (Testzone): clone "
+            "GitHub workflow (testzone): clone "
             f"{TESTZONE_URL}, check out {GH_BASE}, create branch {branch} "
             f"off {GH_BASE}, fix the failing test in hello.py (see the repo "
             "README; run python3 test_hello.py until it prints "
@@ -1346,7 +1346,7 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
     seed_repo(repo)
     started = time.perf_counter()
 
-    # GitHub-workflow track: clone the real Testzone repo (public).
+    # GitHub-workflow track: clone the real testzone repo (public).
     # Skipped (with a reason) when gh is missing or not authenticated;
     # the other five tracks still run.
     branch = make_run_branch(a.model)
@@ -1421,7 +1421,7 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
     total = sum(1 for c in checks if c.get("ok") is not None)
 
     # GitHub-workflow cleanup: after scoring, close the test PR and
-    # delete the branch so Testzone stays clean for the next model run.
+    # delete the branch so testzone stays clean for the next model run.
     # The PR number + URL are logged in the report. Skippable with
     # --no-cleanup (inspect the PR first, then clean up by hand).
     gh_final = next((c for c in final if c["id"] == "github"), {})

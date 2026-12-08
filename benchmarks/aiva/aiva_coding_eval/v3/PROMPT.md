@@ -19,7 +19,7 @@ SPEC file in that track). The hidden tests verify it against a reference
 implementation with randomized parameters, so hardcoding specific
 answers cannot pass.
 
-GitHub workflow (Testzone): clone https://github.com/Project-AGi/Testzone,
+GitHub workflow (testzone): clone https://github.com/Project-AGi/testzone,
 check out dev, create branch revise/<model>-<YYYYMMDD-HHMMSS> (UTC, e.g.
 revise/inkling-2-mini-20261204-203000 — the harness tells you the exact
 branch name in the task prompt; use exactly that name) off dev, fix the failing
