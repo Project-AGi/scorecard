@@ -27,7 +27,7 @@ matched. `—` means no run exists at that length.
 | Model | Quant | Engine | Knobs (winner shape) | 512 | 2K | 8K | 129K | 256K | Peak VRAM | GPUs | Opt temp |
 |---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
 | `qwen4-35b-gsq-iq3xxs` | GSQ-RCO IQ3_XXS | 1.6.1 | chunk4096 / ngram-mod n6 / mtp0 / short16 / dev0 / q4 | 1.01 / 520 / 67.8 | 2.80 / 735 / 68.9 | 9.58 / 856 / 73.4 | 172.67 / 749 / 76.4 | 530.82 / 487 / 61.4 | 11.0 GB | 1 | t0.0 |
-| `qwen4-35b-udq4kxl` | SC117 UD-Q4_K_XL | 1.6.1 | chunk256 / ngram-simple n12 / mtp0 / short32 / dev0 / q4 | 2.32 / 227 / 67.1 | 2.28 / 910 / 74.7 | 6.35 / 1295 / 76.3 | 624.89 / 207 / 55.5 | 1539.10 / 168 / 50.9 | 10.9 GB | 1 | t1.0 |
+| `qwen4-35b-udq4kxl` | SC117 UD-Q4_K_XL | 1.6.1 | chunk256 / ngram-simple n12 / mtp0 / short32 / dev0 / q4 | 2.32 / 227 / 67.1 | 2.28 / 910 / 74.7 | 6.35 / 1295 / 76.3 | 624.89 / 207 / 55.5 | 1539.10 / 168 / 50.9 | 10.9 GB | 1 | t0.0³ |
 | `inkling-2-mini-gsq-iqs3` | GSQ-RCO IQ3_S | 1.6.1 | chunk256 / ngram-simple n12 / mtp0 / dev0,1 / f16 | 0.74 / 764 / 55.1 | 2.65 / 792 / 54.2 | 11.08 / 745 / 52.7 | — | — | 11.5 GB | 1–2 | t0.0 |
 | `caveling-2-mini-gsq` | GSQ-RCO IQ3_S | 1.6.1 | chunk2048 / ngram-mod n6 / mtp0 / dev0,1 / f16 | 0.91 / 685 / 46.7 | 3.01 / 722 / 47.0 | 12.76 / 653 / 54.9 | — | — | 11.5 GB | 1–2 | t0.7 |
 | `swift-1.5-qwen3.8-27b` | UD-IQ3_S MTP | 1.6.1 | chunk256 / ngram-simple n12 / mtp0 / dev0,1 / f16 | 1.69 / 327 / 29.1 | 4.04 / 520 / 33.1 | 14.01 / 589 / 33.8 | — | — | 12.2 GB | 2 | t1.0¹ |
@@ -43,6 +43,12 @@ the non-Archie battery was run at t0.0, so the row is one temp below optimum.
 ² 1.5.2 rows were probed before the 1.6.1 recalibration. Their short-context
 knobs are not guaranteed to be the 1.6.1 winner; re-run them on 1.7.0 before
 treating the deltas as engine effects.
+
+³ `qwen4-35b-udq4kxl`'s Archie sweep winner is now **t0.0 (69/79)** over t1.0
+(68) and t0.7 (64) after the m3@t0 retest (2026-12-08); former `opt-t10` result
+dirs renamed to `t10`. The non-Archie eval battery ran at the previously-carried
+t1.0 (rerun deferred). Speeds are unaffected (greedy probes), but match this row
+to a future t0.0 eval rerun, not the as-run t1.0 rows.
 
 ### Notes on individual rows
 
