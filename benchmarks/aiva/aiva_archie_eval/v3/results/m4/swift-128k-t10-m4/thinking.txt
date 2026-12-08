@@ -1,0 +1,339 @@
+
+Let me analyze the pinned snapshot to understand the Aidon goal-execution flow. I need to extract the real flow from user goal to completion, using only components/files that exist in the snapshot.
+
+Let me trace the flow:
+
+1. **User gives a goal** → `src/system/main.py` (entry point, CLI)
+2. **Runtime setup** → `src/system/runtime.py` (builds config, memory, sandbox, researcher, governor)
+3. **Mode selection / Interview** → `src/agentic/interview.py` (InterviewRunner) — Ask mode: interview to verified spec
+4. **Spec** → `src/agentic/spec.py` (Spec, verified spec sheet)
+5. **Research & Recall** → `src/agentic/research.py` (Researcher) + `src/memory/memory.py` (Memory recall)
+6. **Planning** → `src/agentic/planning.py` (PlanningMixin: `_plan`, `_research_and_replan`)
+7. **DAG construction** → `src/agentic/dag.py` (DAG, DAGNode)
+8. **Plan execution coordinator** → `src/agentic/plan_run.py` (PlanRunMixin: `_execute_plan`)
+9. **DAG execution** → `src/agentic/dag_executor.py` (DAGExecutor: execute, resume)
+10. **Sandbox** → `src/capabilities/sandbox.py` (Sandbox.run)
+11. **Tools** → `src/capabilities/tools.py` (ToolRegistry)
+12. **Verify** → `src/agentic/verify.py` (verify_plan)
+13. **Approval gate** → `src/interface/approval.py` (ApprovalGate.ask → Decision)
+14. **Learn** → `src/agentic/dag_store.py` (DagStore.learn) + `src/memory/memory.py` (record)
+15. **GoalRunner** → `src/agentic/loop.py` (GoalRunner.run) — this is the orchestrator
+
+Let me look at the GoalRunner more carefully. The `run` method signature is:
+`def run(self, goal, spec, research_report, live_actions)`
+
+The flow from the README's "core loop":
+1. Choose a mode (Plan/Ask/Execute)
+2. Research and recall
+3. Plan (DAG)
+4. Sandbox (execute, verify, repair)
+5. Approve (you)
+6. Live (execute, verify, rollback)
+7. Learn (persist DAG and skills)
+
+Now let me map these to the actual files in the snapshot:
+
+1. **Entry / Goal intake** — `src/system/main.py` → `GoalRunner.run(goal, spec, research_report, live_actions)`
+2. **Interview / Spec** — `src/agentic/interview.py` (InterviewRunner) + `src/agentic/spec.py` (Spec)
+3. **Research & Recall** — `src/agentic/research.py` (Researcher) + `src/memory/memory.py` (Memory.recall)
+4. **Planning** — `src/agentic/planning.py` (PlanningMixin._plan)
+5. **DAG** — `src/agentic/dag.py` (DAG class)
+6. **Plan execution** — `src/agentic/plan_run.py` (PlanRunMixin._execute_plan)
+7. **DAG executor** — `src/agentic/dag_executor.py` (DAGExecutor.execute)
+8. **Sandbox** — `src/capabilities/sandbox.py` (Sandbox.run)
+9. **Tools** — `src/capabilities/tools.py` (ToolRegistry.call)
+10. **Verify** — `src/agentic/verify.py` (verify_plan)
+11. **Approval** — `src/interface/approval.py` (ApprovalGate.ask → Decision)
+12. **Learn / Persist** — `src/agentic/dag_store.py` (DagStore.learn)
+13. **GoalRunner** (the orchestrator loop) — `src/agentic/loop.py` (GoalRunner.run)
+
+Also from the snapshot:
+- `src/system/config.py` — Config
+- `src/system/model_client.py` — ModelClient (Muse Spark)
+- `src/system/runtime.py` — runtime construction
+- `src/agentic/loop.py` — GoalRunner (the main loop)
+- `src/agentic/plan_execution.py` — PlanExecutionMixin
+- `src/agentic/adapt.py` — adapt saved workflows
+- `src/agentic/governor.py` — Governor (caps, fail closed)
+
+Let me think about the decision points and cycles:
+- **Decision**: Mode selection (Plan / Ask / Execute) — from interview.py
+- **Decision**: Verify passes? → if not, repair (cycle back to sandbox, max 3 attempts)
+- **Decision**: Approval granted? → if not, fail closed (timeout)
+- **Cycle**: Repair loop (verify fails → repair → re-verify, max MAX_REPLANS / MAX_ATTEMPTS / MAX_PLAN_REPAIRS)
+- **Cycle**: Research and replan (`_research_and_replan`)
+
+Now let me design the HTML. I need:
+- Dark theme: mint, rose, dark green palette
+- Glowing boxes
+- Title on top, centered
+- Animated packets/dots flowing along connectors
+- Play/Pause/Restart/Step controls
+- Stage indicator
+- Tooltips on nodes
+- Decision shapes (diamonds)
+- Cycles (loops back)
+- Legend
+- Responsive at 1280x800
+- No console errors
+- Inline SVG for graphics
+- System fonts only
+
+Let me design the flow stages:
+
+Stage 1: **Goal Intake** — `main.py` → `GoalRunner.run()`
+Stage 2: **Mode / Interview** — `interview.py` (InterviewRunner) → decision diamond
+Stage 3: **Spec** — `spec.py` (Spec verified)
+Stage 4: **Research & Recall** — `research.py` + `memory.py`
+Stage 5: **Plan** — `planning.py` (PlanningMixin._plan)
+Stage 6: **DAG** — `dag.py` (DAG)
+Stage 7: **Execute (Sandbox)** — `dag_executor.py` → `sandbox.py` → `tools.py`
+Stage 8: **Verify** — `verify.py` (verify_plan)
+Stage 9: **Approval** — `approval.py` (ApprovalGate) — decision diamond
+Stage 10: **Learn** — `dag_store.py` (DagStore.learn) + `memory.py`
+
+Decision points:
+- After Interview: Plan mode / Ask mode / Execute mode
+- After Verify: pass → Approval / fail → Repair (cycle back to Sandbox)
+- After Approval: approved → Live / rejected → stop
+
+Cycles:
+- Verify fails → Repair (back to Sandbox execution) — max 3 attempts
+- Research and replan (back to Plan)
+
+Let me design a clean SVG-based layout. I'll use a vertical flow with some horizontal branching for decisions.
+
+Let me think about the visual design:
+- Dark background: #0a1a0f (very dark green)
+- Mint: #4efcac / #2dd4bf
+- Rose: #f472b6 / #fb7185
+- Dark green boxes: #1a3a2a
+- Glow effects using box-shadow / SVG filters
+- Clean sans-serif system font
+
+I'll create an SVG-based diagram with:
+- Rounded rectangle nodes for process steps
+- Diamond shapes for decisions
+- Animated dots traveling along paths
+- Color-coded stages
+
+Let me plan the layout for 1280x800:
+- Title at top: ~60px
+- Controls: ~50px
+- Main diagram area: ~650px height
+- Legend: integrated or at side
+
+The flow will be primarily vertical with some horizontal offsets for decision branches.
+
+Let me lay out the stages:
+
+Row 1: Goal Intake (main.py)
+Row 2: Mode Decision (diamond) - interview.py
+  - Left branch: Ask mode → Interview → Spec
+  - Middle: Plan mode
+  - Right: Execute mode
+Row 3: Spec (spec.py)
+Row 4: Research & Recall (research.py + memory.py)
+Row 5: Plan (planning.py)
+Row 6: DAG (dag.py)
+Row 7: Sandbox Execute (dag_executor.py → sandbox.py → tools.py)
+Row 8: Verify (verify.py) — decision diamond
+  - Fail → loop back to Sandbox (repair)
+  - Pass → continue
+Row 9: Approval (approval.py) — decision diamond
+  - Rejected → fail closed
+  - Approved → continue
+Row 10: Learn (dag_store.py + memory.py)
+
+Actually, let me reconsider. The README says:
+1. Choose a mode
+2. Research and recall
+3. Plan
+4. Sandbox
+5. Approve
+6. Live
+7. Learn
+
+And the GoalRunner.run signature is: `run(self, goal, spec, research_report, live_actions)`
+
+So the flow is:
+1. main.py → GoalRunner.run(goal, spec, research_report, live_actions)
+2. Inside GoalRunner:
+   - Interview (if Ask mode) → spec
+   - Research + Memory recall → research_report
+   - Planning → plan (DAG)
+   - Plan execution → DAGExecutor → Sandbox → Tools
+   - Verify → pass/fail
+   - If fail → repair (cycle)
+   - Approval gate → Decision
+   - If approved → Live execution
+   - Learn → DagStore + Memory
+
+Let me now code this up. I'll use SVG for the diagram with CSS animations and JS for the controls.
+
+Let me design a clean, professional layout:
+
+Width: 1280px viewport
+- Left margin: 40px
+- Right margin: 40px
+- Content width: 1200px
+
+The flow diagram will be centered, with nodes arranged vertically. Decision diamonds will have left/right branches.
+
+Color coding by stage type:
+- Intake/Entry: mint (#4efcac)
+- Decision: rose (#fb7185)
+- Processing: dark green (#2a5a3a)
+- Execution: teal (#2dd4bf)
+- Verification: amber/gold
+- Approval: rose
+- Learning/Memory: purple/violet
+
+Actually, let me stick to the specified palette: mint, rose, dark green. I'll use variations:
+- Mint: #4efcac (entry, success)
+- Rose: #fb7185 (decisions, approval)
+- Dark green: #1a4a2a (boxes, backgrounds)
+- Teal accent: #2dd4bf (execution)
+- Soft mint: #a7f3d0 (text, labels)
+
+Let me write the HTML now. I'll make it comprehensive with:
+1. SVG diagram with all nodes and connectors
+2. Animated dots using CSS animation along SVG paths
+3. Control buttons (Play, Pause, Restart, Step)
+4. Stage indicator
+5. Tooltips
+6. Legend
+7. Dark theme with glow effects
+
+For the animated dots, I'll use SVG `<circle>` elements with CSS `offset-path` or JS-driven animation along paths. Actually, for reliability, I'll use JS `requestAnimationFrame` to animate dots along predefined path points.
+
+Let me structure the code:
+
+```html
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Aidon — Goal Execution Architecture</title>
+<style>
+  /* Dark theme, mint/rose/dark green */
+  /* Glow effects */
+  /* Controls */
+  /* Legend */
+  /* Responsive */
+</style>
+</head>
+<body>
+  <div id="app">
+    <h1>Aidon — Goal Execution Architecture</h1>
+    <div id="controls">
+      <button id="playBtn">Play</button>
+      <button id="pauseBtn">Pause</button>
+      <button id="restartBtn">Restart</button>
+      <button id="stepBtn">Step</button>
+      <div id="stageIndicator">Stage 1/10: Goal Intake</div>
+    </div>
+    <svg id="diagram" viewBox="0 0 1200 680">
+      <!-- Nodes, connectors, animated dots -->
+    </svg>
+    <div id="legend">
+      <!-- Legend items -->
+    </div>
+  </div>
+  <script>
+    // Animation logic
+    // Controls
+    // Stage tracking
+  </script>
+</body>
+</html>
+```
+
+Let me now write the full implementation. I need to be careful about:
+- All SVG elements are properly positioned
+- Paths for connectors are correct
+- Animation is smooth
+- Controls work
+- No console errors
+- Tooltips work
+- Responsive
+
+Let me define the node positions carefully for a 1200x680 SVG viewBox:
+
+Vertical flow (center x=600):
+1. Goal Intake: (600, 40) - rounded rect
+2. Mode Decision: (600, 120) - diamond
+3a. Interview (left): (350, 190)
+3b. Spec: (600, 190)
+4. Research & Recall: (600, 270)
+5. Plan: (600, 350)
+6. DAG: (600, 430)
+7. Sandbox Execute: (600, 510)
+8. Verify: (600, 590) - diamond
+9. Approval: (600, 670) - diamond
+10. Learn: (600, 740)
+
+Hmm, that's too tall for 680px. Let me compress:
+
+Actually, let me use a 1200x900 viewBox and scale it to fit the page. Or better, let me design for the actual page height.
+
+At 1280x800 viewport:
+- Title: 50px
+- Controls: 50px  
+- Diagram: ~650px
+- Legend: can be overlaid or at bottom
+
+Let me use a 1200x650 SVG viewBox. I'll arrange nodes more compactly:
+
+Row 1 (y=30): Goal Intake
+Row 2 (y=100): Mode Decision (diamond)
+Row 3 (y=170): Interview (left) / Spec (center)
+Row 4 (y=240): Research & Recall
+Row 5 (y=310): Plan
+Row 6 (y=380): DAG
+Row 7 (y=450): Sandbox Execute
+Row 8 (y=520): Verify (diamond)
+Row 9 (y=590): Approval (diamond)
+Row 10 (y=655): Learn
+
+That's 685px which fits in 650-680 range. Let me adjust.
+
+Actually, let me use a slightly different approach. I'll make the SVG viewBox 1200x700 and use the page layout to fit everything.
+
+Let me reconsider the layout. I want it to look professional and clear. Let me use a more horizontal flow in some places:
+
+Main vertical flow with:
+- Decision diamonds that branch left/right
+- Cycle arrows on the side for repair loop
+
+Let me finalize positions (viewBox 0 0 1200 700):
+
+1. **Goal Intake** (main.py): rect at (500, 15, 200, 40) → center (600, 35)
+2. **Mode Decision** (interview.py): diamond at center (600, 100), size 40
+3. **Interview** (interview.py): rect at (250, 155, 160, 35) → for Ask mode branch
+4. **Spec** (spec.py): rect at (520, 155, 160, 35)
+5. **Research & Recall** (research.py + memory.py): rect at (500, 225, 200, 40)
+6. **Plan** (planning.py): rect at (520, 295, 160, 35)
+7. **DAG** (dag.py): rect at (520, 360, 160, 35)
+8. **Sandbox Execute** (dag_executor.py, sandbox.py, tools.py): rect at (480, 430, 240, 40)
+9. **Verify** (verify.py): diamond at center (600, 510)
+10. **Approval** (approval.py): diamond at center (600, 585)
+11. **Learn** (dag_store.py, memory.py): rect at (500, 650, 200, 35)
+
+Repair loop: from Verify (fail) → back to Sandbox (right side loop)
+Research replan: from Research → back to Plan (optional, but the spec says _research_and_replan exists)
+
+Let me also add the GoalRunner as a container/label since it's the orchestrator.
+
+Actually, I think I should show GoalRunner as the overall container or at least reference it. The `GoalRunner.run()` is the main entry into the flow.
+
+Let me refine my stage list:
+
+Stage 1: **Goal Intake** — `main.py` → `GoalRunner.run()`
+Stage 2: **Mode Selection** — `interview.py` (InterviewRunner)
+Stage 3: **Spec Construction** — `spec.py` (Spec)
+Stage 4: **Research & Recall** — `research.py` (Researcher) + `memory.py` (Memory)
+Stage 5: **Planning** — `planning.py` (PlanningMixin)
+Stage 6: **DAG Construction** — `dag.py` (DAG)
+Stage 7: **S

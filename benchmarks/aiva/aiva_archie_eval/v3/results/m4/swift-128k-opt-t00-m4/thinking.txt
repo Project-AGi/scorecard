@@ -1,0 +1,315 @@
+
+Let me analyze the pinned snapshot carefully to extract the real goal-execution flow. I must not invent steps, components, or connections.
+
+Let me trace the actual flow from the signatures and README:
+
+1. **Entry point**: `src/system/main.py` — `main(argv)` — command line entry. It imports `GoalRunner` from `agentic.loop`, `Config`, `build_parser`, `run_webui`, `Sandbox`, etc.
+
+2. **Config**: `src/system/config.py` — `Config.load(home)` — loads config from environment and .env.
+
+3. **Model client**: `src/system/model_client.py` — `ModelClient`, `HttpModelClient`, `NativeModelClient`, `MetaModelAPIClient` — one interface, any model behind it.
+
+4. **Runtime**: `src/system/runtime.py` — `_make_memory`, `_make_governor`, `_run_sandbox`, `_run_workspace`, `_cli_gate`, `make_deep_researcher`, etc.
+
+5. **GoalRunner**: `src/agentic/loop.py` — `GoalRunner.run(goal, spec, research_report, live_actions)` — the goal loop: plan, execute in sandbox, verify, approve, learn.
+
+6. **Interview**: `src/agentic/interview.py` — `InterviewRunner.start_from_message(message, ask, approve, use_memory)` — interview to a verified spec.
+
+7. **Spec**: `src/agentic/spec.py` — `Spec`, `spec_sheet`, `parse_spec_sheet`, `verify`.
+
+8. **Research**: `src/agentic/research.py` — `Researcher.research(question, urls, claims)` — real research with sources.
+
+9. **Planning**: `src/agentic/planning.py` — `PlanningMixin._plan(goal, failure_context, spec, research_context, skill_full, triage_note)`, `_research_and_replan`, `_memory_context`.
+
+10. **DAG**: `src/agentic/dag.py` — `DAG`, `DAGNode`, `validate`, `topological_order`, `to_plan_steps`, `adapt_dag`, `compose_dags`.
+
+11. **Adapt**: `src/agentic/adapt.py` — `adapt_experience(experience, new_goal, client)`, `instantiate_template`, `generalize_nodes`.
+
+12. **DAG Executor**: `src/agentic/dag_executor.py` — `DAGExecutor.execute()`, `execute_parallel`, `resume`, checkpoints.
+
+13. **Plan Run**: `src/agentic/plan_run.py` — `PlanRunMixin._execute_plan(goal, plan)` — plan-wide validation, repair, execution coordinator.
+
+14. **Verify**: `src/agentic/verify.py` — `verify_plan(workdir, deliverables, criteria)` — verifier: evidence, not assertion.
+
+15. **Sandbox**: `src/capabilities/sandbox.py` — `Sandbox.run(command, env, input_text)` — run a command in an isolated workdir.
+
+16. **Tools**: `src/capabilities/tools.py` — `ToolRegistry.call(name, args)` — sandbox tools.
+
+17. **Plugins**: `src/capabilities/plugins.py` — `PluginRegistry`, `preflight_plugin`, `ask_plugin_approval`, `commit_plugin`, `adopt`.
+
+18. **Skill Lifecycle**: `src/capabilities/skill_lifecycle.py` — `LifecycleStore`, `record_success`, `record_failure`, `record_learn`, `governor_check`.
+
+19. **Approval**: `src/interface/approval.py` — `ApprovalGate.ask(kind, title, body)` — the human decides before any live action.
+
+20. **Memory**: `src/memory/memory.py` — `Memory.recall`, `record`, `remember`, `recall_both`.
+
+21. **Stores**: `src/memory/stores.py` — `SQLiteFaissStore`, `QdrantStore`, `InMemoryStore`, `make_store`.
+
+22. **DAG Store**: `src/agentic/dag_store.py` — `DagStore.learn(goal, nodes)`, `save`, `list_dags`.
+
+23. **Learn Cycle**: `src/agentic/learn_cycle.py` — `run_learn_cycle(home, sandbox, governor_check, max_per_day)`.
+
+24. **Governor**: `src/agentic/governor.py` — `Governor.check`, `record`.
+
+Now let me trace the actual goal-execution flow as described in the README and signatures:
+
+From README:
+1. **Choose a mode** — Plan mode default, Ask mode for interview, Execute mode
+2. **Research and recall** — web search, YouTube, hybrid recall over past episodes and knowledge
+3. **Plan** — steps, deliverables, criteria, as a DAG
+4. **Sandbox** — execute in Modal Sandbox, Docker, subprocess, or VM over SSH, verify by code, repair only failed steps, at most 3 attempts
+5. **Approve (you)** — one decision card before any live action, fail-closed on timeout
+6. **Live** — execute only what was approved, verify, rollback on failure
+7. **Learn** — persist the DAG and new skills
+
+From the code:
+- `main.py` → `GoalRunner.run(goal, spec, research_report, live_actions)`
+- `GoalRunner` has mixins: `CapabilityInterviewMixin`, `PlanExecutionMixin`, `PlanRunMixin`, `ToolDispatchMixin`, `RunFinalizationMixin`, `RunSupportMixin`, `PlanningMixin`
+- `PlanningMixin._plan` → builds plan
+- `PlanningMixin._research_and_replan` → research and replan
+- `PlanningMixin._memory_context` → memory recall
+- `PlanRunMixin._execute_plan` → plan-wide validation, repair, execution
+- `DAGExecutor.execute()` → executes DAG
+- `Sandbox.run()` → runs commands
+- `ToolRegistry.call()` → calls tools
+- `verify_plan()` → verifies
+- `ApprovalGate.ask()` → human approval
+- `DagStore.learn()` → persists DAG
+- `run_learn_cycle()` → self-improvement
+
+Let me now define the stages for the flow:
+
+**Stage 1: Entry / CLI** — `src/system/main.py` — `main(argv)` — command line entry, parses goal
+**Stage 2: Config & Runtime** — `src/system/config.py` + `src/system/runtime.py` — loads config, builds memory, governor, sandbox, model client
+**Stage 3: Mode Selection / Interview** — `src/agentic/interview.py` — `InterviewRunner.start_from_message` — Ask mode interview to verified spec (decision: Plan vs Ask vs Execute)
+**Stage 4: Spec** — `src/agentic/spec.py` — `Spec.verify()` — verified spec sheet
+**Stage 5: Research & Recall** — `src/agentic/research.py` + `src/memory/memory.py` — `Researcher.research()` + `Memory.recall_both()` — web search + hybrid recall
+**Stage 6: Plan / DAG** — `src/agentic/planning.py` + `src/agentic/dag.py` — `PlanningMixin._plan()` → `DAG.validate()` → `DAG.topological_order()`
+**Stage 7: Adapt (if applicable)** — `src/agentic/adapt.py` — `adapt_experience()` — recall and adapt past workflows (this is a branch/decision)
+**Stage 8: Sandbox Execution** — `src/agentic/dag_executor.py` + `src/capabilities/sandbox.py` + `src/capabilities/tools.py` — `DAGExecutor.execute()` → `Sandbox.run()` → `ToolRegistry.call()`
+**Stage 9: Verify** — `src/agentic/verify.py` — `verify_plan()` — evidence-based verification
+**Stage 10: Repair Loop** — back to Sandbox if failed (at most 3 attempts) — `MAX_ATTEMPTS`
+**Stage 11: Approval Gate** — `src/interface/approval.py` — `ApprovalGate.ask()` — human decides
+**Stage 12: Live Execution** — execute approved actions, verify, rollback on failure
+**Stage 13: Learn / Persist** — `src/agentic/dag_store.py` + `src/capabilities/skill_lifecycle.py` + `src/agentic/learn_cycle.py` — `DagStore.learn()`, `LifecycleStore.record_success()`, `run_learn_cycle()`
+
+Wait, let me re-examine. The README says the flow is:
+1. Choose a mode
+2. Research and recall
+3. Plan
+4. Sandbox
+5. Approve
+6. Live
+7. Learn
+
+And the code confirms this. Let me be precise about what's in the snapshot.
+
+Looking at `GoalRunner.run(self, goal, spec, research_report, live_actions)` — this takes goal, spec, research_report, and live_actions. So the flow is:
+
+1. **Entry**: `main.py` → `main(argv)` — parses CLI, builds GoalRunner
+2. **Config/Runtime**: `config.py` + `runtime.py` — Config.load, _make_memory, _make_governor, _run_sandbox, model client
+3. **Mode/Interview**: `interview.py` — InterviewRunner — decision: Plan/Ask/Execute mode
+4. **Spec**: `spec.py` — Spec — verified spec
+5. **Research & Recall**: `research.py` + `memory.py` — Researcher.research + Memory.recall_both
+6. **Plan/DAG**: `planning.py` + `dag.py` — PlanningMixin._plan → DAG
+7. **Adapt** (branch): `adapt.py` — adapt_experience — if past workflow exists
+8. **Sandbox Execute**: `dag_executor.py` + `sandbox.py` + `tools.py` — DAGExecutor.execute → Sandbox.run → ToolRegistry.call
+9. **Verify**: `verify.py` — verify_plan
+10. **Repair** (loop): back to Sandbox if failed, MAX_ATTEMPTS=3
+11. **Approval**: `approval.py` — ApprovalGate.ask
+12. **Live Execute**: execute approved, verify, rollback
+13. **Learn**: `dag_store.py` + `skill_lifecycle.py` + `learn_cycle.py` — DagStore.learn, LifecycleStore, run_learn_cycle
+
+That's 13 stages. Let me think about how to present this as a flow diagram.
+
+Actually, let me reconsider. The prompt says "Every step of the flow appears as a node; use decision shapes where the flow branches, and show cycles where the flow loops back."
+
+Let me define the nodes more carefully:
+
+1. **main.py** — Entry point (rectangle)
+2. **config.py / runtime.py** — Config & Runtime setup (rectangle)
+3. **interview.py** — Mode Selection / Interview (decision: Plan/Ask/Execute)
+4. **spec.py** — Verified Spec (rectangle)
+5. **research.py + memory.py** — Research & Recall (rectangle)
+6. **planning.py + dag.py** — Plan / DAG Construction (rectangle)
+7. **adapt.py** — Adapt Past Workflow (decision: has past workflow?)
+8. **dag_executor.py** — DAG Execution (rectangle)
+9. **sandbox.py + tools.py** — Sandbox Execution (rectangle)
+10. **verify.py** — Verify (decision: pass/fail)
+11. **approval.py** — Approval Gate (decision: approve/reject)
+12. **Live Execution** — (rectangle)
+13. **dag_store.py + skill_lifecycle.py** — Learn / Persist (rectangle)
+14. **learn_cycle.py** — Learn Cycle (rectangle)
+
+Cycles:
+- verify fail → back to sandbox (repair loop, max 3)
+- approval reject → back to plan (replan)
+
+Let me now design the HTML. I need:
+- Dark theme: mint, rose, dark green palette
+- Glowing boxes
+- Animated packets/dots flowing along connectors
+- Play/Pause/Restart/Step controls
+- Stage indicator
+- Tooltips
+- Responsive at 1280×800
+- Legend
+- Title centered
+- Inline SVG for graphics
+- No external resources
+
+Let me design a professional layout. I'll use SVG for the flow diagram with animated dots.
+
+Color palette:
+- Background: very dark green (#0a1a0f or similar)
+- Mint: #4efc9e / #2dd4a8
+- Rose: #f43f5e / #e11d48
+- Dark green: #0f2d1a / #1a3a2a
+- Accent: #a7f3d0 (light mint)
+- Text: #e2e8f0
+
+Let me plan the layout:
+- Title at top center
+- Controls bar below title
+- Main flow diagram in center (SVG)
+- Legend at bottom
+- Stage indicator in controls bar
+
+For the flow diagram, I'll arrange nodes in a vertical flow with some horizontal branching. Let me think about the layout:
+
+```
+[main.py] → [config/runtime] → [interview (decision)]
+                                    ↓
+                              [spec.py]
+                                    ↓
+                    [research.py] ←→ [memory.py]
+                                    ↓
+                              [planning/dag]
+                                    ↓
+                    [adapt.py (decision)]
+                       ↓ yes        ↓ no
+                    [adapted DAG]  [new DAG]
+                       ↓            ↓
+                    [dag_executor]
+                       ↓
+                    [sandbox/tools]
+                       ↓
+                    [verify (decision)]
+                       ↓ fail (max 3)
+                    [back to sandbox]
+                       ↓ pass
+                    [approval (decision)]
+                       ↓ reject
+                    [back to plan]
+                       ↓ approve
+                    [live execute]
+                       ↓
+                    [learn/persist]
+                       ↓
+                    [learn_cycle]
+```
+
+Actually, let me simplify and make it a clean vertical flow with decision diamonds and loop-back arrows.
+
+Let me think about the SVG layout. I'll use a viewBox and position nodes carefully.
+
+For 1280×800, I need to fit everything. Let me use a scrollable container or scale the SVG.
+
+Actually, let me use a fixed-size SVG that scales to fit. The flow will be vertical with some horizontal elements.
+
+Let me plan the node positions (in SVG coordinates, say 1200×1400 viewBox):
+
+Row 1 (y=60): main.py (center)
+Row 2 (y=160): config/runtime (center)
+Row 3 (y=260): interview (decision diamond)
+Row 4 (y=370): spec.py (center)
+Row 5 (y=470): research.py (left) + memory.py (right)
+Row 6 (y=570): planning/dag (center)
+Row 7 (y=670): adapt.py (decision diamond)
+Row 8 (y=780): dag_executor (center)
+Row 9 (y=880): sandbox/tools (center)
+Row 10 (y=980): verify (decision diamond)
+Row 11 (y=1090): approval (decision diamond)
+Row 12 (y=1190): live execute (center)
+Row 13 (y=1290): learn/persist (center)
+Row 14 (y=1390): learn_cycle (center)
+
+That's a lot of vertical space. Let me compress it.
+
+Actually, for a 1280×800 viewport, I should make the SVG fit within that. Let me use a viewBox of about 1000×1600 and scale it to fit the available height.
+
+Let me reconsider the layout. I'll make it more compact:
+
+Actually, let me use a two-column layout for some parts to save vertical space.
+
+Let me redesign:
+
+```
+         [main.py]
+            ↓
+     [config/runtime]
+            ↓
+    ◇ interview ◇  (decision)
+       ↓         ↓
+  [spec.py]   [execute]
+       ↓
+  [research + memory]
+       ↓
+  [planning/dag]
+       ↓
+  ◇ adapt ◇  (decision)
+     ↓        ↓
+  [adapted] [new]
+     ↓        ↓
+  [dag_executor]
+       ↓
+  [sandbox/tools]
+       ↓
+  ◇ verify ◇
+     ↓fail    ↓pass
+  [repair]  [approval ◇]
+     ↑↓        ↓reject  ↓approve
+  [sandbox] [plan]    [live]
+                    ↓
+              [learn/persist]
+                    ↓
+              [learn_cycle]
+```
+
+This is getting complex. Let me simplify to a clean vertical flow with clear decision points and loop-backs.
+
+Let me define exactly 13 stages:
+
+1. **Entry** — `main.py` — CLI entry, parses goal
+2. **Setup** — `config.py` + `runtime.py` — Config, Memory, Governor, Sandbox, ModelClient
+3. **Mode** — `interview.py` — Decision: Plan / Ask / Execute
+4. **Spec** — `spec.py` — Verified spec sheet
+5. **Research** — `research.py` + `memory.py` — Web research + hybrid recall
+6. **Plan** — `planning.py` + `dag.py` — DAG construction & validation
+7. **Adapt** — `adapt.py` — Decision: adapt past workflow?
+8. **Execute** — `dag_executor.py` + `sandbox.py` + `tools.py` — DAG execution in sandbox
+9. **Verify** — `verify.py` — Decision: pass/fail (repair loop max 3)
+10. **Approve** — `approval.py` — Decision: approve/reject
+11. **Live** — Live execution, verify, rollback
+12. **Persist** — `dag_store.py` + `skill_lifecycle.py` — Save DAG, record skills
+13. **Learn** — `learn_cycle.py` — Idle self-improvement
+
+Now let me build the HTML. I'll create a professional SVG-based flow diagram with:
+- Dark background
+- Glowing nodes
+- Animated dots flowing along paths
+- Decision diamonds
+- Loop-back arrows
+- Controls
+- Legend
+- Tooltips
+
+Let me code this up. I'll use a combination of SVG for the diagram and HTML/CSS for the controls and layout.
+
+For the animation, I'll use requestAnimationFrame to move dots along SVG paths.
+
+Let me write the complete HTML file now.
+
+I need to be careful about:
+1. No external resources
+2. System fonts only

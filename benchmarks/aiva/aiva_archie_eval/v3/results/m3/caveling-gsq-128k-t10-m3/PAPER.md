@@ -1,0 +1,57 @@
+# Aidon: A Goal-Driven, Human-In-the-Loop Autonomous Agent for Verifiable Workflow Execution
+
+## Abstract
+
+Aidon is an experimental autonomous agent designed for safe, verifiable goal execution. Given a single natural-language goal — in chat, on WhatsApp or Slack, or on the command line — Aidon chooses a mode (plan mode by default; Ask mode for a guided interview that produces a verified spec), researches and recalls prior experience, plans the work as a directed acyclic graph (DAG) of steps with deliverables and acceptance criteria, executes in a sandbox, verifies by code, and pauses for a human approval before any live action. Upon success, it persists the workflow as a DAG and skills, enabling later goals to recall and adapt past plans. This paper describes Aidon's architecture as captured in a pinned snapshot of the codebase (commit 5ecbbdec, October–November 2026): the goal loop, interview/spec layer, DAG planner and executor, memory stack, sandbox/execution model, plugin and skill system, approval gate, and learned-workflow recall, with honest limitations stated where the snapshot provides no measurement.
+
+## Introduction
+
+Many users want AI to accomplish complex tasks but do not know how to write effective prompts or guide an agent through the necessary steps. Aidon's stated goal is to bridge that gap: the user expresses a goal in plain language, and the agent figures out the workflow, plans it, builds needed capabilities, and validates its work while using as little time and tokens as possible. The snapshot presents four capability pillars: (1) human natural-language and interview as source input, with a guided Ask mode producing a verified spec; (2) growth of capabilities through tools/skills creation — draft, sandbox-test, scan, adopt on human approval — and a candidate → validated → trusted skill lifecycle; (3) a human in the loop for decision, with verification and rollback on failure and an approval card that fails closed on timeout; and (4) DAG graph generation of workflows after successful runs, saved and recallable for similar goals. The implementation is explicitly under development, built during a 10-day hackathon (October 26 – November 4, 2026), and not all planned capabilities are implemented.
+
+## Related Work
+
+Aidon sits in the general family of LLM-driven agent systems that convert a high-level goal into an executable plan. Broadly, the snapshot's design draws on: chain-of-thought / plan-and-execute style planning; tool-augmented agents that call sandboxed tools and APIs; retrieval-augmented memory (dense vector stores with hybrid keyword sparse retrieval) for recall over past episodes; DAG/task-graph planners that represent dependencies and deliverables; and human-in-the-loop gates that require approval before a consequence-bearing action. The snapshot also invokes a hybrid memory stack (SQLite + FAISS, optional Qdrant) and a single model-client interface over heterogeneous models (Muse Spark Open for reasoning, Llama 3.2 front-end chat, Clef 9B for compact routing/ranking decisions, EmbeddingGemma 2 for embeddings, Fish Audio for TTS, Muse Voice Transcribe for ASR, Muse Image 1.0 for images). The positioning is not a claim of superiority over any one of these areas; rather, Aidon layers these ideas into one loop with code-based verification and a human approval card. No quantitative comparison is available in the snapshot.
+
+## Method / Architecture
+
+The execution flow is organized as the goal loop (`src/agentic/loop.py`), with the run coordinated by `GoalRunner.run`. Stages, in order:
+
+1. **Entry and mode selection.** CLI/service startup (`src/system/main.py`, `src/system/runtime.py`) wires a model client (`FakeClient` / `HttpModelClient` / `NativeModelClient` / `MetaModelAPIClient` behind a shared `ModelClient` interface), a sandbox, an approval gate, memory, plugins, and a goal-tools layer. The default mode is plan; Ask mode runs a guided interview (`InterviewRunner`) that turns conversation into a verified spec (`Spec`), or an attached spec sheet is loaded. Execute mode runs straight through.
+2. **Research and recall.** The agent recalls past episodes and knowledge via hybrid recall over episodes and knowledge bases (`memory.py`, `stores.py`), with facts only from source excerpts; web/YouTube research (`research.py`, `deep_research.py`) supplies evidence. Memory points are embedded (dense vector from EmbeddingGemma 2, or hash embedder) plus keyword sparse vector; hybrid ranking (`_rrf`, `_hybrid_search`) overpoints in `SQLiteFaissStore`/`SQLiteStore`/`QdrantStore`; `retention_rank` adds retention/decay scoring.
+3. **Plan and DAG construction.** Planning (`planning.py`, `planner.py`, `prompts.py`) turns the goal, spec, research context, and skill context into a plan (`Plan`/`Step`) constrained to steps, deliverables, acceptance criteria. `dag.py` represents the plan as a directed acyclic graph of `DAGNode`s with `validate`/`validate_strict`, `topological_order`, and `to_plan_steps`. Mixed plan tools (research replan, `MAX_REPLANS`) are allowed; planning can fall back to image-edit plans and adapt via `adapt.py`.
+4. **Sandbox execution.** `capabilities/sandbox.py` runs commands in an isolated workdir (Modal remote, Bubblewrap/Docker locally, subprocess, or SSH VM), with resource limits (memory, nproc, fsize, cpu_seconds) and `isolated()` reporting. `tools.py` provides the only tools the loop executes directly (`ToolRegistry.call`), confined to workdir. Execution runs through the DAG executor (`dag_executor.py`) with crash-resume checkpoints and parallel workers; `PlanRunMixin` coordinates plan-wide validation, repair, and execution, with at most 3 repair attempts per step (`MAX_ATTEMPTS`) and bounded plan repairs (`MAX_PLAN_REPAIRS`).
+5. **Verification.** `verify.py` checks deliverables by code — reading files, extracting PDF/office/binary text, currency totals, requested exact-content criteria — rather than model assertion. Optional model second opinion (`model_verifier_wanted`, off by default); plan-wide `verify_plan` and repair on failure.
+6. **Human approval.** `interface/approval.py` (`ApprovalGate`, `Decision`) blocks before live actions; the card fails closed on timeout. Approvals can also come via WhatsApp/Slack replies.
+7. **Live execution.** Only approved actions go live; verification runs again; on failure, rollback occurs.
+8. **Learn.** Successful DAGs are persisted (`dag_store.py`, `learn_cycle.py`, `memory.py` promote/episodic retention), so later goals recall and adapt past plans (`adapt.py::adapt_experience`, `compose_dags`, `combine_dags`). Skills follow candidate → validated → trusted lifecycle (`skill_lifecycle.py`, `governor.py`, `learn_cycle.py` with daily caps), and only trusted skills enter plan prompts. Tools/plugins follow the same governance: plugins are loaded as a directory (manifest + module), preflighted (`Preflight`), scanned for unsafe patterns, tested in the sandbox, and adopted on human approval; adoption gates keep adoption from self-certifying.
+
+Supporting pieces: routing/semantic routing (`clover_router.py`, `semantic_router.py`, `clef_client.py`), budgets and governor (`budgets.py`, `governor.py`, `acquisition_governor.py`), traces and metrics (`trace.py`, `metrics.py`, `autonomy_metrics.py`), and interface surfaces (WebUI, messaging via WhatsApp/Slack, v1 API, MCP, triggers, scheduler).
+
+## Evaluation
+
+The snapshot provides no measured benchmark numbers for Aidon. It documents the four implemented capability pillars (natural-language interview, tool/skill creation, human-in-the-loop approvals, DAG workflow learning) and explicitly states that the implementation is under development, with components still being tested and not all planned capabilities implemented yet (e.g., procedural 3D game-asset generation, dedicated live toolset, stronger sandbox backend, deterministic plan validation, and a biological-simulation-layer research direction are post-hackathon). There are no published accuracy figures, latency claims, or throughput numbers in the snapshot, so none are asserted here.
+
+## Limitations
+
+- The snapshot presents Aidon as experimental and under-development; planned capabilities are not all implemented.
+- No numerical benchmarks, accuracy figures, or speed claims are given in the snapshot.
+- Verification is code-based for deliverables but not a substitute for external world-state truth; approval card fails closed on timeout rather than making live action automatic.
+- The capability/memory stack is heavy and external: it depends on Meta Meta models at runtime (Muse Spark Open via Baseten, Muse Image 1.0, Muse Voice Transcribe, SAM, Llama 3.2 via local Ollama, Clef 9B via Modal, EmbeddingGemma 2) plus Tavily/SearXNG, YouTube Data API, Gmail API, Slack API, Playwright MCP, Fish Audio, FFmpeg/Pillow, and Qdrant/FAISS — each with its own credentials and configuration. The snapshot lacks published performance numbers for any of these.
+- Plan and execute-mode behaviors depend heavily on the model client and sandbox backend; Aidon supports the remote Modal sandbox, local Bubblewrap/Docker, subprocess, and SSH VM targets, but rollout statuses are not measured in the snapshot.
+- Some future items (3D primitives only, dedicated live toolset, Tier-2 sandbox backend, deterministic plan validation, biological-simulation research) are explicitly not built.
+
+## Conclusion
+
+Aidon is an experimental, safe, verifiable goal-execution agent: it takes a natural-language goal, interview-verified spec, recalls past work, plans as a DAG, sandboxes, verifies by code, asks a human to decide, executes live, and persists the workflow. Its distinctive contributions are the interview-to-spec front end, the code-verified sandbox–repair–rollback loop with human approval (fail-closed), and DAG-based learned workflows that are recalled and adapted for similar goals. The snapshot does not supply any quantitative measurements, so its capacity is judged primarily from its design rather than from benchmark numbers.
+
+## References
+
+- Aidon repository, pinned snapshot commit 5ecbbdec (2026-11-04) — README, source tree (`src/`), and signature index provided in the pinned prompt.
+- `docs/ARCHITECTURE.md`, `docs/FEATURES.md`, `docs/ROADMAP.md` (per README structure), quoted as part of the snapshot's pointer set; not directly quoted.
+- Aidon README, layout section, and Quickstart (`python -m src.system.main goal "..."`, `./launch.sh`), quoted as part of the snapshot.
+- `src/agentic/loop.py`, `planning.py`, `dag.py`, `dag_executor.py`, `verify.py`, `adapt.py`, `learn_cycle.py`, `governor.py`, `spec.py`, `interview.py`, `research.py`, `dag_store.py`, `plan_run.py`, `run_types.py`, `dag_store.py` — quoted signatures from the snapshot.
+- `src/memory/memory.py`, `stores.py`, `stores.py`, `embedder.py` (per snapshot import), `experience.py` — quoted signatures from the snapshot.
+- `src/capabilities/sandbox.py`, `tools.py`, `plugins.py`, `skill_lifecycle.py`, `plugin_scan.py`, `skill_library.py` (per snapshot import) — quoted signatures from the snapshot.
+- `src/interface/approval.py`, `messaging.py` (per snapshot README/layout) — quoted signatures from the snapshot.
+
+## End

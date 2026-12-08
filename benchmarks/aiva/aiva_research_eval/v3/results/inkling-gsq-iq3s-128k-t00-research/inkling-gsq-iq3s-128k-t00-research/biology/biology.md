@@ -1,0 +1,15 @@
+## Overview
+Glycolysis is the cytosolic, ten-step, enzyme-catalysed conversion of one glucose molecule into two pyruvate molecules, yielding a net 2 ATP and 2 NADH per glucose and not requiring oxygen [S1]. The regulation brief is complicated by a conflict over which step is rate-limiting: Textbook A (2024) names phosphofructokinase-1 (PFK-1) as the main rate-limiting enzyme [S2], while Review B (2025) reports that in muscle cells under heavy exercise hexokinase — not PFK-1 — becomes rate-limiting [S3]. The citric acid cycle figures in [S4] (3 NADH, 1 FADH2 and 1 GTP per acetyl-CoA; isocitrate dehydrogenase as its rate-limiting enzyme) belong to the Krebs cycle, not to glycolysis, and are not used here [S4].
+
+## Pathway
+Per [S1], glycolysis converts one glucose into two pyruvate molecules in the cytosol across ten enzyme-catalysed steps, with net yield of 2 ATP and 2 NADH per glucose, and it does not require oxygen. Within that pathway, [S2] identifies PFK-1 as catalysing the first committed step, converting fructose-6-phosphate to fructose-1,6-bisphosphate. [S3] adds that in muscle cells under heavy exercise, glucose uptake and phosphorylation cannot keep pace with downstream demand, making hexokinase the rate-limiting step rather than PFK-1.
+
+## Regulation
+The rate-limiting step is condition-dependent in the source pack. At rest, PFK-1 is rate-limiting: [S2] calls PFK-1 the main rate-limiting enzyme of glycolysis and notes it is inhibited by high ATP and citrate; [S3] also states that PFK-1 remains rate-limiting at rest. Under heavy exercise in muscle cells, hexokinase becomes rate-limiting because glucose uptake and phosphorylation cannot keep pace with downstream demand [S3]. Thus the two sources do not fully agree on a single universal rate-limiting enzyme: [S2] presents PFK-1 as the main rate-limiting enzyme, while [S3] qualifies this by cell type and exercise intensity, assigning hexokinase as rate-limiting in heavy-exercise muscle and retaining PFK-1 as rate-limiting at rest. The inhibition by high ATP and citrate is reported only for PFK-1 in [S2]; no equivalent inhibition statement for hexokinase is given in the pack.
+
+## Open questions
+- Which condition governs the switch: cell type, exercise intensity, or both? [S3] gives muscle cells under heavy exercise versus rest, but the pack does not define the threshold or the full range of conditions.
+- Does PFK-1 inhibition by high ATP and citrate [S2] still apply under heavy exercise, or does hexokinase limitation supersede it? The pack does not say.
+- Is the hexokinase limitation in [S3] specific to muscle cells, or does it generalise to other tissues? The pack does not say.
+- What experimental evidence supports the hexokinase-versus-PFK-1 switch? [S3] states the result but gives no data; [S2] gives no exercise-condition comparison.
+- How should the two sources be reconciled for a general glycolysis regulation brief? The pack supports a condition-dependent statement, not a single universal rate-limiting enzyme.

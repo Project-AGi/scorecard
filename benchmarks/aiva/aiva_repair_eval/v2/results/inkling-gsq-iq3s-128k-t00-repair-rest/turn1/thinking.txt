@@ -1,0 +1,185 @@
+Let me analyze the failures:
+
+1. `wrong_dish_rejected` — the harness presumably: starts game, seats a customer, picks a wrong dish, serves, expects the dish to be rejected (state stays "ordered", no cash awarded). Let me check the serve logic: if dish !== order, patience -5, state = "ordered", dish = null. That seems fine. But maybe the issue is that the harness clicks a dish button that is disabled? Actually the second failure:
+
+2. `browser_scenario_completed` — Locator.click timeout on `[data-dish="salad"]` — element is not enabled. The dish buttons are disabled unless `state.phase === "running" && sel && sel.state === "ordered"`. So the harness clicks salad before selecting a table or before a customer is seated. Hmm, but the harness presumably does: start day, click a table, then click dish. The timeout says "waiting for locator("[data-dish="salad"]")" resolved to the button, "element is not enabled". So the harness clicked salad while it was disabled.
+
+Wait — maybe the harness flow: start day → click table 1 → click dish salad. If the table is free and no waiting customer, then selecting the table does nothing (no customer seated), so dish buttons remain disabled. The harness may click a table that is free with no waiting customer. Hmm.
+
+Actually the issue: `selectTable` — when table is free and waiting.length > 0, seat. Otherwise toast "No waiting guests". The harness might click table 1 immediately after starting; spawnTimer initial is 6-10s, but spawnCustomer() is called immediately in startDay, so waiting has 1 customer. So clicking table 1 should seat it. Then dish buttons enabled.
+
+But wait — the harness might click the dish button before clicking the table. The error says the salad button is not enabled. Possibly the harness clicks salad right after start. Hmm.
+
+Actually, maybe the problem is the harness clicks the dish button while phase is "welcome" (before starting). The welcome overlay covers the scene but the controls are below. The harness might click salad without starting. But the harness presumably starts the game first.
+
+Let me think about what the harness does. It's an automated browser scenario. Likely: click "Start Day 1", click a table, click a dish, click serve, etc. The failure at salad suggests that after clicking the table, the dish button was still disabled. Why?
+
+Look at `selectTable`: it sets `state.selected = i` and seats customer if free. Then render() enables dish buttons if `sel.state === "ordered"`. After seating, t.state = "ordered", so dish buttons enabled. That should work.
+
+Unless... the harness clicked a table that was already occupied? Or the harness clicked the table before the game started? Hmm.
+
+Wait, maybe the issue is the welcome overlay. The overlay is inside the scene, covering the scene. The table buttons are inside the scene. The overlay has z-index 20 and covers the scene, so table buttons are not clickable until the overlay is hidden. The harness clicks "Start Day 1" button (in the overlay), which starts the game and hides the overlay. Then clicks a table. That should work.
+
+Hmm, but the error says the salad button is not enabled. Let me re-check render():
+
+```js
+const sel = state.selected !== null ? state.tables[state.selected] : null;
+dishBtns.forEach(b=>{
+  b.disabled = !(state.phase === "running" && sel && sel.state === "ordered");
+});
+```
+
+If the harness clicks table 1 and a customer is seated, sel.state === "ordered", phase === "running", so enabled. Good.
+
+But wait — maybe the harness clicks the dish button while the game is paused? No.
+
+Another possibility: the harness clicks the table button, but the table button is covered by the overlay? No, overlay hidden after start.
+
+Hmm, actually maybe the harness clicks the dish button BEFORE clicking the table. The error log shows it waited 30s for the salad button to be enabled. So the harness clicked salad and it stayed disabled for 30 seconds. That means the harness never seated a customer, or the selected table never became "ordered".
+
+Wait — maybe the harness clicks the table button, but the click doesn't seat a customer because... `selectTable` checks `state.phase !== "running" && state.phase !== "paused"` — phase is "running", fine. `t.state === "free" && state.waiting.length > 0` — waiting has 1 customer after startDay. So it seats. Then render enables dishes.
+
+Unless the harness clicked a table that is NOT free... all tables are free initially.
+
+Hmm, wait. Maybe the harness clicks the dish button first (before starting the game). The welcome overlay is visible; the dish buttons are in the controls section below the scene, not covered by the overlay. So the harness could click salad while phase is "welcome" → disabled → timeout. That matches: "waiting for locator("[data-dish=\"salad\"]")" — the harness waits for the element to be enabled, and it never becomes enabled because the game never started.
+
+But the harness presumably starts the game first... unless the harness's scenario is: click salad directly? The check name is "browser_scenario_completed". Hmm.
+
+Actually, maybe the harness does: start day → wait → click table → click dish. The timeout could be because the table click didn't seat a customer. Let me check `selectTable` more carefully:
+
+```js
+function selectTable(i){
+  if(state.phase !== "running" && state.phase !== "paused") return;
+  state.selected = i;
+  const t = state.tables[i];
+  if(t.state === "free" && state.waiting.length > 0){
+    const c = state.waiting.shift();
+    removeCustomerEl(c.id);
+    ...
+  }
+  render();
+}
+```
+
+`removeCustomerEl(c.id)` — c.id was never added to customerEls (waiting customers are only added to customerEls when... wait, when is a waiting customer's chip created?).
+
+Look at spawnCustomer: it pushes to state.waiting but does NOT create a chip element! The chip is created... where? In `makeWaitingChip` — but who calls it? Let me search... `makeWaitingChip` is defined but never called! So waiting customers never get chips rendered. And `removeCustomerEl(c.id)` for a waiting customer: customerEls[c.id] is undefined, so `e` is undefined, fine.
+
+So the waiting customer exists in state.waiting but has no element. That's a rendering bug but not the failure.
+
+Hmm, so after startDay, waiting has 1 customer. Click table 1 → seated. Dish buttons enabled. So why timeout?
+
+Wait — maybe the harness clicks the table button, but the table button is covered by the customer element? The customer element is positioned at left+6%, top-4%, with pointer-events:none. Fine.
+
+Hmm, let me reconsider. Maybe the harness flow is: click "Start Day 1" → the start button handler:
+
+```js
+startBtn.addEventListener("click", ()=>{
+  if(state.phase === "ended"){ state.day += 1; }
+  startDay();
+  if(state.phase === "running"){ state.day = state.day; }
+});
+```
+
+startDay() calls freshState() which resets day to 1! So if the game is ended and we increment day, then startDay resets day to 1. Bug but not the failure.
+
+OK here's another thought: maybe the harness clicks the dish button while the welcome overlay is still up because the harness doesn't click start. The check "browser_scenario_completed" — the harness probably has a scenario like: start game, seat customer, cook dish, serve. The timeout on salad means the dish button never became enabled.
+
+Let me think about what could make the dish button stay disabled even after seating. In render():
+
+```js
+const sel = state.selected !== null ? state.tables[state.selected] : null;
+dishBtns.forEach(b=>{
+  b.disabled = !(state.phase === "running" && sel && sel.state === "ordered");
+});
+```
+
+If the harness clicks table 1, state.selected = 0, t.state = "ordered", phase = "running" → enabled. Unless the harness clicked a table that's already occupied... no.
+
+Unless the harness clicked the table button but the click didn't register because the overlay is still covering it. The overlay covers the scene (inset:0). The table buttons are inside the scene. After clicking "Start Day 1", the overlay is hidden. But what if the harness clicks the table BEFORE clicking start? Then phase is "welcome", selectTable returns early, state.selected stays null, dish buttons disabled → timeout. That's plausible if the harness's scenario is: click table, click dish... but it should start first.
+
+Alternatively, the harness might click the dish button while the game is paused? No.
+
+Hmm, let me think about the wrong_dish_rejected failure. The harness presumably: start, seat, cook wrong dish, serve, expect rejection (dish not served, cash unchanged, state back to ordered). In serve():
+
+```js
+if(t.dish === t.order){ ... } else {
+  t.patience = Math.max(0, t.patience - 5);
+  t.state = "ordered";
+  t.dish = null;
+  showToast(...);
+}
+```
+
+That looks correct. But wait — the harness might click the dish button, wait for cooking to finish, then click serve. If the dish is wrong, serve rejects. That should work. Unless the harness clicks serve while the dish is still cooking → "Dish is not ready yet." Hmm.
+
+Actually, maybe the harness's wrong_dish_rejected scenario: start, seat, cook wrong dish, wait for ready, serve, check that the dish was rejected (e.g., cash unchanged, table state not eating). The serve logic handles that. But maybe the harness checks that the dish button is re-enabled after rejection. After rejection, state = "ordered", dish = null → dish buttons enabled. Good.
+
+Hmm, but maybe the harness checks that the wrong dish is rejected by verifying the table is still "ordered" and the customer still there. That works.
+
+Wait, maybe the issue is different: the harness might click the dish button, then immediately click serve (before cooking completes). The dish is not ready → toast "Dish is not ready yet." The harness might then wait and click serve again. Fine.
+
+Let me reconsider the browser_scenario_completed failure. The log shows the harness waiting for `[data-dish="salad"]` to be enabled for 30 seconds. So the harness clicked salad and it never became enabled. The most likely cause: the harness never seated a customer, OR the harness clicked a table that didn't seat.
+
+Wait — actually, maybe the harness clicks the table button, but the table button is covered by the customer element or the bubble? The customer element has pointer-events:none, so clicks pass through. The bubble is inside the customer element, also pointer-events:none (inherited). Fine.
+
+Hmm, what about the waiting-row? It's at top-left, z-index 8. It contains chips. The chips don't have pointer-events:none, but they're small and at top-left, not overlapping tables.
+
+Wait, actually — maybe the harness clicks the table button, and the click seats the customer, but then the harness clicks salad... and the dish button is disabled because... let me re-check render() being called after selectTable. selectTable calls render() at the end. render() sets dishBtns disabled based on sel.state === "ordered". After seating, t.state = "ordered". So enabled.
+
+Unless... `state.selected = i` — but then in render, `sel = state.tables[state.selected]`. Fine.
+
+Hmm wait, is there a race? The loop calls render() every frame. After seating, render enables dishes. So the salad button should be enabled.
+
+Unless the harness clicked the table button and the click didn't seat because waiting was empty. When could waiting be empty? If the harness waited long enough that the waiting customer's patience ran out (30s) before the harness clicked the table. The harness waits 30s for the salad button. If the harness clicked the table at t=0 (right after start), waiting has 1 customer, seats fine.
+
+But what if the harness clicks the table button BEFORE the game starts? E.g., the harness's scenario: click table 1 → nothing happens (phase welcome) → click salad → disabled → timeout. That matches the log exactly: waiting for salad, never enabled.
+
+So the fix: make the dish buttons enabled even in welcome phase? No — better: the harness probably starts the game first. Hmm.
+
+Actually, let me reconsider. Maybe the harness's scenario is: click "Start Day 1", then click a table, then click salad. The start button click: `startBtn.addEventListener("click", ...)`. The start button is inside the welcome overlay. Clicking it hides the overlay and starts the game. Then the harness clicks table 1. That should seat the customer.
+
+Unless the start button click doesn't work because... `startDay()` sets state.phase = "running", hides overlay. Fine.
+
+Hmm, wait. Let me look at the start button handler again:
+
+```js
+startBtn.addEventListener("click", ()=>{
+  if(state.phase === "ended"){ state.day += 1; }
+  startDay();
+  if(state.phase === "running"){ state.day = state.day; }
+});
+```
+
+startDay() calls freshState() which sets day:1. So day resets to 1 always. Not the failure.
+
+OK here's another thought: maybe the harness clicks the table button, but the table button is covered by the overlay because the overlay is NOT hidden. The overlay is hidden in startDay via `welcomeOverlay.classList.add("hidden")`. The `.overlay.hidden{display:none}`. Fine.
+
+Hmm, let me think about the wrong_dish_rejected failure more. Maybe the harness: start, seat, cook soup (wrong dish), wait for ready, serve, then check that the dish was rejected. In serve(), wrong dish → patience -5, state = "ordered", dish = null. The harness might check that cash didn't increase and the table is not eating. That works.
+
+But wait — maybe the harness checks that the dish button is enabled again after rejection. After rejection, state = "ordered", so dish buttons enabled. Good.
+
+Hmm, but what if the harness clicks serve while the dish is cooking? "Dish is not ready yet." Then the harness might wait and click serve again. Fine.
+
+Let me think about what "wrong_dish_rejected" might check: perhaps it cooks the WRONG dish, serves, and expects the guest to still be there and cash unchanged. That works in the current code. Unless the harness expects the dish to be rejected even when the dish is ready but wrong — yes, that's the case.
+
+Hmm, wait. Maybe the issue is that the harness clicks the dish button, and the dish button is disabled because the harness didn't select a table first. The wrong_dish_rejected check might be: start, seat, cook wrong dish, serve, verify rejection. If the harness never seats a customer, the dish button is disabled and the harness times out on the dish click... but the failure for wrong_dish_rejected has no detail (empty). So maybe it failed silently.
+
+Let me focus on the concrete failure: browser_scenario_completed — salad button never enabled. The most robust fix: make the dish buttons always enabled (or at least enabled when a table is selected), and make the game more forgiving. But the instructions say "The controls must actually act (buttons advance state, timers run, scenes change) — not just render."
+
+Let me think about what the harness likely does. It's an automated browser scenario. Probably:
+1. Click "Start Day 1"
+2. Click a table (seat customer)
+3. Click dish salad (cook)
+4. Wait for cooking
+5. Click serve
+6. Check state
+
+The failure at step 3 means after step 2, the salad button was disabled. Why?
+
+OH WAIT. I see it now! In `selectTable`, when the table is free and waiting has customers, it seats the customer. But the harness might click the table button, and the click seats the customer. Then render() enables dishes. BUT — the harness might click the table button and the click is intercepted by... hmm.
+
+Actually, wait. Let me re-read the table button HTML:
+
+```html
+<button class="table-btn" data-table="1" data-state="free" data-

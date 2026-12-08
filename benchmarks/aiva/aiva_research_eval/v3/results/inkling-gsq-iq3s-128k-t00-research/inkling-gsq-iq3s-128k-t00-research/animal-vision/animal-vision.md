@@ -1,0 +1,11 @@
+## Animal A
+Photo A shows a thrush-sized bird perched on a branch in a garden, with a brick-red breast, a dark grey head and back, a white ring around the eye, and a yellow beak. This matches the American robin: a large thrush about 25 cm long, brick-red breast, dark grey head and back, white eye-ring, found across North America in gardens and lawns, eating earthworms and fruit, and a common wild bird rather than a pet [S1]. It is not the European robin: the European robin is smaller (about 14 cm), has an orange-red breast and face with a brown back, and has no white eye-ring [S2].
+
+## Animal B
+Photo B shows a fox-sized mammal standing on grass with an orange-red coat, pointed ears with dark tips, black legs, and a bushy tail with a white tip. This matches the red fox: orange-red coat, pointed ears with dark tips, black legs, bushy tail with a white tip, found across North America, Europe and Asia, an omnivore eating small mammals and fruit, and a wild animal rather than a pet; keeping one needs a licence in most places [S3].
+
+## Animal C
+Photo C shows a cat-sized mammal perched on a branch, with reddish-brown fur, a long tail with alternating red and cream rings, a white face mask, and pointed ears. This matches the red panda: reddish-brown fur, long tail with alternating red and cream rings, white face mask, pointed ears, living in the Himalayas and China in temperate forests, eating mostly bamboo, arboreal, classified as Endangered, and not a pet (needs specialist care) [S4].
+
+## Summary
+Animal A is the American robin [S1]; Animal B is the red fox [S3]; Animal C is the red panda [S4]. All three are wild animals, not pets: the American robin is a common wild bird [S1], the red fox needs a licence in most places to be kept [S3], and the red panda is Endangered and needs specialist care [S4]. The main near-miss is the European robin [S2], which is smaller, lacks the white eye-ring, and has an orange-red breast/face with a brown back, so it does not fit Photo A. Photos B and C are distinct by size and habitat: the red fox is fox-sized and terrestrial on grass [S3], while the red panda is cat-sized and arboreal on a branch [S4].

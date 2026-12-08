@@ -1,0 +1,11 @@
+## Animal A
+Photo A shows a thrush-sized bird perched on a garden branch: a dark grey head and back, a brick-red breast, a white ring around the eye, and a yellow beak (field notes plus the image). These features match the American robin, a large thrush about 25 cm long with a brick-red breast, a dark grey head and back, and a white ring around the eye [S1]. It is a common wild bird of North American gardens and lawns that eats earthworms and fruit, and is not a pet [S1]. This is distinct from the European robin, which is smaller, has an orange-red face as well as an orange-red breast, a brown back, and no white eye-ring [S2]; the dark head and the visible white eye-ring in Photo A rule that similar species out.
+
+## Animal B
+Photo B shows a fox-sized mammal standing on grass with an orange-red coat, pointed ears with dark tips, black legs, and a bushy tail ending in a white tip (field notes plus the image). This matches the red fox [S3]. The red fox is found across North America, Europe and Asia, is an omnivore that eats small mammals and fruit, and is a wild animal rather than a pet; keeping one needs a licence in most places [S3].
+
+## Animal C
+Photo C shows a cat-sized mammal perched on a branch with reddish-brown fur, a long tail with alternating red and cream rings, a white face mask, and pointed ears (field notes plus the image). This matches the red panda, which lives in the temperate forests of the Himalayas and China, eats mostly bamboo, and is arboreal (lives in trees) [S4]. It is classified as Endangered and is not a pet; it needs specialist care [S4].
+
+## Summary
+All three photos identify wild animals, none of which are suitable as pets. The American robin [S1] and the red fox [S3] are common wild species, while the red panda [S4] is Endangered and requires specialist care; the fox additionally needs a licence to keep in most places [S3]. A concrete recommendation grounded in the sources: treat all three as non-pet wildlife — observe the robin and the fox in the field, and for the red panda rely on specialist/conservation care rather than private keeping, since it is both Endangered and a specialist-care animal [S4].

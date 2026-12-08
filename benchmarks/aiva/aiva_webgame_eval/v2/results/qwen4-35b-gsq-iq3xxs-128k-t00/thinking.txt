@@ -1,0 +1,189 @@
+Let me build a complete HTML file. Grid 12x12, border cells are cliffs. Hero at (1,6). Entities placed. Canvas or DOM? DOM with absolutely positioned elements over a canvas background is easier for test contract (elements with data attributes). Let me use a canvas for background scenery (sky, clouds, god rays, torches, waterfall) and DOM elements for grid entities. Actually simpler: draw everything with CSS/SVG in DOM. But canvas background is nice for juice. Let me do: a container with canvas background (sky, clouds, rays, cliffs, platform, torches animated) and DOM overlay for hero/enemies/chests/HUD/particles.
+
+Screen shake: apply transform to arena container.
+
+Floating damage numbers, slash arcs, coin bursts: DOM elements animated with CSS.
+
+Let me plan layout:
+
+- Arena: 12x12 grid. Cell size responsive: use CSS variable, compute via JS? Use aspect-ratio container with grid sized by percentage. Entities positioned with left/top percentages: x/12*100%, y/12*120? Let's do cell = 100/12 % of width, and height = width (square arena). Arena square, max size.
+
+Border cells are cliffs (x=0, x=11, y=0, y=11). Interior 10x10 walkable.
+
+Positions: hero (1,6), gatekeeper (1,5), chest-1 (2,6), skeleton-1 (4,6), skeleton-2 (6,6), skeleton-3 (8,6), mage-1 (9,5), skeleton-4 (10,6), mage-2 (9,7), bone-king (10,7), chest-2 (7,5), chest-3 (8,7).
+
+Check main path connectivity: hero (1,6) → right to (2,6) chest → (3,6) → (4,6) skel1 → (5,6) → (6,6) skel2 → (7,6) → (8,6) skel3 → (9,6) → (10,6) skel4 → (10,7) boss. Also (9,5) mage-1 reachable from (9,6). chest-2 (7,5) reachable from (7,6). chest-3 (8,7) reachable from (8,6). Good.
+
+Pillars: decorate other cells not blocking main path or chest cells. Main path cells: (2,6),(3,6),(4,6),(5,6),(6,6),(7,6),(8,6),(9,6),(10,6),(10,7),(9,5),(7,5),(8,7),(1,5),(1,6),(9,7). Pillars at e.g. (3,3),(4,8),(5,2),(2,9),(6,9),(3,8)... must not block. Let's pick pillars: (3,3),(5,3),(6,8),(3,9),(5,9),(2,3)? Check they don't block: interior is 10x10, plenty of space. Pillars block movement (they're obstacles). Fine.
+
+Combat rules: enemy HP = level. Attack deals damage = hero power. If level < power → one attack defeats (damage power ≥ level? power > level so damage ≥ level+1 > HP → defeat). If level >= power → no damage, hero takes 10 damage, stays in place.
+
+Defeat enemy: +10 power, gold += level. Enemies remaining count = alive enemies (including gatekeeper and boss? "7 enemies remaining" initially — there are 8 enemies: gatekeeper, skel1-4, mage1-2, bone-king = 8. Hmm, 7 enemies remaining. So maybe gatekeeper doesn't count? Or boss counts... Let's count: skeleton-1,2,3,4 (4), mage-1,2 (2), bone-king (1) = 7. Gatekeeper is a gatekeeper, not counted. So enemies remaining = 7 excluding gatekeeper. Good.
+
+Stage: stage 1 initially. Stage increases... "Open stage 3 (or the boss fight) with a full-width comic banner naming Bone King". So stages: stage 1 = start, stage 2 = after some progress, stage 3 = boss fight. Let's define: stage 1 while enemies remaining > 4? Hmm. Simpler: stage increments as enemies defeated: stage = 1 + floor(defeated/3)? With 7 enemies: defeated 0-2 → stage1, 3-5 → stage2, 6-7 → stage3. Boss fight banner when bone-king first attacked/adjacent... Let's show banner when stage becomes 3, and also when boss becomes the last enemy. Let's do: stage = min(3, 1 + floor(defeated/3)). When stage transitions to 3, show banner "BONE KING" full-width comic banner. Also show banner when boss is engaged (moving adjacent to boss) — keep simple: banner on stage 3 entry.
+
+Victory banner and defeat banner.
+
+Pause freezes all timers: use a game loop with requestAnimationFrame and accumulate time only when running; CSS animations for torch flicker — pause via animation-play-state on a class. Clouds drift via canvas loop driven by game time.
+
+HUD: hero power, HP bar, gold with coin icon, enemies remaining, stage.
+
+Test contract: #game-status with data-phase, data-power, data-hp, data-gold, data-enemies, data-stage. #hero with data-x, data-y, data-power. Enemies elements with data-enemy, data-level, data-hp. Chests with data-chest, data-opened.
+
+Buttons: start-game, pause-game, restart-game, attack-enemy, dir buttons data-dir.
+
+Keyboard: arrows/WASD move, Space attack, P pause? Include.
+
+Attack button: attacks adjacent enemy — pick priority: check order up/right/down/left? Or attack the enemy in facing direction; if none, attack any adjacent enemy. Let's implement: attack in last facing direction first, else any adjacent enemy.
+
+Let me write the code.
+
+Structure:
+
+```html
+<!DOCTYPE html>
+<html>
+<head> meta viewport, title, style </head>
+<body>
+<div id="app">
+  <header HUD>
+  <div id="stage-wrap">
+     <canvas id="bg"></canvas>
+     <div id="arena"> entities </div>
+     <div id="fx-layer"> floating numbers, slashes, coins </div>
+     <div id="banner"> comic banner </div>
+     <div id="welcome"> overlay </div>
+  </div>
+  <div id="controls"> dpad + attack </div>
+</div>
+<script>...</script>
+</body>
+```
+
+Canvas background: draw sky gradient, god rays, clouds (drifting), cliffs with waterfall at borders, stone platform with grass edges, torches with flicker glow. Since arena is square and canvas covers the whole stage-wrap, I'll draw the platform inside the arena region. Simpler: canvas fills the arena square exactly (same size as #arena), and the arena grid maps to canvas. Then the surrounding page has its own background (sky gradient CSS). Hmm, but "waterfall cliffs at the borders" — border cells are cliffs, so draw cliffs in the border cells of the canvas with waterfall animation. Good: canvas = arena square, 12x12 cells; border cells drawn as cliff/waterfall; interior drawn as stone platform with grass edges near borders.
+
+Torches: place at some interior cells (decorative, non-blocking) — draw flame with flicker using time. Torch positions: (2,2),(9,2),(2,9),(9,9)? Those could be pillars too. Let's put torches at (1,1)... border. Put torches at interior corners: (2,2),(9,2),(2,9),(9,9) as decorative flames drawn on canvas (not blocking). Pillars at other cells: (4,3),(6,3),(3,8),(5,8),(6,9)? Let's check none conflict with path/chests: path cells listed above; (4,3) fine, (6,3) fine, (3,8) fine, (5,8) fine, (6,9) fine. Also maybe (4,9),(7,3). Keep 5-6 pillars.
+
+Canvas rendering with devicePixelRatio.
+
+Let me write drawing functions:
+
+drawBackground(t):
+- sky gradient (top #2b6fd6 → #7ec8ff)? Actually arena is a platform viewed top-down-ish. Let's do a stylized top-down: interior stone tiles with grass edges, border cliffs with waterfall streams. Sky visible? For a top-down arena, sky doesn't fit. But brief wants sky with clouds and god rays. Compromise: the arena is drawn as a platform floating in the sky — border cells are cliffs with waterfalls falling off the edge into sky, and outside the platform (in the page background) there's sky with clouds and god rays. So: page background = sky gradient with CSS clouds? Better: canvas covers the whole stage-wrap (bigger than arena square), draws sky + clouds + god rays, then the platform square in the middle with cliffs/waterfalls, then torches.
+
+Let me make canvas fill #stage-wrap (which contains arena centered). Compute arena rect: square of size S centered with some margin. Then draw sky over full canvas, clouds drifting, god rays (rotating light beams), then platform.
+
+Entities overlay positioned absolutely using percentages relative to arena rect — I'll set #arena to the same rect via JS (position absolute, left/top/width/height computed). Simpler: make #arena a square div sized by CSS (aspect-ratio:1, width: min(...)), and canvas absolutely positioned behind covering the whole stage-wrap. Then compute arena rect in JS from getBoundingClientRect relative to canvas for drawing. That works: on resize, recompute.
+
+Let me do: #stage-wrap { position:relative; width:100%; aspect-ratio: 16/10 maybe } and #arena { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width: min(92%, calc(...)); aspect-ratio:1 }. Hmm, need arena to fit height too. Use CSS: #arena { position:absolute; inset:0; margin:auto; width:min(94%, 94% * (wrapH/wrapW))... } Easier: JS sets arena size = min(wrapW*0.94, wrapH*0.94) and centers. Do it in JS on resize. Fine.
+
+Screen shake: apply transform to #arena and canvas? Shake the whole #stage-wrap inner content: use a wrapper #shake containing canvas + arena + fx. Apply transform translate.
+
+Let me structure:
+
+```
+#stage-wrap (position relative, overflow hidden)
+  #shake (absolute inset 0)
+     canvas#bg (absolute inset 0, width/height 100%)
+     #arena (absolute, JS-sized)
+        #hero, enemies, chests, pillars? (pillars drawn on canvas)
+     #fx (absolute inset 0, pointer-events none)
+  #banner (absolute, full width)
+  #welcome overlay
+```
+
+Entities: each enemy element positioned at cell with left/top percentages inside #arena, width/height = 100/12%.
+
+Hero: chunky red-armoured hero with oversized sword — inline SVG. Power badge over head. Enemies: skeleton SVG with glowing eyes, level badge; mage SVG with glowing eyes and hat, level badge. Boss Bone King: bigger skeleton with crown.
+
+Chest: red chest with golden seams, glow, sparkle animation.
+
+Let me write SVGs.
+
+Hero SVG (viewBox 0 0 64 64):
+- body: red armor rounded rect, helmet with visor, big sword diagonal.
+Keep it cartoon: 
+```svg
+<svg viewBox="0 0 64 64">
+ <g>
+  <!-- sword -->
+  <g transform="rotate(-35 40 30)">
+    <rect x="38" y="6" width="7" height="34" rx="2" fill="#dfe8f5"/>
+    <rect x="38" y="6" width="3" height="34" fill="#fff" opacity=".7"/>
+    <rect x="32" y="38" width="19" height="6" rx="3" fill="#f5c542"/>
+    <rect x="38" y="44" width="7" height="10" rx="3" fill="#8b5a2b"/>
+  </g>
+  <!-- legs -->
+  <rect x="22" y="46" width="8" height="12" rx="3" fill="#a3242a"/>
+  <rect x="32" y="46" width="8" height="12" rx="3" fill="#a3242a"/>
+  <!-- body -->
+  <rect x="18" y="26" width="26" height="24" rx="8" fill="#e03131"/>
+  <rect x="18" y="26" width="26" height="10" rx="8" fill="#ff6b6b"/>
+  <circle cx="31" cy="38" r="5" fill="#f5c542"/>
+  <!-- head/helmet -->
+  <rect x="20" y="8" width="22" height="20" rx="9" fill="#c92a2a"/>
+  <rect x="23" y="16" width="16" height="7" rx="3" fill="#1b2430"/>
+  <rect x="25" y="18" width="4" height="3" fill="#7ef0ff"/>
+  <rect x="33" y="18" width="4" height="3" fill="#7ef0ff"/>
+  <!-- plume -->
+  <path d="M31 8 q4 -8 10 -4 q-6 2 -8 6z" fill="#f5c542"/>
+ </g>
+</svg>
+```
+Good enough.
+
+Skeleton SVG: skull + ribs, glowing eyes.
+```svg
+<svg viewBox="0 0 64 64">
+ <ellipse cx="32" cy="20" rx="14" ry="13" fill="#f2f0e6"/>
+ <rect x="24" y="30" width="16" height="8" rx="3" fill="#e6e2d2"/>
+ <ellipse cx="26" cy="20" rx="4.5" ry="5" fill="#101820"/>
+ <ellipse cx="38" cy="20" rx="4.5" ry="5" fill="#101820"/>
+ <circle cx="26" cy="20" r="2" fill="#ff5a5a" class="eye"/>
+ <circle cx="38" cy="20" r="2" fill="#ff5a5a" class="eye"/>
+ <rect x="28" y="27" width="8" height="3" fill="#101820"/>
+ <!-- ribs -->
+ <rect x="24" y="38" width="16" height="4" rx="2" fill="#efece0"/>
+ <rect x="24" y="45" width="16" height="4" rx="2" fill="#efece0"/>
+ <rect x="30" y="36" width="4" height="18" fill="#efece0"/>
+ <!-- arms -->
+ <rect x="16" y="38" width="6" height="4" rx="2" fill="#efece0"/>
+ <rect x="42" y="38" width="6" height="4" rx="2" fill="#efece0"/>
+</svg>
+```
+Mage: robe with hood, glowing eyes, staff.
+
+Bone King: bigger skeleton with crown, purple/dark cloak.
+
+Chest SVG: red chest with gold seams, lid.
+
+Now game logic.
+
+State:
+```js
+const S = {
+ phase:'welcome', power:10, hp:100, gold:0, stage:1,
+ hx:1, hy:6, facing:'right',
+ enemies:[...], chests:[...], shake:0, t:0
+}
+```
+
+Enemies array: {id, name, type:'skeleton'|'mage'|'gatekeeper'|'boss', level, hp, x, y, alive}.
+
+Chests: {id, x, y, power, gold, opened}.
+
+Pillars: set of "x,y".
+
+Movement: dx,dy; target cell; if border or pillar → stay (bump animation maybe). If enemy alive at target → attack. If chest at target → move onto and open.
+
+Attack function (adjacent enemy): find enemy in facing direction adjacent; if none, any adjacent. If found: if enemy.level < power → damage: enemy.hp -= power; if hp<=0 → defeat. Else (level>=power) → hero takes 10 damage, no damage to enemy, hero stays.
+
+Wait: "an enemy's HP equals its level, and one attack deals damage equal to the hero's power — so a single attack defeats any enemy whose level is below the hero's power." So for level < power, one hit kills. For level >= power, no damage. So implement: if power > level → kill (hp=0). Else hp unchanged, hero -10 HP.
+
+Defeat: power += 10, gold += level, enemies remaining--, level-up ring effect, coin burst, floating "+10 PWR".
+
+Chest open: power += chest.power, gold += chest.gold, opened=true, sparkle burst.
+
+HP <= 0 → defeat phase. Boss defeated → victory.
+
+Stage: defeated count. stage = defeated>=6 ? 3 : defeated>=3 ? 2 : 1. On stage change to 3 → banner "

@@ -1,0 +1,197 @@
+The task: write ARCHITECTURE.md documenting Aidon's goal-execution architecture based on the pinned snapshot. Need valid Mermaid flowchart TD, nodes named after real components/files, decision diamonds, cycles, prose ≥150 words outside diagram, headings `# Architecture`, `## Diagram`, `## How it works`.
+
+I must only use components present in the snapshot. The signature snapshot includes: src/system/main.py, model_client.py, config.py, runtime.py, src/agentic/loop.py, interview.py, spec.py, research.py, planning.py, dag.py, adapt.py, dag_executor.py, plan_run.py, verify.py, dag_store.py, learn_cycle.py, governor.py, src/memory/memory.py, stores.py, src/capabilities/sandbox.py, tools.py, plugins.py, skill_lifecycle.py, src/interface/approval.py. That's 24 files. Plus the src tree listing gives more names (but "no invented components" — I can use names from the tree listing too, since it's part of the snapshot; but safer to primarily use the 24 with signatures, plus a few well-supported ones like src/system/goal_tools.py, src/system/cli_parser.py, src/system/cli_webui.py, src/capabilities/execution.py? Execution.py appears in tree. Careful: connections must be justified. Imports in the snapshot tell us actual connections:
+
+- main.py imports: config.Config, cli_parser.build_parser, cli_webui.run_webui, agentic.loop.GoalRunner, model_client.FakeClient, capabilities.sandbox.Sandbox, goal_tools._goal_extra_tools, runtime helpers (including _cli_gate, _make_governor, _make_memory, _make_web_researcher, _run_sandbox, _run_workspace, make_deep_researcher).
+- runtime.py imports ApprovalGate, Decision, Sandbox, Config, goal_tools (_deep_search_fns, _env_int).
+- loop.py imports approval.ApprovalGate/Decision, model_client.Message/ModelClient, sandbox.Sandbox, tools.ToolRegistry, verify.verify_plan, capability_interview.CapabilityInterviewMixin, plan_execution.PlanExecutionMixin, plan_run.PlanRunMixin, tool_dispatch.ToolDispatchMixin, run_finalization.RunFinalizationMixin, run_support.RunSupportMixin, planning.PlanningMixin, elapsed.ElapsedTimer, run_types (Plan, RunReport, Step, MAX_ATTEMPTS...).
+- interview.py imports model_client, spec (Spec, parse_spec_sheet, spec_sheet...).
+- spec.py: dataclasses only.
+- research.py imports memory.kb.strip_html.
+- planning.py imports model_client.Message, run_types.
+- dag.py imports adapt helpers; route_executor; adapt_dag, compose_dags, combine_dags, dag_from_experience.
+- adapt.py imports memory.embedder.tokens, memory.experience (dag_similarity_threshold, goal_shape_for).
+- dag_executor.py: hashlib, json only (run_node, state callbacks passed in).
+- plan_run.py imports approval.Decision, verify (budget_currency_criteria, verify_plan...), run_types.
+- verify.py: stdlib.
+- dag_store.py imports memory.experience.dag_similarity_threshold, dag.DAG/DAGNode.
+- learn_cycle.py: re only; run_learn_cycle(home, sandbox, governor_check, max_per_day) — signature implies sandbox + governor_check.
+- governor.py: stdlib.
+- memory.py imports embedder (Embedder, HashEmbedder), stores (make_store, etc.), retention.
+- stores.py: embedder keyword_sparse_vector, sparse_weights.
+- sandbox.py: stdlib.
+- tools.py: stdlib; ToolRegistry(workdir, sandbox, versioned_writes, network_available) — uses sandbox.
+- plugins.py imports plugin_scan; PluginRegistry.adopt(source_dir, gate, approve, memory, ...), commit_plugin, preflight_plugin, ask_plugin_approval.
+- skill_lifecycle.py: LifecycleStore.
+- approval.py: ApprovalGate.ask(kind, title, body), Decision.
+
+Now design a flowchart that is faithful. Flow:
+
+1. User goal → src/system/main.py (CLI entrypoint, build_parser via cli_parser) → runtime.py constructs Config, ModelClient, Memory (_make_memory), Sandbox (_run_sandbox), ApprovalGate (_cli_gate), Governor (_make_governor), Researcher (_make_web_researcher), GoalRunner.
+2. main.py → GoalRunner.run(goal, spec, research_report, live_actions).
+3. In loop: mode decision — Plan vs Ask vs Execute. Ask mode → interview.InterviewRunner.start_from_message → Spec (spec.py) → verify() → decision: verified? If not verified → more questions loop; save spec. Attached spec sheet → load_attached_spec → parse_spec_sheet.
+4. Research: research.Researcher.research (only facts with sources) — planning.py imports; loop has researcher. Then PlanningMixin._plan → Plan/Step (run_types) or DAG (dag.py).
+5. Memory recall: memory.Memory.recall_both / conversation_context → planning._memory_context.
+6. DAG validation: dag.validate/validate_strict; dag_executor DAGExecutor.execute with checkpoints; route_executor per node.
+7. Execution: tools.ToolRegistry.call → capabilities.sandbox.Sandbox.run (SandboxResult.ok); plan_run.PlanRunMixin._execute_plan loop with MAX_ATTEMPTS: verify.verify_plan → decision: all criteria pass? no → repair failed step (≤3 attempts) loop back; yes → continue.
+8. Approval: approval.ApprovalGate.ask → Decision → decision diamond: approved? no → stop/rollback? README says rollback on failure. Careful not to invent. plan_is_reversible in run_types; run_finalization. I'd say "not approved → run stops (fail closed on timeout)". Hmm, is rollback in snapshot? README says "Live — execute only what was approved, verify, rollback on failure". README is part of the snapshot, so describing rollback is fine, but drawing a file node for rollback... run_finalization.py exists in tree. I can mention "rollback" in prose as documented behavior, and keep node labels to real files. I'll include a node "run_finalization.RunFinalizationMixin" maybe. Careful: loop imports run_finalization mixin — that's a real connection.
+9. Learn: memory.record / dag_store.DagStore.save/learn; skill_lifecycle.LifecycleStore.record_success; governor.record.
+10. Verify → RunReport (run_types) → format_run_stats → main prints.
+
+Cycles: repair loop (verify fail → repair → re-execute ≤3), replan loop (planning MAX_REPLANS, _research_and_replan), interview loop (question → answer → verify), DAG resume via dag_executor.resume / checkpoint.
+
+Also memory feedback cycle: learn → dag_store → adapt_dag for next similar goal (dag.adapt_dag, adapt.adapt_experience). That's a cycle back to planning.
+
+Let me write Mermaid carefully. Use subgraphs? Keep it simple but valid. Avoid parentheses issues in labels — Mermaid labels with parentheses inside square brackets can break; use quotes: A["text (x)"]. Safer: use quoted labels everywhere. Decision nodes: B{"approved?"} — quoted strings inside braces are fine.
+
+Avoid special chars like `→` maybe fine but let's use ASCII. Avoid `<br/>` maybe fine. Keep simple.
+
+Let me draft:
+
+```mermaid
+flowchart TD
+    U["User goal (chat, WhatsApp, Slack, CLI)"] --> M["src/system/main.py main()"]
+    M --> P["src/system/cli_parser.py build_parser()"]
+    P --> RT["src/system/runtime.py _make_memory / _run_sandbox / _cli_gate / _make_governor"]
+    RT --> CFG["src/system/config.py Config.load"]
+    RT --> MC["src/system/model_client.py ModelClient"]
+    RT --> MEM["src/memory/memory.py Memory"]
+    MEM --> ST["src/memory/stores.py make_store SQLite+FAISS or Qdrant"]
+    RT --> SBX["src/capabilities/sandbox.py Sandbox"]
+    RT --> GATE["src/interface/approval.py ApprovalGate"]
+    RT --> GOV["src/agentic/governor.py Governor"]
+    RT --> RES["src/agentic/research.py Researcher"]
+    M --> GR["src/agentic/loop.py GoalRunner.run"]
+    GR --> MODE{"Mode?"}
+    MODE -->|Ask| IV["src/agentic/interview.py InterviewRunner.start_from_message"]
+    IV --> SP["src/agentic/spec.py Spec.verify"]
+    SP --> VER{"Spec verified?"}
+    VER -->|No| IV
+    VER -->|Yes| SPECOK["Spec saved"]
+    MODE -->|Execute| PL
+    ...
+```
+
+Careful: `SPECOK["Spec saved"]` node then to planning. Also attached spec sheet: IV loads attached spec via load_attached_spec → parse_spec_sheet. I can add a node "attached spec sheet" → InterviewRunner.load_attached_spec → parse_spec_sheet. Keep it, since signatures exist.
+
+Then:
+
+```
+    SPECOK --> RC["planning.PlanningMixin._memory_context -> Memory.recall_both"]
+    RES --> PL["planning.PlanningMixin._plan"]
+    RC --> PL
+    PL --> DAGN["src/agentic/dag.py DAG.validate_strict"]
+    DAGN --> DAGOK{"DAG valid?"}
+    DAGOK -->|No| PL  (replan)
+    DAGOK -->|Yes| EX
+```
+
+Hmm, but "DAG valid? No → replan" — is that in snapshot? validate_strict exists; MAX_PLAN_REPAIRS in run_types; MAX_REPLANS in planning. Reasonable: plan repair loop. I'd label decision "Plan/DAG valid?" and no → "planning re-plan (MAX_REPLANS)" → back to _plan. That's supported by MAX_REPLANS import in loop.py and _research_and_replan in planning.py. Acceptable.
+
+Then execution:
+
+```
+    EX["src/agentic/plan_run.py PlanRunMixin._execute_plan"] --> DGE["src/agentic/dag_executor.py DAGExecutor.execute (checkpoints, resume)"]
+    DGE --> TD["src/capabilities/tools.py ToolRegistry.call"]
+    TD --> SBX2? 
+```
+
+Use SBX node (same node) — tools call sandbox.run. Draw TD --> SBX.
+
+Then verify:
+
+```
+    DGE --> VP["src/agentic/verify.py verify_plan"]
+    VP --> PASS{"All criteria pass?"}
+    PASS -->|No, attempts < 3| RP["repair failed step (plan_run / MAX_ATTEMPTS)"]
+    RP --> DGE
+    PASS -->|Yes| AP["src/interface/approval.py ApprovalGate.ask"]
+    AP --> DEC{"Human decision?"}
+    DEC -->|Timeout / reject| STOP["RunReport: not approved (fail closed)"]
+    DEC -->|Approve| LIVE["Live execution via Sandbox + verify_plan"]
+```
+
+Hmm — careful about ordering: README says sandbox execute → verify → approve → live. So approval after sandbox verification. Fine as drawn. LIVE → verify again → VP? Let's have LIVE --> VP (verify live). Then after pass → learn.
+
+Then learn:
+
+```
+    LIVE --> VP
+    VP -->|pass| LEARN["src/agentic/dag_store.py DagStore.learn"]
+    LEARN --> MEMREC["src/memory/memory.py Memory.record"]
+    LEARN --> LC["src/capabilities/skill_lifecycle.py LifecycleStore.record_success"]
+    LEARN --> GOVREC["src/agentic/governor.py Governor.record"]
+```
+
+Hmm, two nodes for same file is fine? Better to reuse nodes: use MEM node for memory. But MEM is Memory constructed at runtime; reusing is fine: LEARN --> MEM.
+
+Then recall cycle: MEM --> RC (already). And DAG adapt: adapt_dag at planning time from experience → cycle. Add node:
+
+```
+    MEM --> AD["src/agentic/dag.py adapt_dag / src/agentic/adapt.py adapt_experience"]
+    AD --> PL
+```
+
+Careful about double node names. Let me have "AD["src/agentic/adapt.py adapt_experience -> src/agentic/dag.py adapt_dag"]" then AD --> PL.
+
+Also plugins/tools growth: plugins.PluginRegistry.adopt → preflight_plugin → scan → ApprovalGate → commit. Include as a side branch? The prompt asks for goal-execution flow from user goal to completion. Plugins growth is part of capability acquisition (goal_tool_creation). I could include a small branch: MODE/plan → tool acquisition. But snapshot's 24 files include plugins.py and skill_lifecycle.py, so including them as part of execution is reasonable: ToolRegistry.call → plugin dispatch? Actually tools.py says "the only tools the loop executes directly" and plugins.PluginRegistry.call is separate. I'll show:
+
+```
+    GR --> PLUG["src/capabilities/plugins.py PluginRegistry.load_all"]
+    PLUG --> PL
+```
+
+Hmm, is that connection in snapshot? loop.py __init__ takes `plugins` param. GoalRunner takes plugins. So GoalRunner receives plugins. Drawing GR --> PLUG as "plugins passed to GoalRunner" — direction: main constructs? Actually main.py doesn't import plugins. To be safe, I'd draw a node "src/capabilities/plugins.py PluginRegistry.adopt (preflight -> scan -> approval -> commit)" connected to the tool-acquisition branch triggered during a run, with approval via ApprovalGate. Connection: plugins.adopt takes gate → PLUG --> GATE (uses ApprovalGate for approval). And PLUG --> SBX (preflight tests in sandbox; plugin_scan sandbox_module_paths). Hmm, preflight_plugin(source_dir) doesn't take sandbox; plugin_scan has sandbox_module_paths. Risky. I'll connect PLUG --> GATE (adopt signature includes gate) and PLUG --> MEM (adopt signature includes memory) and PLUG --> PL (adopted tools usable in plan prompts / tool registry). Maybe keep it minimal and clearly grounded: PLUG --> GATE, PLUG --> MEM, and PLUG --> TD (adopted tools callable). Actually PluginRegistry.call is a tool call path; TD is ToolRegistry.call. Two different call paths. I'll label a node "src/capabilities/plugins.py PluginRegistry.call" for plugin tool invocation and connect TD? Hmm.
+
+Simplify: include a "capability growth" subgraph:
+
+```
+    GR --> ADOPT["src/capabilities/plugins.py PluginRegistry.adopt"]
+    ADOPT --> PREFLIGHT["preflight_plugin -> plugin_scan.scan_plugin"]
+```
+But plugin_scan.py isn't in the signature snapshot — it IS in the tree listing (src/capabilities/plugin_scan.py) and plugins.py imports it. So it's a real component. Fine.
+
+```
+    PREFLIGHT --> SCANOK{"Scan clean?"}
+    SCANOK -->|No| REJECT
+    SCANOK -->|Yes| AP2["src/interface/approval.py ApprovalGate (ask_plugin_approval)"]
+```
+Reuse GATE node instead of new. Then:
+```
+    AP2 --> DEC2{"Approved?"}
+    DEC2 -->|Yes| COMMIT["PluginRegistry.commit_plugin"]
+    COMMIT --> LIFE["src/capabilities/skill_lifecycle.py LifecycleStore"]
+    COMMIT --> MEM
+    DEC2 -->|No| REJECT["Plugin not adopted"]
+```
+
+That may bloat. But it's fine — the requirement is completeness of the goal flow. I'll include a compact capability-acquisition branch since tools/skills are part of the flow (plan uses skill texts: planning takes skill_full param — yes! `_plan(goal, failure_context, spec, research_context, skill_full, triage_note)`. So skills feed planning. Good grounded connection: LIFE/skill texts → PL.
+
+Let me also include research: loop has researcher; research.Researcher.research(question, urls, claims) → ResearchReport. And research_cache, deep_researcher in runtime. I'll include RES node and RES --> PL with "ResearchReport".
+
+Also `src/agentic/research.py` imports memory.kb.strip_html — could omit.
+
+Also should mention trace, budgets? loop imports governor via runtime; budgets.py in tree. Governor.check before calls — loop __init__ takes budget. I'll show GOV --> GR? Better: GR --> GOV "Governor.check (calls/tokens/learns)" and GOV --> GR loop? Let's draw: GR --> GOV; GOV -->|over cap| STOP; GOV -->|within cap| continue. Hmm, that's a decision. Keep: GR --> GOV{"Governor.check within caps?"} — but node shape: use a decision diamond labeled "src/agentic/governor.py Governor.check within caps?". Then yes → MODE; no → STOP. And GOV.record at the end. Let me do:
+
+```
+    GR --> GOVCHECK{"src/agentic/governor.py Governor.check within caps?"}
+    GOVCHECK -->|No| REPORT
+    GOVCHECK -->|Yes| MODE
+    ...
+    LEARN --> GOVREC["src/agentic/governor.py Governor.record"]
+```
+Two nodes for governor.py is OK-ish but let's just reuse: GOVREC could be same node "GOV" with label "src/agentic/governor.py Governor (check / record)". Then decision: GOV{"src/agentic/governor.py Governor.check within caps?"} -- yes --> MODE; -- no --> REPORT. And LEARN --> GOV. That reuses one node. Good.
+
+Now the final report node: run_types RunReport + format_run_stats (imported in main.py from agentic.loop). So REPORT["src/agentic/run_types.py RunReport -> format_run_stats"] then --> M? or --> END. main.py imports format_run_stats. Draw REPORT --> OUT["src/system/main.py prints run stats"] — but reuse M node? Use M --> ... and REPORT --> M would be a weird cycle. I'll create END node "src/system/main.py prints RunReport / format_run_stats".
+
+Also run_control / resume: dag_executor.resume and checkpoint. Add: DGE --> CKPT{"Crashed and resuming?"} --> resume. Maybe simpler: DGE node label includes "checkpoint/resume" and a self-cycle: DGE --> DGE? Self loops are allowed in mermaid. I'll add a decision "checkpoint hit? -> DAGExecutor.resume" as a cycle:
+
+```
+    DGE --> CK{"Checkpoint already recorded for node?"}
+    CK -->|Yes| RESU["DAGExecutor.resume / partial_results"]
+    RESU --> TD
+    CK -->|No| TD
+```
+That's plausible given _get_checkpoint/_set_checkpoint/resume. OK.
+
+Model calls: GR --> MC (chat via ModelClient). Include: GR --> MC "ModelClient.chat_response". And MC --> GR? cycle. Just one edge GR --> MC and maybe MC --> GR labeled responses. Keep GR --> MC only,

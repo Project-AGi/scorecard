@@ -1,0 +1,193 @@
+The task: write a README.md documenting Aidon based on the pinned snapshot. Must include overview, how it works (goal-execution pipeline in prose, every step), installation and setup, usage, key features, headings, at least one fenced code block. No invented components. Don't describe other systems. Single file.
+
+Let me carefully gather facts from the snapshot.
+
+From README:
+- Aidon: Autonomous AI agent for safe, verifiable goal execution.
+- Give it a goal in plain language, in chat, on WhatsApp or Slack, or on the command line.
+- Pipeline: 1. Choose a mode (Plan mode default; Ask mode guided interview → verified spec; attached spec sheet can provide requirements; Execute mode runs straight through). 2. Research and recall — web search and YouTube, plus hybrid recall over past episodes and knowledge, facts only if a source excerpt contains them. 3. Plan — steps, deliverables, criteria, as a DAG. 4. Sandbox — execute in Modal Sandbox, Docker, subprocess, or on a VM over SSH, verify by code (optional model second opinion, off by default), repair only failed steps, at most 3 attempts. 5. Approve (you) — one decision card before any live action, fail-closed on timeout. 6. Live — execute only what was approved, verify, rollback on failure. 7. Learn — persist the DAG and new skills, so the next similar goal reuses and adapts.
+
+Quickstart:
+```sh
+./setup.sh
+# Fill in your own endpoint, key, and model name in $AIDON_HOME/.env
+./launch.sh            # WebUI at http://127.0.0.1:8765/
+./launch.sh --cli      # conversational command-line chat
+./launch.sh goal "Plan a dinner for two"
+```
+Also `python -m src.system.main goal "..."`.
+
+Models: Muse Spark Open (Baseten API) main agentic model; Muse Voice Transcribe (speech-to-text); Muse Image 1.0 (optional images); SAM segmentation for video editing via Meta Model API Responses API. Supporting: Llama 3.2 via local Ollama for front-end chat; Clef 9B decision model (routing/ranking, intent routing, workflow selection) served by Modal; EmbeddingGemma 2 embeddings via Sentence Transformers/PyTorch; memory SQLite+FAISS or Qdrant; Fish Audio TTS; Modal sandbox and inference; Bubblewrap and Docker local execution; SSH to VM; Tavily or SearXNG web search; YouTube Data API, Gmail API, Slack API; Playwright MCP; Three.js and three-vrm for optional 3D avatar viewer; FFmpeg and Pillow.
+
+Layout: src/system, src/memory, src/agentic, src/interface, src/capabilities, src/social, docker/, compose.yaml.
+
+Guides: docs/FEATURES.md, INSTALLATION.md, CONFIGURATION.md, USAGE.md, SECURITY.md, ARCHITECTURE.md, ROADMAP.md.
+
+Key features (four hackathon capabilities): natural language + interview input; tool/skill creation (drafting, sandbox-testing, adopting; plugin = directory with manifest and module files; tested in sandbox first, scanned for unsafe patterns, adopted only on human approval; usable immediately in current run and every later goal; skills candidate → validated → trusted lifecycle, only trusted skills enter plan prompts); human in the loop (every consequential action passes human review/approval before live, verification and rollback on failure; sandbox first, verified by code, only failed steps repaired, at most 3 attempts; approval card fails closed on timeout; approvals by replying approve or reject on WhatsApp or Slack); DAG graph generation of workflows after successful runs (plans as DAGs with dependencies, deliverables, acceptance criteria; eligible successful workflows saved and recalled/adapted).
+
+Source signatures give more detail:
+- src/system/main.py: CLI entry, main(argv), uses cli_parser build_parser, cli_webui run_webui, GoalRunner, Sandbox, FakeClient, runtime helpers (_make_governor, _make_memory, _make_web_researcher, _network_available, _run_sandbox, _run_workspace, _startup_style, _cli_gate, _scheduled_gate, make_deep_researcher, _goal_extra_tools).
+- model_client.py: ModelClient interface, HttpModelClient, NativeModelClient (Ollama native chat API), MetaModelAPIClient, FakeClient, ChatResponse with parse_native_tool_calls / parse_openai_tool_calls, image_message, image_file_message, estimate_tokens.
+- config.py: Config.load(home), default_home(), load_dotenv, workdir, library_dir, ingest_path, ensure_home, _tool_posture.
+- runtime.py: helpers.
+- loop.py: GoalRunner with run(goal, spec, research_report, live_actions), mixins: CapabilityInterviewMixin, PlanExecutionMixin, PlanRunMixin, ToolDispatchMixin, RunFinalizationMixin, RunSupportMixin, PlanningMixin; run_react; MAX_REPLANS, MAX_ATTEMPTS, MAX_PLAN_REPAIRS; _composed_plan; _propose_join_step; _is_image_edit_goal.
+- interview.py: InterviewRunner, InterviewResult, start_from_message, ensure_template, load_attached_spec, _prefill, _save_spec; spec.py Spec with verify(), spec_sheet, spec_sheet_md, parse_spec_sheet, PLACEHOLDERS, SPEC_SHEET_TEMPLATE.
+- research.py: Researcher with fetch, research(question, urls, claims), Source, ResearchReport, allowlist, grants, cache.
+- planning.py: PlanningMixin _plan(goal, failure_context, spec, research_context, skill_full, triage_note), _research_and_replan, _memory_context, _memory_query_variants, _failure_lessons_note, _fallback_image_edit_plan.
+- dag.py: DAG, DAGNode, validate, validate_strict, topological_order, to_plan_steps, adapt_dag, compose_dags, combine_dags, dag_from_experience, route_executor, relativize_paths.
+- adapt.py: generalize_nodes, instantiate_template, adapt_tools_skills, adapt_experience, distinctive_words.
+- dag_executor.py: DAGExecutor with checkpoints, execute, execute_parallel, resume, resolve_parallel_workers.
+- plan_run.py: PlanRunMixin._execute_plan.
+- verify.py: verify_plan(workdir, deliverables, criteria), check_criterion, read_deliverable, budget_currency_criteria, requested_shopping_item_criteria, requested_exact_content_criteria, extract PDF/office/binary text.
+- dag_store.py: DagStore list/get/save/learn/delete.
+- learn_cycle.py: run_learn_cycle(home, sandbox, governor_check, max_per_day), _consolidate.
+- governor.py: Governor with max_calls, max_tokens, max_learns; check/record; file-based caps, fail closed.
+- memory/memory.py: Memory record, recall, recall_both, forget, prune, promote_to_ltm, conversation_history, conversation_context, record_summary, record_image, record_stm, record_episodic.
+- stores.py: InMemoryStore, SQLiteStore, SQLiteFaissStore, QdrantStore, make_store, hybrid search with RRF, retention_rank.
+- sandbox.py: Sandbox(workdir, timeout_seconds, mem_mb, nproc, fsize_mb, cpu_seconds, backend, allow_network, require_isolation), isolated(), run(command, env, input_text), _bwrap_argv, SandboxResult.
+- tools.py: ToolRegistry(workdir, sandbox, versioned_writes, network_available), call, names; ToolResult; _confined; _calc.
+- plugins.py: PluginRegistry, preflight_plugin, ask_plugin_approval, commit_plugin, adopt, scan_plugin, plugin_tree_hash, adoption_gate, load_plugin, plugin_is_adopted, BLOCKING_TYPES, SECRET_RE, NAME_RE, MAX_PLUGIN_BYTES.
+- skill_lifecycle.py: LifecycleStore state/record_success/record_failure/record_learn/governor_check.
+- approval.py: ApprovalGate(decide, timeout_seconds, policy), ask(kind, title, body), Decision.
+
+Other src files exist but only signatures for 24 files. I should be careful: I can mention components that appear in the layout listing (file names) but shouldn't invent capabilities. The README itself describes capabilities broadly (search, voice, GitHub, email, image, charts, Unity, Playwright MCP, SAM, video in src/capabilities). I can mention those as listed in the layout, but keep it modest.
+
+Installation: prerequisites — Python 3.12+, Ubuntu 22.04 mentioned in badges; NVIDIA accelerated badge. Docs: docs/INSTALLATION.md. Commands: ./setup.sh, edit $AIDON_HOME/.env, ./launch.sh, ./launch.sh --cli, ./launch.sh goal "...", python -m src.system.main goal "...". Docker: docker/ Dockerfile, compose.yaml with profiles (standard, development, desktop, clean-home). I shouldn't invent docker compose commands... The README says compose.yaml is "the single Docker Compose file, with standard, development, desktop, and clean-home profiles". I can mention that without inventing exact commands. Maybe I can say `docker compose ...` — hmm, that's a mild inference. Better to just mention the file and profiles exist. Actually I could write a code block with the quickstart commands only, which is safe.
+
+Usage: WebUI at http://127.0.0.1:8765/, CLI chat via ./launch.sh --cli, WhatsApp/Slack messaging, approvals by replying approve/reject on WhatsApp or Slack, goal one-liner. Also v1 API and MCP mentioned in docs/USAGE.md ("v1 API, and MCP") and src/interface/v1.py, mcp_server.py, mcp_client.py, mcp_http.py, mcp_oauth.py. I can mention there's a v1 API and MCP server/client in src/interface, per the layout and docs list. Keep it brief and grounded.
+
+Also triggers and scheduler (src/interface/triggers.py, scheduler_loop.py, practice.py, practice_schedule.py) — docs/USAGE.md mentions "triggers". I can mention triggers/scheduler exist per layout.
+
+Key features section: the four hackathon capabilities plus safety/governor, memory, sandbox backends, model routing.
+
+Let me be careful about "no invented connections". E.g., don't claim the WebUI is where approvals happen unless stated — README says approvals can be given by replying approve or reject on WhatsApp or Slack, and there's an approval card. The approval gate is used by CLI gate (_cli_gate) and scheduled gate. I'll say approvals surface as a decision card and can be answered by replying approve/reject on WhatsApp or Slack.
+
+Structure of README:
+
+# Aidon
+- Overview / What Aidon is
+- How it works (pipeline, prose, all steps)
+- Installation and setup
+- Usage
+- Key features
+- Project layout (maybe) — allowed? Required contents list doesn't forbid extra sections. It says headings for each section and at least one code block. Extra sections like "Project layout" and "Models and services" are fine and grounded. Keep it aimed at a new user/developer.
+- Where to learn more (docs links)
+
+Let me write it.
+
+Pipeline in prose, every step:
+1. Entry / intake: user gives goal via WebUI, CLI, WhatsApp, Slack. Mode selection: Plan (default), Ask (interview → verified spec), attached spec sheet, Execute (straight through).
+2. Interview (Ask mode): InterviewRunner asks questions in chat, fills placeholders in the spec sheet template, verifies the spec (Spec.verify), saves it.
+3. Research and recall: Researcher fetches URLs, research(question, urls, claims) with allowlist/grants/cache; web search (Tavily or SearXNG) and YouTube; memory recall (recall_both over episodes and knowledge) with hybrid dense+sparse ranking; facts only if a source excerpt contains them.
+4. Planning: PlanningMixin._plan builds steps with deliverables and acceptance criteria; DAG structure; recall of past DAGs/experiences and adaptation (adapt_dag, adapt_experience, DagStore); triage note, failure lessons; research_and_replan; MAX_REPLANS.
+5. Sandbox execution: DAGExecutor / plan execution in sandbox (Modal, Docker, subprocess, SSH VM; bubblewrap isolation locally with resource limits mem/nproc/fsize/cpu seconds, timeout, allow_network, require_isolation); ToolRegistry executes sandbox tools; checkpoints for crash-resume; parallel execution.
+6. Verification: verify_plan(workdir, deliverables, criteria) — code-based checks reading deliverables (PDF/office/binary text extraction, ledger totals, currency criteria); optional model verifier (off by default); critic.
+7. Repair: only failed steps repaired, at most 3 attempts (MAX_ATTEMPTS), MAX_PLAN_REPAIRS.
+8. Approval: ApprovalGate.ask before live actions; one decision card; fail-closed on timeout; approve/reject replies on WhatsApp/Slack.
+9. Live execution: only approved actions; verify; rollback on failure (plan_is_reversible).
+10. Learn: persist DAG (DagStore.learn), skills (skill lifecycle candidate→validated→trusted), memory records, failure lessons; learn cycle over skill library with governor caps; next similar goal reuses/adapts.
+11. Reporting: delivery summary, run report, trace, result delivery.
+
+Governor: budgets on calls/tokens/learns, fail closed.
+
+I should note "at most 3 attempts" is stated in README. MAX_ATTEMPTS constant exists.
+
+Installation: prerequisites Python 3.12+, Ubuntu 22.04 (badge), Docker optional, Modal account optional, API keys for Meta Model API (Baseten) etc. Careful: README says "Fill in your own endpoint, key, and model name in $AIDON_HOME/.env". Config.load(home), load_dotenv, default_home.
+
+Usage code block:
+
+```sh
+./setup.sh
+./launch.sh                 # WebUI at http://127.0.0.1:8765/
+./launch.sh --cli           # conversational command-line chat
+./launch.sh goal "Plan a dinner for two"
+python -m src.system.main goal "Plan a dinner for two"
+```
+
+Also mention editing .env.
+
+Key features: 
+- Natural-language goals and interview
+- Verified spec sheets
+- DAG plans
+- Sandbox-first execution with multiple backends
+- Code-based verification and bounded repair
+- Human approval gate (fail closed)
+- Tool and skill creation with scan + adoption gate
+- Memory and recall (SQLite+FAISS / Qdrant, EmbeddingGemma embeddings, hybrid retrieval)
+- Workflow learning and adaptation
+- Budgets/governor and trace
+- Surfaces: WebUI, CLI, WhatsApp, Slack, v1 API, MCP
+- Optional media capabilities: image generation (Muse Image 1.0), TTS (Fish Audio), STT (Muse Voice Transcribe), SAM segmentation for video editing, charts, Unity, Playwright MCP, GitHub, Gmail, YouTube/social publishing (Threads, Instagram one-way).
+
+Careful with social: "src/social/ — one-way social publishing, Threads and Instagram, plus YouTube search, metadata, and transcripts."
+
+Models section: list as in README.
+
+Let me also mention "no central Aidon-hosted service" — run on your own machine.
+
+Now write. Keep it readable, not too long but complete. Aim maybe 900-1300 words.
+
+Avoid mentioning AuRoRA, CNC, TIC, HRM — none appear anyway.
+
+One caution: "Clef 9B" decision model — described in README as handling compact routing and ranking decisions including intent routing and workflow selection, served by Modal. Fine.
+
+Also note the status: experimental, built during hackathon Oct 26 – Nov 4, 2026, not all planned capabilities implemented.
+
+Write the file now.
+
+For the "How it works" section, use prose paragraphs with numbered steps but described in prose. The requirement says "described in prose" — I'll use a numbered list with prose sentences, or paragraphs. I'll use a numbered list where each item is a prose paragraph; that satisfies "every step of the flow should appear". Maybe safer to write flowing paragraphs with bold step names. I'll do numbered steps with prose.
+
+Let me draft.
+
+---
+
+# Aidon
+
+**Autonomous AI agent for safe, verifiable goal execution.**
+
+## Overview
+
+Aidon is an autonomous AI agent... etc.
+
+Include: you give it one goal in plain language; it plans, builds capabilities, validates its work; human approves before live actions. Exists because many people want AI to do complex tasks but don't know how to prompt/guide; Aidon lets the agent figure out the workflow itself while using as little time and tokens as possible.
+
+Status note: experimental, built in 10 days during Meta Global AI Developer Hackathon (Oct 26 – Nov 4, 2026); not all planned agentic capabilities implemented.
+
+No central Aidon-hosted service.
+
+## How it works
+
+Steps 1-8 as above.
+
+## Installation and setup
+
+Prereqs: Python 3.12+, Ubuntu 22.04 (dev/tested target), Docker optional for local sandbox, Modal account optional for remote sandbox and Clef inference, API keys.
+
+Commands code block.
+
+Config: $AIDON_HOME/.env, Config.load, default_home, ensure_home; memory backend AIDON_MEMORY_BACKEND.
+
+## Usage
+
+Ways to talk to it; what happens after.
+
+## Key features
+
+Bulleted.
+
+## Models and services
+
+## Project layout
+
+## Where to learn more
+
+Good. Write it.
+
+Regarding "at least one fenced code block showing an install or usage command" — I'll include two.
+
+Careful about claiming `./setup.sh` installs deps — README just shows it. I'll say "runs the setup script" and refer to docs/INSTALLATION.md.
+
+Also mention `docker/` Dockerfile and compose.yaml profiles as an alternative packaging, without inventing commands. Actually I could show `docker compose -f compose.yaml --profile standard up` — that's inventing a command. Better: mention the file exists with profiles. Hmm, "compose.yaml — the single Docker Compose file, with standard, development, desktop, and clean-home profiles" — I can state that plainly.
+
+Write final answer.

@@ -1,0 +1,126 @@
+Let me write the ARCHITECTURE.md file. I need to be careful: only use components in the snapshot (README + src layout + signatures). No invented connections.
+
+Let me trace the flow from signatures:
+
+- `src/system/main.py`: `main(argv)` — entry point, builds parser (`cli_parser.build_parser`), `cli_webui.run_webui`, imports `GoalRunner` from `agentic.loop`, `FakeClient`, `Sandbox`, `_goal_extra_tools`, and runtime helpers (`_cli_gate`, `_make_governor`, `_make_memory`, `_make_web_researcher`, `_network_available`, `_run_sandbox`, `_run_workspace`, `make_deep_researcher`, `_scheduled_gate`).
+- `runtime.py`: constructs ApprovalGate (`_cli_gate`, `_scheduled_gate`), Sandbox, Governor, Memory (`_LazyMemory`), researchers.
+- `agentic/interview.py`: `InterviewRunner` — `start_from_message`, `load_attached_spec`, `_save_spec` → produces `Spec` (from `spec.py`) with `verify()`.
+- `agentic/loop.py`: `GoalRunner.run(goal, spec, research_report, live_actions)`; `_chat_goal_with_memory(goal)`; `_composed_plan(experiences, goal)`; mixins: capability_interview, plan_execution, plan_run, tool_dispatch, run_finalization, run_support, planning; `run_react(client, messages, tools)`; constants MAX_ATTEMPTS, MAX_PLAN_REPAIRS.
+- `planning.py`: `PlanningMixin._plan(goal, failure_context, spec, research_context, skill_full, triage_note)`, `_research_and_replan(plan, goal, spec)`, `_memory_context(query)`, `_failure_lessons_note`, `_fallback_image_edit_plan`.
+- `research.py`: `Researcher.research(question, urls, claims)` → `ResearchReport`, `Source`.
+- `dag.py`: `DAG`, `DAGNode`, `validate`, `topological_order`, `to_plan_steps`, `adapt_dag`, `compose_dags`, `combine_dags`, `dag_from_experience`, `route_executor`.
+- `adapt.py`: `adapt_experience(experience, new_goal, client)`, `instantiate_template`, `generalize_nodes`, `adapt_tools_skills`.
+- `dag_store.py`: `DagStore.learn(goal, nodes)`, `save`, `list_dags`, `get`, `delete`.
+- `dag_executor.py`: `DAGExecutor(dag, run_node, state, run_id)`, `execute()`, `execute_parallel(max_workers)`, `resume()`, checkpoints.
+- `plan_run.py`: `PlanRunMixin._execute_plan(goal, plan)` — uses `verify_plan`, `Decision`, MAX_ATTEMPTS, MAX_PLAN_REPAIRS.
+- `verify.py`: `verify_plan(workdir, deliverables, criteria)`, `check_criterion`, `read_deliverable`, `budget_currency_criteria`, etc.
+- `sandbox.py`: `Sandbox.run(command, env, input_text)` → `SandboxResult`; `isolated()`.
+- `tools.py`: `ToolRegistry.call(name, args)` → `ToolResult`; `ToolRegistry(workdir, sandbox, versioned_writes, network_available)`.
+- `plugins.py`: `PluginRegistry.load_all`, `adopt`, `preflight_plugin`, `ask_plugin_approval`, `commit_plugin`, `scan_plugin`; `skill_texts`, `tool_names`.
+- `approval.py`: `ApprovalGate.ask(kind, title, body)` → `Decision`.
+- `governor.py`: `Governor.check`, `record`.
+- `memory/memory.py`: `Memory.record`, `recall`, `recall_both`, `conversation_context`, `promote_to_ltm`, `prune`.
+- `memory/stores.py`: `make_store`, `SQLiteFaissStore`, `QdrantStore`, `SQLiteStore`, `InMemoryStore`.
+- `memory/experience.py`: `dag_similarity_threshold`, `goal_shape_for` (imported by adapt.py and dag_store.py) — signature snapshot doesn't include experience.py's full listing, but it's in src layout and imported. I can mention it as imported.
+- `capabilities/plugin_scan.py`, `skill_lifecycle.py` (`LifecycleStore`, `governor_check`), `learn_cycle.py` (`run_learn_cycle`).
+- `system/model_client.py`: `ModelClient`, `HttpModelClient`, `NativeModelClient`, `MetaModelAPIClient`, `FakeClient`, `client_for_config`.
+- `system/model_router.py` — in layout only, no signature. Mentioning it as part of layout is fine but careful about connections. I could mention it lightly. Better to avoid drawing it in the diagram unless I have a connection. Actually the README says Clef 9B handles routing decisions, and `clef_router.py` exists in agentic/. But no signature snapshot for clef_router. Hmm — the snapshot lists signatures for "24 flow-critical files" and the src tree lists all files. I should be conservative: draw nodes only for files with signatures in the snapshot plus maybe a couple that are clearly in the flow. The constraint says "No invented components, no invented connections." Components must exist in the snapshot (they do — file names in the tree). Connections must be in the snapshot. Safer: use only files with provided signatures for the diagram, since connections are only evidenced for those.
+
+Let me build a diagram with these nodes:
+
+1. User goal → `main.py: main(argv)` (CLI) or WebUI (`cli_webui.run_webui`). The snapshot imports `run_webui` from `cli_webui` in main.py — that's a connection evidenced by the import. I'll draw main → cli_webui.run_webui? Hmm, that's an import, which is a connection. But careful: run_webui is the WebUI path. I can include it as a branch. Actually to keep it focused on "goal-execution flow," I could include both entry points: `main.py` and `runtime.py` helpers.
+
+Flow:
+
+- User goal → `src/system/main.py main()` 
+- main → `src/system/runtime.py` (_cli_gate/_scheduled_gate → ApprovalGate, _make_governor → Governor, _make_memory/_LazyMemory → Memory, _run_sandbox → Sandbox, _make_web_researcher/make_deep_researcher → Researcher)
+- main → `Config.load` (config.py) — main imports Config. Yes, evidenced.
+- main → `ModelClient` (FakeClient imported; MetaModelAPIClient.client_for_config). Connection: main imports FakeClient from model_client; MetaModelAPIClient.client_for_config(config) produces clients. I'll draw Config → model_client (client_for_config) — evidenced by the signature `client_for_config(config)`.
+- main → GoalRunner.
+- Mode branch: Ask mode / interview → `InterviewRunner.start_from_message` → `Spec.verify()` → `_save_spec`. Or attached spec sheet → `load_attached_spec` → `parse_spec_sheet`. Or Plan mode default → straight to GoalRunner.run. Execute mode.
+- GoalRunner.run(goal, spec, research_report, live_actions).
+- `_chat_goal_with_memory(goal)` uses Memory.conversation_context / recall_both (planning._memory_context uses Memory). Hmm, `_memory_context` is in PlanningMixin. Memory.recall_both exists. Connection: planning._memory_context(query) — it presumably calls memory. Is that evidenced? Not by signature strictly. But `_memory_query_variants(query)` and `_memory_context(query)` — memory context from Memory. I think it's reasonable to draw GoalRunner → Memory for recall since GoalRunner constructor takes `memory` and `Memory.recall_both` exists. I'll keep it modest: `_memory_context` → `Memory.recall_both` / `recall`. Hmm, risk. I'd rather draw Memory as a component that GoalRunner reads from and writes to (memory.record / record_episodic). The constructor takes memory. That's a solid connection.
+
+- Research: `Researcher.research(question, urls, claims)` → `ResearchReport`; `PlanningMixin._research_and_replan(plan, goal, spec)` → Researcher. runtime makes the researcher (`make_deep_researcher`, `_make_web_researcher`). GoalRunner constructor has `researcher` and `deep_researcher`. Good.
+
+- Planning: `PlanningMixin._plan(...)` → `Plan` (run_types). Then DAG: `dag.py` — `DAG.to_plan_steps()`, `DAG.validate()`, `topological_order()`. Connection: `_composed_plan(experiences, goal)` in GoalRunner uses `dag_from_experience`, `adapt_dag`, `compose_dags`, `combine_dags`? Reasonable: `_composed_plan` composes DAGs. I'll draw GoalRunner._composed_plan → `DAG.compose_dags/combine_dags` and `DAG.adapt_dag` ← `adapt.adapt_experience`. Careful: `adapt_dag(experience, new_goal, client)` is in dag.py; `adapt.adapt_experience(experience, new_goal, client)` in adapt.py. Both exist. I'll show recall of experience (memory.experience) → adapt → DAG adaptation. Hmm, memory/experience.py isn't in the signature snapshot but is imported by adapt.py and dag_store.py. I'll mention `dag_similarity_threshold` as imported from memory.experience in dag_store — that's evidenced by imports.
+
+- Execution: `PlanRunMixin._execute_plan(goal, plan)` → steps executed via `ToolRegistry.call` / `Sandbox.run`. `DAGExecutor(dag, run_node, ...)` with `execute()`, `execute_parallel()`, `resume()`, checkpoints. `run_node` presumably calls Sandbox/ToolRegistry. Connection: DAGExecutor takes `run_node` callable. I'll draw DAGExecutor → Sandbox.run and → ToolRegistry.call as "run_node" — hmm, that's an inference. Is it evidenced? DAGExecutor.__init__(dag, run_node, state, run_id). run_node is a callable passed in. plan_execution.py (PlanExecutionMixin) presumably supplies it. Not in signature snapshot. I could draw DAGExecutor → run_node → Sandbox/ToolRegistry with a note "run_node executes each node (Sandbox.run / ToolRegistry.call)". Risky but reasonable. Alternatively keep DAGExecutor connected to checkpoints and resume loop only. I think a safer framing: draw the execution decision diamond as sandbox backend selection: `Sandbox` backends (Modal/Docker/subprocess/SSH) and `Sandbox.run` returns `SandboxResult` with `.ok()` — then decision "step ok?" → loop back for repair (MAX_ATTEMPTS=3) → `_plan` again with failure_context (MAX_PLAN_REPAIRS).
+
+- Verification: `verify_plan(workdir, deliverables, criteria)` → criteria check; verifier_model (in layout only). `PlanRunMixin._execute_plan` imports verify_plan. Good.
+
+- Approval: `ApprovalGate.ask(kind, title, body)` → `Decision`. Evidenced: approval.ask, Decision. `plan_run.py` imports Decision. `loop.py` imports ApprovalGate, Decision. live actions gated: `run(goal, spec, research_report, live_actions)` — live actions after approval. README: "Approve (you) — one decision card before any live action, fail-closed on timeout". So: verify → decision diamond "approved?" → live execution → verify → rollback on failure.
+
+- Learning: `DagStore.learn(goal, nodes)` / `save`; `run_finalization.py` (RunFinalizationMixin) presumably persists; `memory.record_episodic`, `promote_to_ltm`; `learn_cycle.run_learn_cycle`; `skill_lifecycle.LifecycleStore.record_success/record_failure/governor_check`; `plugins.PluginRegistry.adopt` with `preflight_plugin` → `scan_plugin` → `ask_plugin_approval` → `commit_plugin`.
+
+- Governor: `Governor.check(conversation_id, calls, tokens, learns)` / `record` — budget gating; fail closed.
+
+Let me design the Mermaid flowchart carefully with valid syntax.
+
+Mermaid TD flowchart. Use `flowchart TD`. Node IDs. Use `{"..."}` for diamonds. Avoid parentheses inside labels without quotes — safest to quote all labels: `A["src/system/main.py — main(argv)"]`. Quoted labels handle special chars. Avoid `"` inside labels. Use `#` ? Inside quotes it's fine? Safer to avoid.
+
+Also avoid `—` em dash? Fine in quoted strings. Let me use simple labels with `:` and `-`.
+
+Let me draft:
+
+```mermaid
+flowchart TD
+    USER["User goal in plain language<br/>chat, WhatsApp, Slack, or CLI"]
+    MAIN["src/system/main.py<br/>main(argv)"]
+    PARSER["src/system/cli_parser.py<br/>build_parser"]
+    CONFIG["src/system/config.py<br/>Config.load(home)"]
+    CLIENT["src/system/model_client.py<br/>MetaModelAPIClient.client_for_config(config)"]
+    RT["src/system/runtime.py<br/>_cli_gate, _make_governor, _make_memory,<br/>_run_sandbox, _make_web_researcher"]
+    GATE["src/interface/approval.py<br/>ApprovalGate.ask(kind, title, body)"]
+    GOV["src/agentic/governor.py<br/>Governor.check / record"]
+    MEM["src/memory/memory.py<br/>Memory.recall_both / record_episodic"]
+    WEBUI["src/system/cli_webui.py<br/>run_webui"]
+    ...
+```
+
+Hmm, careful about "no invented connections". `main.py` imports `run_webui` from `cli_webui` — so main → cli_webui is evidenced. I can include it as an alternate entry surface. But then goal-execution flow through WebUI... The README says WebUI at http://127.0.0.1:8765/. I'll include a branch: main → cli_webui.run_webui (WebUI surface) and main → GoalRunner (CLI/goal path). Keep it simple.
+
+Actually, maybe simpler: entry points: `main.py main(argv)` decides: `--cli`/webui → `cli_webui.run_webui`; `goal "..."` → `GoalRunner.run`. That's reasonable and evidenced by imports and README quickstart.
+
+Let me write the full diagram:
+
+```mermaid
+flowchart TD
+    U["User: goal in plain language"]
+    M["src/system/main.py<br/>main(argv)"]
+    P["src/system/cli_parser.py<br/>build_parser"]
+    W["src/system/cli_webui.py<br/>run_webui"]
+    C["src/system/config.py<br/>Config.load(home)"]
+    MC["src/system/model_client.py<br/>MetaModelAPIClient.client_for_config(config)"]
+    RT["src/system/runtime.py<br/>_cli_gate, _scheduled_gate, _make_governor,<br/>_make_memory, _run_sandbox, make_deep_researcher"]
+    IR["src/agentic/interview.py<br/>InterviewRunner.start_from_message"]
+    SP["src/agentic/spec.py<br/>Spec.verify, parse_spec_sheet"]
+    GR["src/agentic/loop.py<br/>GoalRunner.run(goal, spec, research_report, live_actions)"]
+    CM["src/agentic/loop.py<br/>GoalRunner._chat_goal_with_memory"]
+    MEM["src/memory/memory.py<br/>Memory.recall_both, record_episodic"]
+    RSH["src/agentic/research.py<br/>Researcher.research(question, urls, claims)"]
+    PL["src/agentic/planning.py<br/>PlanningMixin._plan"]
+    RP["src/agentic/planning.py<br/>PlanningMixin._research_and_replan"]
+    DAG["src/agentic/dag.py<br/>DAG.validate, topological_order, to_plan_steps"]
+    AD["src/agentic/adapt.py<br/>adapt_experience, instantiate_template"]
+    CP["src/agentic/loop.py<br/>GoalRunner._composed_plan(experiences, goal)"]
+    DX["src/agentic/dag_executor.py<br/>DAGExecutor.execute / execute_parallel / resume"]
+    PR["src/agentic/plan_run.py<br/>PlanRunMixin._execute_plan"]
+    TR["src/capabilities/tools.py<br/>ToolRegistry.call(name, args)"]
+    SB["src/capabilities/sandbox.py<br/>Sandbox.run(command, env, input_text)"]
+    VF["src/agentic/verify.py<br/>verify_plan(workdir, deliverables, criteria)"]
+    AG["src/interface/approval.py<br/>ApprovalGate.ask -> Decision"]
+    LIVE["src/agentic/plan_execution.py<br/>live execution of approved actions"]
+    DS["src/agentic/dag_store.py<br/>DagStore.learn(goal, nodes)"]
+    RF["src/agentic/run_finalization.py<br/>RunFinalizationMixin"]
+    LC["src/agentic/learn_cycle.py<br/>run_learn_cycle"]
+    SL["src/capabilities/skill_lifecycle.py<br/>LifecycleStore.record_success / record_failure"]
+    PLG["src/capabilities/plugins.py<br/>PluginRegistry.adopt -> preflight_plugin -> scan_plugin -> commit_plugin"]
+    GOV["src/agentic/governor.py<br/>Governor.check / record"]
+```
+
+Hmm, `plan_execution.py` has no signature snapshot (only mentioned as imported mixin in loop.py). Including it as a node with "live execution of approved actions" — it's in the src tree and imported by loop.py. The import is a connection. I'll label it `PlanExecutionMixin` (that's from the import line in loop.py). Good, no invention.
+
+`run_finalization.py` — `RunFinalizationMixin` imported by loop.py. Connection: loop → RunFinalizationMixin (import). Good, and it's the "Learn" step (persist DAG and skills). Reasonable but I should be careful about claiming it calls DagStore.learn. Hmm. I could draw GoalRunner → RunFinalizationMixin → DagStore.learn? Is that evidenced? Not directly. Alternative: draw DagStore.learn as reachable from the run's finalization with an edge labeled "persist DAG". Risk of "invented connection". I think it's acceptable if I hedge in prose: "the snapshot shows DagStore.learn(goal, nodes) as the DAG library write path." Maybe better: connect RunFinalizationMixin → DagStore.learn with edge, and note in prose that the snapshot's signatures establish DagStore.learn as the persistence entry point used at run finalization. Hmm, moderate risk. Let me instead not draw an edge from RunFinalizationMixin to DagStore, but draw GoalRunner → DagStore.learn? Also not evidenced.
+
+Alternative approach: draw the learning step as: GoalRunner/RunFinalizationMixin → `DagStore.learn` and `Memory.record_episodic`/`promote_to_ltm`. The constructor of GoalRunner takes `memory` and `plugins`; DagStore is file-based for the WebUI DAG editor.

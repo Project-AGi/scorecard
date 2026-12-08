@@ -1,0 +1,144 @@
+The user wants me to write ARCHITECTURE.md based on the pinned snapshot. I need to produce a Mermaid flowchart (TD direction) showing goal-execution flow from user's goal to completion, with decision diamonds and cycles, plus prose at least 150 words, with headings `# Architecture`, `## Diagram`, `## How it works`.
+
+Let me carefully read the snapshot to extract the flow:
+
+- Entry: `src/system/main.py` — `main(argv)`, uses `cli_parser.build_parser`, `cli_webui.run_webui`, `agentic.loop.GoalRunner`, `model_client.FakeClient`, `capabilities.sandbox.Sandbox`, `goal_tools._goal_extra_tools`, `runtime` helpers (`_LazyMemory`, `_cli_gate`, `_make_governor`, `_make_memory`, `_make_web_researcher`, `_network_available`, `_run_sandbox`, `_run_workspace`, `_scheduled_gate`, `_startup_style`, `make_deep_researcher`).
+- GoalRunner in `src/agentic/loop.py`: `run(goal, spec, research_report, live_actions)`, `_chat`, `_chat_goal_with_memory`, `_backend_name`, `_propose_join_step`, `_is_image_edit_goal`, `_composed_plan`.
+- Mixins: CapabilityInterviewMixin, PlanExecutionMixin, PlanRunMixin, ToolDispatchMixin, RunFinalizationMixin, RunSupportMixin, PlanningMixin.
+- InterviewRunner in `src/agentic/interview.py`: `start_from_message`, `ensure_template`, `_save_spec`, `load_attached_spec`, `_prefill`, `_record_exchange`.
+- Spec in `src/agentic/spec.py`: `Spec` with `verify`, `spec_sheet`, `parse_spec_sheet`.
+- Researcher in `src/agentic/research.py`: `fetch`, `research`.
+- PlanningMixin: `_plan`, `_research_and_replan`, `_failure_lessons_note`, `_memory_context`, `_memory_query_variants`, `_fallback_image_edit_plan`.
+- DAG in `src/agentic/dag.py`: DAGNode, DAG with validate, topological_order, to_plan_steps, adapt_dag, compose_dags, combine_dags.
+- DAGExecutor in `src/agentic/dag_executor.py`: execute, execute_parallel, resume, checkpoints.
+- PlanRunMixin `_execute_plan`.
+- verify.py: `verify_plan`, `check_criterion`, `budget_currency_criteria`, `requested_exact_content_criteria`, `requested_shopping_item_criteria`.
+- adapt.py: `adapt_experience`, `adapt_tools_skills`, `generalize_nodes`, `instantiate_template`.
+- dag_store.py: DagStore — save, learn, list_dags, get, delete.
+- learn_cycle.py: `run_learn_cycle`.
+- governor.py: Governor — check, record.
+- memory.py: Memory — record, recall, remember, conversation_history, etc.
+- stores.py: SQLiteStore, SQLiteFaissStore, QdrantStore, InMemoryStore, make_store.
+- sandbox.py: Sandbox — run, isolated.
+- tools.py: ToolRegistry — call, names.
+- plugins.py: PluginRegistry — adopt, call, load_all, tool_names, skill_texts.
+- skill_lifecycle.py: LifecycleStore — state, record_success, record_failure, record_learn, governor_check.
+- approval.py: ApprovalGate — ask, Decision.
+
+Flow: user goal → main → GoalRunner.run → interview/spec (optional) → research → plan (DAG) → execute in sandbox → verify → repair (max 3 attempts) → approval gate → live → learn (persist DAG, skills).
+
+Let me draft the Mermaid diagram:
+
+```mermaid
+flowchart TD
+    Goal["User goal (CLI / WebUI / messaging)"] --> Entry["src/system/main.py — main()"]
+    Entry --> Mode{"Mode?"}
+    Mode -->|Ask| Interview["src/agentic/interview.py — InterviewRunner"]
+    Interview --> Spec{"Spec verified?"}
+    Spec -->|No| Interview
+    Spec -->|Yes| Research
+    Mode -->|Plan/Execute| Research
+    Research["src/agentic/research.py — Researcher"] --> Plan
+    Plan["src/agentic/planning.py — PlanningMixin._plan"] --> DAG["src/agentic/dag.py — DAG"]
+    DAG --> Execute["src/agentic/dag_executor.py — DAGExecutor"]
+    Execute --> Sandbox["src/capabilities/sandbox.py — Sandbox"]
+    Sandbox --> Verify["src/agentic/verify.py — verify_plan"]
+    Verify -->|failures| Repair{"Repair attempts < 3?"}
+    Repair -->|yes| Execute
+    Repair -->|no| Approve
+    Verify -->|pass| Approve["src/interface/approval.py — ApprovalGate"]
+    Approve -->|approve| Live["src/capabilities/live.py — live execution"]
+    Approve -->|reject/timeout| Stop["Stop / fail closed"]
+    Live --> Learn["src/agentic/dag_store.py — DagStore.learn"]
+    Learn --> DAG2["Saved DAG / skills"]
+```
+
+Hmm, live.py isn't in the snapshot signatures (only in layout). I should be careful: "No invented components, no invented connections. If a connection is not in the snapshot, do not draw it or describe it." The snapshot includes src/capabilities/live.py in the layout but no signatures. I can mention it as a file in the layout but shouldn't invent connections. Better to stick to the files with signatures.
+
+Approval gate: `interface/approval.py` — ApprovalGate.ask. In runtime.py: `_cli_gate`, `_scheduled_gate`. In loop.py: gate passed to GoalRunner.
+
+Plan execution: PlanRunMixin._execute_plan. ToolDispatchMixin. RunFinalizationMixin. RunSupportMixin.
+
+Let me structure the diagram with real components:
+
+- Goal input → main.py → GoalRunner.run
+- Interview (Ask mode) → Spec verify loop
+- Research (Researcher)
+- Planning (PlanningMixin._plan) → DAG (dag.py)
+- DAGExecutor (dag_executor.py) → Sandbox (sandbox.py) → ToolRegistry (tools.py)
+- Verify (verify.py) → repair loop (MAX_ATTEMPTS=3, MAX_PLAN_REPAIRS)
+- ApprovalGate (approval.py) → live actions → RunFinalizationMixin
+- Learn: DagStore.learn, learn_cycle, skill lifecycle, governor
+
+Decision diamonds: mode choice, spec verified, verify pass/fail, repair attempts, approval.
+
+Cycles: interview loop, repair loop.
+
+Prose: describe architecture in own words, ≥150 words.
+
+Headings: `# Architecture`, `## Diagram`, `## How it works`.
+
+Let me write it carefully. Mermaid syntax must be valid. Avoid special characters in node labels that break Mermaid — use quotes for labels with special chars. Use `-->` arrows, `-- text -->` for labeled edges.
+
+Let me draft:
+
+```mermaid
+flowchart TD
+    A["User goal — CLI / WebUI / WhatsApp / Slack"] --> B["src/system/main.py — main()"]
+    B --> C["src/agentic/loop.py — GoalRunner.run"]
+    C --> D{"Mode?"}
+    D -->|Ask| E["src/agentic/interview.py — InterviewRunner"]
+    E --> F{"Spec verified?"}
+    F -->|No| E
+    F -->|Yes| G["src/agentic/research.py — Researcher"]
+    D -->|Plan / Execute| G
+    G --> H["src/agentic/planning.py — PlanningMixin._plan"]
+    H --> I["src/agentic/dag.py — DAG (nodes, deps, deliverables, criteria)"]
+    I --> J["src/agentic/dag_executor.py — DAGExecutor"]
+    J --> K["src/capabilities/sandbox.py — Sandbox"]
+    K --> L["src/capabilities/tools.py — ToolRegistry"]
+    L --> J
+    J --> M["src/agentic/verify.py — verify_plan"]
+    M -->|criteria fail| N{"Repair attempts left?"}
+    N -->|Yes| H
+    N -->|No| O["src/interface/approval.py — ApprovalGate.ask"]
+    M -->|pass| O
+    O -->|approve| P["Live actions — RunFinalizationMixin"]
+    O -->|reject / timeout| Q["Fail closed — stop"]
+    P --> R["src/agentic/dag_store.py — DagStore.learn"]
+    R --> S["Saved DAG + skills — future goals recall and adapt"]
+```
+
+Hmm, the repair loop: plan_execution/plan_run handle repair. MAX_ATTEMPTS, MAX_PLAN_REPAIRS in run_types. Repair loops back to execution or planning. I'll say repair loops back to the plan/execution.
+
+Also memory recall: PlanningMixin._memory_context, memory.py Memory.recall. Research uses memory? Researcher uses kb strip_html. Memory recall happens in planning (_memory_context) and adapt. I can include a memory node: "src/memory/memory.py — Memory.recall" feeding planning. And adapt: adapt.py adapt_experience for recalling past workflows.
+
+Let me include:
+
+```mermaid
+    H --> MEM["src/memory/memory.py — Memory.recall"]
+    MEM --> H
+```
+
+And adapt:
+
+```mermaid
+    A --> AD["src/agentic/adapt.py — adapt_experience"]
+    AD --> H
+```
+
+Keep it manageable. The diagram should show the goal-execution flow from goal to completion. I'll include memory recall and adapt as part of planning.
+
+Also governor: governor.py Governor — check/record before live actions. Could include in approval stage.
+
+I'll keep the diagram focused but complete. Let me write the final answer.
+
+Prose: describe the architecture: entry point, modes, interview/spec, research, planning/DAG, sandbox execution, verification, repair (max 3), approval gate fail-closed, live execution, learning/persistence, memory backend (SQLite+FAISS/Qdrant), plugins/skills lifecycle, governor.
+
+Word count: ensure ≥150 words outside diagram. I'll write ~350 words.
+
+Make sure headings exactly: `# Architecture`, `## Diagram`, `## How it works`.
+
+Mermaid labels: avoid parentheses inside unquoted labels; quote all labels. Use `-->` with text `-- "text" -->`.
+
+Let me finalize.

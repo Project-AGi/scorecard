@@ -1,0 +1,232 @@
+Let me analyze the snapshot to build the goal-execution flow.
+
+Key flow from README:
+1. Choose mode (Plan default, Ask, Execute)
+2. Research and recall
+3. Plan (DAG)
+4. Sandbox execute + verify + repair (max 3 attempts)
+5. Approve (human)
+6. Live execute + verify + rollback
+7. Learn (persist DAG, skills)
+
+From code: GoalRunner.run(goal, spec, research_report, live_actions) — plan, execute in sandbox, verify, approve, learn.
+
+Components:
+- main.py entry
+- runtime.py helpers
+- loop.py GoalRunner
+- interview.py InterviewRunner
+- spec.py Spec
+- research.py Researcher
+- planning.py PlanningMixin
+- dag.py DAG
+- dag_executor.py DAGExecutor
+- plan_run.py PlanRunMixin
+- verify.py verify_plan
+- dag_store.py DagStore
+- learn_cycle.py run_learn_cycle
+- governor.py Governor
+- memory.py Memory
+- sandbox.py Sandbox
+- tools.py ToolRegistry
+- plugins.py PluginRegistry
+- skill_lifecycle.py LifecycleStore
+- approval.py ApprovalGate
+
+Flow stages:
+1. User goal (input)
+2. Mode/interview (InterviewRunner → Spec)
+3. Research & recall (Researcher + Memory)
+4. Plan (PlanningMixin → DAG)
+5. Sandbox execution (DAGExecutor + Sandbox + ToolRegistry)
+6. Verify (verify_plan)
+7. Repair loop (max 3 attempts)
+8. Approval gate (human)
+9. Live execution
+10. Learn (DagStore, skills, memory)
+
+That's a good flow. Let me design the HTML.
+
+Design: dark theme, mint (#5eead4 / #34d399), rose (#fb7185), dark green (#052e16 / #064e3b). Title centered. SVG diagram with nodes and connectors, animated dots along paths. Controls: Play/Pause/Restart/Step, stage indicator. Tooltips with 1-line descriptions.
+
+I'll build a vertical/horizontal flow diagram. 1280×800 readable. Let me do a horizontal-ish flow with 10 stages, maybe two rows. Use SVG for connectors with animated dots via JS (requestAnimationFrame) or CSS offset-path. Simpler: JS-driven dots along SVG paths using getPointAtLength.
+
+Layout: 10 stages. Maybe a serpentine layout: row 1: stages 1-5, row 2: stages 6-10. Connectors as SVG paths.
+
+Stages:
+1. Goal input (user)
+2. Interview / Spec (InterviewRunner)
+3. Research & recall (Researcher + Memory)
+4. Plan DAG (PlanningMixin → DAG)
+5. Sandbox execute (DAGExecutor + Sandbox)
+6. Verify (verify_plan)
+7. Repair loop (max 3 attempts) — decision diamond
+8. Approval gate (human)
+9. Live execution
+10. Learn (DagStore + skills)
+
+Decision diamond for verify: pass → approval; fail → repair (loop back to sandbox).
+
+I'll implement:
+- SVG canvas with nodes as HTML divs positioned absolutely? Easier: use HTML divs for nodes and an SVG layer underneath for connectors. Compute connector paths from node positions on load/resize.
+
+Simpler robust approach: fixed layout at 1280×800 with absolute positioning, SVG paths drawn between fixed coordinates. Responsive: scale container via transform based on viewport width. That keeps it readable.
+
+Let me define coordinates. Container 1200×640. Row 1 y=90, row 2 y=380. Nodes ~150×70.
+
+Stages:
+Row1: 1 Goal (x=20), 2 Interview (x=170), 3 Research (x=330), 4 Plan (x=490), 5 Sandbox (x=650)
+Row2: 6 Verify (x=650), 7 Repair diamond (x=490), 8 Approval (x=330), 9 Live (x=170), 10 Learn (x=20)
+
+Hmm, flow: 1→2→3→4→5→6→(7 repair loop)→8→9→10. Row1 left→right, then down to row2 right, then right→left. Repair loop: 6→7→5 (back up). Approval 8 after verify pass.
+
+Coordinates (container 1180×620):
+Row1 y=70: nodes at x=10, 240, 470, 700, 930 (width 190)
+Row2 y=380: x=930 (verify), x=700 (repair diamond), x=470 (approval), x=240 (live), x=10 (learn)
+
+Connectors:
+1→2→3→4→5 horizontal
+5→6 vertical down
+6→7 (verify fail) — diamond at x=700 row2; 6 at x=930 row2. 6→7 left.
+7→5: repair loop back up to sandbox (x=930 row1). Path from 7 up to 5.
+6→8: verify pass → approval (x=470 row2). Path from 6 left to 8, passing over 7? 7 is at x=700. Hmm, 6→8 would cross 7. Alternative: put repair diamond below row2? Let me restructure.
+
+Alternative layout: vertical flow with a loop. Maybe cleaner:
+
+Row1: 1 Goal, 2 Interview, 3 Research, 4 Plan
+Row2: 5 Sandbox, 6 Verify, 7 Repair (diamond), 8 Approval
+Row3: 9 Live, 10 Learn
+
+Container 1180×760. Rows y=60, y=300, y=540.
+
+Row1: x=10, 310, 610, 910 (width 240)
+Row2: x=910 (sandbox), x=610 (verify), x=310 (repair diamond), x=10 (approval)
+Row3: x=10 (live), x=310 (learn)
+
+Flow: 1→2→3→4 (row1), 4→5 down (x=910), 5→6→7 (row2 right→left), 7→5 loop back (repair), 6→8 pass (verify→approval, skipping repair). Hmm 6→8 passes over 7 again.
+
+Better: verify diamond at row2 x=610; repair loop from verify back to sandbox; pass from verify down to approval.
+
+Row2: sandbox x=910, verify diamond x=610, approval x=310? Then 6→8 left passes over nothing if repair loop goes up from verify to sandbox. Repair: verify→sandbox (up-right). Pass: verify→approval (left). Then approval→live→learn row3.
+
+Row3: live x=310, learn x=10? Flow approval(x=310 row2)→live(x=310 row3)→learn(x=10 row3). Good.
+
+Coordinates:
+Row1 y=60: Goal x=10, Interview x=310, Research x=610, Plan x=910 (w=240,h=84)
+Row2 y=300: Sandbox x=910, Verify diamond x=610, Approval x=310 (w=240)
+Row3 y=540: Live x=310, Learn x=10
+
+Connectors:
+1→2,2→3,3→4 horizontal
+4→5: vertical x=1030 (center of 910+120=1030) from y=144 to y=300
+5→6: from sandbox (x=910,y=342) to verify (x=610,y=342): horizontal left
+6→5: repair loop: from verify top (x=730,y=300) curve up to sandbox bottom (x=1030,y=384)? Sandbox bottom is y=384. Verify diamond center (x=730,y=342). Loop path: from verify right edge curve up to sandbox bottom.
+6→8: verify left edge (x=610,y=342) to approval right edge (x=550,y=342): horizontal.
+8→9: vertical x=430 from y=384 to y=540
+9→10: horizontal from x=310 to x=250 (learn right edge)
+
+Wait approval x=310 w=240 → center x=430. Live x=310 center 430. Learn x=10 w=240 → center 130. 9→10: from live left edge (x=310,y=582) to learn right edge (x=250,y=582). Good.
+
+Diamond: verify at x=610 w=240? Diamond shape ~200×90. Use SVG polygon.
+
+Nodes as HTML divs with icon (inline SVG) + label + tooltip. Tooltips: title attribute or custom hover label. Use custom tooltip div on hover.
+
+Animation: dots flowing along paths. JS: for each path, animate a dot along it with getPointAtLength, looping. Stage progression: Play auto-advances stage every ~1.6s; Step advances one; Restart resets. Active stage highlighted; completed stages dimmed/mint.
+
+Stage indicator: "Stage 3/10: Research & recall".
+
+Also show repair loop: when stage 6 (verify) active and fails... keep simple: stages are linear; repair loop shown as a connector with its own dot.
+
+Let me write the code.
+
+Colors:
+- bg: #07130d (dark green-black)
+- panel: #0d241a
+- mint: #5eead4
+- rose: #fb7185
+- green: #34d399
+- text: #d7f0e4
+
+Stage colors: input rose, interview mint, research mint, plan mint, sandbox green, verify rose, approval rose, live mint, learn green.
+
+Icons: inline SVG per stage (user, chat, search, plan/DAG, box, check, diamond, hand, bolt, book).
+
+JS:
+- stages array with id, name, desc, node element, path index.
+- paths: SVG path elements with ids.
+- dots: for each path, a circle; animate via rAF with offset.
+- stage state: current index; Play timer via setInterval/rAF; Step increments; Restart resets to 0.
+- Active node gets glow class; completed get done class.
+
+Dots: animate continuously regardless of stage? "Animated packets/dots flowing along the connectors, following the goal-execution flow and back." So dots flow along all connectors continuously. Fine — continuous flow, plus stage highlight.
+
+Tooltip: each node has data-desc; on hover show tooltip div. Also small label under node? "Each stage node shows a 1-line description tooltip/label" — tooltip on hover is fine; also show desc line under node? Keep tooltip.
+
+Responsive: wrap in .stage-wrap with transform scale = min(1, vw/1240). Height adjust.
+
+Let me write it.
+
+Path coordinates (container 1180×640):
+Row1 y=60, h=84 → center y=102.
+Row2 y=300, h=84 → center y=342.
+Row3 y=540, h=84 → center y=582.
+
+Nodes:
+1 Goal: x=10,y=60,w=240,h=84 → center (130,102)
+2 Interview: x=310 → center (430,102)
+3 Research: x=610 → center (730,102)
+4 Plan: x=910 → center (1030,102)
+5 Sandbox: x=910,y=300 → center (1030,342)
+6 Verify diamond: center (730,342), w=200,h=96 → polygon points (730,294)(830,342)(730,390)(630,342)
+7 Approval: x=310,y=300 → center (430,342)
+8 Live: x=310,y=540 → center (430,582)
+9 Learn: x=10,y=540 → center (130,582)
+
+Wait I had 10 stages; merge repair into verify diamond (stage 6 = Verify/repair loop). Stages:
+1 Goal, 2 Interview, 3 Research, 4 Plan, 5 Sandbox, 6 Verify (diamond, repair loop), 7 Approval, 8 Live, 9 Learn. 9 stages. Good.
+
+Connectors:
+p1: 1→2: M250,102 H310
+p2: 2→3: M550,102 H610
+p3: 3→4: M850,102 H910
+p4: 4→5: M1030,144 V300
+p5: 5→6: M910,342 H830 (sandbox left edge x=910 to diamond right x=830)
+p6: 6→7: M630,342 H550 (diamond left x=630 to approval right x=550)
+p7: 6→5 repair loop: M730,294 C730,220 1030,220 1030,300 — from diamond top to sandbox bottom. Actually sandbox bottom y=384; path to sandbox bottom edge: M730,294 C730,210 1030,210 1030,300? Sandbox top is y=300. Path ends at sandbox top (1030,300). Good.
+p8: 7→8: M430,384 V540
+p9: 8→9: M310,582 H250
+
+Dots on each path.
+
+Stage list (9):
+1 Goal — "User goal enters via chat, WhatsApp, Slack, or CLI"
+2 Interview — "InterviewRunner → verified Spec (Plan mode default)"
+3 Research — "Researcher + Memory recall: facts with sources"
+4 Plan — "PlanningMixin builds a DAG of steps"
+5 Sandbox — "DAGExecutor runs steps in Sandbox (Modal/Docker/subprocess)"
+6 Verify — "verify_plan checks deliverables; fail → repair (≤3 attempts)"
+7 Approval — "ApprovalGate: human decides before live action"
+8 Live — "Live execution + verify + rollback"
+9 Learn — "DagStore + skills persisted; next goal adapts"
+
+Colors per stage.
+
+Now write the HTML. Keep it clean. Use rAF for dots: each path has dot(s) with t increasing; speed constant; loop.
+
+Stage advancement: Play: every 1800ms advance; stop at end (or loop? stop at end, show "Complete"). Step: advance one. Restart: reset to stage 0 (none active).
+
+Stage indicator text: "Stage n/9: Name" or "Ready".
+
+Write code carefully. Node HTML:
+
+<div class="node" id="n1" style="left:10px;top:60px">
+  <svg icon>
+  <div class="nlabel">Goal</div>
+  <div class="nsub">main.py</div>
+</div>
+
+Diamond node: separate div with clip-path polygon.
+
+Tooltip: .tip element inside node, shown on hover.
+
+Let me write it now.
