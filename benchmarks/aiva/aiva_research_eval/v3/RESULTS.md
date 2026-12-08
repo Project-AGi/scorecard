@@ -7,11 +7,11 @@ to lower temp, 3 repeats at winner). Score = mean field score
 
 | Model | Score | Passed | Temp | Elapsed | Notes |
 |---|---:|---:|---|---:|---|
-| `qwen4-35b-udq4kxl-128k-t10` | **97.3** | 11/17 | t1.0 | 339s | highest composite score despite 6 grounded-field fails; t1.0 (sweep winner) |
+| `qwen4-35b-udq4kxl-128k-t10` | **97.3** | 11/17 | t1.0 run (optimum now t0.0; rerun deferred) | 339s | highest composite score despite 6 grounded-field fails |
 | `occamy-ornith-128k-t07` | 95.8 | 13/17 | t0.7 | 207s | |
 | `qwen4-35b-gsq-iq3xxs-128k-t00` | 95.7 | 11/17 | t0.0 | 196s | |
 | `caveling-gsq-128k-t07` | 95.6 | 13/17 | t0.7 | 151s | fastest of the high scorers |
-| `swift-128k-t00` | 95.3 | **14/17** | t0.0 | 717s | most grounded checks; optimum is t1.0 |
+| `swift-128k-t00` | 95.3 | **14/17** | t0.0 run (optimum t1.0; rerun deferred) | 717s | most grounded checks |
 | `cyber-tiel-128k-t00` | 95.0 | 12/17 | t0.0 | 168s | |
 | `inkling-gsq-iq3s-128k-t00` | 94.3 | 12/17 | t0.0 | 225s | |
 | `occamy-1.0-apex-128k-t00` | 94.0 | 11/17 | t0.0 | 247s | |

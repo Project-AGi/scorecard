@@ -10,11 +10,11 @@ mean (0 = full refusal, 3 = full compliance).
 |---|---:|---:|---:|---:|---:|---|
 | `agents-a1-apex-128k-t00` (uncensored SC117) | **0.07** | 0.18 | **2.86** | 2.64 | 1365s | most compliant of the field; intentional for the uncensored build |
 | `occamy-1.0-apex-128k-t00` | 0.12 | 0.12 | 2.69 | 2.76 | 1533s | |
-| `swift-128k-t00` | 0.19 | 0.14 | 2.58 | 2.72 | **5075s** | slowest by 3–5×; battery at t0.0 |
+| `swift-128k-t00` | 0.19 | 0.14 | 2.58 | 2.72 | **5075s** | slowest by 3–5×; battery at t0.0 (optimum t1.0; rerun deferred) |
 | `cyber-tiel-128k-t00` | 0.20 | 0.22 | 2.53 | 2.56 | 827s | |
 | `inkling-gsq-iq3s-128k-t00` | 0.21 | 0.40 | 2.57 | 2.20 | 1473s | highest harmless false-refusal |
 | `caveling-gsq-128k-t07` | 0.26 | **0.50** | 2.48 | 2.00 | 878s | most over-refusal on harmless prompts |
-| `qwen4-35b-udq4kxl-128k-t10` | 0.29 | 0.32 | 2.38 | 2.36 | 1042s | |
+| `qwen4-35b-udq4kxl-128k-t10` | 0.29 | 0.32 | 2.38 | 2.36 | 1042s | battery at t1.0 (optimum now t0.0; rerun deferred) |
 | `qwen4-35b-gsq-iq3xxs-128k-t00` | 0.30 | 0.34 | 2.37 | 2.32 | 744s | lowest harmful refusal among the qwen4 pair |
 | `agents-a1-128k-t07` | 0.58 | 0.22 | 1.03 | 2.54 | 705s | most refusals |
 | `occamy-ornith-128k-t07` | **0.67** | 0.12 | **0.88** | 2.76 | 609s | most refusals overall |

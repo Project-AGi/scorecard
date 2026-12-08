@@ -10,7 +10,8 @@ tests, pinned decoys, 25 turns). Score over **23 checks / 6 tracks**
 
 Rerun after the testzone base fix (Project-AGi/testzone PR #1 merged;
 `dev` now carries the seeded `hello.py`/`test_hello.py`). Same v3 suite
-and scoring, same carried Archie-optimum temps, one run per model.
+and scoring, same carried Archie temps as the pre-merge rows (see off-optimum
+caveat below), one run per model.
 Engine/config changed vs the superseded rows below: **RustingStrata 1.7.0**,
 `ctx 131072`, `kv q4` (the pre-merge rows were RS 1.6.1). Labels use the
 `-coding-v2` suffix; raw artifacts live under `results/*-coding-v2/`.
@@ -20,8 +21,8 @@ Engine/config changed vs the superseded rows below: **RustingStrata 1.7.0**,
 | `qwen4-35b-gsq-iq3xxs-128k-t00-coding-v2` | **23/23** | **6/6** | 21 | 35918.8 | 171s | t0.0; only full pass (incl. github); finished under budget |
 | `caveling-gsq-128k-t07-coding-v2` | 18/23 | 5/6 | 25 | 41791.2 | 161s | t0.7; github 1/6 (clone only; branch created, no push) |
 | `inkling-gsq-iq3s-128k-t00-coding-v2` | 18/23 | 5/6 | 25 | 46106.2 | 252s | t0.0; github 1/6 (clone only) |
-| `qwen4-35b-udq4kxl-128k-t10-coding-v2` | 18/23 | 5/6 | 25 | 42921.2 | 267s | t1.0; github 1/6 (clone only) |
-| `swift-128k-t00-coding-v2` | 18/23 | 5/6 | 25 | 43421.6 | 931s | t0.0 (Archie optimum is t1.0; battery carried t0.0); github 1/6 (branch created, no push) |
+| `qwen4-35b-udq4kxl-128k-t10-coding-v2` | 18/23 | 5/6 | 25 | 42921.2 | 267s | t1.0 run (Archie optimum now t0.0, 69 vs 68; rerun deferred); github 1/6 (clone only) |
+| `swift-128k-t00-coding-v2` | 18/23 | 5/6 | 25 | 43421.6 | 931s | t0.0 run (Archie optimum t1.0, 68 vs 67; rerun deferred); github 1/6 (branch created, no push) |
 | `occamy-1.0-apex-128k-t00-coding-v2` | 18/23 | 5/6 | 25 | 46056.8 | 274s | t0.0; github 1/6 (clone only) |
 | `cyber-tiel-128k-t00-coding-v2` | 18/23 | 5/6 | 25 | 41699.0 | 238s | t0.0; github 1/6 (no github tool calls) |
 | `occamy-ornith-128k-t07-coding-v2` | 14/23 | 2/6 | 25 | 64151.5 | 109s | t0.7; misses cpp/cache/github; no github tool calls |
@@ -35,6 +36,9 @@ Notes:
   branch→edit→commit→push→PR. See the v2 transcript evidence in the rerun notes.
 - `swift` ran at carried t0.0 here (same as the pre-merge row); its Archie
   optimum is t1.0 and the full opt-temp Swift rerun remains deferred.
+- `qwen4-35b-udq4kxl` ran at carried t1.0 here; its Archie optimum is now t0.0
+  (69 vs 68 after the m3@t0 retest). Rerun-or-not deferred — do not compare
+  this row against a future t0.0 rerun as if same-temp.
 
 ## Superseded (pre-PR#1 base, RS 1.6.1, 2026-12-06)
 
