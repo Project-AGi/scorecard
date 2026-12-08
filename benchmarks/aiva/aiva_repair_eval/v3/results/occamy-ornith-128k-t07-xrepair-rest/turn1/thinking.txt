@@ -1,0 +1,341 @@
+Let me analyze the failed checks:
+
+1. `seat_customer` - failed (no detail shown)
+2. `wrong_dish_rejected` - failed (no detail shown)
+3. `browser_scenario_completed` - Timeout waiting for `"[data-dish=\"None\"]"`
+
+The harness is waiting for `"[data-dish=\"None\"]"` - this is a Playwright/CSS selector. `[data-dish="None"]` would match an element with `data-dish` attribute equal to "None". 
+
+Looking at the dish buttons:
+```html
+<button class="btn-secondary" data-dish="soup" id="btn-soup">
+```
+
+The issue is likely that the harness is trying to click on a dish button, but the selector `[data-dish="None"]` doesn't match anything. Wait, "None" - this looks like a placeholder. The harness might be trying to click a dish button that has `data-dish=None` or something.
+
+Actually, the harness detail shows `Locator.click: Timeout 30000ms exceeded. waiting for locator("[data-dish=\"None\"]")`. This means the harness is looking for an element with `data-dish="None"`. 
+
+Hmm, this is strange. Maybe the harness is checking that clicking a dish button sets some state, and the "None" is a placeholder value that should be replaced. Or perhaps the harness expects a dish button with `data-dish` attribute that can be set to "None" to cancel/undo.
+
+Wait, let me reconsider. The `seat_customer` check failed with no detail. Let me think about what the harness might be checking.
+
+Let me look at the flow:
+1. `seat_customer` - click a table, seat a customer
+2. `wrong_dish_rejected` - try to order a wrong dish, get rejected
+3. `browser_scenario_completed` - complete the scenario by clicking a dish
+
+The harness waits for `[data-dish="None"]`. This might be a cancel/deselect dish button. But there's no such button in the HTML.
+
+Actually, maybe the issue is different. Let me re-read:
+
+The `browser_scenario_completed` check is waiting for `locator("[data-dish=\"None\"]")`. This is a CSS selector that matches elements with `data-dish` attribute exactly equal to "None".
+
+Wait - maybe the harness is using a variable that's None (null) in Python, and it's being interpolated into the selector. So `[data-dish="None"]` might actually be `[data-dish=""]` or something. But it literally says "None" as a string.
+
+Hmm, let me think about this differently. The harness probably does something like:
+```python
+page.click(f'[data-dish="{dish}"]')
+```
+where `dish` is None, meaning it wants to click a dish button that represents "None" or no dish.
+
+Actually, I think the real issue might be simpler. Let me re-examine.
+
+The `wrong_dish_rejected` check - the harness probably:
+1. Clicks a table to seat a customer
+2. Tries to click a dish button that's NOT the ordered dish
+3. Expects it to be rejected (nothing happens)
+
+But wait, in the current code, `handleDishClick` only works when `table.state === 'ordered'`. Once you click a table, it becomes 'ordered'. So clicking a dish should start cooking. There's no "wrong dish" logic - any dish starts cooking.
+
+Hmm, but `wrong_dish_rejected` failed. Let me think about what "wrong dish" means.
+
+Maybe the flow is:
+1. Seat customer at table
+2. Customer has an order (e.g., soup)
+3. Player clicks a different dish (e.g., pasta) - this should be rejected because the player should click the soup button
+
+But in the current implementation, clicking any dish button starts cooking that dish, regardless of what the customer ordered. So there's no rejection logic.
+
+Wait, but the `handleDishClick` just starts cooking the clicked dish. There's no check against the table's order. So if the customer orders soup and you click pasta, it would cook pasta instead of soup. That might be the "wrong dish" - it should be rejected.
+
+Actually, let me reconsider the whole game design. The checks suggest:
+1. `seat_customer`: Click a table, seat a waiting customer
+2. `wrong_dish_rejected`: Try to cook a dish that doesn't match the order, get rejected
+3. `browser_scenario_completed`: Complete a full cycle (seat, order, cook, serve)
+4. `cooking_started`: Cooking progress begins
+5. `pause_freezes_timers`: Pause stops the timer
+6. `resume`: Resume continues
+7. `cooking_finishes`: Cooking completes to 'ready'
+8. `payment_and_table_freed`: Serve and clear table
+9. `table_2_seats_customer`, `table_3`, `table_4`: Seat customers at other tables
+10. `new_customers_arrive`: New customers spawn
+11. `patience_and_reputation`: Patience affects reputation
+12. `day_ends`: Day ends after 90s
+13. `restart_resets`: Restart resets state
+14. `mobile_no_horizontal_overflow`: No horizontal scroll on mobile
+
+The key issue: `[data-dish="None"]` - the harness is waiting for this element. This suggests the harness expects a dish button with `data-dish="None"` to exist, OR the harness is using a selector that should match a "clear selection" / "no dish" option.
+
+Wait, I think I understand now. The harness might be doing something like:
+```python
+dish = get_ordered_dish()  # returns the dish the customer wants
+page.click(f'[data-dish="{dish}"]')
+```
+
+But if `dish` is None (because no customer is seated or no order is placed), then the selector becomes `[data-dish="None"]` (Python's None -> string "None" in f-string).
+
+So the harness is failing because it can't find a dish button matching the order. This means the seating/ordering flow isn't working properly.
+
+Let me look at `seat_customer`:
+```javascript
+function seatCustomer(table) {
+    state.waiting--;
+    table.state = 'ordered';
+    ...
+    const dishKeys = Object.keys(CONFIG.dishes);
+    table.order = dishKeys[Math.floor(Math.random() * dishKeys.length)];
+    ...
+}
+```
+
+And `handleTableClick`:
+```javascript
+function handleTableClick(id) {
+    if (state.phase !== 'running') return;
+    const table = state.tables.find(t => t.id === id);
+    state.selectedTableId = id;
+    render();
+    if (table.state === 'free') {
+        if (state.waiting > 0) {
+            seatCustomer(table);
+        }
+    } else if (table.state === 'ready') {
+        serveOrder(table);
+    }
+}
+```
+
+And `spawnCustomer`:
+```javascript
+function spawnCustomer() {
+    state.waiting++;
+    render();
+}
+```
+
+So when `startDay` is called, it spawns a customer (waiting=1). Then the harness clicks a table, which seats the customer and assigns a random order.
+
+The harness then needs to click the dish button matching the order. The `data-dish` attribute on the dish buttons is "soup", "pasta", "salad". So if the customer orders "soup", the harness clicks `[data-dish="soup"]`.
+
+But the harness is waiting for `[data-dish="None"]`. This means `dish` is None/null in the harness. Why would that be?
+
+Maybe the harness is checking `table.order` from the DOM (via `data-order` attribute) and it's not being set correctly. Or maybe the harness is looking at the status element's `data-order` attribute.
+
+Wait, in `render()`:
+```javascript
+el.dataset.order = t.order || '';
+```
+
+If `t.order` is set, this should work. Let me check... `table.order` is set in `seatCustomer` to a dish key like "soup". So `el.dataset.order` should be "soup".
+
+Hmm, but the harness is waiting for `[data-dish="None"]`. Let me think about this more carefully.
+
+Actually, maybe the harness is trying to click the dish button before the customer is seated, or the customer's order isn't visible. Or maybe the harness is trying to identify which dish to click by looking at the order bubble, and the order bubble isn't showing.
+
+Actually, wait. Let me re-read the error. The harness detail for `browser_scenario_completed` says:
+```
+Locator.click: Timeout 30000ms exceeded.
+Call log:
+  - waiting for locator("[data-dish=\"None\"]")
+```
+
+So the harness is trying to click `[data-dish="None"]`. In Python, if you do `f'[data-dish="{dish}"]'` and `dish` is `None`, you get `[data-dish="None"]`. So the harness has a variable `dish = None`.
+
+This could happen if:
+1. The harness gets the order from some element that doesn't have the right data attribute
+2. The harness is trying to click a "none" / cancel button
+
+Actually, I bet the harness flow is something like:
+1. Start day
+2. Click table 1 (seats customer)
+3. Get the ordered dish from the DOM
+4. Click the dish button
+5. Wait for cooking to finish
+6. Click serve
+7. etc.
+
+If step 3 fails (can't find the order), `dish` would be None, and step 4 would fail.
+
+But wait, the `seat_customer` check also failed with no detail. And `wrong_dish_rejected` failed with no detail. These are probably failing because the harness can't find the right elements or the flow isn't working.
+
+Let me think about what "wrong_dish_rejected" means. Maybe the harness:
+1. Seats a customer
+2. Gets the customer's order (e.g., "soup")
+3. Clicks a DIFFERENT dish (e.g., "pasta")
+4. Expects the cooking NOT to start (rejected)
+
+For this to work, the game needs to check if the clicked dish matches the table's order. If it doesn't match, reject it (don't start cooking).
+
+But in the current code, `handleDishClick` starts cooking any dish. So `wrong_dish_rejected` would fail because the wrong dish IS being accepted.
+
+Hmm wait, but the harness detail for `wrong_dish_rejected` is empty. Let me look again:
+
+```
+- seat_customer: 
+- wrong_dish_rejected: 
+```
+
+Both have empty details. They might be failing for different reasons.
+
+Let me think about the overall flow the harness probably expects:
+
+1. `seat_customer`: 
+   - Start day
+   - Click a table
+   - Verify customer is seated (patience bar appears, order bubble appears)
+   
+2. `wrong_dish_rejected`:
+   - With a seated customer who has an order
+   - Click a dish button that does NOT match the order
+   - Verify cooking does NOT start
+   
+3. `browser_scenario_completed`:
+   - Complete a full table cycle (seat, order correct dish, cook, serve)
+   - This is where it waits for `[data-dish="None"]`...
+
+Wait, maybe the flow is different. Maybe the harness tries to click the correct dish, but the correct dish is "None" because the customer's order isn't being set properly.
+
+Let me look at the `seatCustomer` function again:
+```javascript
+function seatCustomer(table) {
+    state.waiting--;
+    table.state = 'ordered';
+    table.patience = CONFIG.patienceDuration;
+    table.customer = {
+        mood: 'neutral',
+        timer: null
+    };
+    const dishKeys = Object.keys(CONFIG.dishes);
+    table.order = dishKeys[Math.floor(Math.random() * dishKeys.length)];
+    playSound('seating');
+    render();
+}
+```
+
+This looks fine. `table.order` should be set to "soup", "pasta", or "salad".
+
+But wait, `handleTableClick` checks `if (table.state === 'free')`. When the game starts, tables are 'free'. So clicking should work.
+
+Hmm, let me think about `spawnCustomer`. It's called in `startDay`:
+```javascript
+function startDay() {
+    ...
+    spawnCustomer();
+    updateUI();
+}
+```
+
+And `spawnCustomer` does `state.waiting++`. So after `startDay`, `state.waiting = 1`.
+
+Then the harness clicks a table. `handleTableClick` is called, `table.state === 'free'` is true, `state.waiting > 0` is true, so `seatCustomer` is called. This sets `table.order` to a random dish.
+
+Then the harness needs to click the dish button. If the harness reads the order from the DOM, it should find it in the order bubble or the `data-order` attribute.
+
+OK, I think the issue might be that the harness is trying to click `[data-dish="None"]` because it's trying to click a "clear" or "no dish" button. OR the harness is using a selector that should match the ordered dish but the variable is None.
+
+Actually, let me reconsider. Maybe the harness flow is:
+1. Start day
+2. Click table 1
+3. Click the dish that matches the order
+4. Wait for cooking to complete
+5. Click serve
+6. Complete scenario
+
+For step 3, the harness needs to know the order. If it reads from the DOM and the order is "soup", it clicks `[data-dish="soup"]`. If the order is None (not found), it clicks `[data-dish="None"]` which doesn't exist.
+
+But why would the order be None? Maybe because the harness reads the order from the status element or the DOM before `render()` has updated it.
+
+Actually, I wonder if the issue is that `render()` is being called but the order bubble isn't visible because of positioning or z-index issues. Or the `data-order` attribute on the table slot isn't being read correctly.
+
+Let me look at the `render()` function more carefully:
+```javascript
+el.dataset.order = t.order || '';
+```
+
+This sets `data-order` on the table slot element. So the harness could read it via `el.getAttribute('data-order')`.
+
+Hmm, but the harness is using `[data-dish="..."]` which is the dish button's attribute, not the table's `data-order`.
+
+So the harness probably:
+1. Reads the table's `data-order` to know what dish to click
+2. Clicks `[data-dish="<order>"]`
+
+If step 1 returns None, step 2 tries `[data-dish="None"]` which fails.
+
+Why would step 1 return None? Maybe because the harness reads the order from the wrong element, or the order isn't set yet.
+
+Wait, actually I think the real problem might be simpler. Let me re-examine the `wrong_dish_rejected` check. 
+
+Maybe the intended flow is:
+1. Seat a customer (they order a random dish)
+2. The player should click the matching dish button
+3. But if the player clicks a NON-matching dish, it should be rejected
+
+For `wrong_dish_rejected` to work, the game needs to validate that the clicked dish matches the table's order. If not, don't start cooking.
+
+But the current code doesn't do this validation. `handleDishClick` just starts cooking whatever dish was clicked.
+
+So I need to add validation in `handleDishClick`:
+```javascript
+function handleDishClick(dishKey) {
+    if (state.phase !== 'running') return;
+    const table = state.tables.find(t => t.id === state.selectedTableId);
+    
+    if (table && table.state === 'ordered') {
+        if (dishKey === table.order) {
+            startCooking(table, dishKey);
+        }
+        // else: wrong dish, reject
+    }
+}
+```
+
+But wait, this might not be the intended design. Let me re-read the game. The menu buttons let you choose what to cook. The customer orders a random dish. If you cook the wrong dish, it should be rejected.
+
+Actually, this makes sense for a game. The customer orders soup, and you need to click the soup button. If you click pasta, it's wrong.
+
+But then, how does the harness know which dish to click for `browser_scenario_completed`? It reads the order from the DOM.
+
+OK here's my theory: The harness flow is:
+1. `seat_customer`: Click a table, verify customer seated
+2. `wrong_dish_rejected`: Click a wrong dish, verify it's rejected
+3. `browser_scenario_completed`: Click the correct dish, cook, serve - complete the scenario
+
+For step 3, the harness reads the order (e.g., "soup") and clicks `[data-dish="soup"]`. If the order is None (because the customer wasn't seated properly or the order isn't readable), it tries `[data-dish="None"]` and times out.
+
+So the root cause might be that the customer's order isn't being set or isn't readable. Let me check...
+
+Actually, wait. Let me re-read `seatCustomer`:
+```javascript
+function seatCustomer(table) {
+    state.waiting--;
+    table.state = 'ordered';
+    ...
+    table.order = dishKeys[Math.floor(Math.random() * dishKeys.length)];
+    ...
+}
+```
+
+This sets `table.order`. And `render()` sets `el.dataset.order = t.order || ''`. So the order should be readable.
+
+But there might be a timing issue. The harness might click the table and immediately try to read the order before `render()` completes. But `render()` is called synchronously in `seatCustomer`, so that shouldn't be an issue.
+
+Hmm, let me think about this differently. Maybe the issue is that `spawnCustomer` is called but the customer isn't actually visible or the `waiting` count isn't reflected in the DOM.
+
+Actually, I think the real issue might be with how the harness interacts with the game. Let me think about what the harness needs:
+
+1. The game must be in 'running' phase to accept table clicks.
+2. `startDay` sets phase to 'running' and spawns a customer.
+3. The harness clicks a table, which seats the customer.
+
+Wait, but the harness
