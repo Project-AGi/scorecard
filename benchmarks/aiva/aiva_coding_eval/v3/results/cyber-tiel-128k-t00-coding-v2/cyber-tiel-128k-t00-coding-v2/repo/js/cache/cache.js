@@ -10,31 +10,40 @@ class Cache {
     this.map = new Map(); // key -> {value, expiresAt}
   }
   set(key, value, ttlMs) {
-    // BUG 1: ttlMs 0 expires immediately (should mean never expires).
-    const expiresAt = ttlMs ? Date.now() + ttlMs : Date.now();
+    const expiresAt = (ttlMs && ttlMs > 0) ? Date.now() + ttlMs : Infinity;
     if (this.map.has(key)) {
-      // BUG 2: updating keeps the OLD expiry instead of resetting it.
-      const old = this.map.get(key);
-      this.map.set(key, { value, expiresAt: old.expiresAt });
+      // Update value + reset TTL, and mark as most-recently used.
+      this.map.delete(key);
+      this.map.set(key, { value, expiresAt });
       return;
     }
-    // BUG 3: evicts by INSERTION order (first key), not LRU.
     if (this.map.size >= this.maxSize) {
-      const first = this.map.keys().next().value;
-      this.map.delete(first);
+      // Map preserves insertion order, so the first key is the LRU.
+      const lruKey = this.map.keys().next().value;
+      this.map.delete(lruKey);
     }
     this.map.set(key, { value, expiresAt });
   }
   get(key) {
     const e = this.map.get(key);
     if (!e) return undefined;
-    // BUG 4: no expiry check -> returns stale values.
-    // (Also does not mark the key as recently used for LRU.)
+    if (e.expiresAt !== Infinity && e.expiresAt <= Date.now()) {
+      this.map.delete(key);
+      return undefined;
+    }
+    // Mark as most-recently used.
+    this.map.delete(key);
+    this.map.set(key, e);
     return e.value;
   }
   delete(key) { this.map.delete(key); }
   size() {
-    // BUG 5: counts expired entries.
+    const now = Date.now();
+    for (const [k, e] of this.map) {
+      if (e.expiresAt !== Infinity && e.expiresAt <= now) {
+        this.map.delete(k);
+      }
+    }
     return this.map.size;
   }
 }

@@ -4,6 +4,7 @@ int Pool::put(int v) {
     if (!alive_[i]) {
       slots_[i] = std::make_unique<int>(v);
       alive_[i] = true;
+      gen_[i]++;
       return i * 1000 + gen_[i];
     }
   }
@@ -14,22 +15,26 @@ int Pool::put(int v) {
 }
 void Pool::release(int h) {
   int idx = h / 1000;
-  // BUG 1: no validation, no generation bump. Double-release corrupts
-  // state and stale handles stay valid after reuse (ABA problem).
+  if (idx < 0 || idx >= (int)slots_.size() || !alive_[idx] ||
+      gen_[idx] != h % 1000) {
+    throw std::runtime_error("release: invalid or stale handle");
+  }
   slots_[idx].reset();
   alive_[idx] = false;
+  gen_[idx]++;
 }
-// BUG 2: no generation/liveness check -> freed or stale memory.
-// Contract: throw std::runtime_error on a dead/stale handle.
 int& Pool::get(int h) {
   int idx = h / 1000;
+  if (idx < 0 || idx >= (int)slots_.size() || !alive_[idx] ||
+      gen_[idx] != h % 1000) {
+    throw std::runtime_error("get: invalid or stale handle");
+  }
   return *slots_[idx];
 }
-// BUG 3: > instead of >= -> one past the cap.
 bool Pool::full() const {
   int n = 0;
   for (bool a : alive_) if (a) n++;
-  return n > cap_;
+  return n >= cap_;
 }
 int Pool::size() const {
   int n = 0;

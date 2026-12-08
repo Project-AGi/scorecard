@@ -8,8 +8,8 @@ can recover them.
 
 
 def coerce(s):
-    # BUG: int() truncates cents ("12.50" -> 12). Use float().
-    return int(s)
+    # float() preserves cents ("12.50" -> 12.5); int() would truncate.
+    return float(s)
 
 
 def normalize(records):
