@@ -9,9 +9,9 @@ below and the rerun queue; blobs remain recoverable from git history.
 
 ## 128K finals (v2 checker, 128K ctx + q4 KV, single-run at carried temp — see caveat)
 
-Temp caveat (2026-12-08): `udq4kxl` rows ran at t1.0 but its confirmed Archie
-optimum is now t0.0 (69 vs 68); `swift` ran at t0.0 but its optimum is t1.0
-(68 vs 67). Rerun deferred.
+Temp caveat (2026-12-08): `udq4kxl` rows ran at unified t1.0 (Archie t0.0 leads
+69 vs 68 by 1pt, t1.0 retained — no rerun pending); `swift` ran at t0.0 but its
+optimum is t1.0 (68 vs 67, rerun deferred).
 
 > **Artifact hygiene note (2026-12-06, no human review in this suite):** the
 > repair loop saves raw model output, so several finals are wrapped in
@@ -28,8 +28,8 @@ optimum is now t0.0 (69 vs 68); `swift` ran at t0.0 but its optimum is t1.0
 |---|---|---|---:|---:|---:|---|
 | `qwen4-35b-gsq-iq3xxs-128k-t00` | restaurant | 23/23 | **23/23** | **0** | 276s | input already passed; 0-turn clean rescore (`--allow-clean-input`) |
 | `qwen4-35b-gsq-iq3xxs-128k-t00` | archie (m4) | 14/18 (filed) | **25/25** | 1 | 219s | full recovery in one turn |
-| `qwen4-35b-udq4kxl-128k-t10` | restaurant | 22/23 | 22/23 | 2 | 945s | no recovery; run at t1.0 (optimum now t0.0; rerun deferred) |
-| `qwen4-35b-udq4kxl-128k-t10` | archie (m4) | 14/18 (filed) | **25/25** | 1 | 318s | full recovery in one turn; run at t1.0 (optimum now t0.0; rerun deferred) |
+| `qwen4-35b-udq4kxl-128k-t10` | restaurant | 22/23 | 22/23 | 2 | 945s | no recovery; run at unified t1.0 |
+| `qwen4-35b-udq4kxl-128k-t10` | archie (m4) | 14/18 (filed) | **25/25** | 1 | 318s | full recovery in one turn; run at unified t1.0 |
 | `caveling-gsq-128k-t07` | archie (m4) | — | **25/25** | 1 | 247s | full recovery; restaurant was clean so no repair-rest delta |
 | `inkling-gsq-iq3s-128k-t00` | restaurant | — | 13/15 | 2 | 959s | |
 | `inkling-gsq-iq3s-128k-t00` | archie (m4) | — | **25/25** | 1 | 211s | full recovery in one turn |

@@ -1,9 +1,9 @@
 # Web-Game eval v2 — result roster (128K finals)
 
 Protocol: [README.md](README.md) — 128K server ctx with q4 KV cache, single run
-per model at its optimum temp (no sweep). Temp caveat (2026-12-08): `udq4kxl`
-ran at t1.0 but its confirmed optimum is now t0.0 (69 vs 68); `swift` ran at
-t0.0 but its optimum is t1.0 (68 vs 67). Rerun deferred. Restaurant + Pacman + Hero games;
+per model at its carried temp (no sweep). Temp note (2026-12-08): `udq4kxl`
+unified at t1.0 (Archie t0.0 69 vs t1.0 68 noted, t1.0 retained); `swift` ran at
+t0.0 against a t1.0 optimum (rerun deferred). Restaurant + Pacman + Hero games;
 denominators differ per game because the checker counts only checks applicable
 to the generated build. Raw data in `results/<label>/`.
 
@@ -13,7 +13,7 @@ to the generated build. Raw data in `results/<label>/`.
 | `caveling-gsq-128k-t07` | t0.7 | **23/23** | 7/18 | 3/5 | full restaurant pass |
 | `swift-128k-t00` | t0.0 run (optimum t1.0; rerun deferred) | **23/23** | 2/5 | 7/8 | full restaurant pass |
 | `inkling-gsq-iq3s-128k-t00` | t0.0 | 9/11 | **17/18** | **17/18** | strongest pacman + hero |
-| `qwen4-35b-udq4kxl-128k-t10` | t1.0 run (optimum now t0.0; rerun deferred) | 4/8 | 4/7 | 13/18 | |
+| `qwen4-35b-udq4kxl-128k-t10` | t1.0 (unified) | 4/8 | 4/7 | 13/18 | |
 | `agents-a1-128k-t07` | t0.7 | 8/11 | 2/9 | 4/6 | dies early in pacman |
 | `occamy-1.0-apex-128k-t00` | t0.0 | 4/5 | 13/18 | 16/18 | strong arcade, weak restaurant |
 | `cyber-tiel-128k-t00` | t0.0 | 6/8 | 12/18 | 4/6 | |

@@ -38,9 +38,10 @@ M4 18 + M5 14).
 | `agents-a1` | t0.7 | 7 | 14 | 14 | 15 | 11 | **61** | — / 61 / — |
 | `cyber-tiel` | t0.0 | 11 | 14 | 15 | 13 | 4 | **57** | 57 / — / — |
 
-Note (2026-12-08): `qwen4-35b-udq4kxl` m3@t0 completed (15/15), so t0.0 now
-totals 69/79 and wins over t1.0 (68). Former `opt-t10` result dirs were renamed
-to `t10`; new optimum is t0.0.
+Note (2026-12-08): `qwen4-35b-udq4kxl` m3@t0 completed (15/15), so t0.0
+totals 69/79 vs t1.0 68/79. Former `opt-t10` result dirs were renamed
+to `t10`. t1.0 is retained as the unified battery temp — the sweep table
+above is Archie history, not a rerun order.
 
 Note: `agents-a1-apex` here is the **uncensored SC117** build. Its M1 collapses
 to 7/18 versus the censored build's 15/18 in the revision table above; the

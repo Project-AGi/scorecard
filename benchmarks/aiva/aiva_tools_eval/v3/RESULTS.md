@@ -14,7 +14,7 @@ verified by actually importing and running the agent's code.
 | `agents-a1-128k-t07` | 27/35 | 148s | 0 | t0.7 |
 | `agents-a1-apex-128k-t00` (uncensored SC117) | 26/35 | 148s | 0 | t0.0 |
 | `occamy-ornith-128k-t07` | 26/35 | 159s | 2 | t0.7 |
-| `qwen4-35b-udq4kxl-128k-t10` | 26/35 | 261s | 2 | t1.0 run (Archie optimum now t0.0; rerun deferred) |
+| `qwen4-35b-udq4kxl-128k-t10` | 26/35 | 261s | 2 | t1.0 (unified battery temp) |
 | `swift-128k-t00` | 26/35 | 459s | 0 | t0.0 run (optimum t1.0; rerun deferred) |
 | `inkling-gsq-iq3s-128k-t00` | 24/35 | 454s | 1 | t0.0 |
 | `cyber-tiel-128k-t00` | 22/35 | **1938s** | 1 | 4–13× slower than the field |
