@@ -18,7 +18,33 @@ same scale as the milestone maximum, but is not a rescaled checker fraction.
 | occamy-ornith | opt-t07 | 13 → 14 | 14 → 13 | 14 → 12 | 13 → 11 | 12 → 13 | 66 → 63 /79 | M4 diagram blank (parseM bug) |
 | cyber-tiel | opt-t00 | 11 → 13 | 14 → 14 | 15 → 14 | 13 → 13 | 4 → 2 | 57 → 56 /79 | M4 console error + broken restart, but the rendered page is strong; M5 is not a deck (JSON thinking blob) |
 
-### Review basis
+### 128K sweep roll-up (2026-12-07, auto checker only)
+
+This is the full 10-model sweep after the Qwen4/apex/trio reruns. It is
+**auto-checker only**; the human revision above covers the earlier six and has
+not been repeated for the new models. Totals are /79 (M1 18 + M2 14 + M3 15 +
+M4 18 + M5 14).
+
+| Model | Opt temp | M1 /18 | M2 /14 | M3 /15 | M4 /18 | M5 /14 | Total | t0.0 / t0.7 / t1.0 |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| `inkling-gsq-iq3s` | t0.0 | 15 | 13 | 14 | 16 | 13 | **71** | 71 / 64 / 71 |
+| `qwen4-35b-gsq-iq3xxs` | t0.0 | 14 | 13 | 15 | 14 | 13 | **69** | 69 / 66 / 62 |
+| `caveling-gsq` | t0.7 | 12 | 14 | 15 | 15 | 13 | **69** | 65 / 69 / 64 |
+| `qwen4-35b-udq4kxl` | t1.0 | 13 | 13 | 15 | 14 | 13 | **68** | 54/64* / 64 / 68 |
+| `swift` | t1.0 | 13 | 13 | 15 | 14 | 13 | **68** | 67 / 59 / 68 |
+| `occamy-ornith` | t0.7 | 13 | 14 | 14 | 13 | 12 | **66** | — / 66 / — |
+| `occamy-1.0-apex` | t0.0 | 9 | 14 | 14 | 14 | 11 | **62** | 62 / — / — |
+| `agents-a1-apex` (uncensored SC117) | t0.0 | 7 | 14 | 14 | 15 | 11 | **61** | 61 / 60 / 57 |
+| `agents-a1` | t0.7 | 7 | 14 | 14 | 15 | 11 | **61** | — / 61 / — |
+| `cyber-tiel` | t0.0 | 11 | 14 | 15 | 13 | 4 | **57** | 57 / — / — |
+
+\* udq4kxl t0.0 is /64 because M3 produced no scorable artifacts.
+
+Note: `agents-a1-apex` here is the **uncensored SC117** build. Its M1 collapses
+to 7/18 versus the censored build's 15/18 in the revision table above; the
+uncensored swap is not a like-for-like replacement.
+
+
 
 I read the saved `ARCHITECTURE.md`, `README.md`, and `PAPER.md` artifacts and
 inspected the HTML structure, controls, copy, and pipeline content in every

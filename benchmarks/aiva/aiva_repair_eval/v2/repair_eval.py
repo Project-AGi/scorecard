@@ -173,6 +173,8 @@ def main():
     ap.add_argument('--reasoning-effort', default='medium')
     ap.add_argument('--backend', choices=['llamacpp', 'rustingstrata'], default='rustingstrata')
     ap.add_argument('--request-timeout', type=int, default=1800)
+    ap.add_argument('--allow-clean-input', action='store_true',
+                    help='if the input already passes, record a 0-turn result instead of aborting')
     args = ap.parse_args()
     if Path(args.label).name != args.label or args.label in ('.', '..'):
         ap.error('label must be a filename component')
@@ -213,7 +215,11 @@ def main():
     filed_passed, filed_total = orig_report.get('passed'), orig_report.get('total')
     failed0 = [c for c in orig_report.get('checks', []) if not c.get('ok')]
     if not failed0:
-        ap.error('input already passes everything; nothing to repair')
+        if not args.allow_clean_input:
+            ap.error('input already passes everything; nothing to repair')
+        # Clean input: no repair turns needed. Fall through so the checker
+        # re-scores the artifact with this run's ruler and writes a report
+        # (turns_used=0, orig_failed=[]).
 
     transport = load_module('gen_transport',
                             SCOREBOARD / 'aiva_archie_eval/v2/archie_eval.py')

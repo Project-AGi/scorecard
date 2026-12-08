@@ -6,9 +6,13 @@ tokens ÷ checks passed.
 
 | Model | Score | Turns | Tok/check | Notes |
 |---|---|---:|---:|---|
-| `agents-a1-apex-128k-t00` | 14/14 | 35 | 33900.4 | t0.0 single-run (opt temp, no sweep); 128K ctx + q4 KV |
-| `occamy-1.0-apex-128k-t00` | 14/14 | 25 | 21495.4 | t0.0 single-run; 128K ctx + q4 KV |
-| `occamy-ornith-128k-t07` | 14/14 | 24 | 27455.1 | t0.7 single-run (carried-over temp); 128K ctx + q4 KV |
-| `cyber-tiel-128k-t00` | 14/14 | 24 | 26029.6 | t0.0 single-run; 128K ctx + q4 KV |
+| `qwen4-35b-gsq-iq3xxs-128k-t00` | 14/14 | 13 | 9181.8 | t0.0 single-run; fewest turns and lowest tok/check |
+| `occamy-1.0-apex-128k-t00` | 14/14 | 25 | 21495.4 | t0.0 single-run |
+| `cyber-tiel-128k-t00` | 14/14 | 24 | 26029.6 | t0.0 single-run |
+| `occamy-ornith-128k-t07` | 14/14 | 24 | 27455.1 | t0.7 single-run (carried-over temp) |
+| `qwen4-35b-udq4kxl-128k-t10` | 14/14 | 33 | 37246.9 | t1.0 single-run (sweep winner) |
+| `swift-128k-t00` | 14/14 | 34 | 39790.4 | t0.0 single-run (optimum is t1.0) |
+| `inkling-gsq-iq3s-128k-t00` | 14/14 | 35 | 61088.7 | t0.0 single-run |
+| `caveling-gsq-128k-t07` | 13/14 | 11 | 7138.2 | t0.7 single-run; fails `no_hardcode` |
 | `agents-a1-128k-t07` | 13/14 | 35 | 45696.3 | t0.7 single-run; fails `no_hardcode` |
-| `qwen4-ablit-128k-t00` | 14/14 | 13 | 9427.2 | t0.0 single-run; 128K ctx + q4 KV; fewest turns, lowest tok/check |
+| `agents-a1-apex-128k-t00` (uncensored SC117) | **2/14** | 10 | 32014.5 | t0.0; fails 12 checks incl. `files`, `imports_engine`, `fact_stored`, `div0_graceful`, `engine_robust` |

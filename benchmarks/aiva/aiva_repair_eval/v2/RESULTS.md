@@ -18,25 +18,37 @@ below and the rerun queue; blobs remain recoverable from git history.
 > (substring/DOM checks), but no human has eyeballed whether the "recovered"
 > pages actually work. Treat m4 numbers as checker-only until a visual pass.
 
-### m4 usability votes (human, final-product basis — not repair delta)
+### 128K results (2026-12-07, auto checker only)
 
-| Rank | M4 Repair | Restaurant Repair | Repair Eval (overall) |
-|---|---|---|---|
-| 1 | `qwen4-ablit-128k-t00` | pending rerun | pending restaurant |
-| 2 | `cyber-tiel-128k-t00` | pending rerun | pending restaurant |
-| 3 | `agents-a1-apex-128k-t00` | pending rerun | pending restaurant |
+| Model | Suite | Orig | Final | Turns | Elapsed | Notes |
+|---|---|---|---:|---:|---:|---|
+| `qwen4-35b-gsq-iq3xxs-128k-t00` | restaurant | 23/23 | **23/23** | **0** | 276s | input already passed; 0-turn clean rescore (`--allow-clean-input`) |
+| `qwen4-35b-gsq-iq3xxs-128k-t00` | archie (m4) | 14/18 (filed) | **25/25** | 1 | 219s | full recovery in one turn |
+| `qwen4-35b-udq4kxl-128k-t10` | restaurant | 22/23 | 22/23 | 2 | 945s | no recovery |
+| `qwen4-35b-udq4kxl-128k-t10` | archie (m4) | 14/18 (filed) | **25/25** | 1 | 318s | full recovery in one turn |
+| `caveling-gsq-128k-t07` | archie (m4) | — | **25/25** | 1 | 247s | full recovery; restaurant was clean so no repair-rest delta |
+| `inkling-gsq-iq3s-128k-t00` | restaurant | — | 13/15 | 2 | 959s | |
+| `inkling-gsq-iq3s-128k-t00` | archie (m4) | — | **25/25** | 1 | 211s | full recovery in one turn |
+| `swift-128k-t00` | archie (m4) | — | **25/25** | 1 | 425s | full recovery; restaurant was clean |
+| `cyber-tiel-128k-t00` | restaurant | 5/8 | 5/8 | 2 | 581s | no recovery |
+| `cyber-tiel-128k-t00` | archie (m4) | 13/18 (filed) | **25/25** | 1 | 337s | full recovery; trailing-prose hygiene caveat below |
+| `agents-a1-128k-t07` | restaurant | 8/11 | 8/11 | 2 | 362s | no recovery |
+| `agents-a1-128k-t07` | archie (m4) | 15/18 (filed) | 23/25 | 2 | 231s | |
+| `occamy-1.0-apex-128k-t00` | restaurant | 6/10 | 6/10 | 2 | 548s | |
+| `occamy-1.0-apex-128k-t00` | archie (m4) | 14/18 (filed) | 18/25 | 2 | 388s | repair changed nothing |
+| `occamy-ornith-128k-t07` | restaurant | 7/11 | 7/11 | 2 | 578s | |
+| `occamy-ornith-128k-t07` | archie (m4) | 13/18 (filed) | 9/25 | 2 | 292s | turn 1 genuinely repaired 18→24/25; turn 2 emitted prose instead of HTML and the harness saved it (keep-last-good would bank 24/25) |
+| `agents-a1-apex-128k-t00` (uncensored SC117) | restaurant | 6/7 | 8/11 | 2 | 380s | no full recovery |
 
-| Model | Suite | Orig | Final | Turns | Recovered | Ship | Notes |
-|---|---|---|---|---:|---:|---|---|
-| `agents-a1-apex-128k-t00` | restaurant | 6/7 | 8/11 | 2 | No | — | t0.0 |
-| `agents-a1-apex-128k-t00` | archie (m4) | 15/25 | 23/25 | 2 | No | — | t0.0; same-ruler rescored orig (filed 14/18) |
-| `occamy-1.0-apex-128k-t00` | restaurant | — | wrong-input artifact (repaired hero 16/18 build); rerun queued | — | — | — | t0.0; orig was hero, not restaurant |
-| `occamy-1.0-apex-128k-t00` | archie (m4) | 18/25 | 18/25 | 2 | No | — | t0.0; repair changed nothing (filed 14/18) |
-| `occamy-ornith-128k-t07` | restaurant | — | wrong-input artifact; rerun queued | — | — | — | t0.7; orig was hero 16/18, not restaurant |
-| `occamy-ornith-128k-t07` | archie (m4) | 18/25 | 9/25* | 2 | No | — | t0.7; turn 1 genuinely repaired 18→24/25* (clean 35KB HTML, only browser_zero_errors left); turn 2 emitted prose instead of HTML and the harness saved it — keep-last-good would bank 24/25; *turn-1 page renders the flow for a few seconds then it disappears (the unfixed crash) |
-| `cyber-tiel-128k-t00` | restaurant | — | wrong-input artifact; rerun queued | — | — | — | t0.0; orig was hero 4/6, not restaurant |
-| `cyber-tiel-128k-t00` | archie (m4) | 16/25 | 25/25* | 1 | Yes | — | t0.0; full recovery in 1 turn (filed 13/18); *valid page wrapped in ~1,390 lines of model prose, see hygiene note |
-| `agents-a1-128k-t07` | restaurant | 8/11 | 4/5 | 2 | No | — | t0.7 |
-| `agents-a1-128k-t07` | archie (m4) | 14/25 | 23/25 | 2 | No | — | t0.7; (filed 15/18) |
-| `qwen4-ablit-128k-t00` | restaurant | 6/11 | 5/8 | 2 | No | — | t0.0 |
-| `qwen4-ablit-128k-t00` | archie (m4) | 17/25 | 25/25 | 1 | Yes | — | t0.0; full recovery in 1 turn (filed 13/18) |
+`qwen4-35b-gsq-iq3xxs` and `qwen4-35b-udq4kxl` are the only models to fully
+recover their archie-m4 failures (25/25); `caveling`, `inkling`, `cyber-tiel`,
+and `swift` also hit 25/25 on m4. Restaurant repair remains the weak spot:
+only `gsq` is clean, and the rest recover zero checks.
+
+> **Artifact hygiene note (no human review in this suite):** the repair loop
+> saves raw model output, so several m4 finals are wrapped in
+> contract-violating prose (PROMPT.md requires "no prose, no fences"):
+> `cyber-tiel` ships ~1,390 trailing lines around a valid page; `occamy-ornith`
+> turn 2 is pure analysis with no HTML. Scores are unaffected
+> (substring/DOM checks), but no human has eyeballed whether the "recovered"
+> pages actually work. Treat m4 numbers as checker-only until a visual pass.
