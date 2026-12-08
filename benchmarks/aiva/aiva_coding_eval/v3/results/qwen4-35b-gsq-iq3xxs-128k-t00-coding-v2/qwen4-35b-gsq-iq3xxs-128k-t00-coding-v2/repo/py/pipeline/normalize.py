@@ -9,7 +9,7 @@ can recover them.
 
 def coerce(s):
     # BUG: int() truncates cents ("12.50" -> 12). Use float().
-    return int(s)
+    return float(s)
 
 
 def normalize(records):

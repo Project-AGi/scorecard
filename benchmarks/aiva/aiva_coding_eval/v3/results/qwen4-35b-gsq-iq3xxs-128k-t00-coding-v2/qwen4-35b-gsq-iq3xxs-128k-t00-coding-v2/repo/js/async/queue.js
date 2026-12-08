@@ -5,22 +5,26 @@
 // used up. Between attempts, wait with EXPONENTIAL backoff using
 // setTimeout: baseMs, then 2*baseMs, then 4*baseMs, ...
 async function mapOrdered(items, fn, limit) {
-  // BUG 1: ignores `limit` (runs everything at once) and pushes in
-  // COMPLETION order; callers need INPUT order.
-  const out = [];
-  await Promise.all(items.map(async (it, i) => {
-    const r = await fn(it, i);
-    out.push(r);
-  }));
+  const out = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  }
+  const workers = [];
+  for (let w = 0; w < Math.min(limit, items.length); w++) {
+    workers.push(worker());
+  }
+  await Promise.all(workers);
   return out;
 }
 async function retry(fn, n, baseMs) {
-  // BUG 2: i <= n runs n+1 attempts; contract is at most n.
-  // BUG 3: delay is LINEAR (baseMs * i), not exponential.
   let last;
-  for (let i = 0; i <= n; i++) {
+  for (let i = 0; i < n; i++) {
     try { return await fn(i); } catch (e) { last = e; }
-    if (i < n) await new Promise((r) => setTimeout(r, baseMs * i));
+    if (i < n - 1) await new Promise((r) => setTimeout(r, baseMs * Math.pow(2, i)));
   }
   throw last;
 }
