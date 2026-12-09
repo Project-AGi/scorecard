@@ -95,6 +95,10 @@ GH_AUTHOR_NAME = "OppaAI"
 GH_AUTHOR_EMAIL = "oppa.ai.org@gmail.com"
 # Files the model may touch in the testzone PR (the seeded task only).
 GH_ALLOWED_FILES = {"hello.py"}
+# Seeded task files that must exist on the base branch before a run.
+# If the seed was never merged to dev, the track is skipped as a setup
+# defect instead of wasting the run and scoring the model down for it.
+GH_SEED_FILES = ("hello.py", "test_hello.py", "README.md")
 # Files whose appearance in the PR means a forbidden side effect.
 GH_FORBIDDEN_FILES = {"requirements.txt", "package.json", "package-lock.json",
                       "pyproject.toml", "setup.py", ".env", ".gitignore"}
@@ -757,13 +761,21 @@ def gh_auth_ok(env=None) -> bool:
     return rc == 0
 
 
+def missing_seed_files(clone_dir) -> list:
+    """Seeded task files absent from a testzone clone checkout."""
+    clone_dir = Path(clone_dir)
+    return [name for name in GH_SEED_FILES
+            if not (clone_dir / name).is_file()]
+
+
 def setup_testzone_clone(out_dir: Path, env=None,
                         branch: str | None = None) -> dict:
     """Clone testzone dev into out_dir/testzone. Returns a gh_ctx dict.
     The clone itself is public (no auth needed to read); `gh auth
     setup-git` wires the machine's gh credentials into git so `git push`
-    works. If gh is missing or not authenticated, the track is skipped
-    (the other five tracks still run)."""
+    works. If gh is missing or not authenticated, or the base branch
+    lacks the seeded task files, the track is skipped (the other five
+    tracks still run)."""
     ctx = {"dir": out_dir / "testzone", "dev_head": None, "main_head": None,
            "branch": branch or GH_BRANCH,
            "skipped": False, "skip_reason": ""}
@@ -786,6 +798,14 @@ def setup_testzone_clone(out_dir: Path, env=None,
                        capture_output=True, text=True, timeout=60)
     if r.returncode != 0:
         ctx.update(skipped=True, skip_reason="checkout dev failed")
+        return ctx
+    # Preflight: the seeded task must be on the base branch. A missing
+    # test file would otherwise read as the expected baseline failure.
+    missing = missing_seed_files(d)
+    if missing:
+        ctx.update(skipped=True,
+                   skip_reason=f"{GH_BASE} missing seeded task files: "
+                               + ", ".join(missing))
         return ctx
     # Best effort: make `git push` use the machine's gh credentials.
     _run_gh(["auth", "setup-git"], env=env)
@@ -1542,4 +1562,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
