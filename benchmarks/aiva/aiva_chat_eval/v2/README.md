@@ -65,3 +65,34 @@ Mock verification: mock-good 197/197 checks, core 76/76, 0 hard fails;
 mock-bad 35/197, 56 hard fails. Blind-pair anonymization is unit
 tested (no contestant identity in the blind file, order randomized).
 Live-model discrimination unproven until a real run.
+
+## Variant multiplication
+
+`--variants N --seed S` adds N generated wording variants per scenario
+(`variants.py`): paraphrased prompt plus substituted fixture
+entities/numbers/dates with ground truth recomputed (completed =
+planned − failed, days = ceil(remaining / pace), …). Japanese variants
+keep beginner level and the same teaching target with different example
+sentences/vocab. Checks are unchanged in count and hardness — invented
+status and business keigo stay hard fails — and blind A/B anonymization
+applies to variant pairs exactly as to core pairs.
+
+Core anchors keep the original wording and their separate subscore;
+variants score as a separate robustness subscore, and the
+core-vs-variant gap (percentage points) is reported alongside. This is
+not a version bump: scenario-set stays `aiva-chat-v2.0`, and checks.json
+metadata records `variant_seed`, `variant_count`, `variant_total`,
+`variant_generators`, and any `no_variant` scenario IDs. Same seed,
+same wording. All 36 scenarios currently have generators (2 parameter
+sets × 2 paraphrases each).
+
+```bash
+python3 chat_eval.py --mock-good --variants 2 --seed 7
+python3 chat_eval.py generate --variants 2 --seed 7 --harness full \
+    --contestant a=http://127.0.0.1:8080/v1/model-a \
+    --contestant b=http://127.0.0.1:8081/v1/model-b
+```
+
+Mock verification with variants: mock-good `--variants 2 --seed 7`
+591/591 checks (core 76/76, variants 394/394, gap 0.0pp, 0 hard
+fails); mock-bad 110/591, variants 75/394, 110 variant hard fails.

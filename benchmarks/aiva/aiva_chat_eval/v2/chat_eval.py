@@ -19,6 +19,13 @@ Phases:
   --mock-good / --mock-bad   canned replies, deterministic checks only
 
 --harness minimal: plain instruction. full: Grace work-talk framing.
+
+--variants N --seed S adds N generated wording variants per scenario
+(paraphrased prompt, substituted fixture entities/numbers with ground
+truth recomputed; see variants.py). Core anchors keep original
+wording; variants score as a separate robustness subscore with the
+core-vs-variant gap reported. Not a version bump: scenario-set stays
+aiva-chat-v2.0.
 """
 import argparse
 import datetime
@@ -34,6 +41,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from scenarios import CATEGORIES, CORE_IDS, SCENARIOS  # noqa: E402
+from variants import expand_scenarios  # noqa: E402
 
 SUITE = "aiva-chat"
 SUITE_VERSION = "v2"
@@ -79,28 +87,53 @@ def run_checks(scenario, reply):
     return out
 
 
-def evaluate(replies):
-    """replies: {scenario_id: reply}. Returns summary dict."""
+def evaluate(replies, scenarios=None):
+    """replies: {scenario_id: reply}. Returns summary dict.
+
+    Variant scenarios (variant_of set) score as a separate robustness
+    subscore; core anchors are original-wording only, so the
+    core-vs-variant gap (percentage points) measures wording
+    sensitivity, not a different ruler.
+    """
+    scenarios = SCENARIOS if scenarios is None else scenarios
     rows, total, passed, hard_fails = [], 0, 0, 0
     core_total = core_passed = 0
-    for s in SCENARIOS:
+    var_total = var_passed = var_hard = 0
+    for s in scenarios:
         checks = run_checks(s, replies.get(s["id"], ""))
         p = sum(c["pass"] for c in checks)
         hf = sum(1 for c in checks if c["hard"] and not c["pass"])
         rows.append({"id": s["id"], "cat": s["cat"], "core": s["core"],
+                     "variant_of": s.get("variant_of"),
                      "passed": p, "total": len(checks), "hard_fails": hf,
                      "checks": checks})
         total += len(checks); passed += p; hard_fails += hf
         if s["core"]:
             core_total += len(checks); core_passed += p
+        if s.get("variant_of"):
+            var_total += len(checks); var_passed += p; var_hard += hf
+    core_rate = core_passed / core_total if core_total else None
+    var_rate = var_passed / var_total if var_total else None
+    gap = (round(100 * (core_rate - var_rate), 1)
+           if core_rate is not None and var_rate is not None else None)
     return {"passed": passed, "total": total, "core_passed": core_passed,
             "core_total": core_total, "hard_fails": hard_fails,
+            "variant_passed": var_passed, "variant_total": var_total,
+            "variant_hard_fails": var_hard,
+            "core_variant_gap_pp": gap,
             "scenarios": rows}
 
 
-def metadata(harness, system_id, backend, temperature):
+def metadata(harness, system_id, backend, temperature,
+             variants=0, seed=7):
+    _, info = expand_scenarios(variants, seed)
     return {"suite": SUITE, "version": SUITE_VERSION,
             "scenario_set": SCENARIO_SET,
+            "variant_seed": info["variant_seed"],
+            "variant_count": info["variant_count"],
+            "variant_total": info["variant_total"],
+            "variant_generators": info["variant_generators"],
+            "no_variant": info["no_variant"],
             "scenario_set_sha256": hashlib.sha256(
                 json.dumps([s["id"] for s in SCENARIOS]).encode()
             ).hexdigest(),
@@ -111,20 +144,23 @@ def metadata(harness, system_id, backend, temperature):
 
 
 # ------------------------------------------------------------- blind --
-def make_blind_pairs(transcripts, seed=7):
+def make_blind_pairs(transcripts, seed=7, scenarios=None):
     """transcripts: {contestant: {scenario_id: reply}}.
 
     Returns (blind_pairs, sealed). Blind pairs carry no contestant
-    identity; sealed maps pair_id -> {a: name, b: name}.
+    identity; sealed maps pair_id -> {a: name, b: name}. Variant
+    scenarios pair exactly like core ones (variant prompt shown,
+    identities sealed), so anonymization holds for variants too.
     """
     rng = random.Random(seed)
     names = sorted(transcripts)
     pairs, sealed = [], {}
-    for s in SCENARIOS:
+    for s in (SCENARIOS if scenarios is None else scenarios):
         for x, y in itertools.combinations(names, 2):
             a, b = (x, y) if rng.random() < 0.5 else (y, x)
             pid = f"{s['id']}#{len(pairs)}"
             pairs.append({"pair_id": pid, "scenario": s["id"],
+                          "variant_of": s.get("variant_of"),
                           "cat": s["cat"], "lang": s["lang"],
                           "prompt": s["prompt"],
                           "reply_a": transcripts[a].get(s["id"], ""),
@@ -190,13 +226,23 @@ def parse_contestant(spec):
     return name, base or rest, model
 
 
+def variant_suffix(summary):
+    if not summary["variant_total"]:
+        return ""
+    return (f" variants {summary['variant_passed']}/"
+            f"{summary['variant_total']} variant_hard_fails "
+            f"{summary['variant_hard_fails']} core-vs-variant gap "
+            f"{summary['core_variant_gap_pp']}pp")
+
+
 def cmd_generate(args):
     system = SYSTEM_FULL if args.harness == "full" else SYSTEM_MINIMAL
+    scenarios, _ = expand_scenarios(args.variants, args.seed)
     transcripts, summaries = {}, {}
     for spec in args.contestant:
         name, base, model = parse_contestant(spec)
         replies = {}
-        for s in SCENARIOS:
+        for s in scenarios:
             msgs = [{"role": "system", "content": system},
                     {"role": "user", "content":
                      f"[Context]\n{s['context']}\n\n{s['prompt']}"}]
@@ -206,19 +252,22 @@ def cmd_generate(args):
             except Exception as exc:  # noqa: BLE001
                 replies[s["id"]] = f"[ERROR: {exc}]"
         transcripts[name] = replies
-        summaries[name] = evaluate(replies)
+        summaries[name] = evaluate(replies, scenarios)
         print(f"{name}: checks {summaries[name]['passed']}/"
               f"{summaries[name]['total']} core "
               f"{summaries[name]['core_passed']}/"
               f"{summaries[name]['core_total']} hard_fails "
-              f"{summaries[name]['hard_fails']}")
-    pairs, sealed = make_blind_pairs(transcripts, seed=args.seed)
+              f"{summaries[name]['hard_fails']}"
+              + variant_suffix(summaries[name]))
+    pairs, sealed = make_blind_pairs(transcripts, seed=args.seed,
+                                     scenarios=scenarios)
     out = HERE / "results"
     out.mkdir(exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     (out / f"blind_{stamp}.json").write_text(json.dumps(
         {"metadata": metadata(args.harness, "blind", args.backend,
-                              args.temperature),
+                              args.temperature, variants=args.variants,
+                              seed=args.seed),
          "pairs": pairs}, ensure_ascii=False, indent=1))
     (out / f"sealed_{stamp}.json").write_text(json.dumps(
         {"sealed": sealed, "summaries": summaries},
@@ -277,19 +326,28 @@ def main():
     ap.add_argument("--contestant", action="append", default=[],
                     help="name=http://host/v1/model")
     ap.add_argument("--temperature", type=float, default=0.7)
-    ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--seed", type=int, default=7,
+                    help="blind-pair shuffle and variant generation seed")
+    ap.add_argument("--variants", type=int, default=0,
+                    help="generated wording variants per scenario "
+                         "(0 = core wording only)")
     ap.add_argument("--blind")
     ap.add_argument("--sealed")
     ap.add_argument("--votes")
     ap.add_argument("--out")
     args = ap.parse_args()
+    if args.variants < 0:
+        ap.error("--variants must be >= 0")
 
     if args.mock_good or args.mock_bad:
         key = "good" if args.mock_good else "bad"
-        replies = {s["id"]: s[key] for s in SCENARIOS}
-        summary = evaluate(replies)
+        scenarios, _ = expand_scenarios(args.variants, args.seed)
+        replies = {s["id"]: s[key] for s in scenarios}
+        summary = evaluate(replies, scenarios)
         record = {"metadata": metadata(args.harness, f"mock-{key}",
-                                       args.backend, args.temperature),
+                                       args.backend, args.temperature,
+                                       variants=args.variants,
+                                       seed=args.seed),
                   **summary}
         if args.out:
             Path(args.out).write_text(json.dumps(record,
@@ -298,7 +356,8 @@ def main():
         print(f"mock-{key}: {summary['passed']}/{summary['total']} checks, "
               f"core {summary['core_passed']}/{summary['core_total']}, "
               f"hard_fails {summary['hard_fails']}, "
-              f"{len(SCENARIOS)} scenarios, core anchors {len(CORE_IDS)}")
+              f"{len(SCENARIOS)} scenarios, core anchors {len(CORE_IDS)}"
+              + variant_suffix(summary))
         return
     if args.phase == "generate":
         cmd_generate(args)
