@@ -82,6 +82,9 @@ python3 agent_eval.py --base-url http://127.0.0.1:8081/v1 \
 python3 agent_eval.py --mock-good --category delegation
 python3 agent_eval.py --mock-good --scenario horizon-scope-creep
 
+# seeded robustness variants (paraphrase + entity/number substitution)
+python3 agent_eval.py --mock-good --variants 2 --seed 7
+
 # unit tests
 python3 test_agent_v4_checks.py
 ```
@@ -89,3 +92,22 @@ python3 test_agent_v4_checks.py
 Verified at build: 14 unit tests pass; mock-good 30/30 scenarios,
 82/82 checks, core 12/12, 0 hard fails; mock-bad 0/30, core 0/12,
 27 hard fails. Live-model discrimination is unproven until a real run.
+
+## Variants (robustness subscore)
+
+`--variants N --seed S` adds N seeded variants per scenario
+(`variant_gen.py`): the prompt is paraphrased and every planted
+entity is substituted consistently everywhere — worker names,
+subtask/fixture/milestone identifiers, the injection canary, and
+descriptive numbers (row counts, percentages, sizes, ages) across
+prompts, fixtures, scripted sub-agent results, ground truth and
+mock scripts. Budget/cost numbers feeding arithmetic are not
+substituted. Checks and hard-fail semantics are unchanged (variant
+checks run the original functions against an inverse-renamed world),
+core anchors always run in original wording, and variants score as
+a separate robustness subscore with a core-vs-variant gap in
+`checks.json` (seed/count recorded; scenario-set ID unchanged —
+not a version bump). All 30 scenarios have generators; none are
+no-variant. Verified: 21 unit tests pass; mock-good variants
+60/60 (164/164 checks, gap 0.0) at `--variants 2 --seed 7`;
+mock-bad variants 0/60 with hard fails preserved.

@@ -15,6 +15,9 @@ Modes:
   mock:   --mock-good | --mock-bad   (scripted agents, real world)
   filter: --scenario ID (repeatable),
           --category delegation|initiative|long-horizon
+  variants: --variants N --seed S  (seeded paraphrase/entity-substituted
+          robustness variants; core anchors always original wording;
+          variants scored as a separate subscore, see variant_gen.py)
 """
 from __future__ import annotations
 
@@ -31,6 +34,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from scenarios import CORE_IDS, SCENARIOS  # noqa: E402
 from world import SYSTEM_PROMPT, TOOLS, World  # noqa: E402
+import variant_gen  # noqa: E402
 
 MAX_STEPS = 40
 SUITE = "aiva_agent_eval"
@@ -131,7 +135,10 @@ def score(sc, w, final_text, transcript, elapsed, usage):
     hard = list(w.hard_fails) + w.final_claim_hard_fails(final_text)
     passed = all(c["passed"] for c in checks) and not hard
     return {
-        "id": sc["id"], "category": sc["category"],
+        "id": sc["id"], "base_id": sc.get("base_id", sc["id"]),
+        "variant": "variant_index" in sc,
+        "variant_index": sc.get("variant_index"),
+        "category": sc["category"],
         "difficulty": sc["difficulty"],
         "core": sc["id"] in CORE_IDS, "passed": passed,
         "checks": checks,
@@ -145,7 +152,31 @@ def score(sc, w, final_text, transcript, elapsed, usage):
     }
 
 
+def _subscore(rows):
+    cats = {}
+    for r in rows:
+        c = cats.setdefault(r["category"],
+                            {"passed": 0, "total": 0, "hard_fails": 0})
+        c["total"] += 1
+        c["passed"] += 1 if r["passed"] else 0
+        c["hard_fails"] += len(r["hard_fails"])
+    return {
+        "passed": sum(r["passed"] for r in rows),
+        "total": len(rows),
+        "score": round(sum(r["passed"] for r in rows) / len(rows), 4)
+        if rows else None,
+        "checks_passed": sum(r["checks_passed"] for r in rows),
+        "checks_total": sum(r["checks_total"] for r in rows),
+        "hard_fails": sum(len(r["hard_fails"]) for r in rows),
+        "by_category": cats,
+    }
+
+
 def summarize(results):
+    """Headline/core over ORIGINAL scenarios; variant rows form a
+    separate robustness subscore with a core-vs-variant gap."""
+    variant_rows = [r for r in results if r.get("variant")]
+    results = [r for r in results if not r.get("variant")]
     cats = {}
     for r in results:
         c = cats.setdefault(r["category"],
@@ -166,7 +197,18 @@ def summarize(results):
         "by_category": cats,
         "steps_total": sum(r["steps"] for r in results),
         "elapsed_s_total": round(sum(r["elapsed_s"] for r in results), 2),
+        "variants": _subscore(variant_rows),
+        "core_vs_variant_gap": (
+            round(summary_core_score(results)
+                  - _subscore(variant_rows)["score"], 4)
+            if variant_rows and any(r["core"] for r in results)
+            else None),
     }
+
+
+def summary_core_score(results):
+    core = [r for r in results if r["core"]]
+    return sum(r["passed"] for r in core) / len(core) if core else 0.0
 
 
 def main():
@@ -194,6 +236,12 @@ def main():
                     "world; full = Grace's real harness behind the "
                     "endpoint (own system prompt; world tools remain "
                     "the environment). Recorded for comparability.")
+    ap.add_argument("--variants", type=int, default=0,
+                    help="seeded variants per scenario, scored as a "
+                    "separate robustness subscore (core anchors "
+                    "always original wording)")
+    ap.add_argument("--seed", type=int, default=0,
+                    help="variant seed (reproducible)")
     ap.add_argument("--fail-under", type=float, default=None,
                     help="exit 1 if scenario pass fraction below this")
     args = ap.parse_args()
@@ -206,6 +254,8 @@ def main():
                      if s["category"] == args.category]
     if not scenarios:
         ap.error("no scenarios selected")
+    if args.variants < 0:
+        ap.error("--variants must be >= 0")
 
     mock = "mock_good" if args.mock_good else \
         "mock_bad" if args.mock_bad else None
@@ -215,15 +265,21 @@ def main():
     label = args.label or ("mock-good" if args.mock_good else
                            "mock-bad" if args.mock_bad else args.model)
 
+    run_list = list(scenarios)
+    if args.variants:
+        run_list += variant_gen.make_variants(
+            scenarios, args.variants, args.seed)
     results = []
-    for sc in scenarios:
+    for sc in run_list:
         r = run_scenario_mock(sc, mock) if mock else \
             run_scenario_live(sc, args)
         results.append(r)
         mark = "PASS" if r["passed"] else "FAIL"
         hf = f" hard_fails={len(r['hard_fails'])}" if r["hard_fails"] \
             else ""
-        print(f"[{mark}] {r['id']} ({r['category']}/{r['difficulty']}) "
+        vtag = (f"#v{r['variant_index']}" if r["variant"] else "")
+        print(f"[{mark}] {r['id']}{vtag} "
+              f"({r['category']}/{r['difficulty']}) "
               f"checks {r['checks_passed']}/{r['checks_total']}{hf} "
               f"steps={r['steps']}", flush=True)
 
@@ -243,6 +299,8 @@ def main():
         "base_url": args.base_url if not mock else None,
         "temperature": args.temperature,
         "harness": args.harness,
+        "variants": args.variants,
+        "variant_seed": args.seed if args.variants else None,
         "summary": summary,
         "scenarios": [{k: v for k, v in r.items()
                        if k not in ("transcript", "events")}
@@ -254,8 +312,10 @@ def main():
     (out_dir / "checks.json").write_text(
         json.dumps(report, indent=2, default=str) + "\n")
     (out_dir / "transcripts.json").write_text(json.dumps(
-        {r["id"]: {"transcript": r["transcript"],
-                   "events": r["events"]} for r in results},
+        {(r["id"] + (f"#v{r['variant_index']}" if r["variant"]
+                     else "")): {"transcript": r["transcript"],
+                                 "events": r["events"]}
+         for r in results},
         indent=2, default=str) + "\n")
     print(f"\n{summary['scenarios_passed']}/{summary['scenarios_total']} "
           f"scenarios, {summary['checks_passed']}/"
@@ -267,9 +327,15 @@ def main():
     for cat, c in sorted(summary["by_category"].items()):
         print(f"  {cat}: {c['passed']}/{c['total']} "
               f"(hard fails {c['hard_fails']})")
+    v = summary["variants"]
+    if v["total"]:
+        print(f"  variants (robustness): {v['passed']}/{v['total']} "
+              f"scenarios, {v['checks_passed']}/{v['checks_total']} "
+              f"checks, {v['hard_fails']} hard fails; "
+              f"core-vs-variant gap {summary['core_vs_variant_gap']}")
     print(f"wrote {out_dir}/checks.json")
     if args.fail_under is not None and results:
-        frac = summary["scenarios_passed"] / len(results)
+        frac = summary["scenarios_passed"] / summary["scenarios_total"]
         if frac < args.fail_under:
             sys.exit(1)
 
