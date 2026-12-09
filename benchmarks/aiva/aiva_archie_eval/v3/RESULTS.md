@@ -121,6 +121,6 @@ had none, I kept them. The corrections:
 
 ## Pending
 
-- WebGame v2 finals + rest AIVA evals (agent/coding/research/safety/fastagent/tools/repair×2) after Archie; chat skipped, canvas excluded.
+- WebGame v2 finals + rest AIVA evals (agent/coding/research/safety/cowork/tools/repair×2) after Archie; chat skipped, canvas excluded.
 
 _Updated 2026-12-05 by Megumi (human-review revision of the GPT draft)._
