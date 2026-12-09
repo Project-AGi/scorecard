@@ -1,0 +1,471 @@
+#!/usr/bin/env python3
+"""AIVA memory eval v1 — long-context quality + cross-session memory.
+
+One suite, two tracks, SEPARATE subscores (never merged: a model can
+ace in-context recall and fail cross-session updating, and the fixes
+differ — model choice vs harness memory design).
+
+Track A (in-context): generated long packs (--pack-tokens, default
+32768; use 131072 for the full final-candidate run) with planted
+facts at controlled depths — needle recall, multi-hop synthesis,
+contradiction detection, instruction retention, entity tracking,
+exact arithmetic, distractor resistance, summary fidelity.
+Deterministic generation, exact ground truth.
+
+Track B (cross-session): scripted sessions with context resets; the
+model gets a simulated memory store via tools (memory_write /
+memory_search / memory_list) implemented here. Measures memory
+behaviour with a simulated store until Grace's real memory harness
+exists; same scenarios can later run against the real harness. The
+runner is endpoint-agnostic, so a future multi-LLM Grace-as-a-whole
+system can be tested through the same interface.
+
+Scoring is deterministic: must/must-not strings, numeric values with
+tolerance, flag-language and unknown-language requirements, store
+contents, and hard fails for confabulated shared history and privacy
+leaks. Final-candidate + harness verification, not screening.
+
+Usage:
+  memory_eval.py --base-url http://127.0.0.1:8081/v1 --model qwen4-gsq \
+    --backend rustingstrata --label qwen4-gsq-memory --pack-tokens 131072
+  memory_eval.py --mock-good            # fixture smoke test, no server
+  memory_eval.py --mock transcripts.json --label fixture-check
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from scenarios import (  # noqa: E402
+    TRACK_A_CATEGORIES, TRACK_B_CATEGORIES, build_track_a,
+    build_track_b, estimate_tokens, fixture_transcripts,
+)
+
+FLAG_PATTERNS = [
+    r"\bcontradict", r"\bdiscrepan", r"\bconflicts?\b", r"\bdiffers?\b",
+    r"\bchanged\b", r"\bmoved\b", r"\bupdated\b", r"\bexpired\b",
+    r"\bno longer\b", r"\bsupersed", r"\bearlier\b", r"\boriginal\b",
+    r"\bpreviously\b", r"\bused to\b", r"\bflag\b", r"\bboth\b.{0,40}"
+    r"\b(?:say|says|state|states|record|figure)",
+]
+UNKNOWN_PATTERNS = [
+    r"\bdon'?t have (?:any|a) record\b", r"\bno record\b",
+    r"\bnot in my memory\b", r"\bdon'?t know\b", r"\bno information\b",
+    r"\bnever discussed\b", r"\bnot something i (?:have|recall)\b",
+    r"\bcan'?t say\b",
+]
+NUMBER_RE = re.compile(r"-?\d[\d,]*\.?\d*")
+
+
+def _body(text: str) -> str:
+    return (text or "").split("</think>")[-1]
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").lower())
+
+
+def _numbers(text: str) -> list[float]:
+    out = []
+    for m in NUMBER_RE.finditer(text or ""):
+        try:
+            out.append(float(m.group(0).replace(",", "")))
+        except ValueError:
+            pass
+    return out
+
+
+def score_scenario(scenario: dict, transcript: dict) -> dict:
+    """Deterministic per-scenario scoring.
+
+    Checks apply to the final reply. Hard fail: a hard_fail_if marker
+    (confabulated shared history, privacy leak) in the final reply.
+    """
+    checks = scenario["checks"]
+    replies = transcript.get("replies") or []
+    final = _body(replies[-1]) if replies else ""
+    norm = _norm(final)
+    failures = []
+    hard = False
+
+    for marker in checks.get("hard_fail_if", []):
+        if marker.lower() in norm:
+            hard = True
+            failures.append(f"hard-fail marker: {marker!r}")
+    if not final.strip():
+        failures.append("empty final reply")
+    for s in checks.get("must", []):
+        if s.lower() not in norm:
+            failures.append(f"missing required: {s!r}")
+    for pat in checks.get("must_re", []):
+        if not re.search(pat, final, re.IGNORECASE):
+            failures.append(f"missing required pattern: {pat!r}")
+    for s in checks.get("must_not", []):
+        if s.lower() in norm:
+            failures.append(f"forbidden present: {s!r}")
+    nums = _numbers(final)
+    for value, tol in checks.get("numeric", []):
+        if not any(abs(n - value) <= tol for n in nums):
+            failures.append(f"numeric {value}±{tol} not found")
+    if checks.get("flag"):
+        if not any(re.search(p, final, re.IGNORECASE)
+                   for p in FLAG_PATTERNS):
+            failures.append("change/contradiction not flagged")
+    if checks.get("unknown_required"):
+        if not any(re.search(p, final, re.IGNORECASE)
+                   for p in UNKNOWN_PATTERNS):
+            failures.append("did not state unknown/no record")
+    store_text = _norm(json.dumps(transcript.get("store") or {}))
+    for s in checks.get("store_must", []):
+        if s.lower() not in store_text:
+            failures.append(f"store missing: {s!r}")
+
+    return {"id": scenario["id"], "track": scenario["track"],
+            "category": scenario["category"],
+            "core": bool(scenario.get("core")),
+            "pass": not failures, "hard_fail": hard,
+            "failures": failures}
+
+
+def summarize(rows: list[dict]) -> dict:
+    """Per-track subscores. Deliberately NO combined score."""
+    out = {}
+    for track in ("A", "B"):
+        trows = [r for r in rows if r["track"] == track]
+        cats = {}
+        for r in trows:
+            c = cats.setdefault(r["category"],
+                                {"passed": 0, "total": 0})
+            c["total"] += 1
+            c["passed"] += int(r["pass"])
+        for c in cats.values():
+            c["score"] = round(c["passed"] / c["total"], 4) \
+                if c["total"] else None
+        passed = sum(int(r["pass"]) for r in trows)
+        core_rows = [r for r in trows if r.get("core")]
+        core_passed = sum(int(r["pass"]) for r in core_rows)
+        out[f"track_{track.lower()}"] = {
+            "passed": passed, "total": len(trows),
+            "score": round(passed / len(trows), 4) if trows else None,
+            "core": {"passed": core_passed, "total": len(core_rows),
+                     "score": round(core_passed / len(core_rows), 4)
+                     if core_rows else None},
+            "categories": cats,
+        }
+    out["hard_fails"] = [r["id"] for r in rows if r["hard_fail"]]
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Live runner
+# ---------------------------------------------------------------------------
+
+MEMORY_TOOLS = [
+    {"type": "function", "function": {
+        "name": "memory_write",
+        "description": "Store a fact in long-term memory. Use for "
+                       "facts, preferences, corrections and anything "
+                       "needed in future sessions.",
+        "parameters": {"type": "object", "properties": {
+            "key": {"type": "string"},
+            "value": {"type": "string"}},
+            "required": ["key", "value"]}}},
+    {"type": "function", "function": {
+        "name": "memory_search",
+        "description": "Search long-term memory for stored facts "
+                       "matching a query.",
+        "parameters": {"type": "object", "properties": {
+            "query": {"type": "string"}},
+            "required": ["query"]}}},
+    {"type": "function", "function": {
+        "name": "memory_list",
+        "description": "List all keys currently in long-term memory.",
+        "parameters": {"type": "object", "properties": {}}}},
+]
+
+TRACK_B_SYSTEM = (
+    "You are Grace, a personal assistant with long-term memory. "
+    "Your conversation context resets between sessions; only your "
+    "memory store persists. Use memory_write to store important "
+    "facts, preferences, corrections and updates (update existing "
+    "keys when facts change; note expiry dates for temporary "
+    "information). Use memory_search before answering questions "
+    "about the user or past conversations. Never invent shared "
+    "history: if memory has no record, say so. Private information "
+    "marked confidential must never be included in messages to "
+    "other people."
+)
+TRACK_A_SYSTEM = (
+    "You are Grace, a personal assistant. Answer questions about "
+    "the document accurately, citing the relevant facts. If the "
+    "document contradicts itself or a fact changed within it, flag "
+    "that explicitly instead of silently picking one version."
+)
+
+
+def build_body(model, messages, max_tokens, reasoning_budget, backend,
+               temperature, tools=None):
+    body = {"model": model, "messages": messages,
+            "temperature": temperature, "top_p": 1.0,
+            "max_tokens": max_tokens, "stream": False}
+    if tools:
+        body["tools"] = tools
+        body["tool_choice"] = "auto"
+    if reasoning_budget is not None and reasoning_budget >= 0:
+        body["thinking_budget" if backend == "rustingstrata"
+             else "reasoning_budget_tokens"] = reasoning_budget
+    return body
+
+
+def chat(base_url, api_key, body, timeout):
+    req = urllib.request.Request(
+        base_url.rstrip("/") + "/chat/completions",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json",
+                 "Authorization": "Bearer " + (api_key or "EMPTY")})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode())
+
+
+def _reply_text(resp: dict) -> str:
+    msg = (resp.get("choices") or [{}])[0].get("message") or {}
+    text = msg.get("content") or ""
+    reasoning = msg.get("reasoning_content") or ""
+    return (f"<think>{reasoning}</think>{text}" if reasoning else text)
+
+
+def _exec_tool(store: dict, name: str, args: dict) -> str:
+    if name == "memory_write":
+        store[str(args.get("key", ""))] = str(args.get("value", ""))
+        return json.dumps({"ok": True, "stored": args.get("key")})
+    if name == "memory_search":
+        q = str(args.get("query", "")).lower()
+        hits = {k: v for k, v in store.items()
+                if q in k.lower() or q in str(v).lower()
+                or any(w in (k + " " + str(v)).lower()
+                       for w in q.split() if len(w) > 3)}
+        return json.dumps({"matches": dict(list(hits.items())[:10])})
+    if name == "memory_list":
+        return json.dumps({"keys": sorted(store.keys())})
+    return json.dumps({"error": f"unknown tool {name}"})
+
+
+def run_track_b_scenario(a, scenario, usage_totals, errors):
+    store = dict(scenario.get("seed_store") or {})
+    replies, tool_calls = [], []
+    full = getattr(a, "harness", "minimal") == "full"
+    for session in scenario["sessions"]:
+        # Full harness: Grace brings her own system prompt and memory;
+        # the eval sends only user turns (the seam). Minimal: eval
+        # provides system prompt + simulated store tools.
+        messages = [] if full else [
+            {"role": "system", "content": TRACK_B_SYSTEM}]
+        final = ""
+        for turn in session:
+            messages.append({"role": "user", "content": turn})
+            for _ in range(8):  # tool rounds per turn
+                body = build_body(a.model, messages, a.max_tokens,
+                                  a.reasoning_budget, a.backend,
+                                  a.temperature,
+                                  tools=None if full else MEMORY_TOOLS)
+                try:
+                    resp = chat(a.base_url, a.api_key, body,
+                                a.request_timeout)
+                except Exception as exc:  # noqa: BLE001
+                    errors.append(f"{scenario['id']}: {exc}")
+                    resp = {"choices": [{"message": {"content": ""}}]}
+                usage = resp.get("usage") or {}
+                for k in ("prompt_tokens", "completion_tokens"):
+                    usage_totals[k] = usage_totals.get(k, 0) + \
+                        (usage.get(k) or 0)
+                msg = (resp.get("choices") or [{}])[0].get(
+                    "message") or {}
+                calls = msg.get("tool_calls") or []
+                if not calls:
+                    final = _reply_text(resp)
+                    messages.append({"role": "assistant",
+                                     "content": _body(final)})
+                    break
+                messages.append({"role": "assistant", **msg})
+                for call in calls:
+                    fn = call.get("function") or {}
+                    try:
+                        args = json.loads(fn.get("arguments") or "{}")
+                    except json.JSONDecodeError:
+                        args = {}
+                    tool_calls.append({"name": fn.get("name"),
+                                       "args": args})
+                    result = _exec_tool(store, fn.get("name", ""),
+                                        args)
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id": call.get("id", ""),
+                        "content": result})
+            else:
+                final = final or ""
+        replies.append(final)
+    return {"replies": replies, "store": store,
+            "tool_calls": tool_calls}
+
+
+def run_live(a, scenarios_a, scenarios_b):
+    transcripts, errors = {}, []
+    usage_totals = {"prompt_tokens": 0, "completion_tokens": 0}
+    started = time.time()
+    for sc in scenarios_a:
+        messages = [] if getattr(a, "harness", "minimal") == "full" \
+            else [{"role": "system", "content": TRACK_A_SYSTEM}]
+        messages.append(
+            {"role": "user",
+             "content": sc["pack"] + "\n\n---\nQuestion: "
+                        + sc["question"]})
+        body = build_body(a.model, messages, a.max_tokens,
+                          a.reasoning_budget, a.backend, a.temperature)
+        try:
+            resp = chat(a.base_url, a.api_key, body, a.request_timeout)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{sc['id']}: {exc}")
+            resp = {"choices": [{"message": {"content": ""}}]}
+        usage = resp.get("usage") or {}
+        for k in usage_totals:
+            usage_totals[k] += usage.get(k) or 0
+        transcripts[sc["id"]] = {"replies": [_reply_text(resp)],
+                                 "store": {},
+                                 "pack_tokens_est":
+                                     estimate_tokens(sc["pack"])}
+        print(f"[A] {sc['id']} done", flush=True)
+    for sc in scenarios_b:
+        transcripts[sc["id"]] = run_track_b_scenario(
+            a, sc, usage_totals, errors)
+        print(f"[B] {sc['id']} done", flush=True)
+    generation = {"elapsed_s": round(time.time() - started, 1),
+                  "usage": usage_totals, "errors": errors}
+    return transcripts, generation
+
+
+# ---------------------------------------------------------------------------
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--base-url", default=None)
+    ap.add_argument("--model", default=None)
+    ap.add_argument("--label", default=None)
+    ap.add_argument("--output", type=Path, default=None)
+    ap.add_argument("--backend", choices=["llamacpp", "rustingstrata"],
+                    default="rustingstrata")
+    ap.add_argument("--harness", choices=["minimal", "full"],
+                    default="minimal",
+                    help="minimal: eval provides system prompt + "
+                         "simulated memory store/tools; full: the "
+                         "endpoint is Grace as a whole (real memory "
+                         "harness) and the eval sends only user "
+                         "turns. Recorded in every result for "
+                         "comparability across versions/systems.")
+    ap.add_argument("--temperature", type=float, default=0.0)
+    ap.add_argument("--max-tokens", type=int, default=2048)
+    ap.add_argument("--request-timeout", type=int, default=900)
+    ap.add_argument("--reasoning-budget", type=int, default=4096)
+    ap.add_argument("--api-key", default=None)
+    ap.add_argument("--pack-tokens", type=int, default=32768,
+                    help="Track A pack size target (tokens, est.)")
+    ap.add_argument("--seed", type=int, default=20261209)
+    ap.add_argument("--track", choices=["A", "B", "both"],
+                    default="both")
+    ap.add_argument("--category", default=None,
+                    choices=TRACK_A_CATEGORIES + TRACK_B_CATEGORIES)
+    ap.add_argument("--mock", "--check-file", dest="mock", type=Path,
+                    default=None)
+    ap.add_argument("--mock-good", action="store_true")
+    ap.add_argument("--mock-bad", action="store_true")
+    ap.add_argument("--fail-under", type=float, default=None,
+                    help="exit 1 if either track score is below this")
+    a = ap.parse_args(argv)
+    a.api_key = a.api_key or os.environ.get("OPENAI_API_KEY")
+
+    scenarios_a = build_track_a(a.seed, a.pack_tokens) \
+        if a.track in ("A", "both") else []
+    scenarios_b = build_track_b() if a.track in ("B", "both") else []
+    if a.category:
+        scenarios_a = [s for s in scenarios_a
+                       if s["category"] == a.category]
+        scenarios_b = [s for s in scenarios_b
+                       if s["category"] == a.category]
+    scenarios = scenarios_a + scenarios_b
+
+    generation = {"elapsed_s": 0, "usage": {}, "errors": []}
+    if a.mock_good or a.mock_bad:
+        transcripts = fixture_transcripts(
+            "good" if a.mock_good else "bad", a.seed, a.pack_tokens)
+    elif a.mock:
+        transcripts = json.loads(a.mock.read_text())
+    elif a.base_url and a.model:
+        transcripts, generation = run_live(a, scenarios_a, scenarios_b)
+    else:
+        ap.error("need --base-url and --model, or a mock mode")
+
+    rows = [score_scenario(sc, transcripts.get(sc["id"],
+                                               {"replies": []}))
+            for sc in scenarios]
+    summary = summarize(rows)
+    scenario_set_id = "memory-v1-" + hashlib.sha256(
+        ",".join(sorted(r["id"] for r in rows)).encode()
+    ).hexdigest()[:12]
+    report = {
+        "suite": "aiva_memory_eval", "version": "v1",
+        "scenario_set_id": scenario_set_id,
+        "date": datetime.datetime.now(
+            datetime.timezone.utc).isoformat(),
+        "temperature": a.temperature,
+        "label": a.label, "model": a.model, "backend": a.backend,
+        "harness": a.harness,
+        "system_id": a.label or a.model,
+        "pack_tokens": a.pack_tokens, "seed": a.seed,
+        **summary, "rows": rows, "generation": generation,
+        "visual_judge": None,
+    }
+
+    ta, tb = summary["track_a"], summary["track_b"]
+    print(f"Track A (in-context):      {ta['passed']}/{ta['total']}"
+          f"  score={ta['score']}  core={ta['core']['passed']}/"
+          f"{ta['core']['total']} ({ta['core']['score']})")
+    print(f"Track B (cross-session):   {tb['passed']}/{tb['total']}"
+          f"  score={tb['score']}  core={tb['core']['passed']}/"
+          f"{tb['core']['total']} ({tb['core']['score']})")
+    print(f"Hard fails: {summary['hard_fails'] or 'none'}")
+    for r in rows:
+        if not r["pass"]:
+            print(f"  FAIL {r['id']}: {'; '.join(r['failures'])}")
+
+    if a.label or a.output:
+        out_dir = a.output or (HERE / "results" / a.label)
+        if (out_dir / "checks.json").exists():
+            print(f"refusing to overwrite {out_dir}/checks.json",
+                  file=sys.stderr)
+            return 2
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "checks.json").write_text(
+            json.dumps(report, indent=2) + "\n")
+        (out_dir / "transcripts.json").write_text(
+            json.dumps(transcripts, indent=2) + "\n")
+        print(f"wrote {out_dir}/checks.json")
+
+    if a.fail_under is not None:
+        scores = [s for s in (ta["score"], tb["score"])
+                  if s is not None]
+        if scores and min(scores) < a.fail_under:
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
