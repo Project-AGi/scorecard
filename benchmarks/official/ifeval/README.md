@@ -1,6 +1,6 @@
 # IFEval for AIVA
 
-Instruction-following accuracy on the 540 official `google/IFEval` prompts,
+Instruction-following accuracy on the 541 official `google/IFEval` prompts,
 scored with the official google-research scoring code (vendored under
 `official/`, Apache-2.0 — same license as the dataset). Reports both
 **strict** and **loose** accuracy, exactly like the published leaderboard.
