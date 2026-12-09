@@ -2,6 +2,16 @@
 
 Protocol: [README](README.md) — own-failure repair, ≤2 turns, same-suite checker.
 
+> **Ruler change (2026-12-08, PR #61):** merged 17:58 MST. Runs from this
+> date file the best-scoring turn's artifact (keep-last-good; original =
+> incumbent turn 0, ranked by passed count then fewer failures; report
+> field `kept_turn`), with M4 play-wait 3000ms, the `number()`
+> missing-key guard, and per-scenario generation files
+> (`generation_rest/pacman/hero.json`). The 128K finals below filed the
+> last turn whatever it scored (see the `occamy-ornith` m4 row), so
+> scores across this boundary are not like-for-like. Denominator fix
+> still pending, sequenced after cross-repair.
+
 Archived (pre-128K protocol): three v2-era rows (`agents-a1-35b` restaurant
 6/8→8/11, `agents-a1-35b` archie 21/24→22/24, `inkling-2-mini-gsq-iqs3`
 cross-model restaurant 6/8→8/11) were deleted — superseded by the 128K finals
