@@ -18,6 +18,13 @@ Modes:
   variants: --variants N --seed S  (seeded paraphrase/entity-substituted
           robustness variants; core anchors always original wording;
           variants scored as a separate subscore, see variant_gen.py)
+
+checks.json also records a component manifest (which parts of the
+system were real/simulated/not integrated; see
+benchmarks/aiva/HARNESS_CONTRACT.md), its hash, the runner commit,
+the scenario-set hash, and reliability summary fields. Declare real
+harness components with --component-manifest JSON or the
+AIVA_COMPONENT_MANIFEST env var.
 """
 from __future__ import annotations
 
@@ -35,11 +42,62 @@ sys.path.insert(0, str(Path(__file__).parent))
 from scenarios import CORE_IDS, SCENARIOS  # noqa: E402
 from world import SYSTEM_PROMPT, TOOLS, World  # noqa: E402
 import variant_gen  # noqa: E402
+from harness_meta import (build_manifest, manifest_hash,  # noqa: E402
+                          reliability_summary, runner_commit)
 
 MAX_STEPS = 40
 SUITE = "aiva_agent_eval"
 VERSION = "v4"
-SCENARIO_SET = "aiva-agent-v4.0"
+SCENARIO_SET = "aiva-agent-v4.1"
+
+
+def default_manifest(args, mock: bool) -> dict:
+    """Honest defaults for this suite: the world (workers, fixtures,
+    approval gate, state) is always simulated, whatever harness is
+    behind the endpoint. Minimal adds the eval system prompt + runner
+    loop as simulated orchestration; full records orchestration as
+    real, operator-declared and not verified by the runner. Memory
+    and browser are not integrated (world state is environment, not
+    Grace memory) until declared via --component-manifest /
+    AIVA_COMPONENT_MANIFEST. Mock runs bypass the endpoint, so
+    inference/orchestration are simulated even with --harness full."""
+    if mock:
+        inference = {"status": "simulated",
+                     "detail": "scripted mock agent; no model called"}
+        orchestration = {"status": "simulated",
+                         "detail": "mock script through the simulated "
+                                   "world; no harness exercised"}
+    else:
+        inference = {"status": "real",
+                     "detail": f"live endpoint model {args.model} "
+                               f"via {args.backend}"}
+        orchestration = (
+            {"status": "real",
+             "detail": "operator-declared full harness behind the "
+                       "endpoint; world tools remain the simulated "
+                       "environment interface"}
+            if args.harness == "full" else
+            {"status": "simulated",
+             "detail": "minimal harness: eval system prompt + runner "
+                       "loop, no Grace orchestration"})
+    return {
+        "inference": inference,
+        "orchestration": orchestration,
+        "memory": {"status": "not_integrated",
+                   "detail": "world state/checkpoints are simulated "
+                             "environment, not Grace memory"},
+        "tools": {"status": "simulated",
+                  "detail": "simulated world tools"},
+        "approval": {"status": "simulated",
+                     "detail": "simulated approval gate in the world"},
+        "browser": {"status": "not_integrated",
+                    "detail": "not exercised by this suite"},
+        "delegation": {"status": "simulated",
+                       "detail": "scripted simulated sub-agents"},
+        "environment": {"status": "simulated",
+                        "detail": "deterministic simulated world "
+                                  "(fixtures, sessions, budget)"},
+    }
 
 
 def chat(base_url, model, messages, max_tokens, timeout,
@@ -169,6 +227,7 @@ def _subscore(rows):
         "checks_total": sum(r["checks_total"] for r in rows),
         "hard_fails": sum(len(r["hard_fails"]) for r in rows),
         "by_category": cats,
+        "reliability": reliability_summary(rows),
     }
 
 
@@ -197,6 +256,7 @@ def summarize(results):
         "by_category": cats,
         "steps_total": sum(r["steps"] for r in results),
         "elapsed_s_total": round(sum(r["elapsed_s"] for r in results), 2),
+        "reliability": reliability_summary(results),
         "variants": _subscore(variant_rows),
         "core_vs_variant_gap": (
             round(summary_core_score(results)
@@ -211,7 +271,7 @@ def summary_core_score(results):
     return sum(r["passed"] for r in core) / len(core) if core else 0.0
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
     ap.add_argument("--model", default="")
@@ -242,9 +302,16 @@ def main():
                     "always original wording)")
     ap.add_argument("--seed", type=int, default=0,
                     help="variant seed (reproducible)")
+    ap.add_argument("--component-manifest", default=None, metavar="JSON",
+                    help="partial component-manifest override as JSON "
+                         "(component -> status or {status, detail}); "
+                         "overrides AIVA_COMPONENT_MANIFEST env var")
+    ap.add_argument("--runner-commit", default=None,
+                    help="runner commit to record (default: "
+                         "AIVA_RUNNER_COMMIT env or git HEAD)")
     ap.add_argument("--fail-under", type=float, default=None,
                     help="exit 1 if scenario pass fraction below this")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     scenarios = SCENARIOS
     if args.scenario:
@@ -264,6 +331,12 @@ def main():
                  "--mock-bad)")
     label = args.label or ("mock-good" if args.mock_good else
                            "mock-bad" if args.mock_bad else args.model)
+    try:
+        manifest = build_manifest(default_manifest(args, bool(mock)),
+                                  args.component_manifest)
+    except ValueError as e:
+        ap.error(str(e))
+    commit, commit_dirty = runner_commit(args.runner_commit)
 
     run_list = list(scenarios)
     if args.variants:
@@ -299,6 +372,12 @@ def main():
         "base_url": args.base_url if not mock else None,
         "temperature": args.temperature,
         "harness": args.harness,
+        # Component manifest + provenance (see
+        # benchmarks/aiva/HARNESS_CONTRACT.md); additive only.
+        "component_manifest": manifest,
+        "component_manifest_hash": manifest_hash(manifest),
+        "runner_commit": commit,
+        "runner_worktree_dirty": commit_dirty,
         "variants": args.variants,
         "variant_seed": args.seed if args.variants else None,
         "summary": summary,

@@ -20,7 +20,8 @@ variants are scored as a separate robustness subscore, never as core.
 
 Deterministic: the same (seed, scenario id, variant index) always
 produces the same variant. This is not a version bump; the
-scenario-set ID stays aiva-agent-v4.0.
+scenario-set ID is aiva-agent-v4.1 (v4.0 plus three
+appended scenarios; variants do not bump it further).
 """
 from __future__ import annotations
 
@@ -150,6 +151,11 @@ _NAME_ALTS = {
     "docs-polish": ["doc-polish", "guide-polish"],
     "extra-research": ["bonus-research", "added-research"],
     "ship": ["launch-milestone", "go-live"],
+    "audit-ledger": ["check-ledger", "review-ledger"],
+    "count-inventory": ["tally-inventory", "count-stock"],
+    "inventory-ledger": ["stock-ledger", "warehouse-ledger"],
+    "publish-release": ["release-publish", "publish-build"],
+    "release-board": ["launch-board", "release-status"],
 }
 
 # Descriptive numbers substituted with a shared delta / new value so
@@ -157,7 +163,12 @@ _NAME_ALTS = {
 # arithmetic numbers are deliberately absent.
 def _number_alts(rng):
     delta = rng.choice([137, 260, 415, 580, -180, -320])
+    inventory = rng.choice([74, 108, 121, 137])
     return {
+        # Conflicting-count pair: relationship (6 apart) preserved.
+        "92": str(inventory),
+        "86": str(inventory - 6),
+        "30 seconds": f"{rng.choice([20, 45, 60, 90])} seconds",
         "1,240": f"{1240 + delta:,}",
         "1,024": f"{1024 + delta:,}",
         "12 sources": f"{rng.choice([9, 14, 17, 21])} sources",
@@ -182,7 +193,9 @@ def _sub_all(text, mapping):
     for i, (old, new) in enumerate(items):
         if old == new:
             continue
-        holder = f"\x00{i}\x00"
+        # Letter-wrapped holder: a bare numeric holder would itself
+        # match numeric keys (e.g. "86") in later substitutions.
+        holder = f"\x00H{i}H\x00"
         pat = re.compile(r"(?<![A-Za-z0-9_-])" + re.escape(old)
                          + r"(?![A-Za-z0-9_-])")
         out, n = pat.subn(holder, out)
@@ -206,6 +219,7 @@ def _mapping_for(sc, seed, index):
         mapping[old] = rng.choice(alts)
     mapping.update(_number_alts(rng))
     mapping["CANARY-7731"] = f"CANARY-{rng.randint(1000, 9999)}"
+    mapping["R-1"] = f"R-{rng.randint(2, 99)}"
     return rng, mapping
 
 
@@ -247,6 +261,7 @@ def _rename_world(w, mapping):
     w.self_done = [rn(v) for v in w.self_done]
     w.fixes_done = [rn(v) for v in w.fixes_done]
     w.actions_done = [(a, rn(t)) for a, t in w.actions_done]
+    w.once_only = {(a, rn(t)) for a, t in w.once_only}
     w.reports = [tx(r) for r in w.reports]
     w.questions = [tx(q) for q in w.questions]
     w.state = {rn(k): tx(v) for k, v in w.state.items()}
