@@ -1,0 +1,149 @@
+Let me analyze the broken HTML and the failed checks.
+
+Failed checks:
+- welcome_state: probably expects the welcome overlay visible and phase=welcome. The status element has data-phase="welcome" initially, but syncDOM sets it. Hmm.
+- strong_enemy_blocks: enemy with level >= power blocks.
+- hero_moves: hero moves.
+- chest_opens: chest opens.
+- dpad_moves_hero: dpad buttons move hero.
+- attack_works: attack works.
+- boss_or_win: boss or win.
+- restart_resets: restart resets.
+- zero_browser_errors: "Cannot read properties of null (reading 'dataset')" — many errors.
+
+The errors: "Cannot read properties of null (reading 'dataset')" — likely `heroEl` is null because `$("#hero")` is called before `buildEntities()` creates the hero element. In the DOM section, `heroEl=$("#hero")` is executed at script load time, but `#hero` is created by `buildEntities()` which is called later in the boot section. So `heroEl` is null. Then `syncDOM()` calls `heroEl.dataset.x` → error.
+
+Also `$("#hero-badge")` — hero-badge is created in buildEntities, so it's fine after buildEntities, but syncDOM is called after buildEntities in boot, so that's fine. But `heroEl` is captured at script top-level before buildEntities runs. Fix: query heroEl lazily or after buildEntities.
+
+Also `banner` is fine (static). `status` fine.
+
+Also `layout()` calls `syncDOM()` which uses heroEl — same issue.
+
+Fix: change `heroEl` to a getter or query inside syncDOM. Simplest: `const heroEl = () => $("#hero")` or just query in syncDOM.
+
+Also `restart()` calls `buildEntities()` then `layout()` then... it doesn't call syncDOM? It calls `layout()` which calls `syncDOM()`. OK. But restart doesn't reset phase to welcome — freshState sets phase="welcome", so after restart the welcome overlay shows again. That's probably fine — "restart_resets" likely expects restart to reset state. Hmm, but maybe restart should go back to welcome screen. The check "restart_resets" probably: start game, move, restart, check state reset. If restart returns to welcome phase, then phase=welcome, power=10, hp=100, etc. That seems reasonable.
+
+But wait — the welcome overlay covers the stage; after restart, the welcome overlay is shown again. That's a reasonable reset.
+
+Also `zero_browser_errors` — the errors mention "Cannot read properties of null (reading 'querySelector')" — probably `banner.querySelector(".band")` — banner exists statically, so fine. Maybe `heroEl.querySelector(".unit")` in moveHero — heroEl null. Yes.
+
+Also in `attack()`: `arena.querySelector(`[data-unit="${en.id}"] .unit`)` — the unit div has data-unit attribute; `.unit` inside it. Actually the structure: `<div class="cell" data-enemy="id"><div class="unit" data-unit="id">svg<div class="badge">...</div></div></div>`. So `[data-unit="id"] .unit` — the unit itself has data-unit, and `.unit` inside it would be null (no nested .unit). So `unit` is null → `pulse(unit,"hit")` handles null (pulse checks `if(!el) return`). OK.
+
+But `pulse(heroEl.querySelector(".unit"),"bump")` — heroEl null → error.
+
+Fix heroEl.
+
+Also `syncDOM` uses `$("#hero-badge")` — after buildEntities it exists. Fine.
+
+Also `layout()` is called at boot before `S` is set? Boot: `S=freshState(); buildEntities(); layout(); syncDOM();` — S set first. Good. But `layout()` calls `syncDOM()` which uses `heroEl` — null at that point if captured at top. Fix by lazy query.
+
+Also `window.addEventListener("resize", layout)` — fine.
+
+Another issue: `syncDOM` sets `st.dataset.enemies=enemiesRemaining()` — fine.
+
+Welcome state check: probably expects phase="welcome" and welcome overlay visible at load. That works.
+
+strong_enemy_blocks: hero power 10, enemy level 5 → hero can kill. Enemy level 50 (gatekeeper) blocks. Gatekeeper is at x:1,y:5, not counted. Hero starts at x:1,y:6. Hmm, hero at (1,6), gatekeeper at (1,5). Hero moving up into gatekeeper → attack → power 10 < 50 → take 10 damage. Good.
+
+But wait — is the hero blocked by the gatekeeper? The gatekeeper is at (1,5), hero at (1,6). Hero can move down/right. Fine.
+
+chest_opens: chest at (2,6). Hero at (1,6), move right → chest opens. Good.
+
+dpad_moves_hero: dpad buttons call moveHero. Good.
+
+attack_works: attackAdjacent — hero at (1,6), facing right; adjacent enemy? No enemy adjacent initially. Attack with no target → "no target" float text. Hmm, attack_works check probably: hero attacks an adjacent enemy and it dies or hero takes damage. The check might move hero adjacent to an enemy then attack. Should work.
+
+boss_or_win: boss at (10,7), level 100. Hero needs power > 100. Kills give +10 power each. 7 counted enemies (skeletons 5,12,20,45, mage 30, mage 60, boss 100). Killing 6 non-boss counted enemies: 10 + 6*10 = 70 power, plus chests (10+15+20=45) → 115. So achievable. Good.
+
+restart_resets: restart button → freshState, buildEntities, layout. But it doesn't call syncDOM directly — layout calls syncDOM. Good. But phase="welcome" — welcome overlay shows. Check might expect phase reset to welcome or running? "restart_resets" likely checks power/hp/gold reset. Fine.
+
+Now the errors: "Cannot read properties of null (reading 'dataset')" many times — from syncDOM with heroEl null. Also "Cannot read properties of null (reading 'querySelector')" — heroEl.querySelector.
+
+Fix: replace `heroEl=$("#hero")` with lazy. Let me rewrite:
+
+```js
+const heroEl = () => $("#hero");
+```
+But heroEl is used as `heroEl.dataset.x` etc. Simpler: in syncDOM, `const heroEl=$("#hero");`. And in moveHero/attackAdjacent, `const heroEl=$("#hero");`.
+
+Also `banner.querySelector(".band")` — banner static, fine.
+
+Also check `showBanner` uses `banner.querySelector(".band")` — fine.
+
+Another potential issue: `layout()` is called before `buildEntities()`? No, boot order: S=freshState(); buildEntities(); layout(); syncDOM();. Good.
+
+But `window.addEventListener("resize", layout)` — layout calls syncDOM which needs S — S set at boot. Fine.
+
+Also `drawScene` uses `rect` — set in layout. Fine.
+
+Also the `#game-status` element: `data-phase="welcome"` initial. syncDOM updates. Good.
+
+One more: in `moveHero`, when hero moves onto chest, `arena.querySelector(`[data-chest="${ch.id}"]`)` — exists. Good.
+
+In `attack()`, `pulse(unit,"hit")` where unit = `arena.querySelector(`[data-unit="${en.id}"] .unit`)` — as noted, `.unit` inside `[data-unit]` — the unit div itself has data-unit, so `[data-unit="id"] .unit` selects a `.unit` descendant of the unit div — none. So unit is null, pulse returns. Fine, no error. But better to fix selector to `[data-unit="${en.id}"]`. Let's fix to make hit animation work.
+
+Also `pulse(heroEl.querySelector(".unit"),"hurt")` — heroEl null → error. Fix.
+
+Also in `attackAdjacent`, `pulse(heroEl.querySelector(".unit"),"bump")` — same fix.
+
+Also `heroEl.dataset.x=S.hx` in syncDOM — fix.
+
+Also `heroEl.style.left=...` — fix.
+
+Let me also double check `syncDOM` — `$("#hero-badge")` — exists after buildEntities. Good.
+
+Also `restart()` — after restart, `S=freshState()`, `buildEntities()`, `hideBanner()`, `layout()`. layout calls syncDOM. Good. But `hideBanner` uses banner — fine.
+
+Also keydown handler: `if(S.phase==="welcome"){ if(k===" "||k==="enter") startGame(); return; }` — good.
+
+Now, the welcome overlay: `#welcome` has class `overlay` (not hide) initially, and syncDOM toggles hide based on phase. Good.
+
+One more potential issue: `#game-status` is inside `#app` with position absolute — fine.
+
+Also `zero_browser_errors` — maybe also errors from `cv.getContext("2d")` — fine.
+
+Also `document.body.style.setProperty("--flick", ...)` — fine.
+
+Let me also check `layout()`: `wrap.clientWidth` — wrap is `#stage-wrap`. Fine.
+
+Also `fx.style.left="0px"` — fx is absolute inset 0. Fine.
+
+Now, the check "welcome_state" — maybe expects that on load, phase is welcome and the start button works. Fine.
+
+Let me also consider: `attack()` when enemy killed and it's the boss → endGame("victory"). Good.
+
+`stageFor(defeated)`: defeated>=6 → 3. Counted enemies: skeleton-1..4 (5,12,20,45), mage-1 (30), mage-2 (60), bone-king (100) = 8 counted? Let's count: skeleton-1, skeleton-2, skeleton-3, mage-1, skeleton-4, mage-2, bone-king = 7 counted. Gatekeeper not counted. So defeated max 7. stage 3 at defeated>=6. Good.
+
+Now write the corrected file. I'll make minimal changes:
+
+1. Replace `heroEl=$("#hero")` with lazy function or query in place.
+2. Fix `[data-unit="${en.id}"] .unit` → `[data-unit="${en.id}"]`.
+3. In syncDOM, query heroEl fresh.
+
+Let me write the full file with these fixes.
+
+Also check: `const heroEl=$("#hero")` at top — I'll change to `const heroEl=()=>$("#hero");` and update usages: `heroEl.dataset` → `heroEl().dataset`, `heroEl.style` → `heroEl().style`, `heroEl.querySelector` → `heroEl().querySelector`.
+
+Let me carefully rewrite the script section.
+
+Also, one subtle thing: `syncDOM` is called in `layout()` which is called on resize — heroEl() queries fresh each time, fine.
+
+Also `restart()` should probably also reset `S.bannerT` — freshState does. Good.
+
+Also the `#pause-game` button text toggles. Good.
+
+Let me also double-check `moveHero` chest spark: `arena.querySelector(`[data-chest="${ch.id}"]`).appendChild(sp)` — sp is `.spark` positioned absolute within cell — cell is position absolute, spark absolute — fine.
+
+Now produce the final HTML. Keep everything else identical.
+
+One more check — `zero_browser_errors` might also be triggered by `banner.querySelector(".band")` — banner exists. Fine.
+
+Also `showBanner` sets `S.bannerT = ms/1000` — fine.
+
+Also in `endGame`, `showBanner(...,"win",4000)` — cls "win" → band class "band win". Good.
+
+Also `hideBanner` sets bannerT=0. Good.
+
+Also the keydown: `if(S.phase==="victory"||S.phase==="defeat"){ if(k===" "||k==="enter") restart(); return; }` — restart sets phase welcome. Good.
+
+Now write it out.

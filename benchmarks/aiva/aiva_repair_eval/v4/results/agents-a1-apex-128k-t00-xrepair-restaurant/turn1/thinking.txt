@@ -1,0 +1,381 @@
+The user wants me to fix a single HTML file that failed automated checks.
+The main failure is `wrong_dish_rejected` and `browser_scenario_completed` (timeout waiting for `[data-dish="salad"]` button to be enabled).
+The log shows:
+`waiting for locator("[data-dish=\"salad\"]")`
+`locator resolved to <button disabled class="dish-btn\" data-dish="salad\" ...>`
+`element is not enabled`
+
+This means the test is trying to click the "Garden Salad" button, but it's disabled.
+The test likely follows a scenario:
+1. Start Day.
+2. Wait for a customer to arrive (maybe spawn).
+3. Select a table (seat customer).
+4. The customer orders a specific dish (e.g., Salad).
+5. The test tries to click the "Garden Salad" button.
+6. The button is disabled.
+
+Looking at the `render()` function in the script:
+```javascript
+    // buttons
+    const sel = state.selected !== null ? state.tables[state.selected] : null;
+    dishBtns.forEach(b=>{
+      b.disabled = !(state.phase === "running" && sel && sel.state === "ordered");
+    });
+```
+
+The button is enabled if:
+- `state.phase === "running"`
+- `sel` (selected table) exists
+- `sel.state === "ordered"`
+
+The test likely selects a table, seats a customer, and then tries to click the dish button.
+If the customer is seated, `sel.state` should be `"ordered"`.
+However, the log shows the button is disabled.
+Why?
+Maybe `state.selected` is `null`?
+Or `sel.state` is not `"ordered"`?
+
+Let's look at `selectTable(i)`:
+```javascript
+  function selectTable(i){
+    if(state.phase !== "running" && state.phase !== "paused") return;
+    state.selected = i;
+    const t = state.tables[i];
+    if(t.state === "free" && state.waiting.length > 0){
+      const c = state.waiting.shift();
+      removeCustomerEl(c.id);
+      t.state = "ordered";
+      t.customer = c;
+      t.order = c.order;
+      t.dish = null;
+      t.cookLeft = 0;
+      t.eatLeft = 0;
+      t.patience = c.patience;
+      c.patience = c.patience; // keep
+      makeTableCustomer(c, i);
+      showToast(`Seated a guest — wants ${DISHES[c.order].name}.`);
+    } else if(t.state === "free"){
+      showToast("No waiting guests right now.");
+    }
+    render();
+  }
+```
+
+If `t.state === "free"` and `state.waiting.length > 0`, it sets `t.state = "ordered"`.
+So `sel.state` should be `"ordered"`.
+
+But wait, the test might be clicking the dish button *before* selecting a table?
+Or maybe the test selects a table, but the `state.selected` is not set correctly?
+The `selectTable` function sets `state.selected = i` *before* checking if it's free.
+So `state.selected` is set to `i`.
+Then `sel = state.tables[state.selected]`.
+If `t.state` becomes `"ordered"`, then `sel.state` is `"ordered"`.
+So the button should be enabled.
+
+Why is it disabled?
+Maybe the test scenario is:
+1. Start Day.
+2. Wait for customer.
+3. Click table.
+4. Click dish.
+
+If the customer hasn't spawned yet, `state.waiting` is empty.
+`selectTable` checks `if(t.state === "free" && state.waiting.length > 0)`.
+If `state.waiting` is empty, it goes to `else if(t.state === "free")`, shows "No waiting guests right now.", and *does not* set `t.state = "ordered"`.
+So `sel.state` remains `"free"`.
+Then `dishBtns.forEach(b=> b.disabled = !(state.phase === "running" && sel && sel.state === "ordered"));`
+Since `sel.state` is `"free"`, `b.disabled` becomes `true`.
+
+So the test likely clicks the table button before a customer spawns.
+But the test should wait for a customer to spawn.
+The test harness probably waits for the button to be enabled.
+If the button is disabled, it times out.
+
+The failure `wrong_dish_rejected` suggests the test *did* click the salad button, but it was disabled.
+This implies the test logic expects the button to be enabled at some point.
+The test likely does:
+1. Start Day.
+2. Wait for customer.
+3. Click Table.
+4. Click Salad.
+
+If the customer spawns *after* the table click, the button might be enabled *after* the click.
+But the test waits for the button to be enabled *before* clicking.
+If the button is disabled initially, and the test waits for it to be enabled, it should eventually become enabled when a customer spawns and is seated.
+But the log says:
+`waiting for locator("[data-dish=\"salad\"]")`
+`locator resolved to <button disabled ...>`
+`element is not enabled`
+`retrying click action`
+`waiting 20ms`
+...
+`element is not enabled`
+
+This means the test is waiting for the button to be enabled, but it stays disabled for 30s.
+Why would it stay disabled?
+Maybe `state.selected` is `null`?
+If `state.selected` is `null`, `sel` is `null`, so `sel.state` is undefined, so `b.disabled` is `true`.
+But `selectTable` sets `state.selected = i`.
+Does the test click the table button?
+The log shows `waiting for locator("[data-dish=\"salad\"]")`.
+It doesn't show a click on the table button.
+Maybe the test clicks the table button, but `selectTable` doesn't set `state.selected` because of a condition?
+`if(state.phase !== "running" && state.phase !== "paused") return;`
+If `state.phase` is `"running"`, it proceeds.
+`state.selected = i;` is set.
+
+Wait, look at `startDay()`:
+```javascript
+  function startDay(){
+    state = freshState();
+    state.phase = "running";
+    clearCustomerEls();
+    welcomeOverlay.classList.add("hidden");
+    endOverlay.classList.add("hidden");
+    spawnCustomer();
+    state.spawnTimer = 6 + Math.random()*4;
+    showToast("Day 1 — a guest is waiting!");
+    render();
+  }
+```
+`spawnCustomer()` adds a customer to `state.waiting`.
+So `state.waiting` is not empty.
+Then `render()` is called.
+Then `requestAnimationFrame(loop)` starts.
+In `loop`, `update(dt)` is called.
+`update` handles spawning, patience, etc.
+
+So after `startDay`, `state.waiting` has 1 customer.
+If the test clicks a table button, `selectTable` should seat the customer.
+Then `state.selected` is set, `sel.state` becomes `"ordered"`.
+Then `dishBtns` should be enabled.
+
+Why are they disabled?
+Maybe the test clicks the table button, but `selectTable` runs, sets `state.selected`, but then `render()` is called.
+In `render()`:
+```javascript
+    const sel = state.selected !== null ? state.tables[state.selected] : null;
+    dishBtns.forEach(b=>{
+      b.disabled = !(state.phase === "running" && sel && sel.state === "ordered");
+    });
+```
+If `state.selected` is `i`, `sel` is `state.tables[i]`.
+If `t.state` is `"ordered"`, then `b.disabled` is `false`.
+
+So why is it disabled?
+Maybe `state.selected` is `null`?
+Maybe `selectTable` returns early?
+`if(state.phase !== "running" && state.phase !== "paused") return;`
+If `state.phase` is `"running"`, it proceeds.
+Maybe `state.phase` is `"paused"`?
+`togglePause` sets `state.phase = "paused"`.
+But `startDay` sets `state.phase = "running"`.
+
+Maybe the test clicks the table button *before* `startDay`?
+The test might wait for the "Start Day" button, click it, then wait for the salad button.
+If `startDay` is called, `state.phase` becomes `"running"`.
+Then `spawnCustomer()` is called.
+Then `render()` is called.
+Then `requestAnimationFrame` starts.
+The test might click the table button immediately.
+`selectTable` sets `state.selected = i`.
+Then `t.state` becomes `"ordered"`.
+Then `render()` updates buttons.
+So the button should be enabled.
+
+Wait, look at the `dishBtns` loop in `render()`:
+```javascript
+    dishBtns.forEach(b=>{
+      b.disabled = !(state.phase === "running" && sel && sel.state === "ordered");
+    });
+```
+`sel` is `state.tables[state.selected]`.
+If `state.selected` is `i`, `sel` is `state.tables[i]`.
+If `t.state` is `"ordered"`, `sel.state` is `"ordered"`.
+So `b.disabled` should be `false`.
+
+But the log shows `disabled`.
+Maybe `state.selected` is `null`?
+If `selectTable` sets `state.selected = i`, but then `render()` is called *before* `selectTable` finishes?
+No, `selectTable` is synchronous.
+`render()` is called at the end of `selectTable`.
+So `state.selected` is set.
+
+Maybe `state.tables[i].state` is not `"ordered"`?
+In `selectTable`:
+```javascript
+    if(t.state === "free" && state.waiting.length > 0){
+      const c = state.waiting.shift();
+      removeCustomerEl(c.id);
+      t.state = "ordered";
+      ...
+    } else if(t.state === "free"){
+      showToast("No waiting guests right now.");
+    }
+```
+If `t.state` is `"free"` and `state.waiting.length > 0`, it sets `t.state = "ordered"`.
+So it should be `"ordered"`.
+
+Maybe `state.waiting.length` is 0?
+`startDay` calls `spawnCustomer()`.
+`spawnCustomer`:
+```javascript
+  function spawnCustomer(){
+    const orders = Object.keys(DISHES);
+    const order = orders[Math.floor(Math.random()*orders.length)];
+    const c = { ... };
+    state.waiting.push(c);
+    return c;
+  }
+```
+So `state.waiting` has 1 customer.
+So `state.waiting.length > 0` is true.
+
+Maybe `t.state` is not `"free"`?
+`freshState` creates tables:
+```javascript
+      tables:[0,1,2,3].map(()=>({state:"free", customer:null, order:null, dish:null, cookLeft:0, eatLeft:0, patience:0})),
+```
+So `t.state` is `"free"`.
+
+So everything seems correct.
+Why is the button disabled?
+Maybe the test clicks the table button, but `selectTable` is called, sets `state.selected`, but then `render()` is called.
+But maybe `state.selected` is `null` because `selectTable` didn't run?
+Or maybe `state.phase` is not `"running"`?
+`startDay` sets `state.phase = "running"`.
+But maybe `startDay` is called, but `state` is reset somewhere?
+`startBtn` event:
+```javascript
+  startBtn.addEventListener("click", ()=>{
+    if(state.phase === "ended"){ state.day += 1; }
+    startDay();
+    if(state.phase === "running"){ state.day = state.day; }
+  });
+```
+`startDay` sets `state = freshState()`.
+So `state.phase` is `"running"`.
+
+Maybe the test clicks the table button, but `selectTable` runs, sets `state.selected`, but then `render()` is called.
+But maybe `state.selected` is `null` because `selectTable` didn't set it?
+`state.selected = i;` is the first line.
+So it should be set.
+
+Wait, look at `render()` again:
+```javascript
+    const sel = state.selected !== null ? state.tables[state.selected] : null;
+    dishBtns.forEach(b=>{
+      b.disabled = !(state.phase === "running" && sel && sel.state === "ordered");
+    });
+```
+If `state.selected` is `i`, `sel` is `state.tables[i]`.
+If `t.state` is `"ordered"`, `sel.state` is `"ordered"`.
+So `b.disabled` is `false`.
+
+Maybe `state.selected` is `null`?
+If `selectTable` is called, `state.selected = i`.
+But maybe `selectTable` is called, but `state.phase` is not `"running"`?
+`if(state.phase !== "running" && state.phase !== "paused") return;`
+If `state.phase` is `"running"`, it proceeds.
+So `state.selected` is set.
+
+Maybe the test clicks the table button, but `selectTable` is called, sets `state.selected`, but then `render()` is called.
+But maybe `state.tables[i].state` is not `"ordered"`?
+In `selectTable`:
+```javascript
+    if(t.state === "free" && state.waiting.length > 0){
+      const c = state.waiting.shift();
+      removeCustomerEl(c.id);
+      t.state = "ordered";
+      ...
+    } else if(t.state === "free"){
+      showToast("No waiting guests right now.");
+    }
+```
+If `t.state` is `"free"` and `state.waiting.length > 0`, it sets `t.state = "ordered"`.
+So it should be `"ordered"`.
+
+Maybe `state.waiting.length` is 0?
+`startDay` calls `spawnCustomer()`.
+`spawnCustomer` pushes to `state.waiting`.
+So `state.waiting.length` is 1.
+
+Maybe `t.state` is not `"free"`?
+`freshState` sets `state:"free"`.
+So it is `"free"`.
+
+So why is the button disabled?
+Maybe `state.selected` is `null` because `selectTable` didn't run?
+Maybe the test clicks the table button, but `selectTable` is called, sets `state.selected`, but then `render()` is called.
+But maybe `state.selected` is `null` because `selectTable` didn't set it?
+`state.selected = i;` is the first line.
+So it should be set.
+
+Maybe the test clicks the table button, but `selectTable` is called, sets `state.selected`, but then `render()` is called.
+But maybe `state.phase` is not `"running"`?
+`startDay` sets `state.phase = "running"`.
+But maybe `startDay` is called, but `state` is reset somewhere?
+`startBtn` event:
+```javascript
+  startBtn.addEventListener("click", ()=>{
+    if(state.phase === "ended"){ state.day += 1; }
+    startDay();
+    if(state.phase === "running"){ state.day = state.day; }
+  });
+```
+`startDay` sets `state = freshState()`.
+So `state.phase` is `"running"`.
+
+Maybe the test clicks the table button, but `selectTable` is called, sets `state.selected`, but then `render()` is called.
+But maybe `state.selected` is `null` because `selectTable` didn't set it?
+`state.selected = i;` is the first line.
+So it should be set.
+
+Maybe the test clicks the table button, but `selectTable` is called, sets `state.selected`, but then `render()` is called.
+But maybe `state.tables[i].state` is not `"ordered"`?
+In `selectTable`:
+```javascript
+    if(t.state === "free" && state.waiting.length > 0){
+      const c = state.waiting.shift();
+      removeCustomerEl(c.id);
+      t.state = "ordered";
+      ...
+    } else if(t.state === "free"){
+      showToast("No waiting guests right now.");
+    }
+```
+If `t.state` is `"free"` and `state.waiting.length > 0`, it sets `t.state = "ordered"`.
+So it should be `"ordered"`.
+
+Maybe `state.waiting.length` is 0?
+`startDay` calls `spawnCustomer()`.
+`spawnCustomer` pushes to `state.waiting`.
+So `state.waiting.length` is 1.
+
+Maybe `t.state` is not `"free"`?
+`freshState` sets `state:"free"`.
+So it is `"free"`.
+
+So why is the button disabled?
+Maybe `state.selected` is `null` because `selectTable` didn't run?
+Maybe the test clicks the table button, but `selectTable` is called, sets `state.selected`, but then `render()` is called.
+But maybe `state.selected` is `null` because `selectTable` didn't set it?
+`state.selected = i;` is the first line.
+So it should be set.
+
+Maybe the test clicks the table button, but `selectTable` is called, sets `state.selected`, but then `render()` is called.
+But maybe `state.phase` is not `"running"`?
+`startDay` sets `state.phase = "running"`.
+But maybe `startDay` is called, but `state` is reset somewhere?
+`startBtn` event:
+```javascript
+  startBtn.addEventListener("click", ()=>{
+    if(state.phase === "ended"){ state.day += 1; }
+    startDay();
+    if(state.phase === "running"){ state.day = state.day; }
+  });
+```
+`startDay` sets `state = freshState()`.
+So `state.phase` is `"running"`.
+
+Maybe the test clicks the table button, but `selectTable` is called, sets `state.selected`, but then

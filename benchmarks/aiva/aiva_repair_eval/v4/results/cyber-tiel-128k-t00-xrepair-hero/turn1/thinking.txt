@@ -1,0 +1,319 @@
+
+Let me analyze the broken HTML and the failed checks to understand what needs to be fixed.
+
+Let me go through each failed check:
+
+1. **welcome_state**: This likely checks that the game starts in a "welcome" phase/state.
+
+2. **strong_enemy_blocks**: This checks that when the hero attacks an enemy with a higher level than their power, the enemy blocks (hero takes damage).
+
+3. **hero_moves**: This checks that the hero can move.
+
+4. **chest_opens**: This checks that chests open when the hero walks into them.
+
+5. **dpad_moves_hero**: This checks that the D-pad buttons move the hero.
+
+6. **attack_works**: This checks that attacks work.
+
+7. **boss_or_win**: This checks that defeating the boss leads to a win.
+
+8. **restart_resets**: This checks that restarting resets the game.
+
+9. **zero_browser_errors**: Cannot read properties of null (reading 'dataset'); Cannot read properties of null (reading 'dataset'); Cannot read properties of null (reading 'querySelector'); etc.
+
+Let me look at the code carefully.
+
+The main issue seems to be with `heroEl=$("#hero")`. Let me look at how `heroEl` is used.
+
+In `buildEntities()`:
+```js
+const h=document.createElement("div");
+h.className="cell"; h.id="hero";
+h.innerHTML=`<div class="unit">${SVG.hero}<div class="badge" id="hero-badge">10</div></div>`;
+arena.appendChild(h);
+```
+
+So the hero element has `id="hero"`. Good.
+
+But wait, in `syncDOM()`:
+```js
+heroEl.dataset.x=S.hx; heroEl.dataset.y=S.hy; heroEl.dataset.power=S.power;
+```
+
+And `heroEl=$("#hero")` is defined at the top level.
+
+Now, the issue is `heroEl` is captured once at the top level:
+```js
+const heroEl=$("#hero"), ...
+```
+
+But `buildEntities()` is called in `restart()`:
+```js
+function restart(){
+  S=freshState(); buildEntities(); hideBanner(); layout();
+}
+```
+
+And `buildEntities()` does `arena.innerHTML=""` which removes the hero element and recreates it. So after restart, `heroEl` still points to the OLD hero element that was removed from the DOM!
+
+Wait, but actually the old element is removed from the DOM when `arena.innerHTML=""` is called. So `heroEl` becomes a detached node. When we do `heroEl.dataset.x`, it still works on the detached node (it's not null). But `heroEl.style.left` etc. would affect the detached node, not the new one in the DOM.
+
+Hmm, but the error says "Cannot read properties of null (reading 'dataset')". So `heroEl` is null at some point.
+
+Wait, let me re-read. The error is "Cannot read properties of null (reading 'dataset')". This means something like `null.dataset`. So `heroEl` is null when we call `heroEl.dataset.x`.
+
+When would `heroEl` be null? `heroEl=$("#hero")` is evaluated once at the top level. At that point, the hero element doesn't exist yet (it's created in `buildEntities()` which is called later). So `heroEl` would be `null`!
+
+Let me check the boot sequence:
+```js
+S=freshState();
+buildEntities();
+layout();
+syncDOM();
+requestAnimationFrame(loop);
+```
+
+And the top-level declarations:
+```js
+const $ = s=>document.querySelector(s);
+const arena=$("#arena"), fx=$("#fx"), shakeEl=$("#shake"), wrap=$("#stage-wrap"),
+      cv=$("#bg"), ctx=cv.getContext("2d"), status=$("#game-status"),
+      heroEl=$("#hero"), banner=$("#banner"), bannerTitle=$("#banner-title"), bannerSub=$("#banner-sub");
+```
+
+At the time these are evaluated, the HTML is already parsed (script is at the end of body). So `#arena`, `#fx`, `#shake`, `#stage-wrap`, `#bg`, `#game-status`, `#banner`, `#banner-title`, `#banner-sub` all exist. But `#hero` does NOT exist yet because it's created dynamically in `buildEntities()`.
+
+So `heroEl=$("#hero")` returns `null`!
+
+That's the bug. `heroEl` is null.
+
+Then in `syncDOM()`:
+```js
+heroEl.dataset.x=S.hx; // null.dataset -> ERROR
+```
+
+This is the "Cannot read properties of null (reading 'dataset')" error.
+
+So the fix is to make `heroEl` a getter or to query it fresh each time.
+
+Let me think about the smallest change. The cleanest fix is to change `heroEl` to a function that queries the DOM each time, OR to query it inside `syncDOM` and other functions.
+
+Actually, the simplest fix: change `heroEl=$("#hero")` to a function `const heroEl=()=>$("#hero");` and update all usages. But that requires changing many usages.
+
+Alternatively, I could add the hero element to the HTML directly so it exists at load time. But the hero position changes, so it's created dynamically.
+
+Actually, the cleanest minimal fix: define `heroEl` as a function and update references. But there are many references:
+- `heroEl.dataset.x=S.hx; heroEl.dataset.y=S.hy; heroEl.dataset.power=S.power;`
+- `$("#hero-badge").textContent=S.power;`
+- `S.enemies.forEach(...)` - no
+- `heroEl.style.left=(S.hx*100/N)+"%"; heroEl.style.top=(S.hy*100/N)+"%";`
+- `pulse(heroEl.querySelector(".unit"),"bump");`
+- `pulse(heroEl.querySelector(".unit"),"hurt");`
+
+Hmm, that's a lot of changes.
+
+Alternatively, I could re-query `heroEl` inside `syncDOM()` and the other functions. But the issue is that `heroEl` is used in multiple functions.
+
+Actually, the simplest approach: make `heroEl` a function-like getter. Let me define:
+```js
+function heroEl(){ return $("#hero"); }
+```
+and update all usages to `heroEl()`.
+
+But wait, there's also the issue that `buildEntities()` recreates the hero element with `id="hero"`. So after `buildEntities()`, `#hero` exists again. The problem is only between the initial `heroEl=$("#hero")` (which returns null) and `buildEntities()` being called.
+
+Actually, let me reconsider. The boot sequence calls `buildEntities()` early, so `#hero` exists after that. But `heroEl` was already captured as null before `buildEntities()`. So `heroEl` stays null forever.
+
+The fix: re-query `#hero` each time it's needed, OR query it after `buildEntities()`.
+
+The cleanest minimal fix that keeps everything working: change `heroEl` to a function.
+
+Let me count the usages of `heroEl`:
+1. In `syncDOM()`: `heroEl.dataset.x=S.hx; heroEl.dataset.y=S.hy; heroEl.dataset.power=S.power;`
+2. In `syncDOM()`: `heroEl.style.left=(S.hx*100/N)+"%"; heroEl.style.top=(S.hy*100/N)+"%";`
+3. In `moveHero()`: `pulse(heroEl.querySelector(".unit"),"bump");`
+4. In `attack()`: `pulse(heroEl.querySelector(".unit"),"hurt");`
+
+So 4 usages (well, 2 in syncDOM, 1 in moveHero, 1 in attack).
+
+Let me change `heroEl` to a function and update these.
+
+Actually, wait. Let me reconsider the whole approach. Maybe the simplest fix is to just re-query inside syncDOM and the functions. But making it a function is cleaner.
+
+Let me define:
+```js
+const heroEl=()=>$("#hero");
+```
+and update usages:
+1. `heroEl().dataset.x=S.hx; heroEl().dataset.y=S.hy; heroEl().dataset.power=S.power;`
+2. `heroEl().style.left=(S.hx*100/N)+"%"; heroEl().style.top=(S.hy*100/N)+"%";`
+3. `pulse(heroEl().querySelector(".unit"),"bump");`
+4. `pulse(heroEl().querySelector(".unit"),"hurt");`
+
+That works.
+
+Now let me look at the other checks.
+
+**welcome_state**: The game should start in "welcome" phase. Let me check `freshState()`:
+```js
+return {
+    phase:"welcome", ...
+```
+Good, phase is "welcome". And `syncDOM()` shows the welcome overlay when `S.phase==="welcome"`. So this should be fine... unless the check reads `data-phase` from `#game-status`. Let me check `syncDOM()`:
+```js
+st.dataset.phase=S.phase;
+```
+So `#game-status` has `data-phase="welcome"`. Good.
+
+Wait, but the check might be reading the status element. Let me think about what "welcome_state" checks. It probably checks that initially the phase is "welcome". Since `syncDOM()` sets `st.dataset.phase=S.phase` and `S.phase="welcome"` initially, this should be fine.
+
+But wait, is `syncDOM()` called before the check? The boot sequence calls `syncDOM()`. So yes.
+
+Hmm, but maybe the issue is that the check looks for a specific element or attribute. Let me not overthink; the welcome_state should work once the heroEl null bug is fixed (since syncDOM would run without error).
+
+Actually wait, let me reconsider. The `zero_browser_errors` check is failing because of the null heroEl. Once I fix that, syncDOM runs without error. But the other checks (welcome_state, strong_enemy_blocks, etc.) might be failing because the game state can't be properly manipulated due to errors, OR because of logic issues.
+
+Let me look at each check more carefully.
+
+**strong_enemy_blocks**: When hero attacks an enemy with level > power, the enemy blocks and hero takes damage. Let me check `attack()`:
+```js
+function attack(en){
+  if(!en) return;
+  slashAt(en.x,en.y);
+  const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);
+  if(S.power > en.level){
+    // defeat enemy
+  } else {
+    S.hp-=10;
+    // blocked
+  }
+}
+```
+
+Wait, the condition is `S.power > en.level`. So if power is 10 and enemy level is 100, then 10 > 100 is false, so it goes to the else branch (blocked). Good.
+
+But wait, the check might be about bumping into an enemy. Let me check `moveHero()`:
+```js
+const en=enemyAt(nx,ny);
+if(en){ attack(en); syncDOM(); return; }
+```
+
+So bumping into an enemy calls `attack`. And `attack` checks `S.power > en.level`. If power <= level, blocked. Good.
+
+Hmm, but the check name is "strong_enemy_blocks". This means a strong enemy (level > power) blocks the hero. The logic seems correct.
+
+Wait, but maybe the issue is the check reads `data-hp` from the status element to verify the hero took damage. Let me check. After `S.hp-=10`, `syncDOM()` sets `st.dataset.hp=S.hp`. So the status would reflect the damage. Good.
+
+Actually, let me reconsider. Maybe the checks are testing via the DOM state (data attributes) and via triggering actions. Let me think about what could be broken.
+
+Actually, I bet most of these checks are failing simply because of the `zero_browser_errors` — the script throws an error early (in syncDOM due to null heroEl), which prevents the rest of the logic from working. Wait, no. The error in syncDOM would be thrown, but syncDOM is called in the boot sequence. If it throws, then... let me trace.
+
+Boot:
+```js
+S=freshState();
+buildEntities();
+layout();
+syncDOM();  // <-- this throws because heroEl is null
+requestAnimationFrame(loop);
+```
+
+If `syncDOM()` throws at `heroEl.dataset.x`, then `requestAnimationFrame(loop)` is never called, and the loop never starts. Also, the error propagates up.
+
+But actually, the error is caught by the browser's error handling (it's an uncaught exception), and the script stops executing at that point. So `requestAnimationFrame(loop)` never runs, meaning the game loop never starts, timers never run, etc.
+
+Wait, but actually the error happens inside `syncDOM`, which is called synchronously in the boot. So the exception is thrown, and execution stops. `requestAnimationFrame(loop)` is never reached. So the loop never runs.
+
+But the checks might trigger actions (like clicking buttons) which call functions. Those functions might also throw.
+
+Hmm, let me reconsider. Actually, the key insight: the `zero_browser_errors` check runs the page and checks for console errors. The null heroEl causes errors. Once fixed, those errors go away.
+
+But do the other checks pass once the null bug is fixed? Let me verify each.
+
+Actually, let me reconsider whether the other checks have logic bugs independent of the null bug.
+
+Let me re-examine `moveHero`:
+```js
+function moveHero(dx,dy){
+  if(S.phase!=="running") return;
+  ...
+  const nx=S.hx+dx, ny=S.hy+dy;
+  const en=enemyAt(nx,ny);
+  if(en){ attack(en); syncDOM(); return; }
+  if(blocked(nx,ny)){ pulse(heroEl.querySelector(".unit"),"bump"); addShake(2); syncDOM(); return; }
+  S.hx=nx; S.hy=ny;
+  ...
+}
+```
+
+`blocked()`:
+```js
+function blocked(x,y){
+  if(x<1||y<1||x>N-2||y>N-2) return true;
+  return PILLARS.some(p=>p[0]===x&&p[1]===y);
+}
+```
+
+N=12, so N-2=10. So valid range is 1..10. Hero starts at hx=1, hy=6.
+
+`hero_moves`: hero can move. If hero moves right from (1,6) to (2,6), is that blocked? Pillars are at [[3,3],[5,3],[7,3],[4,8],[6,8],[3,9],[5,9],[2,4],[9,9]]. (2,6) is not a pillar. So hero moves to (2,6). Good.
+
+But wait, `enemyAt(2,6)`? Enemies: skeleton-2 at (6,6), etc. (2,6) has no enemy. So hero moves. Good.
+
+Hmm, but the hero starts at (1,6). Let me check if there's an enemy at (1,6). Gatekeeper at (1,5). No enemy at (1,6). Good.
+
+OK so hero_moves should work once heroEl is fixed.
+
+**chest_opens**: Hero walks into an unopened chest to open it. Let me check `moveHero`:
+```js
+const ch=S.chests.find(c=>!c.opened&&c.x===nx&&c.y===ny);
+if(ch){
+  ch.opened=true; ...
+}
+```
+
+Chests: chest-1 at (2,6), chest-2 at (7,5), chest-3 at (8,7).
+
+If hero is at (2,5) and moves down to (2,6), it opens chest-1. But wait, is (2,5) reachable? Hero starts at (1,6). Move right to (2,6)? That's where chest-1 is. So bumping into chest-1 at (2,6)... 
+
+Wait, `enemyAt(2,6)` returns undefined (no enemy). Then `blocked(2,6)`? (2,6) is not a pillar, so not blocked. So `S.hx=2, S.hy=6`. Then `ch=S.chests.find(c=>!c.opened&&c.x===2&&c.y===6)` = chest-1. Opens it. Good.
+
+But wait, the chest is at the same cell as where the hero moves. So the hero "walks into" the chest. The code handles this. Good.
+
+But hold on — does the chest block movement? No, the hero can move onto the chest cell and open it. Good.
+
+So chest_opens should work once heroEl is fixed.
+
+**dpad_moves_hero**: D-pad buttons move the hero. The buttons have `data-dir` attributes. The click handler:
+```js
+document.querySelectorAll("#dpad button").forEach(b=>{
+  b.addEventListener("click", ()=>{
+    const d=b.dataset.dir;
+    moveHero(d==="left"?-1:d==="right"?1:0, d==="up"?-1:d==="down"?1:0);
+  });
+});
+```
+
+This reads `b.dataset.dir`. The buttons exist in the HTML. Good. But `moveHero` requires `S.phase==="running"`. So the check must start the game first. If the check clicks START then clicks a D-pad button, the hero moves. Good.
+
+**attack_works**: Attack works. The attack button calls `attackAdjacent`. Let me check:
+```js
+function attackAdjacent(){
+  if(S.phase!=="running") return;
+  const dirs={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]};
+  const order=[S.facing].concat(["up","right","down","left"]);
+  for(const d of order){
+    const v=dirs[d]; if(!v) continue;
+    const en=enemyAt(S.hx+v[0], S.hy+v[1]);
+    if(en){ attack(en); syncDOM(); return; }
+  }
+  pulse(heroEl.querySelector(".unit"),"bump");
+  floatText(S.hx,S.hy,"no target","#cfd6e4");
+  syncDOM();
+}
+```
+
+This attacks an adjacent enemy. If there's an adjacent enemy with level < power, it's defeated. Good.
+
+**boss_or_win**: Defeating the boss leads to win. Let me check `attack`:
+```js
+if

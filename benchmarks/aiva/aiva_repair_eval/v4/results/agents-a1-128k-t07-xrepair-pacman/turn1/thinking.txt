@@ -1,0 +1,284 @@
+Thinking process:
+1.  **Analyze the Request:**
+    *   Input: A list of failed automated checks (wall_blocked, power_pellet_frightened, pause_freezes_timers, resume, life_lost_on_ghost, restart_resets) and a broken HTML file.
+    *   Goal: Fix every failure with the smallest change while keeping everything else working.
+    *   Constraints: Single self-contained HTML file, inline style/script, no network requests, no external files.
+    *   Output: ONLY the corrected HTML document.
+
+2.  **Analyze the Failures:**
+    *   `wall_blocked`: Pacman shouldn't move into walls. Check movement logic.
+    *   `power_pellet_frightened`: Eating a power pellet should trigger frightened mode. Check eating logic and timer.
+    *   `pause_freezes_timers`: Pausing should stop timers (elapsed time, fright timer).
+    *   `resume`: Resuming should continue from where it left off.
+    *   `life_lost_on_ghost`: Life should be lost if Pacman hits a ghost when not frightened.
+    *   `restart_resets`: Restart should reset the game state (score, lives, level, pellets, positions).
+
+3.  **Analyze the Broken HTML Code:**
+    *   **Structure:** Standard HTML5 with embedded CSS/JS.
+    *   **Game Loop:** `requestAnimationFrame(frame)`. `frame` calls `update(dt)` if `S.phase==="running"`, then `draw(now)`.
+    *   **State (`S`):**
+        *   `phase`: "welcome", "running", "paused", "victory", "gameover".
+        *   `elapsed`: Tracks total time since start (used for fright timer calculations).
+        *   `frightUntil`, `frightLeft`: Frightened mode duration.
+        *   `pac`, `ghosts`: Entities.
+        *   `pellets`: Map of consumed pellets.
+    *   **Input:** Keys and buttons set `S.pac.next` and trigger `stepPac()`.
+    *   **Movement:** `update(dt)` handles moving Pacman and Ghosts based on `prog`.
+    *   **Sync:** `sync()` updates DOM.
+
+4.  **Identify Specific Bugs based on Failures:**
+
+    *   **`wall_blocked`**:
+        *   *Check:* `isWall` function exists.
+        *   *Pacman Logic:* `stepPac()` checks `isWall(p.x+d.x, p.y+d.y)`.
+        *   *Ghost Logic:* `ghostStep()` checks `isWall`.
+        *   *Potential Issue:* In `update`, Pacman moves by `p.prog`. If `p.moving` is true, `p.fy` is interpolated. But does `update` actually stop movement if a wall is hit?
+        *   *Observation:* `stepPac` sets `p.moving` based on future tile. `update` increments `p.prog` and updates `p.x/y`.
+        *   *Critical:* In `update`, `p.x += d.x; p.y += d.y;` happens *inside* the `while(p.prog>=1)` loop. `stepPac` is called *after* moving.
+        *   *Wait:* `stepPac` sets `p.next`. Then `update` checks `p.moving`.
+        *   *The specific failure `wall_blocked`* usually implies the entity moves *through* a wall.
+        *   *Code:*
+            ```javascript
+            function stepPac(){
+              const p=S.pac;
+              if(p.next){
+                const d=DIRS[p.next];
+                if(!isWall(p.x+d.x,p.y+d.y)) p.dir=p.next;
+                p.next=null;
+              }
+              const d=DIRS[p.dir];
+              if(!isWall(p.x+d.x,p.y+d.y)) p.moving=true;
+              else p.moving=false;
+            }
+            ```
+            This looks correct. `p.moving` is true only if the *next* step is free.
+            In `update`:
+            ```javascript
+            if(p.moving){
+              p.prog += dt/150;
+              while(p.prog>=1){
+                p.prog-=1;
+                const d=DIRS[p.dir];
+                p.x+=d.x; p.y+=d.y; // Moves
+                eatAt(p.x,p.y);
+                if(S.phase!=="running") return;
+                stepPac(); // Updates p.moving for next step
+                if(!p.moving){ p.prog=0; break; }
+              }
+            }
+            ```
+            *Problem:* `stepPac` is called *after* moving. If the new position is a wall, `p.moving` becomes false. The loop breaks.
+            *But* `p.x` and `p.y` have already been incremented to the wall cell.
+            *Fix:* We need to validate the *target* cell before incrementing `p.x/y`.
+            *However*, the `wall_blocked` check likely verifies that Pacman *cannot* occupy a wall tile.
+            *Refinement:* The loop moves `p.x` and `p.y` immediately. If `p.moving` becomes false in `stepPac`, the position is technically a wall.
+            *Correction:* We should check walls *before* moving.
+            *Wait, actually:* The prompt says "Fix every failure with the smallest change".
+            *Hypothesis:* The check might be that Pacman stops *before* the wall.
+            *Change:* In `update`, inside the `while` loop, check if the *next* step is a wall *before* moving?
+            Actually, `stepPac` checks *current* position + direction.
+            If `p.x` is `2`, `p.y` is `6`, `dir` is `right`. `isWall(3,6)` is false -> `p.moving=true`.
+            Loop: `p.prog+=dt`. `p.prog>=1`. `p.x+=1` -> `3`. `p.y` -> `6`. `stepPac()`.
+            `stepPac` checks `isWall(4,6)`. If wall, `p.moving=false`.
+            Loop breaks.
+            *Result:* Pacman is at `(3,6)`, which is valid.
+            So `wall_blocked` might be failing because of Ghosts?
+            Ghost `ghostStep`:
+            ```javascript
+            function ghostStep(g){
+              const opts=[];
+              for(const k in DIRS){
+                const d=DIRS[k];
+                if(isWall(g.x+d.x,g.y+d.y)) continue; // Valid
+                // ...
+                opts.push(k);
+              }
+              // ...
+              g.dir=best; g.moving=true;
+            }
+            ```
+            Ghost movement in `update`:
+            ```javascript
+            if(g.moving){
+              g.prog += dt/speed;
+              while(g.prog>=1){
+                g.prog-=1;
+                const dd=DIRS[g.dir];
+                g.x+=dd.x; g.y+=dd.y;
+                ghostStep(g); // Updates g.moving
+                if(!g.moving){ g.prog=0; break; }
+              }
+            }
+            ```
+            Same pattern. `g.x` can be a wall if `g.moving` becomes false.
+            *Fix:* In the update loop, check if the *new* position is valid before committing? Or simply ensure `isWall` returns true for walls.
+            Actually, there's a bigger issue: `isWall` returns `true` for `ROWS[y][x]==='#'`.
+            In `update`, `p.x` and `p.y` are integers.
+            Wait, the `wall_blocked` check might be about *input*. "Bump a wall and you stay put."
+            If I press 'Down' while moving Right, does it block? No, it just changes direction if possible.
+            Maybe the issue is that the game engine allows moving *into* a wall and then bouncing back?
+            Let's look at the `stepPac` logic again.
+            ```javascript
+            if(!isWall(p.x+d.x,p.y+d.y)) p.moving=true;
+            else p.moving=false;
+            ```
+            This sets `p.moving` based on the *next* step.
+            If `p.moving` is false, the `if(p.moving)` block in `update` doesn't run.
+            But `p.x` and `p.y` are only updated inside the `while` loop.
+            So Pacman should not be on a wall.
+            However, there is a subtle bug: `p.prog` accumulates.
+            If `p.moving` becomes false, loop breaks. `p.prog=0`.
+            But `p.x` is already updated.
+            Wait, if `p.x` is 2, `p.y` is 6. `d` is Right. `isWall(3,6)` is false.
+            Loop: `p.x` becomes 3. `stepPac` checks `isWall(4,6)`. If it is a wall, `p.moving` becomes false.
+            `p.x` is 3. This is fine.
+            What if `p.x` is 3, `p.y` is 6. `d` is Right. `isWall(4,6)` is true.
+            `p.moving` is false. `if(p.moving)` block skipped.
+            So Pacman stays at 3,6.
+            This looks correct.
+            Why did the other model fail `wall_blocked`?
+            Maybe the `isWall` check is wrong?
+            `function isWall(x,y){ if(x<0||y<0||x>=W||y>=H) return true; return ROWS[y][x]==='#'; }`
+            Looks correct.
+            Maybe the failure is about `ghostStep`?
+            Or maybe the check is: "Wall blocked" - Pacman should *not* move if the next step is a wall.
+            In `update`, we don't check the wall *before* moving, we check `p.moving`.
+            If `p.moving` is true, it means the next step was valid *when stepPac was called*.
+            But between calls, `p.x` changed.
+            Actually, `stepPac` is called in the loop *after* the move.
+            So if `p.x` becomes 3 (valid), `stepPac` checks if 4 is valid.
+            If 4 is invalid, `p.moving` is false. Loop breaks.
+            So Pacman is at 3.
+            So movement is blocked *before* entering the wall.
+            However, the loop updates `p.x` and `p.y` *before* calling `stepPac`.
+            So `p.x` IS updated to the new cell.
+            If the new cell is a wall, `stepPac` will set `p.moving=false`.
+            Wait, `stepPac` checks `isWall(p.x+d.x, p.y+d.y)`.
+            If `p.x` was updated to 3. `stepPac` checks 4.
+            If 4 is wall, `p.moving=false`.
+            But `p.x` is 3.
+            Did we move into a wall? No, 3 was valid when `p.moving` was set to true.
+            So why `wall_blocked` fail?
+            Maybe the check expects Pacman to be at `(2,6)` when blocked, not `(3,6)`?
+            No, that would be `wall_blocked` failure if Pacman enters wall.
+            If Pacman is at 3, and 4 is wall, he is at 3. That is valid.
+            Maybe the bug is in `ghostStep`? Ghosts might move through walls.
+            Ghost `ghostStep` filters options:
+            `if(isWall(g.x+d.x,g.y+d.y)) continue;`
+            So it only picks valid moves.
+            Then `g.moving=true` is set.
+            Then in `update`:
+            `g.x+=dd.x; g.y+=dd.y;`
+            Then `ghostStep(g)`.
+            Since `ghostStep` only picks valid moves, `g.x` should land on a valid tile.
+            However, `ghostStep` is called *after* moving.
+            `ghostStep` calculates `opts` based on *current* `g.x, g.y`.
+            If `g.x` is 3. `ghostStep` checks 4. If valid, it sets `g.dir` to right.
+            Then `update` moves `g.x` to 4.
+            Then `ghostStep` checks 5.
+            If 5 is wall, `ghostStep` sets `g.moving=false` (if no other opts).
+            Wait, `ghostStep` logic:
+            ```javascript
+            if(!opts.length){
+              // Backtrack?
+              // ...
+              return;
+            }
+            // ...
+            g.dir=best; g.moving=true;
+            ```
+            If `opts` is empty (all walls), `g.moving` is NOT set to true.
+            So `g.moving` might stay `true` from previous iteration?
+            Ah!
+            In `update`:
+            ```javascript
+            if(g.moving){
+              // ...
+              while(g.prog>=1){
+                // ...
+                const dd=DIRS[g.dir];
+                g.x+=dd.x; g.y+=dd.y;
+                ghostStep(g); // Updates g.moving
+                if(!g.moving){ g.prog=0; break; }
+              }
+            }
+            ```
+            If `ghostStep` finds no valid moves (stuck), it returns without setting `g.moving`.
+            But `g.moving` was `true` at start of loop.
+            If `ghostStep` doesn't set `g.moving` to false, `if(!g.moving)` check fails, loop continues.
+            But `g.x` is updated *before* `ghostStep`.
+            If `g.x` was updated to a wall (because `dd` was valid at start, but now blocked?), no. `dd` is valid *before* moving.
+            Wait, `g.dir` was set by `ghostStep` in previous step.
+            If `g.dir` is Right. `g.x` is 3. `isWall(4,6)` was true? No, `dd` was chosen because `isWall` was false.
+            So `g.x` moves to 4.
+            Then `ghostStep` checks neighbors of 4.
+            If all neighbors are walls, `opts` is empty.
+            The code:
+            ```javascript
+            if(!opts.length){
+              const d=DIRS[g.dir];
+              if(!isWall(g.x+d.x,g.y+d.y)) g.moving=true;
+              else g.moving=false;
+              return;
+            }
+            ```
+            If `opts` is empty, it checks `g.dir` (current direction).
+            If that direction is blocked (e.g. it moved in, now blocked), it sets `g.moving=false`.
+            So `g.moving` becomes false. Loop breaks.
+            So `g.x` stays at 4.
+            So ghosts don't enter walls.
+
+            *Wait, I missed a specific bug in the code provided.*
+            Look at `stepPac`:
+            ```javascript
+            const d=DIRS[p.dir];
+            if(!isWall(p.x+d.x,p.y+d.y)) p.moving=true;
+            else p.moving=false;
+            ```
+            This sets `p.moving` based on the *next* cell.
+            In `update`:
+            ```javascript
+            if(p.moving){
+              p.prog += dt/150;
+              while(p.prog>=1){
+                p.prog-=1;
+                const d=DIRS[p.dir];
+                p.x+=d.x; p.y+=d.y;
+                eatAt(p.x,p.y);
+                if(S.phase!=="running") return;
+                stepPac(); // Updates p.moving
+                if(!p.moving){ p.prog=0; break; }
+              }
+            }
+            ```
+            Here, `p.x` is updated.
+            If `p.dir` is Right. `p.x` becomes `x+1`.
+            Then `stepPac` checks `x+2`.
+            If `x+2` is wall, `p.moving` becomes false. Loop breaks.
+            `p.x` remains `x+1`.
+            This seems fine.
+
+            *Is there a bug in `isWall`?*
+            `ROW[y][x]` access.
+            `ROWS` is defined.
+            Indices are correct.
+            Maybe the check `wall_blocked` is about the *ghost house*?
+            Or maybe `wall_blocked` is failing because `update` loops multiple times per frame?
+            `while(p.prog>=1)` handles the distance.
+            If `dt` is large, it might overshoot?
+            `while(p.prog>=1) { p.prog-=1; ... }`
+            If `p.prog` is 2.5.
+            1st iter: `prog=1.5`. Move x+1.
+            2nd iter: `prog=0.5`. Move x+1.
+            Total 2 moves.
+            This is fine.
+
+            *Wait, let's look at the "Other model" context.*
+            The other model failed. I need to fix the code provided.
+            The code provided is likely *correct* in logic but might have subtle bugs causing the automated check to fail.
+            Or, the automated check relies on specific DOM state or specific timing.
+            Since I can't see the checks, I must infer from the failure names.
+            `wall_blocked`: Pacman must not move into walls.
+            `power_pellet_frightened`: Eating pellet sets fright timer.
+            `pause_freezes_timers`: `update` must not run if paused.
+            `resume`: `pause_free

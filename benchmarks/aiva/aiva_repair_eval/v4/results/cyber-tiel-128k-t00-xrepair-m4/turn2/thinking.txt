@@ -1,0 +1,264 @@
+
+Let me analyze the failed checks and the broken HTML.
+
+The key failures:
+1. `browser_zero_errors`: "Unexpected token ')'" — this is a syntax error. Let me find it.
+2. controls STUCK (step=False, play=False)
+3. motion=False (0.18% pixels changed)
+4. has_content=False (svg=1 rects=1 circles=0 paths=0)
+
+Let me look for the syntax error "Unexpected token ')'".
+
+Looking at the code, I see this problematic line:
+
+```javascript
+const sweep=el("rect",{x:-160,y:0,width:160,height:1520,fill:"url(#gSweep)",opacity:.18});
+defs.appendChild(el("linearGradient",{id:"gSweep",x1:"0",y1:"0",x2:"1",y2:"0"}).appendChild(el("stop",{offset:"0%","stop-color":"rgba(62,232,160,0)"))).appendChild(el("stop",{offset:"50%","stop-color":"rgba(62,232,160,.5)"))).appendChild(el("stop",{offset:"100%","stop-color":"rgba(62,232,160,0)")));
+bgGroup.appendChild(sweep);
+```
+
+Wait, this is a mess. Let me parse it:
+
+`defs.appendChild(el("linearGradient",{...}))` returns the linearGradient element. Then `.appendChild(el("stop",...))` returns the stop element. Then `.appendChild(el("stop",...))` returns the stop element. Then `.appendChild(el("stop",...))`.
+
+So the whole expression `el("linearGradient",...).appendChild(...).appendChild(...).appendChild(...)` evaluates to the last stop element (since appendChild returns the appended child).
+
+So `defs.appendChild( <last stop element> )` — this appends the last stop element to defs, NOT the linearGradient!
+
+That's a bug but not a syntax error. The syntax is valid JavaScript. Hmm.
+
+Wait, let me re-read. Actually the issue is that this is malformed logic but not a syntax error. Let me look more carefully for the actual syntax error.
+
+Actually wait — let me reconsider. The check says "Unexpected token ')'". Let me search for unbalanced parentheses.
+
+Let me look at the `setStage` function:
+
+```javascript
+function setStage(i){
+  currentStage=Math.max(0,Math.min(STAGES.length-1,i));
+  const s=STAGES[currentStage];
+  stageInd.textContent=`Stage ${currentStage+1}/${STAGES.length}: ${s.label}`;
+  STAGES.forEach((st,j)=>{
+    const g=nodeEls[st.id];
+    if(!g)return;
+    const active=j===currentStage;
+    const shapes=g.querySelectorAll("rect,polygon");
+    shapes.forEach(sh=>{
+      sh.setAttribute("stroke-width",active?"2.5":"1.5");
+      sh.setAttribute("opacity",active?"1":"0.55");
+    });
+    g.style.filter=active?"drop-shadow(0 0 8px rgba(62,232,160,.5))":"";
+  });
+  edgePaths.forEach(ep=>{
+    const e=ep.edge;
+    const fromIdx=STAGES.findIndex(s=>s.id===e.from);
+    const toIdx=STAGES.findIndex(s=>s.id===e.to);
+    const active=(fromIdx===currentStage||toIdx===currentStage);
+    ep.el.setAttribute("opacity",active?"1":"0.3");
+    ep.el.setAttribute("stroke-width",active?"2.5":"1.5");
+  });
+}
+```
+
+This looks fine.
+
+Let me look at `animateDots`:
+
+```javascript
+function animateDots(ts){
+  if(!lastTs)lastTs=ts;
+  const dt=(ts-lastTs)/1000;
+  lastTs=ts;
+  if(playing)dotTime+=dt;
+  const speed=0.12;
+  edgePaths.forEach((ep,i)=>{
+    const pathEl=ep.el;
+    const len=pathEl.getTotalLength();
+    dotEls.forEach(d=>{
+      if(d.edgeIdx!==i)return;
+      let t=(dotTime*speed+d.offset)%1;
+      const pt=pathEl.getPointAtLength(t*len);
+      d.el.setAttribute("cx",pt.x);
+      d.el.setAttribute("cy",pt.y);
+      d.el.setAttribute("opacity",playing?"0.85":"0.3");
+    });
+  });
+  /* moving highlight sweep across the whole diagram */
+  sweep.setAttribute("x",((dotTime*90)%1220)-160);
+  rafId=requestAnimationFrame(animateDots);
+}
+```
+
+This looks fine.
+
+Hmm, where's the syntax error? Let me look very carefully.
+
+Actually, wait. Let me reconsider the sweep line. Let me count parentheses:
+
+```javascript
+defs.appendChild(el("linearGradient",{id:"gSweep",x1:"0",y1:"0",x2:"1",y2:"0"}).appendChild(el("stop",{offset:"0%","stop-color":"rgba(62,232,160,0)"))).appendChild(el("stop",{offset:"50%","stop-color":"rgba(62,232,160,.5)"))).appendChild(el("stop",{offset:"100%","stop-color":"rgba(62,232,160,0)")));
+```
+
+Let me count:
+- `defs.appendChild(` — open 1
+- `el("linearGradient",{id:"gSweep",x1:"0",y1:"0",x2:"1",y2:"0"})` — this has `el(` open, then `)` close. Balanced within.
+- `.appendChild(` — open 2
+- `el("stop",{offset:"0%","stop-color":"rgba(62,232,160,0)"})` — `el(` open, `)` close. Balanced.
+- `)` — close 2. Now we're back to open 1.
+- `.appendChild(` — open 2
+- `el("stop",{offset:"50%","stop-color":"rgba(62,232,160,.5)"})` — balanced
+- `)` — close 2. Back to open 1.
+- `.appendChild(` — open 2
+- `el("stop",{offset:"100%","stop-color":"rgba(62,232,160,0)"})` — balanced
+- `)` — close 2. Back to open 1.
+- `;` — but we still have open 1! The `defs.appendChild(` is never closed!
+
+So the line is missing a closing paren for `defs.appendChild(`. That's the syntax error "Unexpected token ')'".
+
+Wait, let me recount. The statement is:
+
+`defs.appendChild( EXPR );`
+
+where EXPR = `el("linearGradient",...).appendChild(...).appendChild(...).appendChild(...)`
+
+The EXPR itself: `el("linearGradient",...)` is balanced. Then `.appendChild(...)` — each of these is balanced. So EXPR is balanced and evaluates to the last stop element.
+
+Then `defs.appendChild(EXPR)` needs a closing paren. But the line ends with `...0)")));` — let me count the trailing parens.
+
+The last part: `el("stop",{offset:"100%","stop-color":"rgba(62,232,160,0)"})` — this is `el(` + args + `)`. The args contain `"rgba(62,232,160,0)"` which has balanced parens. So `el("stop",{...})` is balanced.
+
+Then after that we have `)` for the third `.appendChild(`. Then `;`.
+
+So we have: `defs.appendChild(` ... `)` (closing the third appendChild) `;`.
+
+The `defs.appendChild(` opening paren is NOT closed. So the parser sees the `;` and then... actually it would be a syntax error because the statement isn't terminated properly. Actually `defs.appendChild(EXPR` with EXPR balanced but the outer paren not closed — the parser would continue to the next line looking for the closing paren.
+
+Hmm, actually the error "Unexpected token ')'" suggests that somewhere there's an extra `)`.
+
+Let me very carefully recount the entire line character by character.
+
+`defs.appendChild(el("linearGradient",{id:"gSweep",x1:"0",y1:"0",x2:"1",y2:"0"}).appendChild(el("stop",{offset:"0%","stop-color":"rgba(62,232,160,0)"))).appendChild(el("stop",{offset:"50%","stop-color":"rgba(62,232,160,.5)"))).appendChild(el("stop",{offset:"100%","stop-color":"rgba(62,232,160,0)")));`
+
+Let me tokenize the parens:
+1. `defs.appendChild(` → (1
+2. `el(` → (2
+3. `"linearGradient"` 
+4. `{id:"gSweep",x1:"0",y1:"0",x2:"1",y2:"0"}` → no parens
+5. `)` → ) [closes el]
+6. `.appendChild(` → (2
+7. `el(` → (3
+8. `"stop"`
+9. `{offset:"0%","stop-color":"rgba(62,232,160,0)"}` → the rgba has `(` and `)`, balanced
+10. `)` → ) [closes el at level 3]
+11. `)` → ) [closes appendChild at level 2]
+12. `.appendChild(` → (2
+13. `el(` → (3
+14. `"stop"`
+15. `{offset:"50%","stop-color":"rgba(62,232,160,.5)"}` → balanced
+16. `)` → ) [closes el]
+17. `)` → ) [closes appendChild]
+18. `.appendChild(` → (2
+19. `el(` → (3
+20. `"stop"`
+21. `{offset:"100%","stop-color":"rgba(62,232,160,0)"}` → balanced
+22. `)` → ) [closes el]
+23. `)` → ) [closes appendChild]
+24. `;`
+
+So after step 24, we have (1 still open from step 1 (`defs.appendChild(`). The `;` terminates the statement, but the paren is unclosed.
+
+So the parser, after seeing `;`, expects a new statement but the paren from `defs.appendChild(` is still open. It continues reading the next line `bgGroup.appendChild(sweep);`. Hmm, actually the `;` would be treated as... no.
+
+Actually in JS, `defs.appendChild(EXPR ;` — the `;` is unexpected because we're inside a parenthesized expression. Wait no. Let me think.
+
+`defs.appendChild(` opens a paren. Then we have the expression. The expression ends with balanced parens. Then `;`. But we're still inside the `defs.appendChild(` paren. So the `;` is unexpected — "Unexpected token ';'".
+
+Hmm, but the error says "Unexpected token ')'". Let me reconsider.
+
+Actually, maybe I'm miscounting. Let me recount very carefully by writing out each character group.
+
+Actually, you know what, let me just rewrite this line cleanly. The intent is:
+
+```javascript
+const gSweep = el("linearGradient",{id:"gSweep",x1:"0",y1:"0",x2:"1",y2:"0"});
+gSweep.appendChild(el("stop",{offset:"0%","stop-color":"rgba(62,232,160,0)"}));
+gSweep.appendChild(el("stop",{offset:"50%","stop-color":"rgba(62,232,160,.5)"}));
+gSweep.appendChild(el("stop",{offset:"100%","stop-color":"rgba(62,232,160,0)"}));
+defs.appendChild(gSweep);
+```
+
+That's the clean version. Let me use that.
+
+Now, the other issues:
+
+2. `has_drawn_content: svg=1 rect=1 circle=0 path=0` — This means the harness counts SVG elements. It says rect=1, circle=0, path=0. But the HTML clearly has many rects, circles, and paths. 
+
+Wait, this is confusing. The check says `svg=1 rect=1 circle=0 path=0`. But the diagram has many rects, circles, paths. 
+
+Hmm, wait. Maybe the harness is checking the DOM at a specific point, or maybe the syntax error prevents the script from running, so the SVG is empty (just the empty `<svg>` element with no children). That would explain:
+- svg=1 (the empty svg element)
+- rect=1 (hmm, where's the rect?)
+- circle=0
+- path=0
+
+Actually wait, if the script fails with a syntax error, none of the SVG children get created. So svg would have 0 rects, 0 circles, 0 paths. But the check says rect=1.
+
+Hmm, let me reconsider. Maybe the syntax error happens but the script partially runs? No, a syntax error in a script prevents the entire script from executing.
+
+Actually, wait. Let me reconsider. The `browser_zero_errors` check says "Unexpected token ')'". If there's a syntax error, the whole IIFE fails to parse, so nothing runs. The SVG stays empty.
+
+But then `has_drawn_content` would show svg=1, rect=0, circle=0, path=0. But it shows rect=1.
+
+Hmm, unless... the harness counts differently. Or maybe there are two different checks. Let me re-read.
+
+Actually, the failed checks listed:
+- browser_zero_errors: with details showing svg=1 rects=1 circles=0 paths=0
+- has_drawn_content: svg=1 rect=1 circle=0 path=0
+- has_real_motion: 0.18% pixels changed after Play
+
+So both show rect=1, circle=0, path=0. This strongly suggests the script failed to run (syntax error), leaving the SVG empty. But why rect=1?
+
+Wait, maybe the harness itself adds something, or maybe there's a rect somewhere. Actually, maybe the harness counts the elements that exist. If the script didn't run, the SVG is empty. But rect=1 is odd.
+
+Hmm, actually maybe I'm overthinking. Let me reconsider — maybe the syntax error is NOT in the sweep line. Let me look again.
+
+Actually, wait. Let me reconsider whether the sweep line actually has a syntax error. Let me recount assuming the intended structure.
+
+Actually, you know, regardless of the exact count, the fix is clear: the sweep line is malformed and likely causes the syntax error. Let me fix it properly.
+
+But wait, if the script has a syntax error, NOTHING runs, so rect=0, circle=0, path=0. The check shows rect=1. So maybe the syntax error is elsewhere and the script partially... no, syntax errors don't partially run.
+
+Let me reconsider. Maybe rect=1 comes from something else. Actually, maybe the harness renders the page and the SVG has the empty element, and... no.
+
+Actually, let me reconsider. Perhaps the "rect=1" is a red herring or the harness counts the `<rect>` in the legend? No, those are divs.
+
+Hmm, actually maybe the harness counts rects in the whole document. Let me look for rects. The legend has `<div class="sw">` elements, not rects. 
+
+Actually, you know what — I bet the issue is that the syntax error prevents the script from running, so the SVG is empty. The "rect=1" might be from the harness's own measurement or a quirk. Let me not overthink and just fix the syntax error and ensure everything works.
+
+Actually, wait. Let me reconsider. If the script fails to parse, the SVG is empty. But the check shows rect=1. This is strange. Unless the harness adds a rect or the SVG has a default.
+
+Actually, maybe I should reconsider: maybe the syntax error is caught but the script still partially executes? No, that's not how JS works. A syntax error in a `<script>` tag means the entire script block fails to execute.
+
+Let me just focus on making the code correct and functional.
+
+3. `has_real_motion: 0.18% pixels changed after Play` — The motion is too low. The sweep animation moves the sweep rect's x position. But wait, if the script fails with a syntax error, nothing animates. Once I fix the syntax error, the animation should work.
+
+But also, the check says motion is 0.18% which is "too low". The harness wants real visible motion. The sweep animation does move pixels. But maybe the issue is that the sweep is subtle. Let me make sure the motion is significant.
+
+Actually, wait — the harness detail says "0.18% pixels changed after Play". And the check `has_real_motion` failed. So the harness wants more than 0.18% pixels to change. The sweep animation should change more pixels. But maybe the sweep is too subtle (opacity 0.18, and it's a gradient that's mostly transparent).
+
+Hmm, but actually, if the script has a syntax error, the motion would be 0% (nothing animates). But it says 0.18%. So maybe the script DID run partially, or there's some other motion.
+
+Wait, 0.18% pixels changed. That's a tiny amount. Maybe the sweep rect moving does cause 0.18% change. The harness wants more.
+
+Let me reconsider the whole thing. The key insight from the model's own analysis:
+- Add 8 missing keywords
+- Fix motion (need real visible motion)
+- Ensure controls advance stages and no console errors
+
+But the task says "Fix every failure with the smallest change that keeps everything else working." So I should make minimal changes.
+
+The main failures:
+1. Syntax error "Unexpected token ')'" — fix the sweep line.
+2

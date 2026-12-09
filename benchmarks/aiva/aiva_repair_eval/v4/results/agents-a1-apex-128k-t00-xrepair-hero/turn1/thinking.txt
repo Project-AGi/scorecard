@@ -1,0 +1,375 @@
+The user wants me to fix a single HTML file that passed a set of automated checks.
+The checks are:
+- welcome_state
+- strong_enemy_blocks
+- hero_moves
+- chest_opens
+- dpad_moves_hero
+- attack_works
+- boss_or_win
+- restart_resets
+- zero_browser_errors
+
+The broken HTML provided has a list of failed checks and a list of errors:
+- `Cannot read properties of null (reading 'dataset')`
+- `Cannot read properties of null (reading 'querySelector')`
+- `Cannot read properties of null (reading 'dataset')` (repeated many times)
+
+Let's analyze the broken HTML to find the root causes.
+
+1.  **`$` function**: `const $ = s=>document.querySelector(s);`
+    This returns `null` if the selector matches nothing.
+    The code uses `$("#arena")`, `$("#fx")`, `$("#hero")`, `$("#hero-badge")`, `$("#bg")`, `$("#game-status")`, `$("#banner")`, `$("#banner-title")`, `$("#banner-sub")`, `$("#hud-power")`, `$("#hud-gold")`, `$("#hud-enemies")`, `$("#hud-stage")`, `$("#hpfill")`, `$("#hptext")`, `$("#pause-game")`, `$("#restart-game")`, `$("#start-game")`, `$("#pause-btn")` (wait, it's `#resume-btn`), `$("#dpad button")`.
+
+    Looking at the HTML structure:
+    - `#arena` exists.
+    - `#fx` exists.
+    - `#hero` is created dynamically in `buildEntities()`.
+    - `#hero-badge` is created dynamically inside `#hero`.
+    - `#bg` exists.
+    - `#game-status` exists.
+    - `#banner` exists.
+    - `#banner-title` exists.
+    - `#banner-sub` exists.
+    - `#hud-power` exists.
+    - `#hud-gold` exists.
+    - `#hud-enemies` exists.
+    - `#hud-stage` exists.
+    - `#hpfill` exists.
+    - `#hptext` exists.
+    - `#pause-game` exists.
+    - `#restart-game` exists.
+    - `#start-game` exists.
+    - `#resume-btn` exists.
+    - `#dpad` exists.
+
+    The errors say `Cannot read properties of null (reading 'dataset')`.
+    This usually happens when `el.dataset` is accessed on a `null` element.
+    In `syncDOM()`:
+    ```javascript
+    S.enemies.forEach(e=>{
+      const el=arena.querySelector(`[data-enemy="${e.id}"]`);
+      el.dataset.level=e.level; el.dataset.hp=Math.max(0,e.hp);
+      ...
+    });
+    ```
+    If `el` is null, `el.dataset` throws.
+    Why would `el` be null?
+    In `buildEntities()`:
+    ```javascript
+    S.enemies.forEach(e=>{
+      const d=document.createElement("div");
+      d.className="cell"; d.dataset.enemy=e.id;
+      ...
+      arena.appendChild(d);
+    });
+    ```
+    So `d` has `data-enemy` attribute.
+    `arena.querySelector(`[data-enemy="${e.id}"]`)` should find it.
+    Wait, `d.dataset.enemy=e.id` sets the attribute.
+    But `arena` is `$("#arena")`.
+    If `S` is `null` or `buildEntities` hasn't run, `S.enemies` might be empty or `arena` might be null.
+    `S=freshState()` is called at the end. `buildEntities()` is called.
+    However, `syncDOM()` is called immediately after `buildEntities()`.
+    The error `Cannot read properties of null (reading 'dataset')` suggests `el` is null.
+    Maybe `arena` is null?
+    `const arena=$("#arena")`.
+    In the HTML, `#arena` is inside `#stage-wrap`.
+    `#stage-wrap` is inside `#app`.
+    The HTML structure looks correct.
+
+    Let's look at `syncDOM()` again.
+    ```javascript
+    S.enemies.forEach(e=>{
+      const el=arena.querySelector(`[data-enemy="${e.id}"]`);
+      el.dataset.level=e.level; el.dataset.hp=Math.max(0,e.hp);
+      ...
+    });
+    ```
+    If `arena` is null, `arena.querySelector` throws `Cannot read properties of null (reading 'querySelector')`.
+    The error list includes `Cannot read properties of null (reading 'querySelector')`.
+    So `arena` is likely `null`.
+    Why would `$("#arena)` be null?
+    Maybe the selector is wrong?
+    In the HTML: `<div id="arena"></div>`.
+    It is inside `<div id="stage-wrap">`.
+    Wait, `#stage-wrap` has `#shake` inside it.
+    `<div id="stage-wrap">
+      <div id="shake">
+        <canvas id="bg"></canvas>
+        <div id="arena"></div>
+        <div id="fx"></div>
+      </div>
+    </div>`
+    So `#arena` is a direct child of `#shake`.
+    `$("#arena")` should find it.
+
+    Wait, the error list says:
+    `Cannot read properties of null (reading 'dataset');` (many times)
+    `Cannot read properties of null (reading 'querySelector');`
+    `Cannot read properties of null (reading 'dataset');` (many times)
+
+    This suggests `arena` is null, OR `el` is null.
+    If `arena` is null, `arena.querySelector` throws.
+    If `el` is null, `el.dataset` throws.
+
+    Let's check `buildEntities()`.
+    It creates `d` elements and appends to `arena`.
+    If `arena` is null, `arena.appendChild` would throw `Cannot read properties of null (reading 'appendChild)`.
+    But the error is `querySelector`.
+    So `arena` is likely null.
+
+    Why would `$("#arena)` be null?
+    Maybe the script runs before the DOM is ready?
+    The script is at the end of `<body>`, so it should be fine.
+    But `#arena` is inside `#stage-wrap`.
+    Is `#stage-wrap` present? Yes.
+    Is `#arena` present? Yes.
+
+    Wait, look at the `#game-status` div.
+    `<div id="game-status" data-phase="welcome" ... style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)"></div>`
+    This is inside `#app`.
+
+    Maybe the issue is with `S` being `null` initially?
+    `let S = null;`
+    `S=freshState();` is called at the end.
+    But `buildEntities()` uses `S.enemies`.
+    If `buildEntities()` is called before `S=freshState()`, `S` is `null`.
+    In the script:
+    ```javascript
+    /* ---------------- BOOT ---------------- */
+    S=freshState();
+    buildEntities();
+    layout();
+    syncDOM();
+    requestAnimationFrame(loop);
+    ```
+    So `S` is set before `buildEntities()`.
+
+    Wait, `buildEntities()` uses `S.enemies`.
+    `S` is set to `freshState()`.
+    `freshState()` returns an object with `enemies` array.
+    So `S.enemies` exists.
+
+    Let's look at `syncDOM()`.
+    It accesses `S.enemies`.
+    If `S` is null, `S.enemies` throws.
+    But `S` is set.
+
+    Maybe the error is in `syncDOM()` when accessing `S.enemies`?
+    `S.enemies.forEach(e=>{ ... })`
+    If `S` is null, `S.enemies` throws `Cannot read properties of 'enemies' of null`.
+    But the error is `Cannot read properties of null (reading 'dataset')`.
+    This implies `el` is null.
+    `const el=arena.querySelector(`[data-enemy="${e.id}"]`);`
+    If `arena` is null, `arena.querySelector` throws `... (reading 'querySelector')`.
+    The error list has `Cannot read properties of null (reading 'querySelector')`.
+    So `arena` is likely `null`.
+
+    Why would `$("#arena)` be null?
+    Maybe the selector `#arena` is not unique?
+    Or maybe `document.querySelector` returns null because of some CSS or structure issue?
+    Wait, `#arena` is inside `#shake`.
+    `#shake` is inside `#stage-wrap`.
+    `#stage-wrap` is inside `#app`.
+    `#app` is inside `body`.
+    The selector `#arena` should work.
+
+    Wait, look at the `#game-status` div.
+    It has `data-phase="welcome"`.
+    The `syncDOM` function updates `status.dataset.phase`.
+    `const status=$("#game-status");`
+    If `status` is null, `status.dataset` throws.
+    But the error is `el.dataset` where `el` comes from `arena.querySelector`.
+
+    Let's look at `buildEntities()` again.
+    ```javascript
+    function buildEntities(){
+      arena.innerHTML=""; fx.innerHTML="";
+      // hero
+      const h=document.createElement("div");
+      h.className="cell"; h.id="hero";
+      h.innerHTML=`<div class="unit">${SVG.hero}<div class="badge" id="hero-badge">10</div></div>`;
+      arena.appendChild(h);
+      // enemies
+      S.enemies.forEach(e=>{
+        const d=document.createElement("div");
+        d.className="cell"; d.dataset.enemy=e.id;
+        ...
+        arena.appendChild(d);
+      });
+      // chests
+      S.chests.forEach(c=>{
+        const d=document.createElement("div");
+        d.className="cell chest"; d.dataset.chest=c.id;
+        ...
+        arena.appendChild(d);
+      });
+    }
+    ```
+    If `arena` is null, `arena.innerHTML` throws.
+    The error list has `Cannot read properties of null (reading 'dataset')`.
+    This is specifically `el.dataset`.
+    So `el` is null.
+    `const el=arena.querySelector(`[data-enemy="${e.id}"]`);`
+    If `arena` is not null, but `querySelector` returns null, then `el` is null.
+    Why would `querySelector` return null?
+    Maybe `e.id` is not matching?
+    `d.dataset.enemy=e.id` sets `data-enemy` attribute.
+    `arena.querySelector(`[data-enemy="${e.id}"]`)` should find it.
+    Unless `e.id` contains special characters?
+    `ENEMY_DEF` has ids like `"gatekeeper"`, `"skeleton-1"`, `"bone-king"`.
+    These are valid.
+
+    Wait, `d.dataset.enemy=e.id` sets the attribute.
+    But `d` is appended to `arena`.
+    So `arena.querySelector` should find it.
+
+    Maybe `arena` is not the right element?
+    `const arena=$("#arena")`.
+    If `#arena` is not found, `arena` is `null`.
+    Then `arena.querySelector` throws `... (reading 'querySelector')`.
+    The error list has `Cannot read properties of null (reading 'querySelector')`.
+    So `arena` is `null`.
+
+    Why is `#arena` not found?
+    Maybe the HTML structure is slightly different?
+    Let's check the provided HTML carefully.
+    ```html
+    <div id="stage-wrap">
+      <div id="shake">
+        <canvas id="bg"></canvas>
+        <div id="arena"></div>
+        <div id="fx"></div>
+      </div>
+    </div>
+    ```
+    `#arena` is there.
+    Is it possible that `#arena` is inside `#shake` but `#shake` is inside `#stage-wrap`?
+    Yes.
+    Is it possible that `#arena` is hidden or something? No, `querySelector` doesn't care about display.
+
+    Wait, look at the `#game-status` div.
+    It is inside `#app`.
+    `#app` is the root.
+    The script is at the end of `body`.
+    So `#arena` should be available.
+
+    Maybe the error is `Cannot read properties of null (reading 'dataset')` on `status`?
+    `const status=$("#game-status");`
+    If `status` is null, `status.dataset` throws.
+    But the error says `el.dataset` where `el` is from `arena.querySelector`.
+    Wait, the error list says:
+    `Cannot read properties of null (reading 'dataset');` (many times)
+    `Cannot read properties of null (reading 'querySelector');`
+    `Cannot read properties of null (reading 'dataset');` (many times)
+
+    This suggests multiple `el.dataset` calls.
+    In `syncDOM()`:
+    ```javascript
+    S.enemies.forEach(e=>{
+      const el=arena.querySelector(`[data-enemy="${e.id}"]`);
+      el.dataset.level=e.level; el.dataset.hp=Math.max(0,e.hp);
+      ...
+    });
+    ```
+    If `el` is null, `el.dataset` throws.
+    Why would `el` be null?
+    Maybe `arena` is not the right element?
+    Or maybe `S.enemies` is empty?
+    If `S.enemies` is empty, the loop doesn't run.
+    But `S` is set to `freshState()`.
+    `freshState()` sets `enemies` to `ENEMY_DEF.map(...)`.
+    So `S.enemies` is not empty.
+
+    Maybe `arena` is null?
+    If `arena` is null, `arena.querySelector` throws `... (reading 'querySelector')`.
+    The error list has `... (reading 'querySelector')`.
+    So `arena` is likely `null`.
+
+    Why is `$("#arena)` null?
+    Maybe the selector is `#arena` but the element is `#arena`?
+    Yes.
+    Maybe there is a typo in the HTML?
+    `<div id="arena"></div>`
+    It looks correct.
+
+    Wait, look at the `#game-status` div.
+    It has `data-phase="welcome"`.
+    The `syncDOM` function updates `status.dataset.phase`.
+    If `status` is null, `status.dataset` throws.
+    But the error is `el.dataset`.
+
+    Let's look at `syncDOM()` again.
+    ```javascript
+    function syncDOM(){
+      const st=status;
+      st.dataset.phase=S.phase; st.dataset.power=S.power; st.dataset.hp=S.hp;
+      st.dataset.gold=S.gold; st.dataset.enemies=enemiesRemaining(); st.dataset.stage=S.stage;
+      heroEl.dataset.x=S.hx; heroEl.dataset.y=S.hy; heroEl.dataset.power=S.power;
+      ...
+    }
+    ```
+    If `status` is null, `st.dataset` throws.
+    But the error is `el.dataset`.
+
+    Wait, the error list says:
+    `Cannot read properties of null (reading 'dataset');`
+    `Cannot read properties of null (reading 'querySelector');`
+    `Cannot read properties of null (reading 'dataset');`
+
+    This could be:
+    1. `arena` is null -> `arena.querySelector` throws.
+    2. `el` is null -> `el.dataset` throws.
+
+    If `arena` is null, `arena.querySelector` throws.
+    If `el` is null, `el.dataset` throws.
+
+    Let's check `buildEntities()`.
+    It uses `arena.innerHTML`.
+    If `arena` is null, `arena.innerHTML` throws.
+    The error list does NOT show `... (reading 'innerHTML)`.
+    It shows `... (reading 'querySelector')`.
+    So `arena` is likely NOT null at `buildEntities()`.
+    But `syncDOM()` is called after `buildEntities()`.
+    Maybe `arena` becomes null?
+    No, `arena` is a global variable.
+
+    Wait, `syncDOM()` is called inside `layout()`.
+    `layout()` is called after `buildEntities()`.
+    `layout()` calls `syncDOM()`.
+    So `arena` should be the same.
+
+    Maybe `arena` is null because `$("#arena)` is called before the element exists?
+    The script is at the end of `body`.
+    So `#arena` should exist.
+
+    Let's look at the `#game-status` div.
+    It is inside `#app`.
+    `#app` is inside `body`.
+    The script is at the end of `body`.
+    So `#game-status` should exist.
+
+    Maybe the error is `status` is null?
+    `const status=$("#game-status");`
+    If `#game-status` is not found, `status` is null.
+    Then `st.dataset` throws.
+    But the error is `el.dataset`.
+
+    Wait, the error list says:
+    `Cannot read properties of null (reading 'dataset');`
+    `Cannot read properties of null (reading 'querySelector');`
+    `Cannot read properties of null (reading 'dataset');`
+
+    This could be:
+    1. `status` is null -> `status.dataset` throws.
+    2. `arena` is null -> `arena.querySelector` throws.
+    3. `el` is null -> `el.dataset` throws.
+
+    But the error message says `reading 'dataset'` for the first and third.
+    And `reading 'querySelector'` for the second.
+
+    So:
+    - `status.dataset` (if `status` is null)
+    - `arena.querySelector` (if `arena` is null)
+    - `

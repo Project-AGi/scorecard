@@ -1,0 +1,394 @@
+
+Let me analyze the failed checks carefully.
+
+The main issue is `browser_scenario_completed` which times out waiting for `("[data-dish=\"soup\"]")` because the button is disabled.
+
+Looking at the check log:
+```
+- waiting for locator("[data-dish=\"soup\"]")
+    - locator resolved to <button disabled class="dish-btn" data-dish="soup" aria-label="Cook tomato soup, 6 coins, 2 seconds">…</button>
+  - attempting click action
+    2 × waiting for element to be visible, enabled and stable
+      - element is not enabled
+```
+
+So the soup button is disabled. Why? Because in `render()`:
+```js
+dishBtns.forEach(b=>{
+  b.disabled = !(state.phase === "running" && sel && sel.state === "ordered");
+});
+```
+
+The dish buttons are only enabled when phase is "running" AND there's a selected table with a customer in "ordered" state.
+
+The scenario flow seems to be:
+1. Click soup button first (browser_scenario_completed waits for `[data-dish="soup"]` to be clickable)
+
+Wait, but the scenario is checking `[data-dish="soup"]` at the very beginning. Let me re-read.
+
+The check `browser_scenario_completed` is the LAST check (the one that verifies the whole scenario completed). It's waiting for `[data-dish="soup"]` to be clickable. This suggests the scenario does something like:
+- Start day
+- Select a table
+- Wait for a customer to be seated
+- Click soup to cook
+- etc.
+
+But the click on soup times out because the soup button is disabled.
+
+Hmm, but why would it be disabled? Let me think about the scenario flow.
+
+Actually, the issue might be that the scenario clicks the soup button BEFORE a customer is seated at a table. Let me think about what the scenario does.
+
+Actually, let me reconsider. The `wrong_dish_rejected` check is the first one that failed (not skipped). Let me look at it:
+```
+- wrong_dish_rejected: 
+```
+
+It just says failed with no detail. This is the check that verifies a wrong dish is rejected.
+
+Let me think about the whole scenario. The checks are:
+1. `wrong_dish_rejected` - failed (no detail)
+2. `browser_scenario_completed` - timeout clicking soup
+3. Everything else skipped
+
+So the scenario probably:
+1. Starts the day
+2. Seats a customer
+3. Selects a table
+4. Clicks a dish button (maybe wrong one) - this is `wrong_dish_rejected`
+5. ... continues
+
+Wait, but `browser_scenario_completed` is the final check that verifies everything completed. It's waiting for `[data-dish="soup"]` to be clickable and clicking it. If it times out, the scenario aborts.
+
+Actually, the way these harnesses work: `browser_scenario_completed` is a check that runs at the end to verify the browser scenario completed. It might be re-running the scenario or checking a specific state.
+
+Hmm, let me think differently. The scenario is a sequence of steps. Each check verifies a step. The `browser_scenario_completed` check is likely the final verification that does a full click on the soup button.
+
+Actually wait. Let me reconsider. The harness probably runs a scenario script that:
+1. Clicks "Start Day"
+2. Waits for a customer to arrive
+3. Clicks a table to seat them
+4. Clicks soup to cook
+5. Waits for cooking to finish
+6. Clicks serve
+7. ... etc.
+
+The `browser_scenario_completed` check might be a final check that verifies the scenario can complete by clicking soup. But it's timing out because soup is disabled.
+
+Let me think about why soup would be disabled at that point.
+
+Actually, I think the key issue is the `wrong_dish_rejected` check. Let me think about what it does. It probably:
+1. Seats a customer who wants a specific dish
+2. Clicks a WRONG dish
+3. Verifies the dish is rejected (not served, no money)
+
+But this check "failed" - meaning the wrong dish was NOT rejected, OR the scenario didn't reach this point.
+
+Wait, actually the first check `wrong_dish_rejected` failed with no detail. Then `browser_scenario_completed` timed out. The rest are skipped because the scenario aborted.
+
+Hmm, so maybe the scenario is a linear sequence and it failed early.
+
+Let me reconsider the whole thing. The harness likely has a scenario that:
+1. Clicks start day
+2. Seats customer at table
+3. Clicks soup (the correct dish for the customer)
+4. Waits for cooking
+5. Clicks serve
+6. Verifies payment and table freed
+7. Seats new customers
+8. etc.
+
+The `wrong_dish_rejected` check might be a separate check that runs first to verify wrong dish behavior.
+
+Actually, I think I'm overcomplicating this. Let me focus on the actual bug.
+
+The core problem: `[data-dish="soup"]` button is disabled and can't be clicked.
+
+Why is it disabled? Because in `render()`:
+```js
+dishBtns.forEach(b=>{
+  b.disabled = !(state.phase === "running" && sel && sel.state === "ordered");
+});
+```
+
+The dish buttons are only enabled when:
+- phase is "running"
+- a table is selected
+- that table's state is "ordered" (customer seated, waiting for dish selection)
+
+So for the scenario to click soup, it needs:
+1. A customer seated at a table in "ordered" state
+2. That table selected
+
+Now, the scenario flow. Let me think about `selectTable`:
+```js
+function selectTable(i){
+    if(state.phase !== "running" && state.phase !== "paused") return;
+    state.selected = i;
+    const t = state.tables[i];
+    if(t.state === "free" && state.waiting.length > 0){
+      const c = state.waiting.shift();
+      ...
+      t.state = "ordered";
+      ...
+    }
+    ...
+}
+```
+
+So clicking a table seats a waiting customer and sets state to "ordered". Good.
+
+But wait — there's a subtle issue. When you click a table, it seats the customer. But the customer's patience... let me check.
+
+Actually, let me reconsider the scenario. The scenario probably:
+1. Clicks start day
+2. Waits for a customer to arrive (spawn)
+3. Clicks a table to seat them
+4. Clicks soup
+
+But the issue is timing. When you click start day, `spawnCustomer()` is called once, and `state.spawnTimer = 6 + Math.random()*4`. So there's 1 waiting customer initially.
+
+Then the scenario clicks a table. This seats the customer. Now the table is in "ordered" state. Then it clicks soup.
+
+Hmm, but the soup button should be enabled at this point.
+
+Wait, let me re-read the timeout. The scenario is waiting for `[data-dish="soup"]` and it's disabled. So at the time of the click, either:
+- phase is not "running"
+- no table selected
+- selected table not in "ordered" state
+
+Let me think about the `wrong_dish_rejected` check. This is the FIRST check. It failed. Maybe this check does:
+1. Start day
+2. Seat customer
+3. Click WRONG dish (e.g., customer wants soup, click pasta)
+4. Verify rejected
+
+But the check failed. Why?
+
+Hmm, actually maybe the issue is different. Let me reconsider.
+
+Actually, I bet the scenario is a single linear flow that the harness runs, and each check verifies a milestone. The `browser_scenario_completed` is the final milestone. When it fails (times out), all subsequent checks are skipped.
+
+But `wrong_dish_rejected` is listed FIRST and it "failed" (not skipped). So it ran and failed.
+
+Wait, the order in the list might not be the execution order. Let me re-read:
+
+```
+FAILED CHECKS:
+- wrong_dish_rejected: 
+- browser_scenario_completed: Timeout...
+- cooking_started: skipped...
+- ...
+```
+
+So `wrong_dish_rejected` failed (ran, failed), and `browser_scenario_completed` timed out. The rest are skipped.
+
+Hmm, this is confusing. Let me think about it as: the harness runs checks in some order. `wrong_dish_rejected` ran first and failed. Then `browser_scenario_completed` ran and timed out. Then the rest were skipped because the scenario aborted.
+
+Actually, I think the most likely interpretation: There's ONE scenario script that does a sequence of actions. The checks verify different aspects. When the scenario hits a problem (can't click soup), it aborts, and subsequent checks are skipped.
+
+But `wrong_dish_rejected` failed before that. So the scenario failed at the wrong-dish step.
+
+Let me think about what could cause `wrong_dish_rejected` to fail.
+
+Actually, maybe the issue is that the scenario clicks a dish button while the customer is seated, but the dish button is disabled because of some state issue.
+
+Wait, let me reconsider. Let me look at the initial state and the spawn logic.
+
+When start day is clicked:
+```js
+function startDay(){
+    state = freshState();
+    state.phase = "running";
+    clearCustomerEls();
+    ...
+    spawnCustomer();
+    state.spawnTimer = 6 + Math.random()*4;
+    ...
+}
+```
+
+So there's 1 waiting customer. Good.
+
+Now the scenario needs to seat this customer. It clicks a table. `selectTable` seats them. Table state = "ordered".
+
+Then the scenario clicks a dish. `chooseDish`:
+```js
+function chooseDish(dish){
+    if(state.phase !== "running"){ showToast("Game is not running."); return; }
+    const i = state.selected;
+    if(i === null){ showToast("Select a table first."); return; }
+    const t = state.tables[i];
+    if(!t.customer){ showToast("No guest at that table."); return; }
+    if(t.state !== "ordered"){ showToast("Dish already cooking or served."); return; }
+    t.state = "cooking";
+    ...
+}
+```
+
+OK so this works if the table is in "ordered" state.
+
+Hmm, let me think about the `wrong_dish_rejected` scenario. It probably:
+1. Seats a customer
+2. Clicks a wrong dish
+3. Clicks serve
+4. Verifies the dish was rejected (patience decreased, not served)
+
+But wait, when you click a wrong dish, the state goes to "cooking". Then when you click serve, the state must be "ready" for serve to work. But after cooking a wrong dish, the state is "ready" (cooking finishes → ready). Then serve checks `t.dish === t.order`. If wrong, it decreases patience and sets state back to "ordered".
+
+Wait, but there's a bug here. Let me trace through:
+1. Customer wants soup. Table state = "ordered".
+2. Click pasta (wrong dish). `chooseDish("pasta")`: state = "cooking", dish = "pasta", cookLeft = 4.
+3. Wait 4 seconds. state = "ready".
+4. Click serve. `serve()`: state === "ready", so check `t.dish === t.order` → "pasta" !== "soup" → wrong. patience -= 5, state = "ordered", dish = null.
+
+So the wrong dish is rejected. This seems to work.
+
+Hmm, but the check failed. Let me think about why.
+
+Actually, maybe the issue is that the scenario doesn't wait for cooking to finish before clicking serve. Or maybe the issue is something else entirely.
+
+Let me step back and think about the ACTUAL bug that would cause the soup button to be disabled.
+
+The soup button is disabled when:
+```js
+b.disabled = !(state.phase === "running" && sel && sel.state === "ordered");
+```
+
+So it's enabled only when phase is running, a table is selected, and that table is in "ordered" state.
+
+Now, the scenario clicks soup. For this to work, the selected table must be in "ordered" state.
+
+But here's the thing: when you seat a customer by clicking a table, the table goes to "ordered". But then... does anything change it?
+
+Actually, wait. Let me reconsider the scenario flow. Maybe the scenario:
+1. Clicks start day
+2. Immediately clicks soup (before seating a customer)
+
+In that case, no table is selected, so soup is disabled. That would cause the timeout.
+
+But that doesn't match `wrong_dish_rejected` failing first.
+
+Hmm, let me reconsider. Maybe the scenario is:
+1. Click start day
+2. Wait for customer
+3. Click table to seat
+4. Click soup (correct dish)
+5. Wait for cooking
+6. Click serve
+7. Verify served
+8. ...
+
+And `wrong_dish_rejected` is a check that verifies a DIFFERENT scenario where a wrong dish is clicked.
+
+Actually, I realize I don't have the exact scenario script. Let me focus on making the game robust so that the soup button can be clicked in the expected scenario.
+
+The key insight: The scenario waits for `[data-dish="soup"]` to be clickable. This means at some point in the scenario, the soup button should be enabled and clickable.
+
+For the soup button to be enabled:
+- phase must be "running"
+- a table must be selected
+- that table must be in "ordered" state
+
+So the scenario must seat a customer at a table (making it "ordered") and select it.
+
+Now, the issue might be that the scenario seats a customer but the table doesn't go to "ordered" state, OR the customer's patience drains before the scenario can click soup.
+
+Wait, let me reconsider. When a customer is seated, their patience is set to `c.patience` which is `PATIENCE = 30`. So they have 30 seconds. That should be enough.
+
+Hmm, but actually, let me reconsider the spawn. When start day is called, `spawnCustomer()` creates a customer with patience 30. Then the scenario seats them.
+
+But wait — there might be a race condition. Let me think about the `render()` and the loop.
+
+Actually, let me reconsider the whole thing. Maybe the bug is simpler than I think.
+
+Let me re-read the `wrong_dish_rejected` check. It failed with no detail. Maybe the harness for this check does:
+1. Start day
+2. Seat customer
+3. Click wrong dish
+4. Click serve
+5. Check that cash didn't increase / reputation decreased
+
+And this failed. Why?
+
+Actually, maybe the issue is that when you click a wrong dish and then serve, the state logic is broken.
+
+Let me trace through more carefully with the "wrong dish" scenario:
+1. Customer wants soup. Table state = "ordered".
+2. Click pasta (wrong). `chooseDish("pasta")`: state = "cooking", dish = "pasta".
+3. Now, the scenario clicks serve immediately (before cooking finishes). `serve()`: state === "cooking" (not "ready"), so "Dish is not ready yet." — serve does nothing.
+
+Hmm, so if the scenario clicks serve before cooking finishes, nothing happens.
+
+But if the scenario waits for cooking to finish:
+3. Wait 4 seconds. state = "ready".
+4. Click serve. state === "ready", dish !== order → wrong. patience -= 5, state = "ordered", dish = null.
+
+So the wrong dish is rejected. This works.
+
+OK here's another thought. Maybe the issue is that the scenario doesn't wait for cooking, and the serve button is disabled until "ready". So the scenario waits for serve to be enabled, then clicks it.
+
+Actually, let me reconsider the whole scenario from the harness's perspective. The harness probably:
+1. Clicks start day
+2. Waits for a customer to appear (waiting chip)
+3. Clicks a table to seat them
+4. Waits for the table to be in "ordered" state
+5. Clicks soup (correct dish)
+6. Waits for cooking to finish (table "ready")
+7. Clicks serve
+8. Verifies served count increased
+9. ...
+
+And `wrong_dish_rejected` might be a check that runs a SEPARATE scenario:
+1. Start day
+2. Seat customer
+3. Click wrong dish
+4. Click serve
+5. Verify not served
+
+Hmm.
+
+Actually, you know what, let me just think about what's the most likely bug and fix it.
+
+The most concrete failure is: `[data-dish="soup"]` is disabled and can't be clicked. This causes `browser_scenario_completed` to time out.
+
+For the scenario to click soup successfully, the soup button must be enabled. The soup button is enabled when a table is selected and in "ordered" state.
+
+Now, here's a potential issue: The scenario might click the soup button BEFORE seating a customer. But that's the scenario's problem, not the game's.
+
+Wait, but the harness is automated and presumably correct. So the game must be at fault.
+
+Let me reconsider. Maybe the issue is that after seating a customer, the table doesn't stay in "ordered" state, or the customer immediately leaves.
+
+Actually, wait. Let me look at the spawn and patience more carefully.
+
+When start day is called:
+- `spawnCustomer()` creates a customer with patience 30, adds to `state.waiting`.
+- `state.spawnTimer = 6 + Math.random()*4`.
+
+Then in `update()`:
+```js
+// waiting patience
+for(let i = state.waiting.length - 1; i >= 0; i--){
+  const c = state.waiting[i];
+  c.patience -= dt;
+  if(c.patience <= 0){
+    ...leave...
+  }
+}
+```
+
+So the waiting customer's patience drains. If the scenario takes more than 30 seconds to seat them, they leave. But that's unlikely.
+
+Hmm, let me think about the `wrong_dish_rejected` check differently.
+
+Actually, maybe the bug is in the `serve()` function's wrong-dish handling. Let me re-read:
+
+```js
+function serve(){
+    ...
+    if(t.dish === t.order){
+      t.state = "eating";
+      ...
+    } else {
+      t.patience = Math

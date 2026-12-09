@@ -1,0 +1,318 @@
+The user wants to fix an HTML file that failed automated checks. The main issue is that the button for cooking "salad" is disabled, and the test is waiting for it to be enabled to click. The error says "Locator.click: Timeout 30000ms exceeded" because the button is disabled.
+
+Let's analyze the problem:
+
+1. The test is trying to click a button with `data-dish="salad"`.
+2. The button is disabled.
+3. The button is disabled based on the condition in `render()`:
+   ```javascript
+   dishBtns.forEach(b=>{
+     b.disabled = !(state.phase === "running" && sel && sel.state === "ordered");
+   });
+   ```
+
+This means the dish buttons are only enabled when:
+- `state.phase === "running"`
+- `sel` (selected table) is not null
+- `sel.state === "ordered"`
+
+The test likely wants to cook a dish for a customer, but the button is disabled because the condition isn't met. Let's trace back:
+
+- The test probably seats a customer first (by clicking a table).
+- After seating, the table state becomes "ordered".
+- Then the test should be able to click a dish button.
+
+But the button is still disabled. Why?
+
+Let's check the `selectTable` function:
+```javascript
+function selectTable(i){
+  if(state.phase !== "running" && state.phase !== "paused") return;
+  state.selected = i;
+  const t = state.tables[i];
+  if(t.state === "free" && state.waiting.length > 0){
+    const c = state.waiting.shift();
+    removeCustomerEl(c.id);
+    t.state = "ordered";
+    t.customer = c;
+    t.order = c.order;
+    t.dish = null;
+    t.cookLeft = 0;
+    t.eatLeft = 0;
+    t.patience = c.patience;
+    c.patience = c.patience; // keep
+    makeTableCustomer(c, i);
+    showToast(`Seated a guest — wants ${DISHES[c.order].name}.`);
+  } else if(t.state === "free"){
+    showToast("No waiting guests right now.");
+  }
+  render();
+}
+```
+
+I notice the function checks if the table is free and there are waiting customers. If so, it sets the table state to "ordered". This seems correct.
+
+However, there's a potential issue with the `sel` variable in the `render` function:
+```javascript
+const sel = state.selected !== null ? state.tables[state.selected] : null;
+```
+
+This should correctly get the selected table.
+
+Let's check if the table's state is actually set to "ordered" after seating. The `selectTable` function sets `t.state = "ordered"`, so that should be fine.
+
+Wait, there's a potential race condition or timing issue. The test might be trying to click the dish button before the `selectTable` function has completed and updated the state. But the test waits for the element to be visible and enabled, so that should be okay.
+
+Another possibility: The test might not be seating a customer first. Let's look at the test name: `wrong_dish_rejected`. This suggests the test is trying to cook a wrong dish. But the button is disabled, so maybe the test is trying to cook a dish without first seating a customer?
+
+Actually, looking at the error message again:
+```
+- waiting for locator("[data-dish=\"salad\"]")
+  - locator resolved to <button disabled class="dish-btn" data-dish="salad" aria-label="Cook garden salad, 7 coins, 3 seconds">…</button>
+```
+
+The button is resolved but disabled. This means the button exists but is disabled. The test is waiting for it to become enabled.
+
+Let's think about the game flow:
+1. Start day.
+2. A customer is waiting.
+3. Click a table to seat the customer.
+4. The table state becomes "ordered".
+5. Dish buttons should become enabled.
+6. Click a dish button to cook.
+
+If step 5 doesn't happen, the buttons remain disabled. Why?
+
+Let's check the condition again:
+```javascript
+b.disabled = !(state.phase === "running" && sel && sel.state === "ordered");
+```
+
+`sel` is the selected table. `sel.state` must be `"ordered"`.
+
+But what is `state.selected`? It's set by `selectTable(i)`. The test probably clicks a table, which calls `selectTable(i)`, which sets `state.selected = i` and then `render()` is called.
+
+So after `selectTable`, `state.selected` should be the table index, and the table state should be `"ordered"`.
+
+Wait, there's a subtle issue: In `selectTable`, after seating a customer, it calls `render()`. But what if the test clicks a dish button *before* `render()` completes? That's unlikely because the click event would be queued.
+
+Another possibility: The test might be clicking a dish button immediately after starting the day, before seating a customer. But the test should know to seat a customer first.
+
+Let's look at the test name again: `wrong_dish_rejected`. This suggests the test is trying to cook a wrong dish. Maybe the test sequence is:
+1. Seat a customer (table becomes "ordered").
+2. Click a dish button (dish starts cooking).
+3. Click another dish button (should be disabled because dish is already cooking).
+4. Or maybe: Click a dish button, then click serve, but serve wrong dish.
+
+Actually, the error is that the button is disabled. So maybe the test is trying to click a dish button when no customer is seated, or when the table is not in "ordered" state.
+
+But the test is specifically waiting for the "salad" button. This suggests the test expects to be able to click it.
+
+Let's check if there's an issue with the `state.selected` not being set correctly. In `selectTable`, it sets `state.selected = i`. But what if the test clicks a table that is not free? Then `selectTable` might not set `state.selected`? Actually, it sets `state.selected = i` at the beginning, regardless of whether a customer is seated. So `state.selected` will be set to the table index even if no customer was seated.
+
+But then if no customer was seated, the table state is still "free", so `sel.state` would be "free", not "ordered". So the dish buttons would be disabled.
+
+Maybe the test is clicking a table that is not free, and then trying to click a dish button. The test should select a free table.
+
+Let's check the test code (not provided). We need to infer from the error.
+
+The error says the button is disabled and waiting for it to become enabled. This implies the test expects the button to become enabled at some point. So the test must be in a scenario where it should be enabled.
+
+Maybe the issue is that after seating a customer, the `sel` variable in `render()` is not pointing to the correct table? Let's check the `render` function:
+
+```javascript
+const sel = state.selected !== null ? state.tables[state.selected] : null;
+```
+
+If `state.selected` is the index of the table, then `state.tables[state.selected]` should be the table object. That seems correct.
+
+But what if `state.selected` is set to a table index, but the table state is not "ordered"? That would happen if the table was not free when `selectTable` was called, or if `selectTable` didn't actually seat a customer.
+
+Let's look at `selectTable` again:
+```javascript
+function selectTable(i){
+  if(state.phase !== "running" && state.phase !== "paused") return;
+  state.selected = i;
+  const t = state.tables[i];
+  if(t.state === "free" && state.waiting.length > 0){
+    // seat customer
+    t.state = "ordered";
+    // ...
+  } else if(t.state === "free"){
+    showToast("No waiting guests right now.");
+  }
+  render();
+}
+```
+
+If the table is not free, it doesn't seat a customer, but it still sets `state.selected = i`. Then `render()` is called, and `sel` is that table, but its state is not "ordered". So dish buttons remain disabled.
+
+Maybe the test is clicking a table that is already occupied? For example, if the test clicks a table that is "cooking" or "ready", then `selectTable` will set `state.selected` to that table, but the table state is not "ordered". Then dish buttons are disabled.
+
+But the test should click a free table.
+
+Alternatively, maybe the issue is that the test is trying to click a dish button before the `render()` call after seating the customer. But that would be a race condition, and the test waits for the element to be enabled, so it should wait until `render()` runs.
+
+Another possibility: The `render()` function might not be updating the `disabled` attribute correctly due to a bug. Let's look at the `render` function for dish buttons:
+
+```javascript
+dishBtns.forEach(b=>{
+  b.disabled = !(state.phase === "running" && sel && sel.state === "ordered");
+});
+```
+
+This is correct.
+
+Wait, there's a potential issue: The `sel` variable is computed as:
+```javascript
+const sel = state.selected !== null ? state.tables[state.selected] : null;
+```
+
+If `state.selected` is `null`, then `sel` is `null`. But if `state.selected` is an index, then `sel` is the table.
+
+But what if `state.selected` is set to an index that is out of bounds? The table indices are 0-3. The test should click a valid table.
+
+Maybe the issue is that after starting the day, the `state` is reset, but the `state.selected` is not reset? Let's check `freshState()`:
+
+```javascript
+function freshState(){
+  return {
+    phase:"welcome", cash:100, day:1, served:0, lost:0, reputation:50,
+    clock:0, selected:null,
+    tables:[0,1,2,3].map(()=>({state:"free", customer:null, order:null, dish:null, cookLeft:0, eatLeft:0, patience:0})),
+    waiting:[], spawnTimer:0
+  };
+}
+```
+
+`selected` is initialized to `null`. So that's fine.
+
+Maybe the issue is that the test is trying to click a dish button *before* the day starts. The `state.phase` would be "welcome", not "running". So dish buttons are disabled.
+
+But the test should start the day first.
+
+Let's think about the test sequence from the error message. The error is from a test named `wrong_dish_rejected`. The description says "Another model wrote a single self-contained HTML file, but it FAILED automated checks." The test is trying to click a button with `data-dish="salad"`. The button is disabled.
+
+Maybe the test is trying to cook a salad for a customer, but the customer's order is not salad. Or maybe the test is trying to cook a salad when no customer is seated.
+
+But the test is waiting for the button to become enabled. This implies the test expects the button to become enabled after some action.
+
+Perhaps the issue is with the `state.selected` not being updated correctly after seating a customer. Let's trace:
+
+1. Test clicks a free table.
+2. `selectTable(i)` is called.
+3. `state.selected = i`.
+4. If the table is free and there are waiting customers, seat the customer.
+5. `t.state = "ordered"`.
+6. `render()` is called.
+7. In `render()`, `sel = state.tables[i]`.
+8. `sel.state` is "ordered".
+9. Dish buttons should be enabled.
+
+This seems correct.
+
+But what if the table is not free? Then `selectTable` doesn't change the table state. But it still sets `state.selected = i`. Then `render()` will set `sel` to that table, but its state is not "ordered". So dish buttons are disabled.
+
+Maybe the test is clicking a table that is not free. For example, if the test clicks a table that already has a customer, `selectTable` will set `state.selected` to that table, but the table state might be "cooking" or "ready". Then dish buttons are disabled.
+
+But the test should click a free table. However, the test might not know which table is free. The test might click a table at random.
+
+But the test is waiting for the button to become enabled, so it expects that after clicking a table, the button will become enabled. If the table is not free, the button won't become enabled. So the test might be clicking the wrong table.
+
+But the error says the button is disabled, and the test is waiting for it to be enabled. This suggests the test is trying to click the button at a time when it should be enabled, but it's not.
+
+Maybe the issue is that the `render()` function is not called after `selectTable`? But it is called at the end of `selectTable`.
+
+Wait, there's a potential issue: The `selectTable` function calls `render()`, but what if the `render()` function is asynchronous or something? No, it's synchronous.
+
+Another thought: Maybe the test is clicking a dish button immediately after starting the day, before any customer is seated. But the test might be waiting for the button to become enabled after some time. But the button is disabled because no customer is seated. The test should seat a customer first.
+
+But the test name is `wrong_dish_rejected`. This implies the test is trying to reject a wrong dish. That means the test probably:
+1. Seats a customer.
+2. Cooks a dish (maybe the correct one or wrong one).
+3. Serves the dish.
+4. The test checks if the dish is rejected.
+
+But the error is that the dish button is disabled. So maybe the test is trying to cook a dish when the table is not in "ordered" state.
+
+Let's check the `serve` function:
+```javascript
+function serve(){
+  if(state.phase !== "running"){ showToast("Game is not running."); return; }
+  const i = state.selected;
+  if(i === null){ showToast("Select a table first."); return; }
+  const t = state.tables[i];
+  if(!t.customer){ showToast("No guest at that table."); return; }
+  if(t.state !== "ready"){ showToast("Dish is not ready yet."); return; }
+  if(t.dish === t.order){
+    t.state = "eating";
+    t.eatLeft = EAT_TIME;
+    showToast(`Served ${DISHES[t.dish].name}!`);
+  } else {
+    t.patience = Math.max(0, t.patience - 5);
+    t.state = "ordered";
+    t.dish = null;
+    showToast(`Wrong dish! Guest wanted ${DISHES[t.order].name}.`);
+  }
+  render();
+}
+```
+
+This is the serve function. The test might be clicking the serve button, not a dish button. But the error is about a dish button being disabled.
+
+Wait, the error says:
+```
+- waiting for locator("[data-dish=\"salad\"]")
+```
+
+This is a dish button, not a serve button.
+
+Maybe the test is trying to cook a salad after serving a wrong dish? For example:
+1. Seat a customer.
+2. Cook a wrong dish (e.g., soup).
+3. Serve the wrong dish.
+4. The table state becomes "ordered" again (because the dish was rejected).
+5. Now the test tries to cook a salad (the correct dish).
+6. But the dish button is disabled.
+
+Why would the dish button be disabled after serving a wrong dish? Let's see what happens in `serve` when the dish is wrong:
+```javascript
+} else {
+  t.patience = Math.max(0, t.patience - 5);
+  t.state = "ordered";
+  t.dish = null;
+  showToast(`Wrong dish! Guest wanted ${DISHES[t.order].name}.`);
+}
+```
+
+So the table state is set back to "ordered". That should enable dish buttons again.
+
+But wait, in `serve`, after serving a wrong dish, it calls `render()`. So dish buttons should be enabled again.
+
+Unless there's an issue with `state.selected` being lost. In `serve`, it uses `state.selected` to get the table. If `state.selected` is still set to the table index, then after `render()`, the dish buttons should be enabled.
+
+But what if `state.selected` is set to `null` somewhere? Let's check.
+
+In `selectTable`, `state.selected` is set to `i`. In `serve`, it uses `state.selected` but doesn't change it. In `chooseDish`, it uses `state.selected` but doesn't change it. In `render`, it uses `state.selected` to compute `sel`. So `state.selected` should remain the table index.
+
+Maybe the issue is that after serving a wrong dish, the table state is "ordered", but the dish buttons are still disabled because `sel` is null? No, `sel` would be the table.
+
+Let's check the `render` function again. The dish buttons are disabled based on:
+```javascript
+b.disabled = !(state.phase === "running" && sel && sel.state === "ordered");
+```
+
+After serving a wrong dish, `sel.state` is "ordered", so the condition should be true, and the button should be enabled.
+
+Unless `sel` is null. When would `sel` be null? If `state.selected` is null. But `state.selected` was set by `selectTable` and not cleared.
+
+Maybe the test is clicking a dish button after the table has been cleared? For example, after a customer leaves (either satisfied or angry), the table state becomes "free". Then `sel.state` is "free", not "ordered". So dish buttons are disabled.
+
+But after serving a wrong dish, the table state is "ordered", not "free". So that should be fine.
+
+Wait, there's a bug in the `serve` function! When the dish is wrong, it sets:
+```javascript
+t.state = "ordered";
+t.dish = null;
+```
+

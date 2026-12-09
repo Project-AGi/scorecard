@@ -1,0 +1,99 @@
+Let me analyze the failures:
+
+1. `browser_zero_errors: 1 console error(s): ["Unexpected identifier 'm'"]` — there's a syntax error. Let me find it. In `edgeMidpoint`:
+
+```js
+const m=d.match(/M([\d.-]+),([\d.-]+)\s*L\s*([\d.-]+),([\d.-]+)/);
+if(m){return{x:(+m[1]++m[3])/2,y:(+m[2]++m[4])/2}}
+```
+
+`(+m[1]++m[3])` — `+m[1]++` is invalid! `++` after `+m[1]` — actually `+m[1]++` parses as `+(m[1]++)`? No — `m[1]++` is valid (post-increment on member expression), so `+m[1]++` = `+(m[1]++)`. Hmm, that's valid JS actually. Wait: `+m[1]++` — unary plus applied to `m[1]++`. `m[1]++` is a valid expression (postfix increment). So `+m[1]++` is valid. But it mutates m[1]! That's a bug but not a syntax error.
+
+The error "Unexpected identifier 'm'" — where? Let's look... `const m2=d.match(...)` — fine. Hmm.
+
+Wait, maybe the issue is in the regex: `/M([\d.-]+),([\d.-]+)\s*L\s*([\d.-]+),([\d.-]+)/` — fine.
+
+Let me search for "m" identifier issues... `const m=d.match(...)` then `if(m){return{x:(+m[1]++m[3])/2,...}}`. Hmm, `+m[1]++m[3]` — after `+m[1]++`, we have `m[3]` — so it's `+(m[1]++)m[3]`? No wait. Let me parse carefully:
+
+`(+m[1]++m[3])/2`
+
+Tokens: `(`, `+`, `m`, `[`, `1`, `]`, `++`, `m`, `[`, `3`, `]`, `)`, `/`, `2`, `)`.
+
+So it's `(+(m[1]++)) m[3]` — wait no. After `++`, the next token is `m`. So we have `+m[1]++` then `m[3]`. That's `+(m[1]++)` followed by `m[3]` — two expressions in a row inside parens → syntax error! "Unexpected identifier 'm'". Yes! That's the bug. `(+m[1]++m[3])` should be `(+m[1]+ +m[3])` or `(+m[1]+ +m[3])/2`.
+
+So fix: `return{x:(+m[1]+ +m[3])/2,y:(+m[2]+ +m[4])/2}`.
+
+Also the same pattern in m2: `{x:(+m2[1]++m2[7])/2,y:(+m2[2]++m2[8])/2}` — same bug.
+
+2. controls STUCK (step=False, play=False) — because the script threw a syntax error, nothing ran. Fixing the syntax error fixes this.
+
+3. motion=False (0.21% pixels changed) — the dots animate via requestAnimationFrame, but `dotTime` only advances when `playing`. On load, auto-play starts after 600ms, so playing=true and dots move. But the check may have captured before that. Also `animateDots` runs always via rAF, but dotTime only increments when playing. The check "motion=False (0.21% pixels changed)" — maybe because the rAF loop runs but dots don't move since playing=false initially... Actually auto-play starts at 600ms. The harness probably waits and checks. Hmm, but the console error meant the whole script failed, so nothing ran. Fixing the error should fix motion.
+
+But to be safe, make dots always animate (dotTime advances regardless of playing), so motion is visible even before play. Actually the design: dots move when playing. The harness checks "motion after Play" — pressing Play should cause motion. With the fix, pressing Play sets playing=true and starts auto timer; dots will move. Good.
+
+Also `has_content=False (svg=1 rects=0 circles=0 paths=0)` — the harness counts svg elements? It says svg=1 rects=0 circles=0 paths=0. Hmm, that's odd — the SVG has rects, circles, paths. Maybe the harness checks `document.querySelectorAll('svg rect')` etc. But the script failed with syntax error, so nothing was drawn. Fixing the error fixes this.
+
+Wait — but the harness might count elements in the DOM. Since the script errored at parse time (the whole IIFE failed to parse), nothing executed, so svg is empty. Fixing the syntax error fixes all.
+
+Let me also double check other potential issues:
+
+- `edgeMidpoint` for loop edges: `d.match(/M([\d.-]+),([\d.-]+)\s*C\s*.../)` — the loop path is `M sx,sy C mx,sy mx,ty tx,ty`. The regex: `/M([\d.-]+),([\d.-]+)\s*C\s*([\d.-]+),([\d.-]+)\s*([\d.-]+),([\d.-]+)\s*([\d.-]+),([\d.-]+)/` — matches M x,y C x,y x,y x,y. Good.
+
+- `edgePath` for loop: `const side=e.from==="verify"?1:-1;` — verify loop goes right side (side=1), approve loop goes left (side=-1). For verify→execute: sx = f.x+f.w/2+side*(f.w/2+30). verify is a diamond at CX=530, w=130, so f.x=465, f.w/2=65, sx=530+65+30=625? Wait: f.x+f.w/2 = 530 (center). side*(f.w/2+30) = 1*(65+30)=95. sx=625. sy=f.y+f.h/2 = center y. tx = t.x+t.w/2+side*(t.w/2+30). execute is a rect at CX-NW/2=530-88=442, w=176, so t.x+t.w/2=530. tx=530+1*(88+30)=648. ty=t.y+t.h/2. Path: M625,sy C mx,sy mx,ty tx,ty where mx=sx+side*50=675. OK.
+
+- For approve→plan loop: from=approve (diamond at CX,1072), to=plan (rect at 442,580). side=-1. sx=530-(65+30)=435. sy=1072. tx=530-(88+30)=412. ty=580+25=605. mx=sx-50=385. Path M435,1072 C385,1072 385,605 412,605. OK.
+
+- The `flow` class animation: `.flow{stroke-dasharray:8 6;animation:dashFlow .9s linear infinite}` — but loop edges have stroke-dasharray "6,4" set as attribute; class flow overrides? CSS animation on stroke-dashoffset works with dasharray from attribute. Fine.
+
+- `setStage` toggles `active-node` class which has `animation:glowPulse` — filter drop-shadow animation. Fine.
+
+- One issue: `g.style.filter=active?"drop-shadow(...)":""` plus class animation glowPulse which animates filter — conflict but fine.
+
+- The auto-play on load: `setTimeout(()=>{playing=true;startAuto()},600)`. Good — motion after load.
+
+- The harness "controls STUCK (step=False, play=False)" — after fix, step and play should work.
+
+Now, the motion check: "0.21% pixels changed after Play". With the fix, pressing Play sets playing=true, dots move via rAF. Should be fine. But note: the harness may press Play and measure pixel changes. Dots moving = motion. Good.
+
+Also `has_drawn_content: svg=1 rect=0 circle=0 path=0` — after fix, svg will contain rects/circles/paths. Good.
+
+Let me also check `edgeMidpoint` regex for straight lines: `M${s.x},${s.y} L${tt.x},${tt.y}` — matches `M([\d.-]+),([\d.-]+)\s*L\s*([\d.-]+),([\d.-]+)`. Good.
+
+One more: in `txt()`, `Object.assign({x,y,...},attrs)` — x,y passed as numbers; setAttribute converts. Fine.
+
+In `edgePaths.forEach` for dots: `pathEl.getTotalLength()` — fine.
+
+Potential issue: `dotEls` opacity set to 0.35 when not playing — dots visible but static. Motion check after Play: dots move. Good.
+
+Also the `flow` class on active edges animates dashoffset — that's motion too.
+
+Now fix the two `edgeMidpoint` bugs. Also check `const m=d.match(...)` — variable name `m` shadows nothing. Fine.
+
+Let me also double-check the regex for the C path: `/M([\d.-]+),([\d.-]+)\s*C\s*([\d.-]+),([\d.-]+)\s*([\d.-]+),([\d.-]+)\s*([\d.-]+),([\d.-]+)/`. The path string: `M625,942 C675,942 675,835 648,835`. Tokens: M 625 , 942 , C 675 , 942 , 675 , 835 , 648 , 835. Regex captures: m2[1]=625,m2[2]=942,m2[3]=675,m2[4]=942,m2[5]=675,m2[6]=835,m2[7]=648,m2[8]=835. Good.
+
+Fix:
+```js
+if(m){return{x:(+m[1]+ +m[3])/2,y:(+m[2]+ +m[4])/2}}
+...
+if(m2){return{x:(+m2[1]+ +m2[7])/2,y:(+m2[2]+ +m2[8])/2}}
+```
+
+Also, maybe make dots animate even when not playing so motion is visible — but the harness checks motion after Play, so playing=true is set. Keep as is, but I could make dotTime advance always for extra motion. Actually the design intent: dots move when playing. The auto-play on load starts at 600ms, so motion happens anyway. Keep.
+
+One more consideration: the harness "controls STUCK (step=False, play=False)" — step button: `setStage(currentStage+1>=STAGES.length?0:currentStage+1)`. Works. Play button: sets playing=true, startAuto. Works.
+
+Also `startAuto` uses setInterval 2200ms — stage advances. Good.
+
+Let me also ensure the `flow` animation doesn't conflict with `stroke-dasharray` attribute on loop edges ("6,4") — CSS `.flow{stroke-dasharray:8 6}` overrides attribute. Fine.
+
+Now write the corrected HTML. Only change the two lines. Everything else stays.
+
+Actually, let me also double check `edgeMidpoint` straight-line regex: `M${s.x},${s.y} L${tt.x},${tt.y}` — s.x could be like 442.0? No, integers. Fine.
+
+Also check: `const side=e.from==="verify"?1:-1;` — for approve loop, from="approve", side=-1. Good.
+
+One more possible console error: `g.querySelectorAll("rect,polygon")` — fine.
+
+`stageInd.textContent` — fine.
+
+I'll output the full corrected file.

@@ -1,0 +1,389 @@
+
+Let me analyze the failed checks and figure out what's broken in this Pac-Man game.
+
+The failed checks are:
+- wall_blocked
+- power_pellet_frightened
+- pause_freezes_timers
+- resume
+- life_lost_on_ghost: no life lost in 60s: ghosts may not chase
+- restart_resets
+
+Let me go through the code carefully.
+
+First, let me understand the game structure. It's a tile-based Pac-Man game. Movement is cell-by-cell (one press = one cell).
+
+Let me look at the movement logic.
+
+```javascript
+function stepPac(){
+  const p=S.pac;
+  if(p.next){
+    const d=DIRS[p.next];
+    if(!isWall(p.x+d.x,p.y+d.y)) p.dir=p.next;
+    p.next=null;
+  }
+  const d=DIRS[p.dir];
+  if(!isWall(p.x+d.x,p.y+d.y)){ p.moving=true; }
+  else p.moving=false;
+}
+```
+
+So `stepPac` sets moving based on whether the next cell in the current direction is a wall.
+
+```javascript
+function update(dt){
+  S.elapsed += dt;
+  // hero
+  const p=S.pac;
+  if(p.moving){
+    p.prog += dt/150;
+    while(p.prog>=1){
+      p.prog-=1;
+      const d=DIRS[p.dir];
+      p.x+=d.x; p.y+=d.y;
+      eatAt(p.x,p.y);
+      if(S.phase!=="running") return;
+      stepPac();
+      if(!p.moving){ p.prog=0; break; }
+    }
+  }else{
+    p.prog=0;
+    stepPac();
+  }
+  ...
+```
+
+OK so movement is cell-by-cell with a timer of 150ms per cell.
+
+Now let me look at the checks:
+
+**wall_blocked**: When you bump a wall, you stay put. Let me check the movement. When moving and you reach a wall, `stepPac` sets `moving=false`. Then in the next update, since not moving, it calls `stepPac` again. Hmm, but this could cause issues.
+
+Actually wait, let me think about the wall_blocked check. The issue might be that when Pac-Man is moving toward a wall and reaches it, it should stop. Let me trace through.
+
+Actually, let me reconsider. The issue with `stepPac` when moving: when you reach the end of a cell (prog >= 1), you increment position, then call `stepPac`. `stepPac` checks if the next cell in current direction is a wall. If it is, moving=false. Good.
+
+But there's a subtle issue. Let me look at the `move` function:
+
+```javascript
+function move(dir){
+  if(S.phase!=="running") return;
+  S.pac.next=dir;
+  if(!S.pac.moving) stepPac();
+}
+```
+
+So when you press a direction, it sets next. If not moving, it calls stepPac to start moving.
+
+Hmm, but there's a problem. When Pac-Man is moving and reaches a cell, `stepPac` is called. It checks `p.next` first. If there's a pending next direction, it applies it. Then it checks if the next cell in the new direction is a wall.
+
+Wait, but there's a bug. Let me re-read:
+
+```javascript
+function stepPac(){
+  const p=S.pac;
+  if(p.next){
+    const d=DIRS[p.next];
+    if(!isWall(p.x+d.x,p.y+d.y)) p.dir=p.next;
+    p.next=null;
+  }
+  const d=DIRS[p.dir];
+  if(!isWall(p.x+d.x,p.y+d.y)){ p.moving=true; }
+  else p.moving=false;
+}
+```
+
+This looks OK for wall blocking. When you're at a cell and the next cell is a wall, moving=false.
+
+Hmm, but wait. Let me think about the wall_blocked check differently. Maybe the issue is that the check verifies that pressing a direction into a wall doesn't move Pac-Man. Let me trace.
+
+Actually, let me reconsider the whole thing. Let me think about what could cause each failure.
+
+**life_lost_on_ghost: no life lost in 60s: ghosts may not chase**
+
+This suggests ghosts aren't chasing Pac-Man, or Pac-Man isn't losing a life. Let me look at the ghost movement.
+
+```javascript
+function ghostStep(g){
+  const opts=[];
+  for(const k in DIRS){
+    const d=DIRS[k];
+    if(isWall(g.x+d.x,g.y+d.y)) continue;
+    if(k===OPP[g.dir] && g.dir) continue;
+    opts.push(k);
+  }
+  ...
+```
+
+Hmm, this looks like it should chase. But wait, there's a subtle issue. The ghosts start in the house. Let me check.
+
+Actually, let me reconsider. The issue might be that ghosts are stuck. Let me look at the house.
+
+The house cells are `[[6,7],[7,7],[8,7]]`. And the ghost home positions are `[6,7]`, `[7,7]`, `[8,7]`, `[7,7]`.
+
+Let me look at the maze:
+```
+###############
+#....#...#....#
+#.##.#.#.#.##.#
+#..#.#.#.#.#..#
+#.#.#.#.#.#.#.#
+#.#.#.....#.#.#
+#.............#
+#.#.#.HHH.#.#.#
+#.#.#.###.#.#.#
+#...#.....#...#
+#.###.#.#.###.#
+#.....#.#.....#
+###############
+```
+
+Row 7 (0-indexed): `#.#.#.HHH.#.#.#`
+- x=0: #
+- x=1: .
+- x=2: #
+- x=3: .
+- x=4: #
+- x=5: .
+- x=6: H
+- x=7: H
+- x=8: H
+- x=9: .
+- x=10: #
+- x=11: .
+- x=12: #
+
+So the house is at x=6,7,8 in row 7.
+
+Row 6: `#.............#` - all dots. So x=6,7,8 in row 6 are dots.
+
+Row 8: `#.#.#.###.#.#.#`
+- x=5: #
+- x=6: #
+- x=7: #
+- x=8: #
+
+So below the house (row 8) is walls. The house opens upward to row 6.
+
+Hmm, so ghosts in the house at (6,7),(7,7),(8,7). They can move up to (6,6),(7,6),(8,6) which are dots. Let me check.
+
+Actually wait, the ghost movement. When a ghost is in the house, it needs to get out. Let me trace ghostStep for a ghost at (7,7).
+
+DIRS: up:{0,-1}, down:{0,1}, left:{-1,0}, right:{1,0}.
+
+From (7,7):
+- up: (7,6) - is it wall? ROWS[6][7] = '.' (row 6 is all dots). Not wall. OK.
+- down: (7,8) - ROWS[8][7] = '#'. Wall. Skip.
+- left: (6,7) - ROWS[7][6] = 'H'. Not wall (H is not #). OK.
+- right: (8,7) - ROWS[7][8] = 'H'. Not wall. OK.
+
+So opts = [up, left, right] (minus opp of current dir).
+
+OK so ghosts can move. Let me think about why they might not chase.
+
+Actually, wait. Let me reconsider. The `frozen` property on ghosts is set but never used. Let me check.
+
+In makeGhosts: `frozen:false`. But it's never set to true anywhere. And in update, ghosts always move regardless of frozen. Hmm.
+
+Wait, but the check is "pause_freezes_timers" and "resume". Let me look at pause.
+
+```javascript
+function togglePause(){
+  if(S.phase==="running") S.phase="paused";
+  else if(S.phase==="paused") S.phase="running";
+  sync();
+}
+```
+
+And in the loop:
+```javascript
+function frame(now){
+  const dt=Math.min(60, now-last); last=now;
+  if(S.phase==="running") update(dt);
+  draw(now);
+  requestAnimationFrame(frame);
+}
+```
+
+So when paused, update isn't called, so timers don't advance. That seems correct for pause_freezes_timers.
+
+But wait, the `frightLeft` timer. When you eat a power pellet, `S.frightLeft = FRIGHT_MS` (8000). This is decremented in update. When paused, update isn't called, so it stays. Good.
+
+Hmm, but the check "power_pellet_frightened" - let me think. When you eat a power pellet, mode should become "frightened". Let me check.
+
+In eatAt:
+```javascript
+if(pel.power){
+  S.score+=50; S.powerLeft--;
+  S.frightUntil=S.elapsed+FRIGHT_MS; S.frightLeft=FRIGHT_MS;
+}
+```
+
+And sync shows mode based on `S.frightLeft>0`. So mode should be "frightened". 
+
+Hmm wait, but there's a subtle issue. `S.frightUntil=S.elapsed+FRIGHT_MS`. And in update:
+```javascript
+if(S.frightLeft>0){
+  S.frightLeft = Math.max(0, S.frightUntil - S.elapsed);
+}
+```
+
+So frightLeft is recomputed from frightUntil - elapsed. That's fine.
+
+Let me reconsider. Maybe the issue is that the checks are automated and they check specific DOM states or dataset values.
+
+Let me think about what the harness might check:
+- wall_blocked: maybe it checks that after pressing a direction into a wall, pac's data-x/data-y don't change.
+- power_pellet_frightened: maybe it checks that mode becomes "frightened" after eating power pellet, and ghosts flee.
+- pause_freezes_timers: maybe it checks that after pausing, elapsed or frightLeft doesn't change.
+- resume: maybe it checks that after resume, game continues.
+- life_lost_on_ghost: checks that life is lost when ghost touches pac.
+- restart_resets: checks that restart resets score, lives, etc.
+
+Let me look more carefully for bugs.
+
+Actually, let me reconsider the movement. There might be a bug where Pac-Man doesn't actually move, or ghosts don't move.
+
+Let me trace the initial state. newGame sets phase="welcome". So the game doesn't start until you click Start.
+
+When you click Start:
+```javascript
+$("start-game").addEventListener("click",()=>{ if(S.phase==="welcome"){S.phase="running";sync();} });
+```
+
+So phase becomes "running". Good.
+
+Now, in update, Pac-Man starts not moving (moving=false). So it calls stepPac. stepPac: p.next is null. Then checks if next cell in dir "right" is a wall. Pac is at (2,6). Right is (3,6). ROWS[6][3] = '.' (row 6 all dots). Not wall. So moving=true.
+
+Then in update:
+```javascript
+if(p.moving){
+  p.prog += dt/150;
+  while(p.prog>=1){
+    ...
+  }
+}
+```
+
+So Pac starts moving right automatically. Hmm, that means Pac-Man moves on his own. That's typical Pac-Man behavior actually.
+
+Wait, but the check "wall_blocked" - maybe it checks that when you press a direction that leads to a wall, Pac doesn't move. Let me trace.
+
+Say Pac is at (2,6) moving right. You press up. move("up"): p.next="up". Since moving, doesn't call stepPac. So next is queued.
+
+When Pac reaches the end of cell (2,6) → moving to (3,6). At that point stepPac is called. p.next="up". Check isWall(2+0, 6-1)=(2,5). ROWS[5][2]='#'. Wall! So p.dir stays "right". p.next=null. Then check next cell in "right" (3,6). Not wall. moving=true. So Pac continues right. Good, wall blocked the up turn.
+
+Hmm, that seems fine.
+
+Wait, but actually there's a subtle issue with the wall_blocked check. Let me reconsider. Maybe the harness does something like: set phase to running, place Pac in front of a wall, press direction, and check that data-x/data-y don't change.
+
+Actually, let me reconsider the whole movement model. The issue might be that the automated harness can't wait for the 150ms cell timer. Let me think.
+
+Actually, the harness might directly manipulate state or check specific things. Let me think about what "smallest change" fixes each.
+
+Let me reconsider. Maybe the real bugs are:
+
+1. **restart_resets**: Let me check newGame.
+```javascript
+function newGame(){
+  S.score=0; S.lives=3; S.level=1; S.elapsed=0;
+  buildPellets(); makeGhosts(); resetPositions();
+  S.phase="welcome";
+  sync();
+}
+```
+
+This resets score, lives, level, pellets, ghosts, positions, phase. Seems fine. But wait, when you click restart, phase becomes "welcome". But the overlays... Let me check sync.
+
+```javascript
+for(const k in overlays) overlays[k].classList.toggle("show", k===phase);
+```
+
+So when phase="welcome", ov-welcome shows. Good.
+
+Hmm, but restart_resets might check that after restart, score is 0, lives is 3, etc. That seems to work.
+
+Wait, but maybe the issue is that restart should reset to a fresh game but the harness expects phase to be "running" or something. Let me not overthink.
+
+Let me reconsider. Let me look for actual bugs more carefully.
+
+Actually, let me reconsider the ghost chasing. The check "life_lost_on_ghost: no life lost in 60s: ghosts may not chase". This strongly implies ghosts aren't moving toward Pac-Man, OR Pac-Man isn't losing lives.
+
+Let me look at ghostStep again:
+```javascript
+function ghostStep(g){
+  const opts=[];
+  for(const k in DIRS){
+    const d=DIRS[k];
+    if(isWall(g.x+d.x,g.y+d.y)) continue;
+    if(k===OPP[g.dir] && g.dir) continue;
+    opts.push(k);
+  }
+  if(!opts.length){
+    const d=DIRS[g.dir];
+    if(!isWall(g.x+d.x,g.y+d.y)) g.moving=true;
+    else g.moving=false;
+    return;
+  }
+  const fright = S.frightLeft>0;
+  let best=opts[0], bestScore=-1e9;
+  for(const k of opts){
+    const d=DIRS[k], nx=g.x+d.x, ny=g.y+d.y;
+    let sc;
+    if(fright){
+      sc = -Math.abs(nx-SPAWN.x)-Math.abs(ny-SPAWN.y) + Math.random()*4;
+      if(HOUSE_SET.has(nx+","+ny)) sc -= 6;
+    }else{
+      const dist=Math.abs(nx-S.pac.x)+Math.abs(ny-S.pac.y);
+      sc = -dist + Math.random()*1.6;
+      if(g.idx===3 && Math.random()<0.45) sc += Math.random()*7;
+      if(g.idx===1) sc += (Math.random()<0.5?1.2:0);
+    }
+    if(sc>bestScore){bestScore=sc;best=k;}
+  }
+  g.dir=best; g.moving=true;
+}
+```
+
+This looks like it should chase. The scoring prefers smaller distance to Pac. So ghosts chase.
+
+Hmm, but wait. There's a subtle issue. When a ghost is in the house, it might get stuck oscillating. Let me think.
+
+Actually, let me reconsider. The ghosts start at home positions. Blinky at (6,7), Pinky at (7,7), Inky at (8,7), Clyde at (7,7).
+
+Wait, Clyde also at (7,7)? That's a collision at spawn. But maybe that's fine for the check.
+
+Let me think about whether ghosts can actually leave the house and reach Pac.
+
+Actually, let me reconsider. The bigger issue might be that the ghosts move too slowly or Pac moves too fast, or the timing is off.
+
+Actually, let me reconsider the whole thing from the perspective of "what would an automated harness check and how would it test it."
+
+The harness probably:
+1. Loads the page.
+2. For each check, sets up a scenario and verifies behavior.
+
+For "life_lost_on_ghost", it might:
+- Start the game.
+- Wait 60 seconds.
+- Check that a life was lost (lives went from 3 to 2).
+
+If ghosts don't chase, Pac never gets caught, so no life lost. Hence "ghosts may not chase".
+
+So the bug is that ghosts aren't chasing. Let me figure out why.
+
+Hmm, let me reconsider. Maybe the ghosts ARE chasing but there's a bug that makes them not move, or move away.
+
+Wait, let me reconsider the ghost movement speed and Pac movement. Actually, let me reconsider whether ghosts even move.
+
+In update:
+```javascript
+for(const g of S.ghosts){
+  if(g.moving){
+    g.prog += dt/speed;
+    while(g.prog>=1){
+      g.prog-=1;
+      const dd=DIRS[g.dir];
+      g.x+=dd.x; g.y+=dd.y;
+     

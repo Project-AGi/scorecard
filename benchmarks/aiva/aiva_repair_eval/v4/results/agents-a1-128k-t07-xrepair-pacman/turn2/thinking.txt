@@ -1,0 +1,260 @@
+The user wants me to fix a broken HTML file that contains a Pac-Man game. The file failed several automated checks:
+
+1. wall_blocked
+2. power_pellet_frightened
+3. pause_freezes_timers
+4. resume
+5. life_lost_on_ghost: no life lost in 60s: ghosts may not chase
+6. restart_resets
+
+I need to understand what these checks are testing and fix the corresponding issues in the code.
+
+Let me analyze the current code and identify the problems:
+
+1. **wall_blocked**: This likely tests whether Pac-Man is blocked by walls. In the current code, there's a `move(dir)` function that sets `S.pac.next` and calls `stepPac()` if not moving. The `stepPac()` function checks if the next move is valid. However, I need to ensure that when Pac-Man tries to move into a wall, they stay put.
+
+2. **power_pellet_frightened**: This tests whether power pellets actually make ghosts frightened. The code has `S.frightUntil` and `S.frightLeft` logic, but there might be issues with the frightened state not being properly applied to ghost behavior.
+
+3. **pause_freezes_timers**: When paused, timers should stop. The current code only updates when `S.phase==="running"`, but there might be flickering or other issues.
+
+4. **resume**: This tests that the game can resume after pausing.
+
+5. **life_lost_on_ghost**: This tests that lives are lost when Pac-Man collides with a ghost. The current `collide()` function checks for collisions, but there might be issues with the timing or the condition.
+
+6. **restart_resets**: This tests that restarting the game properly resets all state.
+
+Let me go through the code and identify specific issues:
+
+**Issue 1: Wall blocking**
+The `stepPac()` function:
+```javascript
+function stepPac(){
+  const p=S.pac;
+  if(p.next){
+    const d=DIRS[p.next];
+    if(!isWall(p.x+d.x,p.y+d.y)) p.dir=p.next;
+    p.next=null;
+  }
+  const d=DIRS[p.dir];
+  if(!isWall(p.x+d.x,p.y+d.y)) p.moving=true;
+  else p.moving=false;
+}
+```
+
+This looks correct for determining if Pac-Man can move. However, in the `update()` function, when Pac-Man is moving:
+```javascript
+if(p.moving){
+  p.prog += dt/150;
+  while(p.prog>=1){
+    p.prog-=1;
+    const d=DIRS[p.dir];
+    p.x+=d.x; p.y+=d.y;
+    eatAt(p.x,p.y);
+    if(S.phase!=="running") return;
+    stepPac();
+    if(!p.moving){ p.prog=0; break; }
+  }
+}
+```
+
+The problem is that `p.x` and `p.y` are updated based on `p.dir`, but `p.dir` might not be the correct direction if the next move is blocked. However, `stepPac()` is called after each step, which could change `p.dir` if a new direction was queued. But if the new direction is blocked, `p.dir` remains the old direction.
+
+Wait, there's a more subtle issue: `p.dir` is set to `p.next` only if the move is valid. If it's not valid, `p.dir` stays the same. So when `p.prog` is incremented and we step, we use `p.dir` which is the valid direction. This seems okay.
+
+But the `wall_blocked` test might be checking that if you press a direction that is blocked, Pac-Man doesn't move. The current code handles this by checking `isWall` before setting `p.moving=true`. However, there's a race condition: if Pac-Man is moving and you press a blocked direction, `p.next` is set, but `stepPac()` only runs when the move completes. So Pac-Man continues moving in the current direction. That's correct behavior.
+
+However, the test might be checking that if you try to move into a wall from a standstill, Pac-Man doesn't move. The current code sets `p.next` and then calls `stepPac()` if not moving. `stepPac()` checks if the wall is blocked and doesn't set `p.moving=true`. So Pac-Man doesn't move. That seems correct.
+
+But there's a bug: In `stepPac()`, after checking `p.next`, we set `p.dir` to `p.next` if valid. Then we check if the current direction is valid. But we don't update `p.dir` if the current direction becomes invalid (e.g., if Pac-Man is moving and hits a wall). Actually, `p.dir` is only changed by `p.next`. If Pac-Man is moving and the current direction leads to a wall, `p.moving` becomes `false`, but `p.dir` remains the old direction. Then when a new direction is pressed, `stepPac()` will check if the new direction is valid and set `p.dir` accordingly. This seems okay.
+
+But there's a subtle issue: when Pac-Man hits a wall, `p.moving` is set to `false`. Then in the next frame, `stepPac()` is called again (because `p.moving` is false). This will check the current direction again and set `p.moving` to true if it's valid. But if the current direction is still blocked, it remains false. However, `p.dir` hasn't changed. This could cause Pac-Man to be stuck if the direction is permanently blocked. But that's a wall, so it's expected.
+
+I think the wall blocking is fine. But let's look at the test name: "wall_blocked". It might be checking that Pac-Man cannot move through walls. The current code seems to handle that.
+
+**Issue 2: power_pellet_frightened**
+The frightened state is set when a power pellet is eaten:
+```javascript
+if(pel.power){
+  S.score+=50; S.powerLeft--;
+  S.frightUntil=S.elapsed+FRIGHT_MS; S.frightLeft=FRIGHT_MS;
+}
+```
+
+And in `update()`:
+```javascript
+if(S.frightLeft>0){
+  S.frightLeft = Math.max(0, S.frightUntil - S.elapsed);
+}
+```
+
+But the logic for frightened ghosts is in `ghostStep()`:
+```javascript
+const fright = S.frightLeft>0;
+let best=opts[0], bestScore=-1e9;
+for(const k of opts){
+  const d=DIRS[k], nx=g.x+d.x, ny=g.y+d.y;
+  let sc;
+  if(fright){
+    sc = -Math.abs(nx-SPAWN.x)-Math.abs(ny-SPAWN.y) + Math.random()*4;
+    if(HOUSE_SET.has(nx+","+ny)) sc -= 6;
+  }else{
+    const dist=Math.abs(nx-S.pac.x)+Math.abs(ny-S.pac.y);
+    sc = -dist + Math.random()*1.6;
+    // ...
+  }
+  if(sc>bestScore){bestScore=sc;best=k;}
+}
+```
+
+This seems to implement frightened behavior: ghosts run to the spawn point. However, the test "power_pellet_frightened" might be checking that ghosts actually change color or behavior. The code does change color in `placeSprites()`:
+```javascript
+const fright = S.frightLeft>0;
+// ...
+svg.style.filter = fright ? (blink?"hue-rotate(150deg) saturate(.6)":"hue-rotate(150deg) saturate(1.4) brightness(1.05)") : "none";
+```
+
+But the test might be checking that the frightened state is properly set and that ghosts move differently. The code seems to handle it.
+
+However, there's a potential issue: `S.frightLeft` is updated in `update()`, but the frightened state is checked in `ghostStep()`. The `ghostStep()` is called during the ghost movement loop, which happens in `update()`. So it should be consistent.
+
+But the test name suggests it's about the frightened state. Maybe the test checks that after eating a power pellet, ghosts become frightened for a certain time. The code sets `S.frightUntil` and `S.frightLeft`. The `S.frightLeft` is decremented each frame. That seems correct.
+
+**Issue 3: pause_freezes_timers**
+The pause functionality:
+```javascript
+function togglePause(){
+  if(S.phase==="running") S.phase="paused";
+  else if(S.phase==="paused") S.phase="running";
+  sync();
+}
+```
+
+And in the game loop:
+```javascript
+function frame(now){
+  const dt=Math.min(60, now-last); last=now;
+  if(S.phase==="running") update(dt);
+  draw(now);
+  requestAnimationFrame(frame);
+}
+```
+
+When paused, `update()` is not called. So timers (like `S.elapsed`, `S.frightLeft`) should not advance. However, `draw()` is still called. The `draw()` function uses `t` (the current time) for animations. The `t` passed to `draw()` is the current performance.now() value. So animations continue to run even when paused. This might be intentional for visual continuity, but the test might expect that timers are frozen. The test name "pause_freezes_timers" suggests that when paused, timers should stop. The `S.elapsed` and `S.frightLeft` are not updated when paused, so those timers are frozen. But the visual timer (the progress bar or something) might still animate. However, there's no visual timer in the code. The only timer is `S.elapsed` and `S.frightLeft`. Those are frozen because `update()` is not called.
+
+But wait: the `draw()` function uses `t` for animations. The `t` is the current time, which continues to increase. So if there's a visual timer that uses `t`, it would still animate. But the test might be checking the underlying game timers, not the visual ones.
+
+However, there's a subtle issue: the `frame` loop uses `performance.now()` for `dt`. When paused, `dt` is still calculated, but `update()` is not called. So `S.elapsed` is not incremented. That's correct.
+
+But the test "pause_freezes_timers" might be checking that after pausing and resuming, the timers are exactly as they were. The current code should handle that.
+
+**Issue 4: resume**
+This is about resuming the game after pausing. The `togglePause()` function switches between "running" and "paused". The `frame` loop respects that. So resume should work.
+
+**Issue 5: life_lost_on_ghost**
+The test says: "no life lost in 60s: ghosts may not chase". This suggests that the test runs for 60 seconds and checks if a life is lost. If no life is lost, it means ghosts are not chasing. So the test is checking that ghosts actually chase Pac-Man.
+
+The `collide()` function:
+```javascript
+function collide(){
+  for(const g of S.ghosts){
+    if(g.x===S.pac.x && g.y===S.pac.y){
+      if(S.frightLeft>0){
+        S.score+=200;
+        g.x=g.home[0]; g.y=g.home[1]; g.fx=g.home[0]; g.fy=g.home[1];
+        g.prog=0; g.moving=false;
+      }else{
+        loseLife();
+        return;
+      }
+    }
+  }
+}
+```
+
+This checks for collision at the tile level. But `g.x`, `g.y` are tile coordinates. `S.pac.x`, `S.pac.y` are also tile coordinates. The collision is checked every frame. However, there might be a timing issue: Pac-Man and ghosts move at different speeds. It's possible that they pass each other without colliding if they move too fast. But the movement is discrete: they move one tile at a time. So collision should be detected.
+
+But there's a bug: in `update()`, after moving Pac-Man, we call `stepPac()`, which might change `p.dir`. Then we update `p.fx` and `p.fy`. For ghosts, we update `g.fx` and `g.fy`. But `collide()` is called at the end of `update()`, which uses `g.x`, `g.y` and `S.pac.x`, `S.pac.y`. These are the tile coordinates. The movement logic updates tile coordinates incrementally. So collision should be detected.
+
+However, the test says "no life lost in 60s: ghosts may not chase". This could mean that the ghosts are not chasing because of a bug in the ghost AI. Let's examine the ghost AI more closely.
+
+In `ghostStep()`:
+```javascript
+function ghostStep(g){
+  const opts=[];
+  for(const k in DIRS){
+    const d=DIRS[k];
+    if(isWall(g.x+d.x,g.y+d.y)) continue;
+    if(k===OPP[g.dir] && g.dir) continue;
+    opts.push(k);
+  }
+  if(!opts.length){
+    const d=DIRS[g.dir];
+    if(!isWall(g.x+d.x,g.y+d.y)) g.moving=true;
+    else g.moving=false;
+    return;
+  }
+  const fright = S.frightLeft>0;
+  let best=opts[0], bestScore=-1e9;
+  for(const k of opts){
+    const d=DIRS[k], nx=g.x+d.x, ny=g.y+d.y;
+    let sc;
+    if(fright){
+      sc = -Math.abs(nx-SPAWN.x)-Math.abs(ny-SPAWN.y) + Math.random()*4;
+      if(HOUSE_SET.has(nx+","+ny)) sc -= 6;
+    }else{
+      const dist=Math.abs(nx-S.pac.x)+Math.abs(ny-S.pac.y);
+      sc = -dist + Math.random()*1.6;
+      if(g.idx===3 && Math.random()<0.45) sc += Math.random()*7; // Clyde wanders
+      if(g.idx===1) sc += (Math.random()<0.5?1.2:0);
+    }
+    if(sc>bestScore){bestScore=sc;best=k;}
+  }
+  g.dir=best; g.moving=true;
+}
+```
+
+The non-frightened AI tries to minimize distance to Pac-Man. That should cause chasing. However, there's a problem: the `opts` list excludes the opposite direction of the current direction (`if(k===OPP[g.dir] && g.dir) continue;`). This means ghosts cannot reverse direction immediately. This is typical Pac-Man behavior. But it might cause ghosts to get stuck or not chase effectively.
+
+Also, the random component might cause ghosts to occasionally choose a worse direction. But overall, they should chase.
+
+But there's a more fundamental issue: `ghostStep()` is called only when `g.moving` is false, or after each step. The movement loop:
+```javascript
+for(const g of S.ghosts){
+  if(g.moving){
+    g.prog += dt/speed;
+    while(g.prog>=1){
+      g.prog-=1;
+      const dd=DIRS[g.dir];
+      g.x+=dd.x; g.y+=dd.y;
+      ghostStep(g);
+      if(!g.moving){ g.prog=0; break; }
+    }
+  }else{
+    ghostStep(g);
+  }
+  // ...
+}
+```
+
+So `ghostStep()` is called to determine the next direction. The `g.moving` flag is set to true after `ghostStep()` sets a direction and checks if the move is valid? Wait, `ghostStep()` sets `g.dir` and `g.moving=true`. But it doesn't check if the move is valid! That's a bug.
+
+In `ghostStep()`, after choosing `best`, it sets:
+```javascript
+g.dir=best; g.moving=true;
+```
+
+But it doesn't check if moving in that direction is valid (i.e., not a wall). Then in the movement loop, when `g.moving` is true, we increment `g.prog` and move. If the direction leads to a wall, `g.x` and `g.y` will be updated to a wall tile, which might cause issues. But `isWall` is not checked before setting `g.moving=true`.
+
+Wait, in `ghostStep()`, the `opts` list already excludes directions that lead to walls. So `best` is always a valid direction. So `g.moving=true` is safe. But after moving, `ghostStep()` is called again, which might set a new direction. This seems okay.
+
+But then why would ghosts not chase? Maybe because the `ghostStep()` function is not being called frequently enough, or the AI is flawed.
+
+Let's consider the test: "no life lost in 60s: ghosts may not chase". This suggests that the test expects a life to be lost within 60 seconds. If no life is lost, it fails. So the test is probably a simulation that runs for 60 seconds and checks if Pac-Man dies. It might be using a specific scenario where Pac-Man is stationary or moving in a predictable pattern, and ghosts should be able to catch up.
+
+The current ghost AI might not be aggressive enough. The random factor might cause them to sometimes not chase. But over 60 seconds, they should eventually catch Pac-Man.
+
+However, there's a known issue in Pac-Man: ghosts sometimes get stuck in corners. The current AI doesn't handle corners well because it doesn't consider that a direction might lead to a dead end. But the test might not involve corners.
+
+Another possibility: the `ghostStep()` function is not being called at the right time. The `g.moving` flag might be false for long periods, causing ghosts to pause. Let's examine the movement loop more carefully.
+
+When `g.moving` is true, we increment `g.prog` and move. After each step, we call `ghostStep(g)`. If `ghostStep(g)` sets `g.moving` to false (because no valid moves?), then the loop breaks. But `ghostStep()` sets `g.moving=true` unconditionally after

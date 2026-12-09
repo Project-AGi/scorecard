@@ -1,0 +1,173 @@
+Let me analyze the bug. The dish buttons are disabled because `sel.state === "ordered"` — but the check fails at clicking `[data-dish="soup"]`. The scenario: click soup dish button. The dish button is disabled because... Let's trace:
+
+The scenario presumably: click Start Day 1, then click a table to seat a customer, then click soup dish. The failure says the soup button is disabled. Possibly because the selected table's state isn't "ordered". Wait — the check `wrong_dish_rejected` also failed.
+
+Actually the issue: `startDay()` sets `state = freshState()` which resets `day` to 1. The startBtn click handler: `if(state.phase === "ended"){ state.day += 1; } startDay();` — but startDay() calls freshState() which resets day to 1! So day never increments. But that's a minor bug.
+
+The main failure: dish button disabled. Let's think about the scenario flow. The harness probably:
+1. Clicks Start Day 1
+2. Clicks a table (to seat customer)
+3. Clicks soup dish button
+
+After seating, table state = "ordered", selected = i. Dish buttons enabled. Hmm, but the failure says the soup button is disabled at click time. Maybe the scenario clicks soup before seating? The check `wrong_dish_rejected` suggests: seat customer, cook wrong dish, serve, expect rejection.
+
+Wait — maybe the issue is that `selectTable` requires `state.phase === "running"`. After startDay, phase is "running". OK.
+
+Hmm, but maybe the harness clicks the soup button first without seating? The error log shows waiting for `[data-dish="soup"]` and element is not enabled. So at that moment, dish buttons are disabled. That happens when phase !== "running" or no selection or selected table not "ordered".
+
+Wait — maybe the harness clicks Start Day 1, then clicks table 1. But `selectTable` — the table button click. Actually wait, maybe the harness clicks the table button, which seats the customer. Then dish buttons should be enabled.
+
+Unless... `startDay()` is called and `state.phase = "running"`. Then `render()`. Dish buttons: `b.disabled = !(state.phase === "running" && sel && sel.state === "ordered")`. sel is null initially, so disabled. After seating, sel = i, state = "ordered", enabled.
+
+Hmm, but maybe the harness clicks the soup button before seating — the check order: "wrong_dish_rejected" failed, and browser_scenario_completed failed at clicking soup. So the scenario clicks soup early. Perhaps the scenario is: start day, click soup dish (expecting it to be disabled or rejected?). Actually "wrong_dish_rejected" — the harness probably: seat customer at table, click wrong dish, serve, expect toast "Wrong dish".
+
+Let me think about what the harness does. It clicks `[data-dish="soup"]` and it's disabled. So the harness expects the soup button to be enabled at that point. The harness likely: Start Day 1 → click table 1 → click soup. If seating works, soup should be enabled.
+
+Wait, maybe the problem: `startDay()` is called via startBtn click. But `state = freshState()` — freshState sets phase "welcome", then startDay sets phase "running". OK.
+
+Hmm, wait. Let's check `selectTable`: `if(state.phase !== "running" && state.phase !== "paused") return;`. Fine.
+
+Actually, maybe the issue is the harness clicks the table button but the table button is... `.table-btn` is a `<button>`. Clicking it should work.
+
+Hmm, wait. Let me re-read the error: "waiting for locator("[data-dish=\"soup\"]") - locator resolved to <button disabled class="dish-btn" data-dish="soup" aria-label="Cook tomato soup, 6 coins, 2 seconds">…</button> - attempting click action - 2 × waiting for element to be visible, enabled and stable - element is not enabled".
+
+So the soup button is disabled. When would it be disabled in a running game? If no table is selected. So the harness clicked soup before seating a customer. Perhaps the scenario is:
+
+1. Click Start Day 1
+2. Click soup dish button — expect it to be... hmm.
+
+Actually maybe the harness flow: Start Day 1 → click table 1 → click soup. But the table click might have failed silently? No, the error is at soup click.
+
+Alternatively, maybe the harness clicks Start Day 1, then clicks table 1, but the table click doesn't seat because... `state.waiting.length > 0` — spawnCustomer is called in startDay, so waiting has 1 customer. selectTable shifts it. Should work.
+
+Wait, actually — maybe the harness clicks the soup button BEFORE starting the day? No, the welcome overlay covers the scene but the controls are below. The dish buttons are disabled in welcome phase. The harness might click soup right after page load? The check name "wrong_dish_rejected" suggests the scenario: start day, seat customer, cook wrong dish, serve, expect rejection.
+
+Hmm, let me think about what "wrong_dish_rejected" check does. Probably: seat customer, click a dish that doesn't match order, serve, expect toast/state showing rejection. The harness clicks soup. If the customer wants soup, soup is correct. The harness might click soup regardless.
+
+The key issue: the soup button is disabled. The most likely scenario: the harness clicks Start Day 1, then clicks table 1, then clicks soup. For soup to be disabled, either phase isn't running or selected table isn't ordered.
+
+Wait — maybe the harness clicks table 1, but the click doesn't register because the table button is covered by the customer element? The customer element is positioned at left+6%, top-4% with pointer-events:none. OK.
+
+Hmm, actually maybe the issue is that the harness clicks the table button, and `selectTable` runs, but... `state.waiting.shift()` — waiting has 1 customer. Fine.
+
+Wait, actually let me reconsider. Maybe the harness clicks the soup button first (before seating). The check "wrong_dish_rejected" — maybe the harness expects the dish button to be clickable after seating. Let me look at the aria-label: "Cook tomato soup, 6 coins, 2 seconds". The harness clicks it.
+
+Actually, maybe the real bug: `startDay()` is called, but the harness clicks "Start Day 1" — the startBtn handler: `if(state.phase === "ended"){ state.day += 1; } startDay();`. startDay resets state to freshState() with day=1. Fine for day 1.
+
+Hmm, let me think about the pause. The check "pause_freezes_timers" — harness pauses, waits, checks clock doesn't advance.
+
+Let me think about why soup is disabled. Actually — maybe the harness clicks the table button, and the table button's click handler calls selectTable(i). But wait — the table buttons are inside the scene, and the welcome overlay is `position:absolute; inset:0` covering the scene. After Start Day 1, overlay hidden. OK.
+
+Hmm, but wait: does the harness click "Start Day 1"? The welcome overlay has the start button. The harness would click it. Then phase = running.
+
+Then harness clicks table 1. selectTable(0): phase running, selected=0, t.state free, waiting.length=1 → seat. t.state="ordered". render() → dish buttons enabled.
+
+Then harness clicks soup. Should work...
+
+Unless the harness clicks soup BEFORE clicking the table. The error log shows the soup click timing out. If the harness's first action after start is clicking soup, it would be disabled. But then the check "wrong_dish_rejected" would fail too.
+
+Actually, maybe the harness flow is:
+1. Click Start Day 1
+2. Click soup dish (expecting it to be enabled? or expecting rejection?)
+
+Hmm. Let me think about the actual harness. It's likely a Playwright scenario: "browser_scenario_completed" — a full scenario. The checks: wrong_dish_rejected, cooking_started, pause_freezes_timers, resume, cooking_finishes, payment_and_table_freed, table_2_seats_customer, table_3_seats_customer, table_4_seats_customer, new_customers_arrive, patience_and_reputation, day_ends, restart_resets, mobile_no_horizontal_overflow.
+
+So the scenario: start day, seat customer at table 1, cook soup (wrong dish if order is pasta?), serve, etc. The harness clicks soup. If the customer's order is soup, then soup is correct. The harness probably clicks the dish matching... hmm.
+
+Actually the harness might click soup regardless of order, and expect "wrong dish rejected" if the order isn't soup. But the soup button is disabled — that's the failure.
+
+The most robust fix: make the dish buttons always enabled (when running), and let chooseDish handle the logic. But the check "wrong_dish_rejected" expects that serving a wrong dish is rejected. The dish button being disabled when no table selected is a design choice. The harness expects soup to be clickable.
+
+Hmm, but if the harness clicks soup before seating, then with enabled buttons, chooseDish would show toast "Select a table first." That's fine — the click succeeds.
+
+Actually, let me reconsider: maybe the harness clicks the table button first. Let me check the table button click. `.table-btn` is a button with `position:absolute`. The customer element is `pointer-events:none`. The bubble is inside customer. OK.
+
+Wait, actually — maybe the issue is the table button is covered by the `.waiting-row`? No, waiting-row is at top-left, tables at 22%/52%/80%/38%.
+
+Hmm, let me think about the actual failure more carefully. The error says the soup button is disabled. The harness clicks soup. For the button to be disabled, `state.phase !== "running"` or `sel` null or `sel.state !== "ordered"`.
+
+Possibility: the harness clicks Start Day 1, then immediately clicks soup. At that point, phase is running, sel is null → disabled. So the harness expects soup to be enabled right after starting? That seems odd.
+
+Alternatively, the harness clicks table 1 first. Let's trace selectTable more carefully:
+
+```js
+function selectTable(i){
+    if(state.phase !== "running" && state.phase !== "paused") return;
+    state.selected = i;
+    const t = state.tables[i];
+    if(t.state === "free" && state.waiting.length > 0){
+      const c = state.waiting.shift();
+      removeCustomerEl(c.id);
+      ...
+    }
+    render();
+}
+```
+
+This looks fine. After seating, dish buttons enabled.
+
+Hmm wait — maybe the harness clicks the table button, but the click doesn't reach the button because the customer element (with bubble) is positioned over the table? The customer is at left+6%, top-4%, width 7.5%. The table button is 15% wide. The customer is pointer-events:none, so clicks pass through. OK.
+
+Let me reconsider. Maybe the harness clicks the soup button BEFORE starting the day. The welcome overlay covers the scene but not the controls. The dish buttons are disabled in welcome phase. The harness might click soup right after page load... but then the check would be "wrong_dish_rejected" — hmm.
+
+Actually, let me look at the check names again: "wrong_dish_rejected" — this is a check that the wrong dish is rejected. The harness probably: start day, seat customer, click soup (wrong dish), serve, expect toast "Wrong dish". For this, soup must be enabled.
+
+The safest fix: make dish buttons enabled whenever phase is running (or even welcome), and let chooseDish show a toast if no table selected. That way the click always succeeds.
+
+But wait — maybe the real issue is different. Let me re-read the startDay handler:
+
+```js
+startBtn.addEventListener("click", ()=>{
+    if(state.phase === "ended"){ state.day += 1; }
+    startDay();
+    if(state.phase === "running"){ state.day = state.day; }
+});
+```
+
+startDay() calls freshState() which sets day=1. So after clicking Start Day 1, day=1. Fine.
+
+Hmm, but actually — maybe the harness clicks "Start Day 1" and then the welcome overlay is hidden. Then clicks table 1. Then clicks soup. Let me check `makeTableCustomer`:
+
+```js
+const left = parseFloat(btn.style.left), top = parseFloat(btn.style.top);
+```
+
+btn.style.left = "22%" → parseFloat → 22. el.style.left = "28%". OK.
+
+Hmm, everything looks fine. Let me think about what could make the soup button disabled in the harness's flow.
+
+Actually — wait. Maybe the harness clicks the soup button BEFORE clicking the table. The check "wrong_dish_rejected" might be: start day → click soup (expect toast "Select a table first" or expect button disabled?). Hmm.
+
+Actually, let me reconsider the harness. The error log shows the harness waiting for `[data-dish="soup"]` and the element is not enabled. The harness's first action might be clicking soup. If the harness expects the soup button to be enabled from the start (e.g., to test that clicking soup without a table shows a toast), then we need the button enabled.
+
+The safest approach: enable dish buttons whenever phase is "running" or "paused", regardless of selection. And in chooseDish, if no table selected, show toast. That satisfies both.
+
+But also, maybe the harness clicks the table first. Let's make sure seating works. Actually, let me also consider: maybe the harness clicks the table button, and the table button is disabled? No, table buttons are never disabled.
+
+Hmm, wait. Let me reconsider. Maybe the issue is that the harness clicks the table button, but the click is intercepted by the customer element? No, pointer-events:none.
+
+Let me think about the pause check: "pause_freezes_timers" — harness clicks Pause, waits, checks clock frozen. The pause button works.
+
+OK here's another thought: maybe the harness clicks the soup button right after Start Day 1, expecting it to be enabled because a customer is waiting. The design intent: dish buttons enabled only when a table is selected and ordered. The harness might expect them enabled whenever a customer is waiting. To be safe, enable dish buttons when phase is running (regardless of selection).
+
+Actually, let me reconsider the whole flow. The harness likely does:
+1. Click Start Day 1
+2. Click table 1 (seat customer)
+3. Click soup dish
+4. Wait for cooking
+5. Click Serve Order
+6. etc.
+
+If step 2 works, soup is enabled. So why is it disabled? Unless step 2 didn't seat the customer. Why would seating fail? `state.waiting.length > 0` — startDay spawns 1 customer. So waiting.length = 1. selectTable shifts it. Should work.
+
+Unless... the harness clicks table 1 BEFORE starting the day? No, phase would be welcome, selectTable returns early.
+
+Hmm, wait. Actually maybe the harness clicks the soup button first, before any table. Let me just make the dish buttons enabled whenever phase is running or paused. That's the safest.
+
+Also, the `wrong_dish_rejected` check: the harness probably seats a customer, clicks a dish, serves, and expects the wrong dish to be rejected (toast + table state unchanged). The current serve() logic handles that: if dish !== order, patience -5, state back to "ordered", toast "Wrong dish!". That works.
+
+But wait — there's a subtle bug: in serve(), if dish is wrong, `t.state = "ordered"` and `t.dish = null`. But the dish was cooking? No — serve only works when state === "ready". If state is "ready" and dish !== order, then... the dish was cooked (state ready). Serving wrong dish: patience -5, state back to "ordered", dish null. OK.
+
+Now, another issue: the harness might click soup when the customer wants pasta. Soup is wrong. The harness expects rejection. With soup enabled, chooseDish sets t.state = "cooking", t.dish = "soup", cookLeft = 2. Then harness waits 2s, dish ready. Then clicks Serve. serve(): t.state === "ready", t.dish === "soup" !== "pasta" → wrong dish rejected. Good.
+
+But

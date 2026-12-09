@@ -1,0 +1,146 @@
+Let me analyze the failed checks:
+
+1. wall_blocked: Pacman should stay put when bumping a wall. Looking at stepPac: it checks `if(!isWall(p.x+d.x,...))` then moving=true else moving=false. That seems okay. But wait — the issue: after moving one cell, `stepPac()` is called inside the while loop. Hmm, wall_blocked might fail because... Let's think. The checker probably moves pacman into a wall and checks x,y unchanged. With the current code... move(dir) sets next, then if not moving, stepPac(). stepPac: if p.next, check next dir wall; if not wall, p.dir=next; p.next=null. Then check current dir wall; if not wall moving=true. So pacman moves. If next dir is wall, it stays in current dir. That seems fine.
+
+Hmm, but wait: `move()` when pacman is moving sets next=dir but doesn't call stepPac. Fine.
+
+Actually maybe the issue: wall_blocked check might test that pacman moving into a wall stays at same cell. Let's check: initial dir is "right". SPAWN={x:2,y:6}. Row 6 is "#.............#" — all open. Moving right fine.
+
+Hmm. Actually, wait — maybe the issue is the movement loop: in update(), when p.moving, prog increments; while prog>=1, move cell, eatAt, stepPac. If stepPac sets moving=false, break. Fine.
+
+Let me think about pause_freezes_timers and resume: togglePause sets phase paused/running and sync. That looks fine. But "pause_freezes_timers": when paused, timers freeze. update only runs when running. frightLeft computed as frightUntil - elapsed; elapsed only increments when running. Good.
+
+resume: button resume-game triggers togglePause. Good.
+
+power_pellet_frightened: grab power pellet → mode becomes frightened. eatAt sets frightUntil and frightLeft. But note: frightLeft is set to FRIGHT_MS=8000, and then in update, frightLeft = max(0, frightUntil - elapsed). frightUntil = elapsed + 8000 at eat time. OK. But issue: `S.elapsed` — when phase is running, update increments elapsed. Fine.
+
+But wait — powerLeft: `S.powerLeft--` in eatAt only when power pellet eaten. Canvas dataset.power. Fine.
+
+life_lost_on_ghost: ghosts may not chase. Ghost AI: in ghostStep, opts exclude reverse direction. sc = -dist + random. They pick min distance (max sc). That should chase. But ghosts spawn in house at y=7, pacman at y=6. Ghosts move... Wait, HOUSE cells: [[6,7],[7,7],[8,7]]. Row 7: "#.#.#.HHH.#.#.#" — positions 6,7,8 are 'H'. In ROWS, 'H' is not '#', so isWall returns false. Good.
+
+But ghostStep: opts exclude reverse dir. At spawn, dir left for blinky (idx0). Actually in resetPositions, ghosts[0].dir="left" etc. But ghostStep: opts exclude k===OPP[g.dir]. For blinky dir=left, OPP=right, exclude right. Ghosts then move toward pacman. Seems fine.
+
+Hmm, but wait: ghostStep is called in update for ghosts that don't move (moving=false initially). Ghosts start with moving=false, so ghostStep is called each frame until they move. In ghostStep, opts could include... pacman at (2,6), ghosts at (6-8,7). Distance ~4-6. They should chase.
+
+But "life_lost_on_ghost: no life lost in 60s: ghosts may not chase". Possibly ghosts never move because of a bug: in update, for ghosts: if g.moving, prog += dt/speed; while prog>=1: move cell, ghostStep. else ghostStep(g). ghostStep sets g.dir and g.moving=true. Then fx computed. Next frame, g.moving=true, prog increments. That works.
+
+Wait, but actually there's a subtle bug: ghostStep excludes reverse direction only if `g.dir` truthy. Fine.
+
+Hmm, why would ghosts not chase? Let's check `collide()`: checks g.x===S.pac.x && g.y===S.pac.y. Pacman moves at dt/150 per cell (150ms per cell). Ghost speed: 300 - (level-1)*22 = 300ms per cell at level 1, frightened 190ms? Wait: speed = max(190, 300-(level-1)*22)*(fright?1.55:1). At level 1: 300ms per cell normally. Pacman 150ms per cell. So pacman is twice as fast. Ghosts chase but slower. They should eventually catch pacman if pacman doesn't move away... but pacman moves only on keypress. The harness presumably presses keys to move pacman, and ghosts chase.
+
+Wait — maybe the checker moves pacman toward a ghost and expects life lost. With ghosts chasing at 300ms vs pacman 150ms, pacman can outrun. But harness might just wait? "no life lost in 60s" — maybe the harness moves pacman randomly. Ghosts should catch.
+
+Hmm, let me reconsider. Maybe the bug: ghosts never move because `g.moving` set in ghostStep but then... In update: `if(g.moving){...} else { ghostStep(g); }`. ghostStep sets moving=true and dir. Then fx computed with g.moving → fx = x + dir.x*prog (prog=0) = x. Fine. Next frame, moving=true, prog += dt/300. After 300ms, prog>=1, move cell, ghostStep, etc.
+
+OK so ghosts move. But do they chase? sc = -dist + random*1.6. For Clyde (idx3) adds random*7 sometimes. Pinky idx1 adds random<0.5?1.2:0. Fine.
+
+Hmm wait, actually maybe the issue is that ghosts are stuck in the house. HOUSE cells are open. Ghost at (6,7) dir left: opts exclude right; neighbors: (5,7) row7 col5 = '#'? Row 7: "#.#.#.HHH.#.#.#". Let me index row 7: positions: 0='#',1='.',2='#',3='.',4='#',5='.',6='H',7='H',8='H',9='.',10='#',11='.',12='#',13='.',14='#'. So (5,7) is '.', open. Ghost at 6,7 dir left → target (5,7) open. OK.
+
+Row 6: "#.............#" all open. Pacman at (2,6). Ghosts should chase.
+
+Let me think about what fails. The checks: wall_blocked, power_pellet_frightened, pause_freezes_timers, resume, life_lost_on_ghost, restart_resets.
+
+restart_resets: clicking Restart → newGame() → phase="welcome". Then presumably check score=0, lives=3, pellets reset. newGame sets S.phase="welcome" and sync. Overlays: welcome shows. That seems fine. But maybe the harness expects restart to start running? Or expects score reset while running? Hmm.
+
+Wait — maybe the problem is `newGame()` sets phase="welcome", which shows welcome overlay. Restart check might require phase to be running? Unclear.
+
+Let me look more carefully for actual bugs.
+
+Bug 1: `sync()` uses `lastSync` caching. When phase changes from welcome to running via Start, key changes, fine.
+
+Bug 2: pause_freezes_timers / resume. togglePause: phase running→paused. sync shows paused overlay. Resume button calls togglePause. Should work.
+
+But wait — the pause button: `$("pause-game").addEventListener("click",togglePause)`. In sync, pause-game text = "Resume" when paused. Clicking toggles. Fine.
+
+Bug 3: power_pellet_frightened. eatAt: power pellet → S.frightUntil=S.elapsed+FRIGHT_MS. But S.elapsed is not incremented while paused... fine. Mode becomes frightened when frightLeft>0. In update, frightLeft = max(0, frightUntil - elapsed). But note: frightLeft is only updated in update() when phase==="running". After eating power pellet, eatAt sets frightLeft=8000. Then in same update, after hero movement... actually eatAt is called during hero cell move, then later `if(S.frightLeft>0){ S.frightLeft = max(0, frightUntil - elapsed); }`. elapsed hasn't advanced much. Fine.
+
+Hmm wait, actually there might be a subtle bug: `eatAt` is called inside the while loop in update. If pellet eaten, frightUntil = elapsed+8000. Then later in the same update, frightLeft recomputed = frightUntil - elapsed = 8000. Good.
+
+But hold on — the mode check: after eating power pellet, mode="frightened". Harness checks data-mode="frightened". sync is called in update. Good.
+
+Bug 4: wall_blocked. Let's trace: SPAWN (2,6), dir right. Row 6 all open. Move right repeatedly. At x=12? Row 6 col 12 = '.'? "#.............#": positions 1..13 are '.', so all open. Moving right to x=13, then right wall at x=14. stepPac: next=right, dir=right; isWall(13+1,6)=isWall(14,6)=true → moving=false. Stays. Good.
+
+Hmm, but wait: what about the harness moving pacman up from spawn? Row 5: "#.#.#.....#.#.#" pos2='#'? Row 5: 0='#',1='.',2='#',3='.',4='#',5='.',6='.',7='.',8='.',9='.',10='#',11='.',12='#',13='.',14='#'. So (2,5)='#'. Pacman at (2,6) moving up → wall → stays. Good.
+
+Hmm, so why wall_blocked fails? Let me re-check stepPac:
+
+```
+function stepPac(){
+  const p=S.pac;
+  if(p.next){
+    const d=DIRS[p.next];
+    if(!isWall(p.x+d.x,p.y+d.y)) p.dir=p.next;
+    p.next=null;
+  }
+  const d=DIRS[p.dir];
+  if(!isWall(p.x+d.x,p.y+d.y)){ p.moving=true; }
+  else p.moving=false;
+}
+```
+
+That's fine.
+
+Wait, maybe the issue is in `move()`:
+```
+function move(dir){
+  if(S.phase!=="running") return;
+  S.pac.next=dir;
+  if(!S.pac.moving) stepPac();
+}
+```
+Fine.
+
+Hmm. Let me think about the update loop while-loop: when p.moving and prog>=1, move cell, eatAt, stepPac. If stepPac sets moving=false → break. But p.prog could be >=1 still... prog reset? `if(!p.moving){ p.prog=0; break; }`. OK.
+
+Hmm, but here's a subtle bug: `while(p.prog>=1){ p.prog-=1; ... }` — if moving remains true and prog still >=1, continue. Fine.
+
+So why would wall_blocked fail? Maybe the harness does: press "up" when pacman at (2,6)... wait maybe harness presses a direction into a wall and checks position unchanged. That works.
+
+Unless... the harness presses keys while phase is "welcome"! move() returns if phase!=="running". The harness presumably starts the game first. Hmm.
+
+Wait, maybe the actual bug is with data-x/data-y: pacEl.dataset.x=S.pac.x in sync. Fine.
+
+Let me look at pause_freezes_timers more carefully. togglePause sets phase paused. update not called. frightLeft stays. But `S.elapsed` unchanged. Good.
+
+Hmm, but here's a potential bug: in sync, `$("pause-game").textContent = (phase==="paused") ? "Resume" : "Pause"`. And pause overlay shows when phase==="paused". Resume button in overlay calls togglePause. Good.
+
+Resume check: click resume button → phase running. Fine.
+
+Hmm, life_lost_on_ghost. Let me check collide more carefully:
+
+```
+function collide(){
+  for(const g of S.ghosts){
+    if(g.x===S.pac.x && g.y===S.pac.y){
+      if(S.frightLeft>0){ score+=200; g reset to home; }
+      else loseLife();
+    }
+  }
+}
+```
+
+loseLife: lives--, resetPositions, sync. If lives<=0 gameover. But note: loseLife is called during update; after loseLife, sync() is called inside loseLife, then update continues and calls sync() at end. Fine.
+
+But wait — after loseLife, phase remains "running" (or "gameover"). resetPositions resets ghost positions and pacman. But phase stays running. Good.
+
+Now ghosts chasing: ghostStep sc = -dist + random*1.6. They move to minimize distance. They should catch pacman. Pacman at 150ms/cell, ghosts at 300ms/cell. Ghosts are slower but pacman moves only when harness presses keys. If harness presses keys randomly, pacman might outrun. But harness likely moves pacman in a straight line or waits. Hmm.
+
+Actually, maybe the real issue: ghosts never move because of a bug in ghostStep's reverse-exclusion interacting with... no.
+
+Wait, let me reconsider: maybe ghosts DO chase but the harness fails because ghosts get stuck in house cells? Let's trace blinky at (6,7), dir=left. opts: exclude right; neighbors: up (6,6) row6 col6 = '.', open; down (6,8) row8 col6 = '.'? Row 8: "#.#.#.###.#.#.#" pos6='#'? Let's index row 8: 0='#',1='.',2='#',3='.',4='#',5='.',6='#',7='#',8='#',9='.',10='#',11='.',12='#',13='.',14='#'. So (6,8)='#'. left (5,7)='.', down (6,8)='#'. opts: up,left. sc: up → dist to pacman (2,6): |6-2|+|6-6|=4, sc=-4+rand. left → |5-2|+|7-6|=4, sc=-4+rand. Either way moves. Ghost leaves house. Good.
+
+Hmm OK. Let me think about restart_resets. newGame() sets phase="welcome". The harness probably: start game, make score change, click Restart, check score=0/lives=3/pellets reset. That works.
+
+Unless... the harness clicks "restart-game" — that's the HUD button. Fine.
+
+Hmm, wait. Let me re-read the checks: "life_lost_on_ghost: no life lost in 60s: ghosts may not chase". Maybe ghosts don't chase because of the random term making sc... no, -dist dominates.
+
+Wait, maybe the bug: ghostStep opts exclude reverse direction. But when ghost is moving and reaches a cell, ghostStep is called with g.dir = direction of travel. Excluding reverse means ghost can't go back. Fine.
+
+Hmm, let me reconsider the update loop for ghosts:
+
+```
+for(const g of S.ghosts){
+  if(g.moving){
+    g.prog += dt/speed;
+   

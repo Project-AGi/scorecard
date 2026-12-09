@@ -1,0 +1,337 @@
+
+Let me analyze the failed checks and figure out what's broken in this HTML file.
+
+The failed checks are:
+- wall_blocked
+- power_pellet_frightened
+- pause_freezes_timers
+- resume
+- life_lost_on_ghost: no life lost in 60s: ghosts may not chase
+- restart_resets
+
+Let me look at the code carefully.
+
+The game is a Pac-Man style game. Let me trace through the logic.
+
+**Issue 1: The game never actually starts running.**
+
+Look at `newGame()`:
+```js
+function newGame(){
+  S.score=0; S.lives=3; S.level=1; S.elapsed=0;
+  buildPellets(); makeGhosts(); resetPositions();
+  S.phase="welcome";
+  sync();
+}
+```
+
+It sets phase to "welcome". Then the Start buttons:
+```js
+$("start-game").addEventListener("click",()=>{ if(S.phase==="welcome"){S.phase="running";sync();} });
+$("start-game-2").addEventListener("click",()=>{ if(S.phase==="welcome"){S.phase="running";sync();} });
+```
+
+So clicking Start sets phase to "running". That seems OK.
+
+But wait, the initial state. `newGame()` is called at boot, setting phase to "welcome". The welcome overlay shows. Good.
+
+**Issue 2: Ghosts may not chase / life lost.**
+
+The check says "no life lost in 60s: ghosts may not chase". So ghosts aren't moving toward Pac-Man.
+
+Let me look at `ghostStep`:
+```js
+function ghostStep(g){
+  const opts=[];
+  for(const k in DIRS){
+    const d=DIRS[k];
+    if(isWall(g.x+d.x,g.y+d.y)) continue;
+    if(k===OPP[g.dir] && g.dir) continue;
+    opts.push(k);
+  }
+  ...
+```
+
+Hmm, there's a subtle bug here. `if(k===OPP[g.dir] && g.dir) continue;` — this prevents reversing direction. But at the start, ghosts have directions set. Actually wait, this could be a problem: if a ghost is at a dead end and the only option is to reverse, it can't. But that's a minor issue.
+
+Actually, let me think about the bigger issue. The ghosts move based on `g.moving`. Let me trace.
+
+In `update`:
+```js
+for(const g of S.ghosts){
+    if(g.moving){
+      g.prog += dt/speed;
+      while(g.prog>=1){
+        g.prog-=1;
+        const dd=DIRS[g.dir];
+        g.x+=dd.x; g.y+=dd.y;
+        ghostStep(g);
+        if(!g.moving){ g.prog=0; break; }
+      }
+    }else{
+      ghostStep(g);
+    }
+    ...
+```
+
+So when a ghost is not moving, it calls `ghostStep(g)` which sets `g.moving=true` and picks a direction. Then next frame it's moving.
+
+Wait, but there's an issue. Let me check `ghostStep` more carefully. When `g.moving` is false, `ghostStep` picks a direction and sets moving=true. But the direction picked might be the opposite of current dir, which is fine since it just set it.
+
+Actually, let me reconsider. The issue might be that ghosts start with `moving=false`, so on the first `update` call, `ghostStep` is called, picks a direction, sets moving=true. Then it doesn't move that frame. Next frame, moving=true, so it moves.
+
+Hmm, that seems OK-ish, just delayed by one frame.
+
+Wait, let me reconsider the "ghosts may not chase" issue. Let me look at the scoring logic in ghostStep for non-frightened:
+
+```js
+const dist=Math.abs(nx-S.pac.x)+Math.abs(ny-S.pac.y);
+sc = -dist + Math.random()*1.6;
+```
+
+This picks the direction that minimizes distance to Pac-Man. That's chasing. So it should chase.
+
+But wait — there's the `if(k===OPP[g.dir] && g.dir) continue;` line. This prevents the ghost from reversing. Combined with the random factor, it should still chase generally.
+
+Hmm, let me think about whether ghosts actually move at all. Let me reconsider.
+
+Actually, wait. Let me re-examine. The issue might be more subtle. Let me look at the collision and life loss.
+
+`collide()`:
+```js
+function collide(){
+  for(const g of S.ghosts){
+    if(g.x===S.pac.x && g.y===S.pac.y){
+      if(S.frightLeft>0){
+        S.score+=200;
+        g.x=g.home[0]; g.y=g.home[1]; ...
+      }else{
+        loseLife();
+        return;
+      }
+    }
+  }
+}
+```
+
+So collision happens when ghost and Pac-Man are at the same cell. For life to be lost, they need to be at the same cell.
+
+The check "no life lost in 60s: ghosts may not chase" suggests that in 60 seconds, no life was lost, meaning ghosts aren't reaching Pac-Man. This could be because:
+1. Ghosts aren't moving at all.
+2. Ghosts aren't chasing (they wander away).
+3. Pac-Man isn't moving (but the test might move Pac-Man).
+
+Actually, the test harness probably controls Pac-Man via keyboard/clicks and checks that a ghost eventually collides. Or it might just check that ghosts move toward Pac-Man.
+
+Let me think about what could prevent ghosts from chasing.
+
+Actually, let me reconsider the ghost movement. There's a real bug potential: the `while(g.prog>=1)` loop. When a ghost reaches a cell, it calls `ghostStep(g)`. If `ghostStep` sets moving=false (because no valid options), then `g.prog=0; break;`. Otherwise it continues.
+
+But here's the thing: after moving one cell, `ghostStep` picks a new direction. If the new direction leads back (reverse), it's blocked by the OPP check. Hmm.
+
+Actually, let me think about a specific problem. Consider a ghost at a position where it just came from. The OPP check prevents going back. But what if all other options are walls? Then opts is empty, and it does:
+```js
+if(!opts.length){
+    const d=DIRS[g.dir];
+    if(!isWall(g.x+d.x,g.y+d.y)) g.moving=true;
+    else g.moving=false;
+    return;
+}
+```
+So it keeps going in the same direction. OK.
+
+Let me think differently. Maybe the issue is that the ghosts DO move but the test is checking something specific.
+
+Actually, let me reconsider the whole thing. Let me re-read the check names:
+- wall_blocked: probably tests that Pac-Man can't move through walls.
+- power_pellet_frightened: probably tests that eating a power pellet puts Pac-Man into "frightened" mode.
+- pause_freezes_timers: tests that pausing freezes the elapsed timer / fright timer.
+- resume: tests that resuming continues.
+- life_lost_on_ghost: tests that colliding with a ghost loses a life.
+- restart_resets: tests that restart resets score/lives/level.
+
+Let me check each.
+
+**wall_blocked:** The `move` function:
+```js
+function move(dir){
+  if(S.phase!=="running") return;
+  S.pac.next=dir;
+  if(!S.pac.moving) stepPac();
+}
+```
+And `stepPac`:
+```js
+function stepPac(){
+  const p=S.pac;
+  if(p.next){
+    const d=DIRS[p.next];
+    if(!isWall(p.x+d.x,p.y+d.y)) p.dir=p.next;
+    p.next=null;
+  }
+  const d=DIRS[p.dir];
+  if(!isWall(p.x+d.x,p.y+d.y)){ p.moving=true; }
+  else p.moving=false;
+}
+```
+This looks correct for wall blocking. If you try to move into a wall, moving stays false.
+
+But wait, the test might check `pacEl.dataset.x` doesn't change when blocked. Since movement is animated over time, and the test might check immediately. Hmm.
+
+Actually, let me reconsider. The wall_blocked test probably presses a direction that's blocked and checks that Pac-Man's position doesn't change. The logic seems fine.
+
+**power_pellet_frightened:** Eating a power pellet sets `S.frightLeft=FRIGHT_MS` and mode becomes "frightened". The `sync` sets mode accordingly. This seems fine. But does the test check the mode stat? Let me see. `$("mode-val").textContent=mode;`. Mode is "frightened" when `S.frightLeft>0`. OK.
+
+But wait — is there an issue with the power pellet being eaten? Let me check `eatAt`:
+```js
+function eatAt(x,y){
+  const key=x+","+y;
+  const pel=S.pellets.get(key);
+  if(!pel) return;
+  S.pellets.delete(key);
+  if(pel.power){
+    S.score+=50; S.powerLeft--;
+    S.frightUntil=S.elapsed+FRIGHT_MS; S.frightLeft=FRIGHT_MS;
+  }else{
+    S.score+=10;
+  }
+  if(S.pellets.size===0) winLevel();
+}
+```
+This looks fine.
+
+**pause_freezes_timers:** When paused, `update` is not called (in the frame loop, `if(S.phase==="running") update(dt);`). So `S.elapsed` doesn't advance. That means the fright timer doesn't advance. So pausing freezes timers. That seems correct.
+
+But wait, the check is "pause_freezes_timers". Let me think about what it tests. It probably sets fright mode, pauses, checks that frightLeft doesn't change. Since update isn't called when paused, frightLeft stays. OK.
+
+Hmm, but actually there might be a subtle issue. Let me reconsider. When paused, the frame loop still calls `draw(now)` but not `update`. So timers frozen. Good.
+
+**resume:** Toggling pause back to running. `togglePause` sets phase back to running. Then update resumes. Seems fine.
+
+**life_lost_on_ghost:** This is the big one. "no life lost in 60s: ghosts may not chase". So ghosts aren't chasing Pac-Man, or aren't moving.
+
+**restart_resets:** `newGame()` resets score, lives, level. But it also sets phase to "welcome". The test probably checks that after restart, score=0, lives=3, level=1. That seems fine. But maybe the issue is that restart doesn't reset properly because of some state.
+
+Hmm, let me think about what's actually broken. Let me re-read the code very carefully.
+
+Actually, I bet the core issue is that **the game never actually runs because of some state issue**, OR **ghosts don't move**.
+
+Let me trace the ghost movement very carefully.
+
+At boot: `newGame()` → `makeGhosts()` sets each ghost with `moving:false`, `prog:0`. Then `resetPositions()` sets `g.moving=false`.
+
+Phase is "welcome". Frame loop: `if(S.phase==="running") update(dt)` — not running, so no update. Just draw.
+
+When Start clicked: phase="running". Now update runs.
+
+First update: For each ghost, `if(g.moving)` is false, so `ghostStep(g)` is called. This picks a direction and sets `g.moving=true`. But the ghost doesn't move this frame (prog stays 0).
+
+Second update: `if(g.moving)` true. `g.prog += dt/speed`. prog < 1, so no movement yet.
+
+... after speed ms, prog reaches 1, ghost moves one cell.
+
+So ghosts do move. But slowly (300ms per cell).
+
+Hmm, so why "no life lost in 60s"?
+
+Wait, maybe the issue is the OPP check combined with the maze structure. Let me look at the maze:
+
+```
+###############
+#....#...#....#
+#.##.#.#.#.##.#
+#..#.#.#.#.#..#
+#.#.#.#.#.#.#.#
+#.#.#.....#.#.#
+#.............#
+#.#.#.HHH.#.#.#
+#.#.#.###.#.#.#
+#...#.....#...#
+#.###.#.#.###.#
+#.....#.#.....#
+###############
+```
+
+The ghost house is at rows 7-8, cols 6-8 (HHH). Ghosts spawn at home positions [6,7],[7,7],[8,7],[7,7].
+
+Wait, home positions: blinky [6,7], pinky [7,7], inky [8,7], clyde [7,7]. These are inside the house (HHH is at [6,7],[7,7],[8,7]).
+
+So ghosts spawn inside the house. The house cells are:
+Row 7: `#.#.#.HHH.#.#.#` — positions 6,7,8 are H.
+Row 8: `#.#.#.###.#.#.#` — positions 6,7,8 are #.
+
+So the house opening is at row 7, and ghosts need to exit upward. From [7,7], up is [7,6]. Is [7,6] a wall? Row 6: `#.............#` — all dots, so [7,6] is open. Good.
+
+But wait, `isWall` checks `ROWS[y][x]==='#'`. The H cells are not '#', so they're treated as open. And HOUSE_SET contains [6,7],[7,7],[8,7].
+
+Hmm, but the ghost movement `ghostStep` uses `isWall` which returns false for H cells. So ghosts can move within the house. But to exit, they go up from row 7 to row 6.
+
+Actually wait, let me reconsider. The ghost at [7,7] (pinky or clyde). Up is [7,6] which is open. So it can exit. Good.
+
+But blinky at [6,7]: up is [6,6] open. Good. Inky at [8,7]: up is [8,6] open. Good.
+
+So ghosts can exit. OK.
+
+Let me reconsider. Maybe the issue is that ghosts get stuck. Let me think about the OPP check again:
+
+```js
+if(k===OPP[g.dir] && g.dir) continue;
+```
+
+`OPP[g.dir]` gives the opposite direction. If the current option k equals the opposite of the current direction, skip it. This prevents reversing. But `g.dir` is always set (initialized). So this always applies.
+
+Consider a ghost that just moved up into row 6. Now at [7,6], dir="up". Options: up [7,5], down [7,7], left [6,6], right [8,6]. OPP of "up" is "down". So down is skipped. Others considered. Fine.
+
+Hmm, this seems OK.
+
+Let me reconsider. Maybe the real issue is different. Let me re-read the check: "life_lost_on_ghost: no life lost in 60s: ghosts may not chase".
+
+Maybe the test does something like: start game, wait 60 seconds (or simulate), and check that a life was lost. If ghosts don't chase (they wander away or don't move), no life is lost.
+
+Let me reconsider whether ghosts actually move toward Pac-Man. The scoring:
+```js
+const dist=Math.abs(nx-S.pac.x)+Math.abs(ny-S.pac.y);
+sc = -dist + Math.random()*1.6;
+```
+Picks min dist. So it chases. But the random factor could cause it to not always pick the best. But on average it chases.
+
+Hmm wait, but there's a subtle issue. Let me reconsider the ghost's movement and the `while` loop.
+
+Actually, let me reconsider a potential infinite loop or stuck state.
+
+Consider a ghost at a dead-end corridor. It moves in, then the only non-reverse option... wait, at a dead end, the only option is reverse (back the way it came). But OPP check skips reverse. So opts is empty. Then:
+```js
+if(!opts.length){
+    const d=DIRS[g.dir];
+    if(!isWall(g.x+d.x,g.y+d.y)) g.moving=true;
+    else g.moving=false;
+    return;
+}
+```
+It keeps moving in the same direction (into the wall? No, isWall check). Wait, if it's at a dead end moving "up", and up is a wall (that's why it's a dead end)... no wait.
+
+Let me think. A dead end: ghost moving up into a cell where up is a wall. So at this cell, dir="up". Options: up (wall, skip), down (open, but it's OPP of up, skip), left (wall?), right (wall?). If left and right are walls, opts is empty. Then it tries to continue up, but up is a wall, so isWall true, moving=false. Ghost stuck!
+
+Hmm, but this depends on maze structure. Let me not go down this path.
+
+Actually, let me step back and think about what the "smallest change" is. The task says "Fix every failure with the smallest change that keeps everything else working."
+
+Let me reconsider. Maybe the fundamental issue is that the game doesn't start at all, or there's a JS error.
+
+Let me look for JS errors.
+
+In `placeSprites`:
+```js
+pacEl.className="pac face-"+p.dir;
+```
+This sets class. Fine.
+
+```js
+const m = pacEl.querySelector(".mouth");
+if(m) m.setAttribute("transform","rotate("+open.toFixed(1)+" 20 20)");
+```
+Fine.
+
+Hmm, let me look at the ghost pupil update:
+```js
+el.querySelectorAll(".pupil").forEach(p=>{ p.setAttribute("cx",(14.5+(p.getAttribute("cx")>20?11:0)+ox).toFixed(2)); p.setAttribute("cy",(19

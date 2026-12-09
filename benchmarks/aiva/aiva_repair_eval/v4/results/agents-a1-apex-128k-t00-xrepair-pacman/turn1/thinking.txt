@@ -1,0 +1,280 @@
+The user wants me to fix a single HTML file that passed a set of automated checks. The file is a Pac-Man-like game. The checks that failed are:
+
+1. `wall_blocked`
+2. `power_pellet_frightened`
+3. `pause_freezes_timers`
+4. `resume`
+5. `life_lost_on_ghost` (no life lost in 60s: ghosts may not chase)
+6. `restart_resets`
+
+I need to analyze the broken HTML and figure out what's wrong with each check, then fix them with the smallest changes.
+
+Let's start by understanding the game logic and the checks.
+
+First, let's look at the `wall_blocked` check. This likely tests that when Pac-Man hits a wall, he stops moving. In the current code, in `stepPac()`:
+
+```javascript
+function stepPac(){
+  const p=S.pac;
+  if(p.next){
+    const d=DIRS[p.next];
+    if(!isWall(p.x+d.x,p.y+d.y)) p.dir=p.next;
+    p.next=null;
+  }
+  const d=DIRS[p.dir];
+  if(!isWall(p.x+d.x,p.y+d.y)){ p.moving=true; }
+  else p.moving=false;
+}
+```
+
+This seems correct: if the next cell in the current direction is a wall, `p.moving` becomes `false`. However, in the `update` function:
+
+```javascript
+if(p.moving){
+  p.prog += dt/150;
+  while(p.prog>=1){
+    p.prog-=1;
+    const d=DIRS[p.dir];
+    p.x+=d.x; p.y+=d.y;
+    eatAt(p.x,p.y);
+    if(S.phase!=="running") return;
+    stepPac();
+    if(!p.moving){ p.prog=0; break; }
+  }
+}else{
+  p.prog=0;
+  stepPac();
+}
+```
+
+When `p.moving` is false, it calls `stepPac()` which might set `p.moving` to true if the next direction is valid. But there's a potential issue: if `p.moving` is false, `p.prog` is set to 0, and then `stepPac()` is called. If `stepPac()` sets `p.moving` to true, then in the next frame, `p.prog` will start incrementing. That seems okay.
+
+But maybe the check `wall_blocked` expects that when Pac-Man hits a wall, his position doesn't change. In the current code, when `p.moving` is false, `p.prog` is 0, and `p.fx` and `p.fy` are set to `p.x` and `p.y` (since `p.moving` is false, the interpolation is 0). So visually, he should be stationary. That seems fine.
+
+Maybe the check is about the ghost movement? Or maybe it's about the fact that when Pac-Man hits a wall, he should stop immediately, not after one frame. Let's look at the `update` function more carefully.
+
+In the `update` function, when `p.moving` is true, it increments `p.prog`. When `p.prog` reaches 1, it moves one cell and then calls `stepPac()`. If `stepPac()` sets `p.moving` to false (because the next cell is a wall), then `p.prog` is set to 0 and the loop breaks. So Pac-Man moves exactly one cell and then stops. That seems correct.
+
+Maybe the check is that when Pac-Man is moving and hits a wall, his `fx` and `fy` should be exactly at the cell center, not halfway. In `placeSprites`, `p.fx` and `p.fy` are set to `p.x + (p.moving? d.x*p.prog : 0)`. When `p.moving` is false, `p.fx = p.x`, `p.fy = p.y`. So that's correct.
+
+Maybe the issue is that when Pac-Man hits a wall, he should also change direction if there's a next direction queued. In `stepPac()`, if `p.next` is set, it checks if the next direction is valid, and if so, sets `p.dir` to that direction. But note that `stepPac()` is called both when `p.moving` is true (after moving a cell) and when `p.moving` is false (at the start of the else block). So if Pac-Man is moving and hits a wall, `stepPac()` is called, and if there's a `p.next`, it will change direction. That seems correct.
+
+Maybe the check is about the ghost movement when they hit a wall. Let's look at `ghostStep()`:
+
+```javascript
+function ghostStep(g){
+  const opts=[];
+  for(const k in DIRS){
+    const d=DIRS[k];
+    if(isWall(g.x+d.x,g.y+d.y)) continue;
+    if(k===OPP[g.dir] && g.dir) continue;
+    opts.push(k);
+  }
+  if(!opts.length){
+    const d=DIRS[g.dir];
+    if(!isWall(g.x+d.x,g.y+d.y)) g.moving=true;
+    else g.moving=false;
+    return;
+  }
+  const fright = S.frightLeft>0;
+  let best=opts[0], bestScore=-1e9;
+  for(const k of opts){
+    const d=DIRS[k], nx=g.x+d.x, ny=g.y+d.y;
+    let sc;
+    if(fright){
+      sc = -Math.abs(nx-SPAWN.x)-Math.abs(ny-SPAWN.y) + Math.random()*4;
+      if(HOUSE_SET.has(nx+","+ny)) sc -= 6;
+    }else{
+      const dist=Math.abs(nx-S.pac.x)+Math.abs(ny-S.pac.y);
+      sc = -dist + Math.random()*1.6;
+      if(g.idx===3 && Math.random()<0.45) sc += Math.random()*7; // Clyde wanders
+      if(g.idx===1) sc += (Math.random()<0.5?1.2:0);
+    }
+    if(sc>bestScore){bestScore=sc;best=k;}
+  }
+  g.dir=best; g.moving=true;
+}
+```
+
+When a ghost hits a wall, `opts` might be empty if all directions are walls or opposite direction. Then it checks if the current direction is valid; if not, sets `g.moving=false`. That seems correct.
+
+Maybe the `wall_blocked` check is about the fact that when Pac-Man hits a wall, he should stop and not move further. That seems to be the case.
+
+Let's look at the `power_pellet_frightened` check. This likely tests that when Pac-Man eats a power pellet, the ghosts become frightened. In the code:
+
+```javascript
+function eatAt(x,y){
+  const key=x+","+y;
+  const pel=S.pellets.get(key);
+  if(!pel) return;
+  S.pellets.delete(key);
+  if(pel.power){
+    S.score+=50; S.powerLeft--;
+    S.frightUntil=S.elapsed+FRIGHT_MS; S.frightLeft=FRIGHT_MS;
+  }else{
+    S.score+=10;
+  }
+  if(S.pellets.size===0) winLevel();
+}
+```
+
+This sets `S.frightUntil` and `S.frightLeft`. In `update`:
+
+```javascript
+if(S.frightLeft>0){
+  S.frightLeft = Math.max(0, S.frightUntil - S.elapsed);
+}
+```
+
+So `S.frightLeft` is updated each frame. That seems correct.
+
+Maybe the check is that the ghosts actually change state when frightened. In `ghostStep()`, there's a `fright` variable:
+
+```javascript
+const fright = S.frightLeft>0;
+```
+
+And the scoring uses `fright`. So that seems correct.
+
+Maybe the check is that the power pellet is eaten and disappears. That seems correct.
+
+Maybe the check is that the frightened mode lasts exactly 8 seconds. The code uses `FRIGHT_MS = 8000`. That seems correct.
+
+Maybe the check is that when frightened, the ghosts move slower? In `update`:
+
+```javascript
+const speed = Math.max(190, 300 - (S.level-1)*22) * (S.frightLeft>0?1.55:1);
+```
+
+So when frightened, speed is multiplied by 1.55, making them faster? Wait, that's interesting. Usually in Pac-Man, frightened ghosts move slower. But here, the speed is multiplied by 1.55 when frightened, which makes them faster. That might be a bug. However, the check `power_pellet_frightened` might be about the ghosts turning blue and fleeing, not necessarily about speed. But the check name suggests it's about the frightened state.
+
+Let's look at the `pause_freezes_timers` check. This likely tests that when the game is paused, timers (like `S.frightLeft`) stop updating. In the `update` function:
+
+```javascript
+function update(dt){
+  S.elapsed += dt;
+  // hero
+  ...
+  // fright timer
+  if(S.frightLeft>0){
+    S.frightLeft = Math.max(0, S.frightUntil - S.elapsed);
+  }
+  // ghosts
+  ...
+  collide();
+  sync();
+}
+```
+
+When `S.phase` is `"paused"`, the `update` function is still called in the `frame` loop:
+
+```javascript
+function frame(now){
+  const dt=Math.min(60, now-last); last=now;
+  if(S.phase==="running") update(dt);
+  draw(now);
+  requestAnimationFrame(frame);
+}
+```
+
+So when `S.phase` is `"paused"`, `update` is not called. That means `S.elapsed` doesn't increase, and `S.frightLeft` doesn't update. That seems correct.
+
+But wait, the check `pause_freezes_timers` might be checking that when paused, the `S.frightLeft` timer freezes. Since `update` is not called, it should freeze. However, there might be a bug: if `S.phase` is `"paused"`, `update` is skipped, so timers freeze. That seems correct.
+
+Maybe the check is that when paused, the ghosts also freeze. Since `update` is skipped, ghost movement also freezes. That seems correct.
+
+Maybe the check is that when resumed, timers continue from where they left off. That's the `resume` check.
+
+The `resume` check likely tests that when the game is resumed, the timers continue correctly. Since `S.elapsed` is not updated during pause, when resumed, `S.elapsed` continues from the paused value. That seems correct.
+
+But maybe there's a bug: when paused, `S.frightLeft` is not updated, but when resumed, the `update` function will start updating `S.elapsed` again. However, `S.frightLeft` is recalculated as `Math.max(0, S.frightUntil - S.elapsed)`. Since `S.frightUntil` was set to `S.elapsed + FRIGHT_MS` at the time the power pellet was eaten, and `S.elapsed` hasn't increased during pause, `S.frightLeft` should be `S.frightUntil - S.elapsed` which is the remaining time. That seems correct.
+
+Maybe the issue is that when paused, the `S.frightLeft` is not updated, but the `sync` function might be called? Actually, `sync` is called at the end of `update`, so when paused, `update` is not called, so `sync` is not called. But `sync` is also called in other places like `eatAt`, `loseLife`, etc. That might be okay.
+
+Maybe the `pause_freezes_timers` check is about the `S.elapsed` timer itself. If `S.phase` is `"paused"`, `S.elapsed` should not increase. In the `frame` loop, `S.elapsed` is only incremented in `update`, which is skipped when paused. So that seems correct.
+
+Maybe the check is that when paused, the `S.frightLeft` is not decremented. That seems correct.
+
+Let's look at the `life_lost_on_ghost` check: "no life lost in 60s: ghosts may not chase". This suggests that if Pac-Man survives 60 seconds without losing a life, the ghosts should be chasing him. In the current code, the ghosts chase when `S.frightLeft` is 0. But maybe the check is that after 60 seconds, if no life lost, the ghosts should be in a chasing state. However, the current code doesn't have a special 60-second timer. Maybe the check is that the ghosts actually chase Pac-Man, i.e., they move toward him. In `ghostStep()`, when not frightened, the score is based on distance to Pac-Man:
+
+```javascript
+const dist=Math.abs(nx-S.pac.x)+Math.abs(ny-S.pac.y);
+sc = -dist + Math.random()*1.6;
+```
+
+So they do chase. But maybe the check is that they chase consistently, not just randomly. The random factor might cause them to sometimes move away. The check says "no life lost in 60s: ghosts may not chase". That could mean that if Pac-Man survives 60 seconds, the ghosts should be chasing him (i.e., not wandering). In the current code, Clyde (idx=3) has a chance to wander:
+
+```javascript
+if(g.idx===3 && Math.random()<0.45) sc += Math.random()*7; // Clyde wanders
+```
+
+That might cause Clyde to wander sometimes. But the check might be about all ghosts chasing.
+
+Maybe the check is that after 60 seconds, the ghosts become faster or something. But the check says "ghosts may not chase", meaning if they don't chase, then life should be lost. Actually, the check name is `life_lost_on_ghost` and the detail is "no life lost in 60s: ghosts may not chase". This could mean that the test runs for 60 seconds and expects that if the ghosts are chasing, Pac-Man should eventually lose a life. If he doesn't lose a life in 60s, then the ghosts are maybe not chasing properly.
+
+So maybe the bug is that the ghosts are not chasing effectively, or they are too slow, or they get stuck.
+
+Let's look at the `restart_resets` check. This likely tests that when the game is restarted, all state is reset. In `newGame()`:
+
+```javascript
+function newGame(){
+  S.score=0; S.lives=3; S.level=1; S.elapsed=0;
+  buildPellets(); makeGhosts(); resetPositions();
+  S.phase="welcome";
+  sync();
+}
+```
+
+`buildPellets()` rebuilds the pellets map. `makeGhosts()` recreates the ghosts array. `resetPositions()` resets positions. `S.phase` is set to `"welcome"`. That seems correct.
+
+But maybe the check is that after restart, the game starts in the welcome screen, and the HUD shows correct values. That seems correct.
+
+Maybe the issue is that the `S.phase` is set to `"welcome"`, but the overlay for welcome is shown. In `sync()`:
+
+```javascript
+for(const k in overlays) overlays[k].classList.toggle("show", k===phase);
+```
+
+So when `phase` is `"welcome"`, the welcome overlay is shown. That seems correct.
+
+Maybe the check is that after restart, the `S.frightLeft` is cleared. In `resetPositions()`:
+
+```javascript
+function resetPositions(){
+  S.pac.x=SPAWN.x; S.pac.y=SPAWN.y; S.pac.fx=SPAWN.x; S.pac.fy=SPAWN.y;
+  S.pac.dir="right"; S.pac.next=null; S.pac.moving=false; S.pac.prog=0;
+  S.ghosts.forEach(g=>{
+    g.x=g.home[0]; g.y=g.home[1]; g.fx=g.home[0]; g.fy=g.home[1];
+    g.prog=0; g.moving=false;
+  });
+  S.ghosts[0].dir="left"; S.ghosts[1].dir="right"; S.ghosts[2].dir="up"; S.ghosts[3].dir="down";
+  S.frightUntil=0; S.frightLeft=0;
+}
+```
+
+So `S.frightLeft` is reset to 0. That seems correct.
+
+Maybe the check is that after restart, the `S.totalPellets` is recalculated. In `buildPellets()`:
+
+```javascript
+function buildPellets(){
+  S.pellets.clear();
+  for(let y=0;y<H;y++) for(let x=0;x<W;x++){
+    if(ROWS[y][x]==='#') continue;
+    if(POWER_SET.has(x+","+y)) S.pellets.set(x+","+y,{power:true});
+    else S.pellets.set(x+","+y,{power:false});
+  }
+  S.totalPellets = S.pellets.size;
+  S.powerLeft = POWER_CELLS.length;
+}
+```
+
+That seems correct.
+
+Maybe the issue is that the `S.phase` is set to `"welcome"`, but the `update` loop might still be running. In `frame`, `update` is called only if `S.phase==="running"`. So when `newGame()` sets `S.phase="welcome"`, `update` is skipped. That seems correct.
+
+Maybe the check is that after restart, the `S.score` is 0, `S.lives` is 3, etc. That seems correct.
+
+Let's think about the `wall_blocked` check again. Maybe it's about the fact that when Pac-Man hits a wall, his `next` direction should be cleared. In `stepPac()`, if `p.next` is set, it checks if the next direction is valid, and if so, sets `p.dir` to that direction. Then `p.next` is set to `null`. That seems correct.
+
+But maybe there's a bug: when Pac-Man is moving and hits a wall, `stepPac()` is called, and if

@@ -1,0 +1,125 @@
+The user wants me to fix a single HTML file for a Pac-Man-like game that failed several automated checks. The checks are:
+
+1. `wall_blocked` - likely checks that Pac-Man actually gets blocked by walls
+2. `power_pellet_frightened` - likely checks that power pellets make ghosts frightened
+3. `pause_freezes_timers` - likely checks that pausing freezes timers
+4. `resume` - likely checks that resuming works
+5. `life_lost_on_ghost` - no life lost in 60s: ghosts may not chase
+6. `restart_resets` - likely checks that restart resets everything
+
+Let's analyze the broken HTML to see what might be failing.
+
+Looking at the code:
+
+1. **Movement**: The movement system uses a step-based approach where Pac-Man moves one cell at a time. The `stepPac()` function checks if the next direction is valid, and `update()` handles the actual movement with a progress variable.
+
+2. **Wall blocking**: In `stepPac()`, it checks `if(!isWall(p.x+d.x,p.y+d.y))` to set `p.moving=true`. But there's a potential issue: when Pac-Man is moving and reaches a junction, it might not properly check walls.
+
+3. **Power pellets**: The `eatAt()` function sets `S.frightUntil=S.elapsed+FRIGHT_MS` and `S.frightLeft=FRIGHT_MS`. The `update()` function updates `S.frightLeft` based on `S.frightUntil - S.elapsed`. This seems correct.
+
+4. **Pause**: The `togglePause()` function changes `S.phase` between "running" and "paused". In `update()`, there's a check `if(S.phase!=="running") return;` after eating a pellet. But the main `update()` function is only called when `S.phase==="running"` in the frame loop.
+
+5. **Life lost**: In `collide()`, if a ghost touches Pac-Man and `S.frightLeft>0`, the ghost is sent home. Otherwise, `loseLife()` is called.
+
+6. **Restart**: `newGame()` resets most state variables.
+
+Let's look at the specific failures:
+
+- `wall_blocked`: The check might be that Pac-Man should be blocked by walls. Looking at `stepPac()`, it sets `p.moving` based on whether the next cell is a wall. But there's a subtle issue: when Pac-Man is moving and reaches a junction, the `stepPac()` is called again in the `while` loop after each cell. However, the `next` direction might be set, and if the wall check passes, it changes direction. But what if the wall is directly ahead? The `moving` flag is set to `false` if the next cell is a wall. However, in the `update()` function, when `p.moving` is false, it calls `stepPac()` again. This should work.
+
+Wait, there's a potential issue: In `stepPac()`, it first checks `p.next` and if valid, sets `p.dir` to `p.next`. Then it checks if the current direction is valid. But what if `p.next` is set to a direction that is a wall? The code does:
+```javascript
+if(p.next){
+  const d=DIRS[p.next];
+  if(!isWall(p.x+d.x,p.y+d.y)) p.dir=p.next;
+  p.next=null;
+}
+```
+So if `p.next` is a wall, it doesn't change `p.dir`. Then it checks the current direction:
+```javascript
+const d=DIRS[p.dir];
+if(!isWall(p.x+d.x,p.y+d.y)){ p.moving=true; }
+else p.moving=false;
+```
+This seems correct.
+
+But maybe the check is that Pac-Man should be blocked when hitting a wall. The `moving` flag is set to `false` when a wall is ahead. However, in the `update()` function, when `p.moving` is false, it calls `stepPac()` again. This should keep `moving` as false until a valid direction is found.
+
+Actually, there's a bug: In `update()`, after the `while` loop, if `p.moving` is false, it sets `p.prog=0` and calls `stepPac()`. But what if `stepPac()` sets `p.moving` to true? Then the next frame, `p.moving` is true and it will move. But what if the wall is still there? The `stepPac()` is called again in the next frame. This should work.
+
+Maybe the issue is that `stepPac()` is called too often, or the wall check is not strict enough.
+
+Let's look at `power_pellet_frightened`: The `eatAt()` function sets `S.frightUntil` and `S.frightLeft`. The `update()` function updates `S.frightLeft` as `Math.max(0, S.frightUntil - S.elapsed)`. This should work. But maybe the check is that ghosts should be frightened for a certain time. The `FRIGHT_MS` is 8000. That seems fine.
+
+`pause_freezes_timers`: In `update()`, the `S.elapsed` is incremented every frame. But if `S.phase==="running"`, then `update()` is called. If `S.phase==="paused"`, the `update()` is not called because the frame loop checks `if(S.phase==="running") update(dt);`. So timers should freeze. However, `S.elapsed` is incremented inside `update()`. So when paused, `S.elapsed` stops incrementing. That should freeze timers.
+
+But wait: In `update()`, there's a line `S.elapsed += dt;` at the beginning. Then later, there's a check `if(S.phase!=="running") return;` after eating a pellet. But that check is inside the hero movement section. Actually, the `S.elapsed += dt;` happens before the check. So even if the phase is paused, `S.elapsed` is incremented. But the `update()` function is only called when `S.phase==="running"`. So when paused, `update()` is not called at all, so `S.elapsed` doesn't increment. That should freeze timers.
+
+But there's a subtle bug: In `update()`, after the hero movement section, there's a check `if(S.phase!=="running") return;` inside the `while` loop after eating a pellet. But that's only if the phase changes during movement. However, the main `update()` is only called when running. So it should be fine.
+
+`resume`: Similar to pause.
+
+`life_lost_on_ghost`: The check says "no life lost in 60s: ghosts may not chase". This suggests that the test might run for 60 seconds and expect a life to be lost. If ghosts are too slow or Pac-Man is too fast, maybe a life isn't lost. Or maybe the ghosts are stuck.
+
+Looking at `ghostStep()`: It builds a list of valid directions (not walls, not opposite of current). Then it picks the best direction based on distance to Pac-Man (or to spawn if frightened). The `speed` variable is used to control ghost movement speed. The speed is `Math.max(190, 300 - (S.level-1)*22) * (S.frightLeft>0?1.55:1)`. So at level 1, speed is 300ms per cell. That's quite slow. Pac-Man moves at 150ms per cell (dt/150). So Pac-Man is twice as fast as ghosts. That might make it easy to avoid ghosts. But the test might expect a life to be lost within 60s. With 3 lives, maybe it's possible.
+
+But the check says "ghosts may not chase". Maybe the ghosts are not chasing correctly. In `ghostStep()`, for non-frightened ghosts, it calculates `sc = -dist + Math.random()*1.6`. This should make them chase. However, there's a special case for Clyde (idx=3) where it adds a random wander. And for Pinky (idx=1), it adds a random bonus. But overall, they should chase.
+
+Maybe the issue is that ghosts get stuck in the house or at junctions. The `ghostStep()` function prevents going back the opposite direction. This is typical for Pac-Man ghosts to avoid immediate reversal. But if all directions except the opposite are walls, then `opts` will be empty, and it will try to go opposite. But if the opposite is also a wall, then `g.moving` becomes false. That could happen in a dead end.
+
+But the maze has a house at the center. Ghosts start in the house. The house has three cells: [6,7], [7,7], [8,7]. The house is surrounded by walls except for the entrance at [7,7]? Actually, looking at the maze:
+```
+"#.#.#.HHH.#.#.#",
+"#.#.#.###.#.#.#",
+```
+So the house is at row 7, columns 6-8. The house has walls around it. The entrance might be at [7,7]? Actually, the house cells are marked with 'H'. The walls are '#'. So the house cells are walkable. The house is surrounded by walls. The only way out might be from [7,7] to [7,6] or [7,8]? But looking at row 7: `#.#.#.HHH.#.#.#`. So at row 7, columns 6,7,8 are 'H'. Column 5 is '.', column 9 is '.'. So the house is open to the left and right? Actually, the row is: `# . # . # . H H H . # . # . #`. So columns: 0:#, 1:., 2:#, 3:., 4:#, 5:., 6:H, 7:H, 8:H, 9:., 10:#, 11:., 12:#, 13:., 14:#. So the house is at columns 6-8. The cells to the left and right are '.' (walkable). So ghosts can leave the house.
+
+But the `ghostStep()` function might have a bug: when `opts` is empty, it sets `g.moving=false` and returns. But then in `update()`, if `g.moving` is false, it calls `ghostStep(g)` again. So it will try again next frame. That should work.
+
+Maybe the issue is that ghosts are too slow and Pac-Man can avoid them forever. The test might expect a life to be lost within 60s. With 3 lives, maybe the test gives Pac-Man 60s to lose a life. If Pac-Man plays perfectly, maybe he can avoid ghosts. But the test might be automated, so maybe the test moves Pac-Man in a way that eventually gets caught.
+
+Alternatively, maybe the `life_lost_on_ghost` check is that when a ghost touches Pac-Man, a life should be lost. But in `collide()`, it checks `if(S.frightLeft>0)`, then sends ghost home. Otherwise, `loseLife()`. That seems correct.
+
+`restart_resets`: The `newGame()` function resets `S.score`, `S.lives`, `S.level`, `S.elapsed`, `S.paused`, builds pellets, makes ghosts, resets positions, sets phase to "welcome". But note: `S.phase` is set to "welcome". However, the `sync()` function sets overlays based on `phase`. So after restart, the welcome overlay should show. But the check might be that after restart, the game state is reset to initial.
+
+Maybe the issue is that `newGame()` doesn't reset `S.frightLeft` or `S.frightUntil`. It does: `S.frightUntil=0; S.frightLeft=0;` in `resetPositions()`. But `newGame()` calls `resetPositions()`. So that should be fine.
+
+Let's look at the `sync()` function: It updates the status element and HUD. The `statusEl` has data attributes. The checks might be reading these data attributes.
+
+Maybe the `wall_blocked` check is that when Pac-Man hits a wall, the `moving` flag should be false. But in the code, `p.moving` is set to false when a wall is ahead. However, in the `update()` function, after the `while` loop, if `p.moving` is false, it calls `stepPac()` again. But what if `stepPac()` sets `p.moving` to true because the next direction is valid? Then `p.moving` becomes true. But if the wall is still ahead, the next frame, `p.moving` will be false again. So it should be fine.
+
+Wait, there's a bug in `stepPac()`: It sets `p.moving` based on the current direction. But what if `p.next` is set to a direction that is a wall? Then `p.dir` remains the old direction. Then it checks the old direction. If the old direction is a wall, `p.moving` becomes false. But what if the old direction is a wall, but `p.next` is a valid direction? The code doesn't switch to `p.next` if it's a wall. So `p.moving` becomes false. Then in the next frame, `stepPac()` is called again, and it will check `p.next` again. If `p.next` is still set, it will try to switch. But `p.next` is set to null after the check. So if `p.next` was a wall, it gets cleared. Then the next frame, `p.next` might be set again by input. So it should work.
+
+Maybe the issue is that `stepPac()` is called too frequently, causing `p.moving` to toggle. But the frame loop calls `update()` every frame, and `update()` calls `stepPac()` multiple times if `p.moving` is true. Actually, in `update()`, if `p.moving` is true, it enters the `while` loop and increments `p.prog`. After each cell, it calls `stepPac()` again. So `stepPac()` is called every frame when moving. That should be fine.
+
+Let's look at the `power_pellet_frightened` check. Maybe the check is that when a power pellet is eaten, the ghosts should turn blue (frightened). The `placeSprites()` function changes the filter of the ghost SVG based on `S.frightLeft>0`. That should work.
+
+But maybe the check is that the `mode` stat should show "frightened" when a power pellet is eaten. The `sync()` function sets `mode` based on `S.frightLeft>0`. That should work.
+
+Maybe the issue is that `S.frightLeft` is not updated correctly. In `update()`, it does:
+```javascript
+if(S.frightLeft>0){
+  S.frightLeft = Math.max(0, S.frightUntil - S.elapsed);
+}
+```
+But `S.frightUntil` is set to `S.elapsed + FRIGHT_MS` when eating a power pellet. So `S.frightUntil - S.elapsed` should be the remaining time. However, `S.elapsed` is incremented every frame. So this should work.
+
+But what if `S.frightLeft` is set to `FRIGHT_MS` initially, and then `S.frightUntil` is set to `S.elapsed + FRIGHT_MS`. Then in the next frame, `S.frightLeft` becomes `FRIGHT_MS - dt`. That seems correct.
+
+Maybe the check is that the power pellet should disappear. The `eatAt()` function deletes the pellet from `S.pellets`. The `drawPellets()` function iterates over `S.pellets`. So it should disappear.
+
+Let's look at the `pause_freezes_timers` check. The check might be that when paused, `S.frightLeft` should stop decrementing. Since `update()` is not called when paused, `S.frightLeft` should stop updating. But what about `S.elapsed`? In `update()`, `S.elapsed += dt` is the first line. So if `update()` is not called, `S.elapsed` doesn't increment. So timers freeze.
+
+But there's a subtle bug: In `update()`, after the hero movement section, there's a check `if(S.phase!=="running") return;` inside the `while` loop. But that's only if the phase changes during movement. However, the main `update()` is only called when `S.phase==="running"`. So when paused, `update()` is not called at all. So `S.elapsed` doesn't increment. That should freeze timers.
+
+But wait: The frame loop calls `draw(now)` every frame, even when paused. The `draw()` function calls `placeSprites(t)`, which uses `t` (the current time) for animations. So animations might continue when paused. But the check is about timers, not animations. The `S.frightLeft` is updated in `update()`, not in `draw()`. So it should freeze.
+
+Maybe the check is that when resumed, the timers continue from where they left off. That should work.
+
+`life_lost_on_ghost`: The check says "no life lost in 60s: ghosts may not chase". This might be a test that runs for 60 seconds and expects a life to be lost. If the ghosts are too slow or Pac-Man is too fast, maybe a life isn't lost. Let's calculate speeds:
+
+Pac-Man speed: `dt/150` per frame. At 60fps, dt=16.67ms, so progress per frame = 16.67/150 = 0.111. So it takes 9 frames to move one cell (16.67*9=150ms). Ghost speed: `Math.max(190, 300 - (S.level-1)*22)`. At level 1, speed=300ms per cell. So ghost takes 300/16.67 = 18 frames per cell. So Pac-Man is twice as fast.
+
+But the maze is small (13x12). Ghosts start near the center. Pac-Man starts at [2,6]. The distance from Pac-Man to the nearest ghost (blinky at [6,7]) is about 4 cells horizontally and 1 vertically, so Manhattan distance 5. At 2x speed, Pac-Man can maybe outrun them. But if Pac-Man moves toward them, they might catch up.
+
+The test might be

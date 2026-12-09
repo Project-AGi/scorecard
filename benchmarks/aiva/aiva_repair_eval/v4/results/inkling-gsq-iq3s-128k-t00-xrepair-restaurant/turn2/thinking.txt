@@ -1,0 +1,223 @@
+Let me analyze the broken HTML and figure out why checks failed.
+
+The checks:
+- wrong_dish_rejected: presumably the harness clicks a dish that doesn't match the order, then serves, and expects the dish to be rejected (not served, cash unchanged). In the current code, `serve()` handles wrong dish: patience -5, state back to "ordered". That seems fine. But maybe the issue is that the harness expects the dish button to be disabled or something. Hmm.
+
+- browser_scenario_completed: Page.wait_for_function timeout 15000ms. Probably waiting for some condition like phase === "ended" or day end. The scenario probably: start day, seat customers, cook, serve, wait for day to end (90 seconds?). Hmm, 15s timeout. Maybe the scenario waits for a specific function like `window.__game` state. Actually "Page.wait_for_function" with timeout 15000 — the harness likely waits for a condition like `document.querySelector('#game-status').dataset.phase === 'ended'`? But day lasts 90 seconds, so 15s timeout would fail. Maybe the harness waits for something else.
+
+Let me think about what the harness likely does. It's an automated check of a game. "browser_scenario_completed" — probably plays the game: start, seat customer, cook dish, serve, check cash increases, etc. Timeout 15000ms exceeded means some wait never happened.
+
+Possible bugs in the code:
+
+1. In `startDay()`, when phase is "ended", it computes day = state.day + 1, cash, reputation, served, lost — good. But `state = freshState()` then sets phase running. Fine.
+
+2. `selectTable`: when table is free and waiting customers exist, shifts waiting customer, removes chip el, sets table state "ordered". Good. But note: `state.selected = i` is set before checking. Fine.
+
+3. `chooseDish`: sets t.state = "cooking", t.dish = dish, t.cookLeft = time. Good.
+
+4. `serve()`: if t.state === "ready" and dish matches order, sets eating. Good. Wrong dish: patience -5, state back to "ordered". Good.
+
+5. `update(dt)`: clock increments; at 90s endDay. Spawn timer: initial spawnTimer = 6 + random*4. Spawns waiting customers. Waiting patience drains. Tables: patience drains for ordered/cooking/ready. Cooking decreases cookLeft; when <=0, state ready. Eating decreases eatLeft; when <=0, cash += price, served++, reputation+5.
+
+Looks plausible. What's broken?
+
+Potential bug: In `update`, for tables in "eating" state, patience is not drained (only ordered/cooking/ready). Fine.
+
+Potential bug: `render()` — dishBtns disabled only when phase !== "running". Fine.
+
+Potential bug: `startDay` — when phase is "welcome", day=1, cash=100, etc. Good.
+
+Hmm, what about the `wrong_dish_rejected` check? Maybe the harness: seat customer, choose wrong dish, wait for ready, serve, expect cash unchanged and dish not served. In current code, serve with wrong dish: patience -5, state "ordered", dish null. Then harness might choose correct dish and serve. That works.
+
+But wait — there's a subtle bug: after wrong dish served, t.state = "ordered", t.dish = null. Then harness clicks correct dish → cooking → ready → serve → eating → cash increases. Fine.
+
+What about the scenario timeout? Maybe the harness waits for `data-phase` to become "ended" after day ends? 90 seconds > 15s timeout. Hmm, but maybe the harness waits for something like a customer to be seated or a dish to be ready.
+
+Actually, let me reconsider. The harness likely uses Playwright. "Page.wait_for_function: Timeout 15000ms exceeded" — the harness waits for a JS function. Common pattern: wait for `document.querySelector('#game-status').dataset.phase === 'ended'`. With DAY_LENGTH=90, that would never happen within 15s. But the check "day_ends" is skipped because scenario aborted. So the scenario itself times out.
+
+Maybe the scenario: start day, wait for a waiting customer chip to appear, click a table, click a dish, wait for ready, click serve, wait for cash to increase... The timeout could be because something in the flow doesn't work.
+
+Let me look for actual bugs:
+
+Bug 1: In `makeTableCustomer`, `el.style.left = (left + 6) + "%"` — left is parseFloat of "22%" → 22, so 28%. Fine.
+
+Bug 2: `customerEls` — when a waiting customer is seated, `removeCustomerEl(c.id)` removes the chip and deletes from customerEls. Then `makeTableCustomer` sets customerEls[c.id] = {el, bar, kind:"table"}. Good.
+
+Bug 3: In `update`, when a table customer's patience hits 0, we `removeCustomerEl(t.customer.id)` and set t.state="free". But note the `return` inside forEach callback — fine.
+
+Bug 4: `endDay` — removes waiting customer els and table customer els. Sets tables free. Shows end overlay. Good.
+
+Bug 5: `startDay` when phase === "ended": uses state.day + 1 etc. But `state = freshState()` resets served/lost to 0, then sets served = old served. Good.
+
+Bug 6: `restartToWelcome` — resets to welcome. Good.
+
+Bug 7: `togglePause` — pauses. In loop, update returns if phase !== "running". Good.
+
+Hmm, what about the `loop` — `render()` is called every frame, which sets textContent etc. Fine.
+
+Wait — maybe the issue is the harness expects the game to be playable via keyboard or specific selectors. Let me think about "wrong_dish_rejected" check. Perhaps the harness: starts the game, waits for a waiting customer, clicks a table, clicks a dish that does NOT match the order, waits for the dish to become ready (badge "Ready!"), clicks Serve, then checks that cash did NOT increase and the table is not eating. In the current code, that works... unless the harness expects the serve button to be disabled when dish is wrong? No.
+
+Actually wait. Let me re-read `serve()`:
+
+```js
+if(t.dish === t.order){
+  t.state = "eating";
+  ...
+} else {
+  t.patience = Math.max(0, t.patience - 5);
+  t.state = "ordered";
+  t.dish = null;
+  ...
+}
+```
+
+That's correct behavior.
+
+Hmm, but maybe the harness checks that after a wrong dish, the dish button should be re-enabled / the table should be able to cook again. That works.
+
+Let me think about the timeout more carefully. The scenario probably:
+1. Click "Start Day 1"
+2. Wait for waiting customer chip (aria-label "Waiting customer wants ...")
+3. Click a table
+4. Wait for table to be "ordered"
+5. Click the correct dish
+6. Wait for table to be "ready"
+7. Click Serve
+8. Wait for cash to increase / served count to increase
+
+Where could this hang? Step 2: waiting customer appears after spawnTimer = 6 + random*4 seconds. That's up to 10 seconds. Then the harness waits 15s for the chip — should be OK.
+
+Step 6: dish cooking takes 2-4 seconds. Fine.
+
+Step 8: eating takes 2.5s. Fine.
+
+Hmm, but the initial spawn: `spawnCustomer()` is called immediately in startDay, so a waiting chip appears right away. Good.
+
+Wait — actually there's a subtle issue: `startDay()` calls `spawnCustomer()` which pushes to state.waiting and creates chip. Good.
+
+Let me check `render()` dish buttons: `b.disabled = !(state.phase === "running")`. Fine.
+
+Hmm, what about `serveBtn.disabled = !(state.phase === "running" && sel && sel.state === "ready")`. Fine.
+
+Now, the harness might wait for `data-phase` to be "ended" after the day ends... 90 seconds. Timeout 15s. That would fail. But the check "day_ends" is skipped because scenario aborted. So the scenario itself is the problem.
+
+Maybe the scenario waits for the day to end? "browser_scenario_completed" — maybe it plays through a full day? 90 seconds > 15s timeout. Hmm.
+
+Actually, maybe the harness waits for a specific function like `window.__gameState` or checks `data-phase === 'ended'`. If the day is 90 seconds, that's too long. Perhaps the intended fix is to shorten the day? But the welcome panel says "Day lasts 90 seconds". The harness might wait for day end within 15s... unlikely.
+
+Alternatively, maybe the harness waits for `data-phase` to become "running" after clicking start. That works.
+
+Let me think about what could actually be broken. Let me re-examine the code for runtime errors.
+
+In `makeWaitingChip`: `chip.innerHTML = ...` with dishIcon. Fine.
+
+In `makeTableCustomer`: `const left = parseFloat(btn.style.left), top = parseFloat(btn.style.top);` — btn.style.left is "22%", parseFloat → 22. Fine.
+
+In `render()`: `btn.setAttribute("data-patience", t.customer ? Math.max(0, Math.ceil(t.patience)) : 0);` fine.
+
+In `update`: `state.waiting.forEach` — no wait, it uses for loop with splice. Fine.
+
+Hmm wait, in `update`, tables loop: `state.tables.forEach((t, idx)=>{ if(!t.customer) return; ... })`. Inside, if patience <= 0, we removeCustomerEl, set t.state="free", etc., and `return`. Fine.
+
+One issue: when a table customer's patience hits 0 while cooking, we remove the customer el and set state free. But the cooking timer is discarded. Fine.
+
+Another: `endDay` — `state.waiting.forEach(c=>removeCustomerEl(c.id))`. Fine.
+
+Now, the harness checks:
+- wrong_dish_rejected: probably expects that serving a wrong dish does NOT increase cash and does NOT count as served. Current code: correct.
+- browser_scenario_completed: timeout.
+
+Hmm, maybe the problem is that the harness uses `page.wait_for_function` with a function that references something like `window.game` or a global. Without a global, the function might throw and never return true. But we don't know the harness.
+
+Actually, let me reconsider. The task says "Another model wrote a single self-contained HTML file, but it FAILED automated checks." The checks are: wrong_dish_rejected, browser_scenario_completed, payment_and_table_freed, table_2_seats_customer, table_3_seats_customer, table_4_seats_customer, new_customers_arrive, patience_and_reputation, day_ends, restart_resets, mobile_no_horizontal_overflow.
+
+These look like Playwright checks on the game. The scenario probably:
+1. Start day
+2. Wait for waiting customer
+3. Click table 1 → seat
+4. Click correct dish → wait ready → serve → wait for eating → wait for cash increase and table freed
+5. Click table 2 → seat another customer
+6. etc.
+
+The timeout at 15000ms suggests the scenario never completed. Possibly because the game never progresses — e.g., `requestAnimationFrame` not running? No, it should run.
+
+Wait — maybe there's a JS error that stops the loop. Let me check for errors.
+
+In `render()`: `document.getElementById("hud-cash").textContent = state.cash;` — fine.
+
+In `loop`: `update(dt); render(); requestAnimationFrame(loop);` — fine.
+
+In `startDay`: `showToast(...)` fine.
+
+Hmm, `showToast` uses `showToast._t` — fine.
+
+Let me check `selectTable` when table is free and no waiting: `showToast("No waiting guests right now.")`. Fine.
+
+`chooseDish` when selected table has no customer: "No guest at that table." Fine.
+
+Hmm, what about `state.selected` when a table customer leaves? `state.selected` still points to the index. Fine.
+
+Let me think about the harness's likely wait conditions. "browser_scenario_completed" — maybe it waits for `data-phase === 'ended'` after the day ends. If DAY_LENGTH is 90s, that's too long. But maybe the harness sets a shorter day? No.
+
+Alternatively, maybe the harness waits for `data-served >= 1`. That requires: seat customer, cook, serve, eat (2.5s), cash increase. Total ~10s. Within 15s. Should work... unless something in the flow is broken.
+
+Let me trace the flow carefully:
+
+1. Click "Start Day 1" → startDay() → state.phase = "running", spawnCustomer() → waiting chip appears. spawnTimer = 6-10s.
+
+2. Harness waits for waiting chip. Chip appears immediately. Good.
+
+3. Harness clicks table 1 → selectTable(0) → table free, waiting.length > 0 → shift customer, removeCustomerEl(c.id) — removes chip. t.state = "ordered", t.customer = c, t.order = c.order, t.patience = c.patience (30). makeTableCustomer(c, 0) — creates .customer el in scene. showToast. render().
+
+4. Harness reads the order from the bubble (dish icon). Clicks the matching dish button → chooseDish(dish) → t.state = "cooking", t.cookLeft = time.
+
+5. Harness waits for table to be ready — badge "Ready!" or data-state === "ready". After cookLeft seconds, update sets state = "ready". Good.
+
+6. Harness clicks Serve → serve() → t.dish === t.order → t.state = "eating", eatLeft = 2.5.
+
+7. After 2.5s, update: cash += price, served++, reputation+5, removeCustomerEl, t.state = "free".
+
+8. Harness waits for cash increase / served >= 1. Should work.
+
+So where's the bug? Let me look at the `update` function again very carefully:
+
+```js
+state.tables.forEach((t, idx)=>{
+  if(!t.customer) return;
+  if(t.state === "ordered" || t.state === "cooking" || t.state === "ready"){
+    t.patience -= dt;
+    t.customer.patience = t.patience;
+    if(t.patience <= 0){
+      removeCustomerEl(t.customer.id);
+      t.state = "free"; t.customer = null; t.order = null; t.dish = null; t.patience = 0;
+      state.lost++;
+      state.reputation = Math.max(0, state.reputation - 10);
+      showToast("A guest left angry!");
+      return;
+    }
+  }
+  if(t.state === "cooking"){
+    t.cookLeft -= dt;
+    if(t.cookLeft <= 0){ t.state = "ready"; t.cookLeft = 0; showToast(...); }
+  } else if(t.state === "eating"){
+    t.eatLeft -= dt;
+    if(t.eatLeft <= 0){
+      const price = DISHES[t.order].price;
+      state.cash += price;
+      state.served++;
+      state.reputation = Math.min(100, state.reputation + 5);
+      removeCustomerEl(t.customer.id);
+      t.state = "free"; t.customer = null; t.order = null; t.dish = null; t.patience = 0;
+      showToast(`Guest paid ${price}c!`);
+    }
+  }
+});
+```
+
+Looks fine.
+
+Hmm wait — in `serve()`, when wrong dish: `t.state = "ordered"`. But the dish button was clicked and cooking started; the cooking timer is discarded. Fine.
+
+Now, the harness "wrong_dish_rejected" check: maybe it expects that after serving a wrong dish, the table is NOT eating and cash unchanged. Current code: correct.
+
+But wait — maybe the harness expects the wrong dish to be rejected at the moment of serving,

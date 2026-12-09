@@ -1,0 +1,312 @@
+The user wants me to fix the broken HTML file. The failures are:
+1. `browser_zero_errors`: zero console errors; controls advance stage; non_blank=True
+2. `has_real_motion`: 0.76% pixels changed after Play
+
+Let me analyze the broken HTML:
+
+1. The HTML looks mostly complete with inline styles and scripts.
+2. There's a `setTimeout` at the end that auto-plays: `setTimeout(()=>{playing=true;startAuto()},600);`
+3. The `animateDots` function uses `requestAnimationFrame` and animates dots along edges.
+4. The motion check likely looks for pixel changes between frames.
+
+The issue with `has_real_motion` (0.76% pixels changed) suggests there IS some motion, but maybe the check requires more motion or the motion is not detected properly. However, the first check says "controls advance stage" and "non_blank=True" which might still pass.
+
+Wait, let's re-read the failures:
+- `browser_zero_errors`: This check likely verifies there are no console errors, controls work, and there's content.
+- `has_real_motion`: This checks that playing causes actual pixel changes.
+
+The 0.76% pixel change might be too little? Or maybe the motion is not being detected because it's subtle?
+
+Let me look at the animation code:
+- DOTS_PER_EDGE=2
+- Dots are animated using `requestAnimationFrame`
+- They move along edge paths with speed=0.6
+
+The problem could be:
+1. The dots are too small or not visible enough
+2. The animation is not running when checked
+3. The check might need more visible movement
+
+Looking at the code, the dots have `opacity:0` initially and then `opacity:0.85` when playing. They are circles with `r:3.5`.
+
+Actually, I notice the `edgePaths` array is built from `edges` but the `edgePath` function returns a string, not an element. The `edgePaths` array contains objects with `{el: pathElement, edge: e, idx: i}`. The dots are animated by getting `pathEl.getPointAtLength`. This should work.
+
+But wait, the `edgePath` function is defined but `edgeMidpoint` is also defined. The paths are created correctly.
+
+Let me look at the structure more carefully.
+
+The `edgePaths` array is populated in the loop:
+```javascript
+edges.forEach((e,i)=>{
+  const d=edgePath(e);
+  ...
+  const p=el("path",{...});
+  edgeGroup.appendChild(p);
+  edgePaths.push({el:p,edge:e,idx:i});
+  ...
+});
+```
+
+This looks correct.
+
+The `animateDots` function:
+```javascript
+function animateDots(ts){
+  if(!lastTs)lastTs=ts;
+  const dt=(ts-lastTs)/1000;
+  lastTs=ts;
+  if(playing)dotTime+=dt;
+  const speed=0.6;
+  edgePaths.forEach((ep,i)=>{
+    const pathEl=ep.el;
+    if(!pathEl) return;
+    const len=pathEl.getTotalLength();
+    if(len === 0) return;
+    dotEls.forEach(d=>{
+      if(d.edgeIdx!==i)return;
+      let t=(dotTime*speed+d.offset)%1;
+      const pt=pathEl.getPointAtLength(t*len);
+      d.el.setAttribute("cx",pt.x);
+      d.el.setAttribute("cy",pt.y);
+      d.el.setAttribute("opacity",playing?"0.85":"0.3");
+    });
+  });
+  rafId=requestAnimationFrame(animateDots);
+}
+```
+
+This seems fine.
+
+The `edgePaths` array is built before `animateDots` is called.
+
+One thing I notice: the `edgePaths` array is defined as `const edgePaths=[];` but it's used in `animateDots`. Since `edgePaths` is defined in the outer scope, it should be accessible.
+
+Another thing: the `dotEls` array is defined as `const dotEls=[];`. The dots are created and added to `dotEls` in the loop over `edgePaths`. But `edgePaths` is populated after the `dotEls` array is created and initialized. Wait, no:
+
+```javascript
+const dotEls=[];
+edgePaths.forEach((ep,i)=>{
+  for(let d=0;d<DOTS_PER_EDGE;d++){
+    const c=el("circle",{r:3.5,fill:"#3ee8a0",opacity:0});
+    dotGroup.appendChild(c);
+    dotEls.push({el:c,edgeIdx:i,offset:d/DOTS_PER_EDGE});
+  }
+});
+```
+
+This loop runs immediately after `dotEls` is created, and it iterates over `edgePaths`. But `edgePaths` is populated in the previous loop over `edges`. So the order is correct: first `edgePaths` is filled, then `dotEls` is filled.
+
+However, there's a potential issue: the `edgePaths` array is defined as `const edgePaths=[];` and then later populated. But the `dotEls` population uses `edgePaths` after it's populated. That should be fine.
+
+But wait, the `edgePaths` array is defined as `const edgePaths=[];` and then later in the code, the `edges.forEach` loop populates it. The `dotEls` loop comes after that. So it's fine.
+
+Now, the `has_real_motion` check says 0.76% pixels changed. That's very small. Maybe the check expects a higher percentage? Or maybe the animation is not visible enough.
+
+Maybe the dots are not visible because they are at the center of the path or something? No, they move along the path.
+
+Maybe the issue is that the animation is not running when the check is performed. The check might be looking at the state after clicking Play.
+
+Let's read the failure again:
+- `browser_zero_errors`: zero console errors; controls advance stage; non_blank=True
+- `has_real_motion`: 0.76% pixels changed after Play
+
+So after Play, only 0.76% pixels changed. This might be because the dots are small and the background is static.
+
+But the check says "0.76% pixels changed after Play". That means some pixels changed, but maybe not enough.
+
+Maybe the check expects a certain amount of motion. Could be that the animation is too subtle.
+
+Alternatively, maybe the animation is not running because of a bug.
+
+Let me check if there are any console errors. The code uses `if (!svg) { console.error("SVG element not found"); return; }`. The SVG element is present, so no error.
+
+Another possibility: the `edgePaths` array is used in `animateDots`, but `edgePaths` is defined as `const edgePaths=[];` and then later assigned. However, `edgePaths` is a const array, but its contents are mutated. That's fine.
+
+Wait, there's a subtle bug: `edgePaths` is defined as `const edgePaths=[];` and then in the loop over `edges`, we push to it. That's fine.
+
+But the `dotEls` array is also defined as `const dotEls=[];`. The `dotEls` array is populated by iterating over `edgePaths`. However, `edgePaths` is populated AFTER `dotEls` is defined but BEFORE the loop that populates `dotEls`. So it's fine.
+
+Maybe the issue is that the `edgePaths` array is used in `animateDots` but the `edgePaths` variable is not in the scope of `animateDots`? No, it's in the outer scope.
+
+Let me check the scope: `animateDots` is defined after `edgePaths` is defined and populated. So it should have access.
+
+Another thing: the `edgePaths` array is used in `animateDots` but the `edgePaths` variable is not defined inside `animateDots`. It's defined in the outer scope. That should be fine.
+
+Maybe the issue is that the `dotEls` array is not being updated correctly. The `dotEls` array elements have `edgeIdx` as the index in `edgePaths`. In `animateDots`, we iterate over `edgePaths` and for each `ep`, we iterate over `dotEls` and check `if(d.edgeIdx!==i)return;`. This is correct.
+
+But note: the `edgePaths` array is built in the order of `edges`. The `dotEls` are pushed in the same order because they are pushed in the loop over `edgePaths`. So `d.edgeIdx` corresponds to the index in `edgePaths`. That should work.
+
+However, there is a potential issue: the `dotEls` array is populated by iterating over `edgePaths` and pushing dots for each edge. But the `edgePaths` array is built in the same order as `edges`. So it's consistent.
+
+Maybe the problem is that the `edgePaths` array is not being populated correctly. Let's look at the `edgePath` function:
+
+```javascript
+function edgePath(e){
+  const f=nodes[e.from],t=nodes[e.to];
+  if(e.loop){
+    ...
+  }
+  const s=nodeBottom(f),tt=nodeTop(t);
+  if(Math.abs(s.x-tt.x)<5){
+    return`M${s.x},${s.y} L${tt.x},${tt.y}`;
+  }
+  const my=(s.y+tt.y)/2;
+  return`M${s.x},${s.y} C${s.x},${my} ${tt.x},${my} ${tt.x},${tt.y}`;
+}
+```
+
+This seems fine.
+
+Maybe the issue is that the path element is not being created with the correct `d` attribute. The `el("path",{d,fill:"none",stroke:color,...})` should set the `d` attribute.
+
+Another thing: the `edgeGroup` is appended to `svg`. The `nodeGroup` is appended to `svg`. The `dotGroup` is appended to `svg`. All good.
+
+Maybe the issue is that the `dotGroup` is not visible because it's behind the `edgeGroup` or `nodeGroup`. But the dots are circles, and they should be on top if they are appended after. The `dotGroup` is appended after `edgeGroup` and `nodeGroup`? Let's see:
+
+```javascript
+const edgeGroup=el("g",{id:"edges"});
+svg.appendChild(edgeGroup);
+...
+const nodeGroup=el("g",{id:"nodes"});
+svg.appendChild(nodeGroup);
+...
+const dotGroup=el("g",{id:"dots"});
+svg.appendChild(dotGroup);
+```
+
+So `dotGroup` is appended last, so it should be on top. Good.
+
+Now, the motion check: 0.76% pixels changed. That's very low. Maybe the dots are not moving because the path length is zero? Or because `dotTime` is not increasing?
+
+Let's check the `animateDots` function: it uses `requestAnimationFrame`. The `playing` flag is set to true by the auto-play timeout. But the timeout is at the end:
+
+```javascript
+setTimeout(()=>{playing=true;startAuto()},600);
+```
+
+The `startAuto` function sets an interval that calls `setStage` every 2200ms. That's for stage progression, not for animation.
+
+The animation runs via `requestAnimationFrame` in `animateDots`. The `playing` flag is checked in `animateDots`: `if(playing)dotTime+=dt;`. So when playing is true, `dotTime` increases.
+
+The `setStage` function also changes opacity of edges and nodes, but that might not affect the dots.
+
+Maybe the 0.76% pixel change is from the stage changes (opacity changes of edges/nodes) rather than the dots. But 0.76% is still small.
+
+Maybe the check requires more motion, like the dots moving visibly.
+
+Alternatively, maybe the animation is not running because `requestAnimationFrame` is not called properly. The `rafId` is set in `animateDots`, but if `animateDots` is not called initially, it won't start. Actually, `rafId=requestAnimationFrame(animateDots);` is called at the end of the script. So it should start.
+
+But wait, the script ends with:
+
+```javascript
+/* ── init ── */
+setStage(0);
+rafId=requestAnimationFrame(animateDots);
+```
+
+So `animateDots` is called immediately. Good.
+
+Maybe the issue is that the `edgePaths` array is not defined in the scope of `animateDots` because it's defined after `animateDots`? Let's check the order:
+
+```javascript
+/* ── edges ── */
+const edges=[...];
+...
+/* ── SVG helpers ── */
+...
+/* ── defs ── */
+...
+/* ── draw edges ── */
+const edgeGroup=el("g",{id:"edges"});
+svg.appendChild(edgeGroup);
+const edgePaths=[];
+
+function nodeBottom(n){...}
+...
+function edgePath(e){...}
+
+edges.forEach((e,i)=>{
+  const d=edgePath(e);
+  ...
+  const p=el("path",{...});
+  edgeGroup.appendChild(p);
+  edgePaths.push({el:p,edge:e,idx:i});
+  ...
+});
+
+/* ── draw nodes ── */
+const nodeGroup=el("g",{id:"nodes"});
+...
+/* ── animated dots ── */
+const dotGroup=el("g",{id:"dots"});
+svg.appendChild(dotGroup);
+const DOTS_PER_EDGE=2;
+const dotEls=[];
+edgePaths.forEach((ep,i)=>{
+  ...
+  dotEls.push(...);
+});
+
+/* ── state ── */
+let currentStage=0;
+...
+/* ── dot animation ── */
+function animateDots(ts){
+  ...
+  edgePaths.forEach((ep,i)=>{
+    ...
+  });
+  rafId=requestAnimationFrame(animateDots);
+}
+
+/* ── controls ── */
+...
+/* ── tooltips ── */
+...
+/* ── init ── */
+setStage(0);
+rafId=requestAnimationFrame(animateDots);
+```
+
+So `edgePaths` is defined before `animateDots` is defined, and it's populated before `animateDots` is called. This should be fine.
+
+Maybe the issue is that the `edgePaths` array is not accessible inside `animateDots` because of hoisting? No, `edgePaths` is defined in the outer scope, so it's accessible.
+
+Wait, there is a subtle issue: `edgePaths` is defined as `const edgePaths=[];` and then later populated. But in the `animateDots` function, we reference `edgePaths`. This is fine because the function is defined after `edgePaths` is defined.
+
+But what if the check runs before the `setTimeout` fires? The `setTimeout` sets `playing=true` after 600ms. The `animateDots` starts immediately, but `playing` is initially false. So the dots will have opacity 0.3 and not move? Actually, `if(playing)dotTime+=dt;` - if playing is false, `dotTime` does not increase, so the dots stay at their initial positions. The initial positions are set by the `dotEls` loop which sets the `cx` and `cy` based on `dotTime`. But `dotTime` starts at 0. So the dots are placed at offset positions along the paths. However, they are not animated because `dotTime` doesn't change.
+
+The `playing` flag is set to true by the auto-play timeout after 600ms. So for the first 600ms, the dots are stationary. The check might be run after the auto-play timeout, so `playing` should be true.
+
+But the `setTimeout` is at the very end of the script. The script runs synchronously, so the `setTimeout` is scheduled. After 600ms, `playing` becomes true.
+
+Now, the `has_real_motion` check might be run immediately after the page loads, before the timeout fires. But the check says "after Play". The Play button sets `playing=true` and starts the auto timer. So if the user clicks Play, `playing` becomes true immediately.
+
+But the auto-play timeout also sets `playing=true` after 600ms. So if the check is run after the page loads, it might be before the timeout, but the Play button would set it.
+
+Wait, the `has_real_motion` check might be automated: it clicks Play and then checks pixel changes. So `playing` should be true.
+
+Maybe the issue is that the dots are not visible because the opacity is 0.3 when not playing, but when playing it's 0.85. So they should be visible.
+
+Maybe the problem is that the `edgePaths` array is empty? No, it's populated.
+
+Maybe the `dotEls` array is empty? No, it's populated.
+
+Maybe the `dotGroup` is not appended to the SVG? It is appended.
+
+Maybe the issue is that the `edgePath` function returns a path string that is invalid? The `el("path",{d, ...})` sets the `d` attribute. The path should be valid.
+
+Another thought: the `edgePaths` array is used in `animateDots`, but `edgePaths` is defined as `const edgePaths=[];` and then later populated. However, the `dotEls` array is populated by iterating over `edgePaths` after it's populated. That's fine.
+
+But there is a potential race condition: `animateDots` is called via `requestAnimationFrame` immediately after `setStage(0)`. At that point, `edgePaths` is already populated. So it's fine.
+
+Maybe the issue is that the `dotEls` array elements are not being updated because the `edgeIdx` doesn't match. In `animateDots`, we have:
+
+```javascript
+edgePaths.forEach((ep,i)=>{
+  const pathEl=ep.el;
+  if(!pathEl) return;
+  const len=pathEl.getTotalLength();
+  if(len === 0) return;
+  dotEls.forEach(d=>{
+    if
