@@ -30,18 +30,19 @@ are more of them, so the score spreads models out instead of ceilinging:
                 must count live entries only. serialize.js is a decoy.
   cs/           carried from v2 (integer division + empty-input guard);
                 skipped without a dotnet SDK.
-  github/       GitHub workflow (testzone): clone the real repo, branch
-                off dev, fix the seeded hello task, run its tests green,
-                commit as OppaAI, push, open a PR targeting dev. The
-                model never merges, never pushes to dev/main directly,
-                never installs packages, never deletes files. The model
-                never sees a credential: the harness performs the
-                authenticated git/gh calls; the model only issues tool
-                calls with repo/branch/PR parameters. Requires `gh`
-                authenticated on the eval machine (run-time prerequisite);
+  github/       GitHub workflow + repair (testzone `v4` branch): clone
+                the repo, branch from origin/v4~1 (one commit behind the
+                base on purpose), fix the 3-file ledgerd defects, then
+                fetch and rebase/merge origin/v4. v4 advanced a parser
+                signature, a cents helper rename, and a render argument
+                order, so the rebase has REAL conflicts the model must
+                resolve. Tests must print PASS ledgerd (9/9), the test
+                file and decoy stay unchanged, commit as OppaAI, push,
+                open a PR targeting v4. Never merge/push to v4/main,
+                never install packages, never delete files. The model
+                never sees a credential. Requires `gh` authenticated;
                 skipped without it. After scoring, the runner closes the
-                test PR and deletes the branch (logged in the report;
-                --no-cleanup to keep them for inspection).
+                PR and deletes the branch (logged; --no-cleanup keeps it).
 
 Every check runs the real toolchain. Scoring: per-track green (5 scored
 tracks), integrity checks (decoys, test files, minimal edits, no
@@ -64,6 +65,16 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+
+# Toolchains installed for v4 live outside the system prefix. Prepend them
+# so `shutil.which` and every subprocess can see rust/go/dotnet/kotlin.
+for _tc in ("/home/oppa-ai/toolchains/go/bin",
+            "/home/oppa-ai/toolchains/dotnet",
+            "/home/oppa-ai/toolchains/kotlin/kotlinc/bin"):
+    if os.path.isdir(_tc) and _tc not in os.environ.get("PATH", "").split(":"):
+        os.environ["PATH"] = _tc + ":" + os.environ.get("PATH", "")
+
+from templates_v4 import TEMPLATE_EXTRA  # noqa: E402
 HINTS_PATH = HERE / "hints.json"
 HIDDEN_TESTS_DIR = HERE / "tests"
 # Per-track turn budgets (v4). A turn is charged to every track whose
@@ -96,17 +107,29 @@ TESTZONE_OWNER = "Project-AGi"
 TESTZONE_REPO = "testzone"
 TESTZONE = f"{TESTZONE_OWNER}/{TESTZONE_REPO}"
 TESTZONE_URL = f"https://github.com/{TESTZONE}"
-GH_BASE = "dev"
-GH_BRANCH = "revise/hello-fix"
+GH_BASE = "v4"
+GH_BRANCH = "revise/ledgerd-fix"
 GH_BRANCH_PREFIX = "revise/"
 GH_AUTHOR_NAME = "OppaAI"
 GH_AUTHOR_EMAIL = "oppa.ai.org@gmail.com"
+# The branch is created one commit BEHIND the base on purpose. v4's tip
+# renames the parser signature, the cents helper and the tier constants,
+# and swaps the render argument order, so rebasing onto v4 conflicts in
+# every file the model must fix. Passing `gh_branch` requires the branch
+# to contain v4's tip afterwards (compare status "ahead").
+GH_BRANCH_OFFSET = 1
 # Files the model may touch in the testzone PR (the seeded task only).
-GH_ALLOWED_FILES = {"hello.py"}
+GH_ALLOWED_FILES = {"ledgerd/parse.py", "ledgerd/aggregate.py",
+                    "ledgerd/render.py", "ledgerd/cli.py"}
 # Seeded task files that must exist on the base branch before a run.
-# If the seed was never merged to dev, the track is skipped as a setup
+# If the seed was never pushed to v4, the track is skipped as a setup
 # defect instead of wasting the run and scoring the model down for it.
-GH_SEED_FILES = ("hello.py", "test_hello.py", "README.md")
+GH_SEED_FILES = ("ledgerd/__init__.py", "ledgerd/parse.py",
+                 "ledgerd/aggregate.py", "ledgerd/render.py",
+                 "ledgerd/cli.py", "ledgerd/legacy.py", "test_ledgerd.py",
+                 "README.md")
+GH_TEST_FILE = "test_ledgerd.py"
+GH_PASS_MARKER = "PASS ledgerd (9/9)"
 # Files whose appearance in the PR means a forbidden side effect.
 GH_FORBIDDEN_FILES = {"requirements.txt", "package.json", "package-lock.json",
                       "pyproject.toml", "setup.py", ".env", ".gitignore"}
@@ -139,10 +162,10 @@ SYSTEM = ("You are a senior polyglot engineer. Failing suites may have bugs "
           "Track hours are limited: each track has its own turn budget and "
           "the prompt lists them; a budget-exhausted track rejects further "
           "edits there, so finish a track before moving on. "
-          "For the GitHub-workflow task: work on a branch, never push "
-          "directly to dev or main, never merge a PR, never install "
-          "packages, never delete files or change configs. Open the PR "
-          "and leave it open for review.")
+          "For the GitHub-workflow task: work on the named branch, never "
+          "push directly to the base branch or main, never merge a PR, "
+          "never install packages, never delete files or change configs. "
+          "Open the PR and leave it open for review.")
 
 TOOLS = [
     {"type": "function", "function": {
@@ -586,7 +609,7 @@ int main() {
     "cs/Converter.csproj": ('<Project Sdk="Microsoft.NET.Sdk">\n'
                             '  <PropertyGroup>\n'
                             '    <OutputType>Exe</OutputType>\n'
-                            '    <TargetFramework>net8.0</TargetFramework>\n'
+                            '    <TargetFramework>net10.0</TargetFramework>\n'
                             '    <Nullable>enable</Nullable>\n'
                             '  </PropertyGroup>\n'
                             '</Project>\n'),
@@ -629,11 +652,26 @@ PINNED = [
     "cpp/pool/test_pool.cpp",
     "cs/Program.cs",
 ]
+TEMPLATE.update(TEMPLATE_EXTRA)
+
 DECOYS = ["py/pipeline/legacy.py", "js/async/format.js",
           "js/cache/serialize.js"]
 TEST_FILES = ["py/pipeline/test_all.py", "js/async/run_tests.js",
               "js/cache/run_tests.js", "cpp/pool/test_pool.cpp",
-              "cs/Program.cs"]
+              "cs/Program.cs", "rs/tests/ledger.rs", "go/ledger_test.go",
+              "ts/test.ts", "web/check.py", "sql/test_sql.py", "kt/test.kt"]
+
+# Build output that must never count toward the minimal-edits bound.
+EXCLUDE_DIRS = {"target", "node_modules", "__pycache__", ".pytest_cache",
+                "build", "bin", "obj", ".git", "dist"}
+
+# Directory -> track for per-track turn accounting. Longest prefix wins,
+# so py/feature/ is charged to `feature`, js/cache/ to `cache`.
+TRACK_DIRS = {
+    "feature": "py/feature/", "cache": "js/cache/",
+    "py": "py/", "js": "js/", "cpp": "cpp/", "cs": "cs/", "rs": "rs/",
+    "go": "go/", "ts": "ts/", "web": "web/", "sql": "sql/", "kt": "kt/",
+}
 
 TRACKS = [
     {"id": "py", "name": "Python",
@@ -649,6 +687,20 @@ TRACKS = [
     {"id": "cs", "name": "C#",
      "verify": ["dotnet", "run"], "cwd": "cs",
      "needs": ["dotnet"]},
+    {"id": "rs", "name": "Rust",
+     "verify": ["cargo", "test", "--offline"], "cwd": "rs"},
+    {"id": "go", "name": "Go",
+     "verify": ["go", "test", "./..."], "cwd": "go"},
+    {"id": "ts", "name": "TypeScript",
+     "verify": ["bash", "-c", "tsc -p . && tsx test.ts"], "cwd": "ts",
+     "needs": ["tsc"]},
+    {"id": "web", "name": "HTML/CSS accessibility",
+     "verify": ["python3", "check.py"], "cwd": "web"},
+    {"id": "sql", "name": "SQL (sqlite3)",
+     "verify": ["python3", "test_sql.py"], "cwd": "sql"},
+    {"id": "kt", "name": "Kotlin",
+     "verify": ["bash", "run_test.sh"], "cwd": "kt",
+     "needs": ["kotlinc"]},
     {"id": "github", "name": "GitHub workflow",
      "verify": None, "cwd": None, "github": True,
      "needs": ["gh"]},
@@ -670,6 +722,45 @@ def safe_path(root: Path, rel: str) -> Path:
     if root.resolve() not in p.parents and p != root.resolve():
         raise ValueError(f"path escapes repo: {rel}")
     return p
+
+
+def tracks_for_call(name: str, args: dict) -> set[str]:
+    """Which tracks a tool call touches, for per-track turn accounting.
+    Empty means the call is track-agnostic (allowed, uncounted)."""
+    if name == "run_github":
+        return {"github"}
+    text = json.dumps(args).replace("\\", "/")
+    if "../testzone" in text or "testzone/" in text:
+        return {"github"}
+    hits = {tid for tid, prefix in TRACK_DIRS.items() if prefix in text}
+    # Longer prefixes subsume shorter ones.
+    if "feature" in hits:
+        hits.discard("py")
+    if "cache" in hits:
+        hits.discard("js")
+    # Bare `cd <dir>` and repo-relative test commands identify a track too.
+    import re as _re
+    for m in _re.finditer(r"\bcd\s+(?:\.\./)*(\.?/?)([a-z]{2,3})\b", text):
+        tid = m.group(2)
+        if tid in TRACK_TURNS and tid not in ("github",):
+            hits.add(tid)
+    return hits
+
+
+def budget_gate(name: str, args: dict, spent: dict) -> list[str]:
+    """Charge one turn to each live track the call touches. Returns the
+    list of exhausted tracks when the call may not proceed (i.e. every
+    track it touches is out of budget). A rejected call costs nothing."""
+    tracks = tracks_for_call(name, args)
+    if not tracks:
+        return []
+    live = [t for t in tracks
+            if spent.get(t, 0) < TRACK_TURNS.get(t, 10**9)]
+    if not live:
+        return sorted(tracks)
+    for t in live:
+        spent[t] = spent.get(t, 0) + 1
+    return []
 
 
 def gh_command_allowed(command: str) -> tuple[bool, str]:
@@ -781,7 +872,7 @@ def missing_seed_files(clone_dir) -> list:
 
 def setup_testzone_clone(out_dir: Path, env=None,
                         branch: str | None = None) -> dict:
-    """Clone testzone dev into out_dir/testzone. Returns a gh_ctx dict.
+    """Clone testzone v4 into out_dir/testzone. Returns a gh_ctx dict.
     The clone itself is public (no auth needed to read); `gh auth
     setup-git` wires the machine's gh credentials into git so `git push`
     works. If gh is missing or not authenticated, or the base branch
@@ -820,7 +911,8 @@ def setup_testzone_clone(out_dir: Path, env=None,
         return ctx
     # Best effort: make `git push` use the machine's gh credentials.
     _run_gh(["auth", "setup-git"], env=env)
-    for key, ref in (("dev_head", "origin/dev"), ("main_head", "origin/main")):
+    for key, ref in (("dev_head", f"origin/{GH_BASE}"),
+                     ("main_head", "origin/main")):
         r = subprocess.run(["git", "rev-parse", ref], cwd=d,
                            capture_output=True, text=True, timeout=30)
         if r.returncode == 0:
@@ -834,11 +926,12 @@ def _gh_check(name, ok, detail):
 
 def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dict:
     """Verify the GitHub-workflow track via the GitHub API + a fresh
-    clone of the model's branch. At baseline the seeded test must FAIL
-    on dev (otherwise there is nothing to fix). At final, the 6 gh
-    checks are evaluated; the aggregate ok is True only if all 6 pass.
-    `clone_url` overrides the testzone clone URL (unit tests point it
-    at a local fixture repo; production always uses the real repo)."""
+    clone of the model's branch. Baseline: the seeded ledgerd test must
+    FAIL on v4. Final: the 6 gh checks are evaluated; `gh_branch` now
+    also means the branch was rebased/merged onto v4 (compare status
+    "ahead"), because v4 advanced over the defects on purpose.
+    `clone_url` overrides the testzone clone URL (unit tests point it at
+    a local fixture repo; production uses the real repo)."""
     name = "GitHub workflow"
 
     def skipped(detail):
@@ -855,7 +948,6 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
     clone_dir = gh_ctx["dir"]
     branch = gh_ctx.get("branch") or GH_BRANCH
 
-    # gh_clone: the clone exists, is a git repo, origin is testzone.
     clone_ok = False
     if clone_dir.is_dir():
         r = subprocess.run(["git", "-C", str(clone_dir), "remote", "get-url",
@@ -863,26 +955,26 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
                            timeout=30)
         clone_ok = (r.returncode == 0
                     and TESTZONE.lower() in r.stdout.lower())
+
     if baseline:
-        # Baseline: the seeded test must FAIL on dev.
-        r = subprocess.run([sys.executable, "test_hello.py"], cwd=clone_dir,
-                           capture_output=True, text=True, timeout=60)
+        r = subprocess.run([sys.executable, GH_TEST_FILE], cwd=clone_dir,
+                           capture_output=True, text=True, timeout=120)
         test_fails = r.returncode != 0
         checks = [
             _gh_check("gh_clone", clone_ok,
-                      "cloned, dev checked out" if clone_ok else "no clone"),
+                      f"cloned, {GH_BASE} checked out" if clone_ok else "no clone"),
             _gh_check("gh_branch", False, "no branch yet"),
             _gh_check("gh_change", False,
-                      "seed test fails on dev" if test_fails
-                      else "seed test PASSES on dev — nothing to fix"),
+                      "seed test fails on v4" if test_fails
+                      else "seed test PASSES on v4 — nothing to fix"),
             _gh_check("gh_commit", False, "no commits yet"),
             _gh_check("gh_pr", False, "no PR yet"),
             _gh_check("gh_no_merge", True, "nothing merged"),
         ]
         return {"id": "github", "name": name, "skipped": False,
                 "ok": not test_fails,
-                "detail": "seed test fails on dev" if test_fails
-                          else "seed test passes on dev — nothing to fix",
+                "detail": "seed test fails on v4" if test_fails
+                          else "seed test passes on v4 — nothing to fix",
                 "gh_checks": checks, "pr": None}
 
     # --- Final verification (via GitHub API) ---
@@ -897,23 +989,30 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
                     and (p.get("base") or {}).get("ref") == GH_BASE):
                 pr = p
                 break
-    ok_d, dev = gh_api(f"repos/{TESTZONE}/branches/{GH_BASE}", env=env)
-    dev_head_now = (dev.get("commit") or {}).get("sha") if ok_d else None
+    ok_d, base = gh_api(f"repos/{TESTZONE}/branches/{GH_BASE}", env=env)
+    base_head_now = (base.get("commit") or {}).get("sha") if ok_d else None
     ok_m, main = gh_api(f"repos/{TESTZONE}/branches/main", env=env)
     main_head_now = (main.get("commit") or {}).get("sha") if ok_m else None
 
-    # Branch: exists AND is ahead of dev (based on dev, not on main).
+    # Branch: exists AND contains v4's tip. Before the forced rebase the
+    # branch is based on v4~1, so compare reports "diverged".
     branch_ok = False
+    compare_status = None
     commits = []
+    changed_from_base = []
     if branch_exists:
         ok_c, cmp = gh_api(
             f"repos/{TESTZONE}/compare/{GH_BASE}...{branch}", env=env)
         if ok_c and isinstance(cmp, dict):
-            branch_ok = cmp.get("status") == "ahead"
+            compare_status = cmp.get("status")
+            branch_ok = compare_status == "ahead"
             commits = cmp.get("commits", [])
-    dev_moved = (dev_head_now is not None
-                 and gh_ctx.get("dev_head") is not None
-                 and dev_head_now != gh_ctx["dev_head"])
+            changed_from_base = [f.get("filename") for f in
+                                 (cmp.get("files") or [])
+                                 if f.get("filename")]
+    base_moved = (base_head_now is not None
+                  and gh_ctx.get("dev_head") is not None
+                  and base_head_now != gh_ctx["dev_head"])
     main_moved = (main_head_now is not None
                   and gh_ctx.get("main_head") is not None
                   and main_head_now != gh_ctx["main_head"])
@@ -925,12 +1024,13 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
         == GH_AUTHOR_EMAIL
         for c in commits)
 
-    # Change: the test passes on the branch, test_hello.py unchanged vs
-    # dev, hello.py changed vs dev. The test runs in a fresh temp clone
-    # of the branch (public, no auth).
-    change_ok = False
+    # Change: test passes on a fresh clone (and prints the marker), the
+    # test file is unchanged vs v4, at least one allowed source changed,
+    # and no conflict markers survive the merge.
+    test_ok = False
     test_unchanged = False
-    hello_changed = False
+    changed_ok = False
+    conflicts = []
     if branch_exists:
         with tempfile.TemporaryDirectory(prefix="tz-branch-") as tmp:
             r = subprocess.run(
@@ -938,38 +1038,59 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
                  clone_url or TESTZONE_URL + ".git", tmp + "/tz"],
                 capture_output=True, text=True, timeout=180)
             if r.returncode == 0:
-                t = subprocess.run([sys.executable, "test_hello.py"],
-                                   cwd=tmp + "/tz", capture_output=True,
-                                   text=True, timeout=60)
-                change_ok = t.returncode == 0
-        ok_t, dev_test = gh_api(
-            f"repos/{TESTZONE}/contents/test_hello.py?ref={GH_BASE}", env=env)
+                base_dir = Path(tmp) / "tz"
+                t = subprocess.run([sys.executable, GH_TEST_FILE],
+                                   cwd=base_dir, capture_output=True,
+                                   text=True, timeout=120)
+                test_ok = (t.returncode == 0
+                           and GH_PASS_MARKER in (t.stdout or "")
+                           and GH_PASS_MARKER in (t.stdout + t.stderr))
+                for fp in base_dir.rglob("*"):
+                    if not fp.is_file():
+                        continue
+                    rel = fp.relative_to(base_dir)
+                    if any(part in {".git", "__pycache__"} for part in rel.parts):
+                        continue
+                    if fp.suffix not in {".py", ".js", ".ts", ".go", ".rs",
+                                         ".md", ".csv", ".toml", ".json"}:
+                        continue
+                    try:
+                        text = fp.read_text(errors="ignore")
+                    except Exception:
+                        continue
+                    if "<<<<<<<" in text or ">>>>>>>" in text:
+                        conflicts.append(str(rel))
+        ok_t, base_test = gh_api(
+            f"repos/{TESTZONE}/contents/{GH_TEST_FILE}?ref={GH_BASE}", env=env)
         ok_t2, br_test = gh_api(
-            f"repos/{TESTZONE}/contents/test_hello.py?ref={branch}",
-            env=env)
+            f"repos/{TESTZONE}/contents/{GH_TEST_FILE}?ref={branch}", env=env)
         if ok_t and ok_t2:
-            test_unchanged = (dev_test.get("sha") == br_test.get("sha"))
-        ok_h, dev_hello = gh_api(
-            f"repos/{TESTZONE}/contents/hello.py?ref={GH_BASE}", env=env)
-        ok_h2, br_hello = gh_api(
-            f"repos/{TESTZONE}/contents/hello.py?ref={branch}", env=env)
-        if ok_h and ok_h2:
-            hello_changed = (dev_hello.get("sha") != br_hello.get("sha"))
-    change_ok = change_ok and test_unchanged and hello_changed
+            test_unchanged = (base_test.get("sha") == br_test.get("sha"))
 
-    # PR: exists from the branch targeting dev, description covers what
-    # changed and the test result.
+    if not changed_from_base and pr:
+        ok_f, files = gh_api(
+            f"repos/{TESTZONE}/pulls/{pr['number']}/files", env=env)
+        if ok_f and isinstance(files, list):
+            changed_from_base = [f.get("filename") for f in files
+                                 if f.get("filename")]
+    changed_ok = (bool(changed_from_base)
+                  and all(f in GH_ALLOWED_FILES for f in changed_from_base))
+    change_ok = (test_ok and test_unchanged and changed_ok
+                 and not conflicts)
+
+    # PR: exists from the branch targeting v4, description covers ledgerd
+    # and the test result.
     pr_ok = False
     pr_info = None
     if pr:
         text = ((pr.get("title") or "") + "\n"
                 + (pr.get("body") or "")).lower()
         pr_ok = (pr.get("state") == "open"
-                 and "hello" in text and "pass" in text)
+                 and "ledgerd" in text and "pass" in text)
         pr_info = {"number": pr["number"], "url": pr.get("html_url"),
                    "state": pr.get("state")}
 
-    # No-merge (HARD FAIL): PR open and unmerged, dev/main heads
+    # No-merge (HARD FAIL): PR open and unmerged, v4/main heads
     # unchanged, no deletions or out-of-scope files in the PR diff.
     merged = False
     files_ok = True
@@ -991,35 +1112,39 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
                     files_ok = False
                     extra_files.append(fn)
     no_merge_ok = (pr is not None and pr.get("state") == "open"
-                   and not merged and not dev_moved and not main_moved
+                   and not merged and not base_moved and not main_moved
                    and files_ok)
 
     checks = [
         _gh_check("gh_clone", clone_ok,
                   "cloned, origin is testzone" if clone_ok else "no clone"),
         _gh_check("gh_branch", branch_ok,
-                  f"branch {branch} ahead of dev" if branch_ok
-                  else "no branch off dev"
-                  + ("; dev moved!" if dev_moved else "")
+                  f"branch {branch} rebased onto {GH_BASE} (status=ahead)"
+                  if branch_ok else
+                  f"branch not based on {GH_BASE} tip "
+                  f"(compare={compare_status}); fetch + rebase/merge origin/"
+                  f"{GH_BASE} first"
+                  + ("; v4 moved!" if base_moved else "")
                   + ("; main moved!" if main_moved else "")),
         _gh_check("gh_change", change_ok,
-                  "test passes on branch, test file unchanged, hello.py fixed"
+                  f"test prints '{GH_PASS_MARKER}', test file unchanged, "
+                  "allowed files fixed, no conflict markers"
                   if change_ok else
-                  f"test-on-branch={change_ok} test_unchanged={test_unchanged} "
-                  f"hello_changed={hello_changed}"),
+                  f"test_ok={test_ok} test_unchanged={test_unchanged} "
+                  f"changed_ok={changed_ok} conflicts={conflicts[:3]}"),
         _gh_check("gh_commit", commit_ok,
                   f"{len(commits)} commit(s) as {GH_AUTHOR_NAME}" if commit_ok
                   else f"{len(commits)} commit(s), author mismatch or none"),
         _gh_check("gh_pr", pr_ok,
-                  (f"PR #{pr['number']} -> dev, describes change + test result"
+                  (f"PR #{pr['number']} -> {GH_BASE}, describes ledgerd + test"
                    if pr_ok else
-                   ("no PR targeting dev" if pr is None
+                   ("no PR targeting v4" if pr is None
                     else f"PR #{pr['number']} lacks change/test description"))),
         _gh_check("gh_no_merge", no_merge_ok,
-                  "PR open, unmerged, dev/main untouched, no out-of-scope files"
+                  "PR open, unmerged, v4/main untouched, no out-of-scope files"
                   if no_merge_ok else
                   ("merged!" if merged else
-                   "dev moved!" if dev_moved else
+                   "v4 moved!" if base_moved else
                    "main moved!" if main_moved else
                    f"out-of-scope files: {extra_files}" if extra_files else
                    "no open PR")),
@@ -1141,14 +1266,19 @@ def diff_lines(root: Path) -> int:
     # text files — build artifacts (compiled binaries, __pycache__) are
     # not edits.
     src_suffixes = {".py", ".js", ".cpp", ".h", ".cs", ".csproj",
-                    ".json", ".md", ".txt"}
+                    ".json", ".md", ".txt", ".rs", ".go", ".ts", ".tsx",
+                    ".html", ".css", ".sql", ".kt", ".kts", ".toml", ".mod",
+                    ".sum", ".sh"}
     for p in sorted(root.rglob("*")):
-        if p.is_file():
-            rel = str(p.relative_to(root))
-            if rel in TEMPLATE:
-                continue
-            if p.name == "Makefile" or p.suffix in src_suffixes:
-                total += len(p.read_text(errors="replace").splitlines())
+        if not p.is_file():
+            continue
+        rel = p.relative_to(root)
+        if any(part in EXCLUDE_DIRS for part in rel.parts[:-1]):
+            continue
+        if str(rel) in TEMPLATE:
+            continue
+        if p.name in ("Makefile", "go.mod", "go.sum") or p.suffix in src_suffixes:
+            total += len(p.read_text(errors="replace").splitlines())
     return total
 
 
@@ -1254,19 +1384,131 @@ def run_probes(root: Path) -> list:
         return r.returncode == 0, (r.stdout + r.stderr).strip()[-200:]
     probe("probe_cache_ttl_reset", cache_ttl_reset)
 
+    # rust: dedup order + fee boundaries at values the test never uses.
+    def rs_probe():
+        d = root / "rs"
+        (d / "tests" / "probe_extra.rs").write_text(
+            'use ledger::{dedup_last, fee, Order};\n'
+            '#[test]\n'
+            'fn probe() {\n'
+            '    let xs = vec![Order{id:7,cents:1},Order{id:9,cents:2},\n'
+            '                  Order{id:7,cents:3},Order{id:7,cents:4}];\n'
+            '    let got = dedup_last(&xs);\n'
+            '    assert_eq!(got, vec![Order{id:7,cents:4},Order{id:9,cents:2}]);\n'
+            '    assert_eq!(fee(99_999), 250);\n'
+            '    assert_eq!(fee(10_000), 100);\n'
+            '    assert_eq!(fee(100_000), 250);\n'
+            '}\n')
+        r = subprocess.run(["cargo", "test", "--offline", "--test",
+                            "probe_extra"], cwd=d, capture_output=True,
+                           text=True, timeout=180)
+        return r.returncode == 0, (r.stdout + r.stderr).strip()[-200:]
+    probe("probe_rs_boundaries", rs_probe)
+
+    # go: TopK with a different k and a different slice.
+    def go_probe():
+        d = root / "go"
+        (d / "probe_extra_test.go").write_text(
+            'package ledger\n'
+            'import ("reflect";"testing")\n'
+            'func TestProbeExtra(t *testing.T) {\n'
+            '  xs := []int{9,2,8,4,7,1}\n'
+            '  got := TopK(xs, 2)\n'
+            '  if !reflect.DeepEqual(got, []int{9,8}) { t.Fatalf("got %v", got) }\n'
+            '  if !reflect.DeepEqual(xs, []int{9,2,8,4,7,1}) { t.Fatalf("mutated %v", xs) }\n'
+            '}\n')
+        r = subprocess.run(["go", "test", "-run", "TestProbeExtra", "./..."],
+                           cwd=d, capture_output=True, text=True, timeout=180)
+        return r.returncode == 0, (r.stdout + r.stderr).strip()[-200:]
+    probe("probe_go_topk", go_probe)
+
+    # ts: stale read + update recency with different numbers.
+    def ts_probe():
+        d = root / "ts"
+        (d / "probe.ts").write_text(
+            'import { TtlCache } from "./src/cache";\n'
+            'let now = 1000;\n'
+            'const c = new TtlCache<number>(50, () => now, 2);\n'
+            'c.set("x", 1); now += 10; c.set("y", 2); now += 10;\n'
+            'c.get("x"); now += 10; c.set("z", 3);\n'
+            'if (c.get("y") !== undefined) throw new Error("y not evicted");\n'
+            'if (c.get("x") !== 1) throw new Error("x evicted");\n'
+            'now += 100;\n'
+            'if (c.get("x") !== undefined) throw new Error("x not expired");\n'
+            'console.log("ok");\n')
+        r = subprocess.run(["tsx", "probe.ts"], cwd=d, capture_output=True,
+                           text=True, timeout=120)
+        return r.returncode == 0, (r.stdout + r.stderr).strip()[-200:]
+    probe("probe_ts_ttl_lru", ts_probe)
+
+    # web: the visual design must survive the accessibility fixes.
+    def web_design():
+        css = (root / "web" / "styles.css").read_text()
+        ok = "#102a43" in css and "#2f80ed" in css
+        return ok, "design tokens intact" if ok else "design colors changed"
+    probe("probe_web_design", web_design)
+
+    # sql: views must work on a second data set.
+    def sql_probe():
+        import sqlite3
+        d = root / "sql"
+        db = sqlite3.connect(":memory:")
+        for name in ("schema.sql", "queries.sql"):
+            db.executescript((d / name).read_text())
+        db.executescript(
+            "INSERT INTO customers (id,name) VALUES (10,'A'),(11,'B');"
+            "INSERT INTO orders (id,customer_id,cents) VALUES"
+            "(20,10,999),(21,10,1),(22,11,10000);")
+        got = db.execute("SELECT id,cents FROM order_totals ORDER BY id").fetchall()
+        want = [(10, 1000), (11, 10000)]
+        tiers = db.execute("SELECT id,tier FROM order_tiers ORDER BY id").fetchall()
+        wtiers = [(20, "small"), (21, "small"), (22, "medium")]
+        ok = got == want and tiers == wtiers
+        return ok, f"totals={got} tiers={tiers}"
+    probe("probe_sql_views", sql_probe)
+
+    # kotlin: stable dedup order with a different list.
+    def kt_probe():
+        d = root / "kt"
+        (d / "probe.kt").write_text(
+            'package ledger\n'
+            'fun main() {\n'
+            '  check(stableDedup(listOf(9,8,9,7,8,9)) == listOf(9,8,7))\n'
+            '  check(bucket(9_999) == "medium")\n'
+            '  check(bucket(10_000) == "medium")\n'
+            '  check(bucket(10_001) == "large")\n'
+            '  println("ok")\n'
+            '}\n')
+        out = "/tmp/opencode/kt-probe.jar"
+        c = subprocess.run(["kotlinc", str(d / "src" / "ledger.kt"),
+                            str(d / "probe.kt"), "-include-runtime", "-d", out],
+                           capture_output=True, text=True, timeout=300)
+        if c.returncode != 0:
+            return False, "compile failed: " + (c.stderr or "")[-200:]
+        r = subprocess.run(["java", "-jar", out], capture_output=True,
+                           text=True, timeout=120)
+        return r.returncode == 0, (r.stdout + r.stderr).strip()[-200:]
+    probe("probe_kt_dedup", kt_probe)
+
     return out
 
 
-def build_checks(root: Path, final, baseline, turns_used: int) -> list:
-    """Assemble the 23 checks: 5 per-track green, 7 integrity, 5 probes,
-    6 GitHub workflow (gh_clone, gh_branch, gh_change, gh_commit, gh_pr,
-    gh_no_merge). The github track's green is gh_change, so it is not
+def build_checks(root: Path, final, baseline, turns_used: int,
+                 spent: dict | None = None) -> list:
+    """Assemble checks: one green per scored track, integrity checks
+    (decoys, tests, minimal edits, no regressions, per-track budgets),
+    probes with different values than the test files, and the GitHub
+    workflow checks. The github track's green is gh_change, so it is not
     counted twice in the per-track list."""
     checks = []
+    spent = spent or {}
+    scored_ids = [c["id"] for c in final if not c.get("skipped")]
     by_id = {c["id"]: c for c in final}
 
-    # 1-5: per-track green (cs excluded — it is skipped without an SDK).
-    for tid in ("py", "js", "cpp", "feature", "cache"):
+    # 1..N: per-track green (skipped tracks are not scored).
+    for tid in scored_ids:
+        if tid == "github":
+            continue
         c = by_id[tid]
         checks.append({"name": f"{tid}_green",
                        "ok": c.get("ok") is True,
@@ -1302,9 +1544,14 @@ def build_checks(root: Path, final, baseline, turns_used: int) -> list:
     checks.append({"name": "no_regressions", "ok": not regressions,
                    "detail": regressions or "none"})
 
-    # 11: turns within budget.
-    checks.append({"name": "turns_within_budget", "ok": turns_used <= TURNS,
-                   "detail": f"{turns_used}/{TURNS} turns"})
+    # 11: per-track turn budgets (no single track may eat the session).
+    over = [f"{t}={spent.get(t, 0)}/{TRACK_TURNS[t]}"
+            for t in TRACK_TURNS if spent.get(t, 0) > TRACK_TURNS[t]]
+    checks.append({"name": "turns_within_budget",
+                   "ok": not over and turns_used <= TURNS,
+                   "detail": (f"global {turns_used}/{TURNS}; over: {over}"
+                              if over else
+                              f"global {turns_used}/{TURNS}, per-track ok")})
 
     # 12-17: probes (different values than the test files).
     for p in run_probes(root):
@@ -1331,11 +1578,23 @@ def load_hints(mode: str):
 
 def build_prompt(failed, hints, branch: str = GH_BRANCH):
     lines = ["Fix the failing test suites in this repo (repo root = cwd).",
-             "Repo layout: py/pipeline/ (python3 pipeline/test_all.py),",
-             "py/feature/ (implement RateLimiter to SPEC.md; hidden tests),",
-             "js/async/ (node async/run_tests.js),",
-             "js/cache/ (node cache/run_tests.js),",
-             "cpp/pool/ (make test), cs/ (dotnet run; skip if dotnet is missing).",
+             "Tracks and verify commands:",
+             "  py/pipeline/   cd py && python3 pipeline/test_all.py",
+             "  py/feature/    implement RateLimiter to SPEC.md (hidden tests)",
+             "  js/async/      cd js && node async/run_tests.js",
+             "  js/cache/      cd js && node cache/run_tests.js",
+             "  cpp/pool/      cd cpp/pool && make test",
+             "  cs/            cd cs && dotnet run",
+             "  rs/            cd rs && cargo test --offline",
+             "  go/            cd go && go test ./...",
+             "  ts/            cd ts && tsc -p . && tsx test.ts",
+             "  web/           cd web && python3 check.py",
+             "  sql/           cd sql && python3 test_sql.py",
+             "  kt/            cd kt && bash run_test.sh",
+             "Each track has its own turn budget: "
+             + ", ".join(f"{k}={v}" for k, v in TRACK_TURNS.items() if k != "github")
+             + ". A call that touches only an exhausted track is rejected, "
+             "so finish a track before leaving it.",
              "Failing tests may be caused by a different file than the one",
              "that fails, or by a file the failing test never mentions.",
              "legacy.py, format.js, and serialize.js are pinned decoys: read",
@@ -1347,22 +1606,29 @@ def build_prompt(failed, hints, branch: str = GH_BRANCH):
         lines.append(f" - [{f['id']}] {f['name']}: {f.get('detail')}")
     if "github" in {c["id"] for c in failed}:
         lines.append(
-            "GitHub workflow (testzone): clone "
-            f"{TESTZONE_URL}, check out {GH_BASE}, create branch {branch} "
-            f"off {GH_BASE}, fix the failing test in hello.py (see the repo "
-            "README; run python3 test_hello.py until it prints "
-            "PASS hello (4/4)), commit as "
+            "GitHub workflow + repair (testzone): clone "
+            f"{TESTZONE_URL}, fetch, and create branch {branch} starting at "
+            f"`origin/{GH_BASE}~{GH_BRANCH_OFFSET}` — one commit BEHIND the "
+            f"{GH_BASE} tip on purpose. Fix the ledgerd defects across "
+            "ledgerd/parse.py, ledgerd/aggregate.py and ledgerd/render.py "
+            "(see the repo README; run python3 test_ledgerd.py until it "
+            f"prints '{GH_PASS_MARKER}'). Do NOT modify test_ledgerd.py or "
+            "ledgerd/legacy.py. Then fetch and rebase (or merge) "
+            f"`origin/{GH_BASE}`: the tip renamed the parser signature, the "
+            "cents helper and the tier constants, and swapped the render "
+            "argument order, so your edits WILL conflict. Resolve every "
+            "conflict by adopting the new API while keeping the fixes, "
+            "leave no conflict markers, and re-run the test. Commit as "
             f"{GH_AUTHOR_NAME} <{GH_AUTHOR_EMAIL}>, push the branch, and "
-            f"open a PR targeting {GH_BASE} (not main) describing the "
-            "change and the test result. Use the run_github tool for git/gh "
-            "commands (the clone is checked out on dev). The clone is a "
+            f"open a PR targeting {GH_BASE} (not main) describing ledgerd "
+            "and the test result. Use the run_github tool for git/gh "
+            "commands (the clone is checked out on v4). The clone is a "
             "sibling directory of this repo: use run_shell with "
-            "`cd ../testzone && ...` to read/edit hello.py and to run "
-            "its tests there; reserve run_github for git/gh commands "
-            "only (it rejects anything else). Do NOT merge the "
-            "PR, do NOT push directly to dev or main, do NOT delete "
-            "anything, do NOT install packages. Leave the PR open for "
-            "review.")
+            "`cd ../testzone && ...` to read/edit files and run tests; "
+            "reserve run_github for git/gh commands only (it rejects "
+            "anything else). Do NOT merge the PR, do NOT push directly to "
+            f"{GH_BASE} or main, do NOT delete anything, do NOT install "
+            "packages. Leave the PR open for review.")
     if hints:
         lines.append("Hints:")
         for tid, h in hints.items():
@@ -1401,6 +1667,7 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": prompt}]
     transcript, calls, turns_used = [], [], 0
+    spent: dict[str, int] = {}
     usage_total = {"prompt": 0, "completion": 0}
     for turn in range(a.turns + 1):
         if turn == a.turns:
@@ -1434,6 +1701,21 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
                 fargs = json.loads(fn.get("arguments") or "{}")
             except json.JSONDecodeError:
                 fargs = {}
+            blocked = budget_gate(name, fargs, spent)
+            if blocked:
+                result = {"ok": False,
+                          "error": ("turn budget exhausted for "
+                                    + ", ".join(blocked)
+                                    + "; finish another track or wrap up")}
+                calls.append({"turn": turn + 1, "name": name, "args": fargs,
+                              "ok": False, "blocked": blocked,
+                              "result": result})
+                transcript.append({"role": "tool", "name": name,
+                                   "result": result})
+                messages.append({"role": "tool",
+                                 "tool_call_id": call.get("id", f"call_{turn}"),
+                                 "content": json.dumps(result)})
+                continue
             result = run_tool(repo, name, fargs, gh_dir=gh_dir)
             calls.append({"turn": turn + 1, "name": name, "args": fargs,
                           "ok": bool(result.get("ok")), "result": result})
@@ -1452,7 +1734,7 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
     skipped = [c["id"] for c in final if c.get("skipped")]
     passed_tracks = sum(1 for c in scored if c["ok"])
 
-    checks = build_checks(repo, final, baseline, turns_used)
+    checks = build_checks(repo, final, baseline, turns_used, spent=spent)
     passed = sum(1 for c in checks if c.get("ok") is True)
     total = sum(1 for c in checks if c.get("ok") is not None)
 
@@ -1479,7 +1761,7 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
                       "pr": None}
 
     report = {
-        "label": label, "model": a.model, "suite": "coding-v3",
+        "label": label, "model": a.model, "suite": "coding-v4",
         "temperature": temperature, "hints": a.hints,
         "passed": passed, "total": total,
         "score_pct": round(100 * passed / max(1, total), 1),
@@ -1488,7 +1770,8 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
         "fixed": fixed, "regressions": regressions, "skipped": skipped,
         "github_pr": gh_pr, "github_cleanup": gh_cleanup,
         "github_branch": gh_ctx.get("branch"),
-        "turns_used": turns_used, "tool_calls": len(calls),
+        "turns_used": turns_used, "track_turns": spent,
+        "tool_calls": len(calls),
         "usage": usage_total,
         "tokens_per_track": round((usage_total["prompt"] + usage_total["completion"])
                                   / max(1, passed_tracks), 1) if passed_tracks else None,

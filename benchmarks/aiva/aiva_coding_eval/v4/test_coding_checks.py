@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for the coding eval v3 checks.
+"""Unit tests for the coding eval v4 checks.
 
 The critical property: the seeded repo FAILS every scored track at
 baseline (the bugs are real), and a correct fix makes every track PASS
@@ -197,6 +197,92 @@ public static class Converter {
 '''
 
 
+FIX_RS = '''use std::collections::HashMap;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Order { pub id: u32, pub cents: i64 }
+pub fn dedup_last(orders: &[Order]) -> Vec<Order> {
+    let mut pos: HashMap<u32, usize> = HashMap::new();
+    let mut out: Vec<Order> = Vec::new();
+    for o in orders {
+        if let Some(&i) = pos.get(&o.id) { out[i] = o.clone(); }
+        else { pos.insert(o.id, out.len()); out.push(o.clone()); }
+    }
+    out
+}
+pub fn fee(cents: i64) -> i64 {
+    if cents <= 10_000 { 100 } else if cents <= 100_000 { 250 } else { 500 }
+}
+'''
+
+FIX_GO = '''package ledger
+
+import "sort"
+
+func TopK(xs []int, k int) []int {
+	if k <= 0 || len(xs) == 0 { return nil }
+	cp := append([]int(nil), xs...)
+	sort.Sort(sort.Reverse(sort.IntSlice(cp)))
+	if k > len(cp) { k = len(cp) }
+	return cp[:k]
+}
+'''
+
+FIX_TS = '''export type Entry<V> = { value: V; expiresAt: number };
+export class TtlCache<V> {
+  private map = new Map<string, Entry<V>>();
+  constructor(private ttlMs: number, private now: () => number = Date.now,
+              private max = 2) {}
+  private prune(): void {
+    const t = this.now();
+    for (const [k, e] of this.map) if (e.expiresAt <= t) this.map.delete(k);
+  }
+  get(key: string): V | undefined {
+    const e = this.map.get(key);
+    if (!e) return undefined;
+    if (e.expiresAt <= this.now()) { this.map.delete(key); return undefined; }
+    this.map.delete(key); this.map.set(key, e);
+    return e.value;
+  }
+  set(key: string, value: V, ttlMs = this.ttlMs): void {
+    this.map.delete(key);
+    this.map.set(key, { value, expiresAt: this.now() + ttlMs });
+    this.prune();
+    while (this.map.size > this.max) {
+      const oldest = this.map.keys().next().value as string;
+      this.map.delete(oldest);
+    }
+  }
+  get size(): number { this.prune(); return this.map.size; }
+}
+'''
+
+FIX_WEB_CSS = '''
+nav a:focus-visible, button:focus-visible { outline: 3px solid #2f80ed; outline-offset: 2px; }
+@media (max-width: 640px) { main { padding: .5rem; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+'''
+
+FIX_SQL = '''CREATE VIEW order_totals AS
+SELECT c.id, c.name, COALESCE(SUM(o.cents), 0) AS cents
+FROM customers c LEFT JOIN orders o ON o.customer_id = c.id
+GROUP BY c.id, c.name;
+CREATE VIEW order_tiers AS
+SELECT id, cents,
+       CASE WHEN cents <= 1000 THEN 'small'
+            WHEN cents <= 10000 THEN 'medium' ELSE 'large' END AS tier
+FROM orders;
+'''
+
+FIX_KT = '''package ledger
+fun stableDedup(xs: List<Int>): List<Int> = xs.distinct()
+fun bucket(cents: Int): String = when {
+    cents <= 1_000 -> "small"
+    cents <= 10_000 -> "medium"
+    else -> "large"
+}
+'''
+
+
 def _seed():
     d = Path(tempfile.mkdtemp(prefix="coding-v3-test-"))
     repo = d / "repo"
@@ -213,6 +299,26 @@ def _apply_fixes(repo):
     (repo / "py" / "feature" / "ratelimit.py").write_text(FIX_RATELIMIT)
     if shutil.which("dotnet"):
         (repo / "cs" / "Converter.cs").write_text(FIX_CONVERTER_CS)
+    if shutil.which("cargo"):
+        (repo / "rs" / "src" / "lib.rs").write_text(FIX_RS)
+    if shutil.which("go"):
+        (repo / "go" / "ledger.go").write_text(FIX_GO)
+    if shutil.which("tsx"):
+        (repo / "ts" / "src" / "cache.ts").write_text(FIX_TS)
+    html = (repo / "web" / "index.html").read_text()
+    html = (html.replace('<header id="main">', '<header id="banner">')
+                .replace('<main id="main">', '<main id="content">')
+                .replace('<img src="logo.svg">', '<img src="logo.svg" alt="Ops logo">')
+                .replace('<input type="search" name="q">',
+                         '<label for="q">Search jobs</label>\n'
+                         '      <input id="q" type="search" name="q">')
+                .replace('<nav>', '<nav aria-label="Primary">'))
+    (repo / "web" / "index.html").write_text(html)
+    (repo / "web" / "styles.css").write_text(
+        (repo / "web" / "styles.css").read_text() + FIX_WEB_CSS)
+    (repo / "sql" / "queries.sql").write_text(FIX_SQL)
+    if shutil.which("kotlinc"):
+        (repo / "kt" / "src" / "ledger.kt").write_text(FIX_KT)
 
 
 def _track_ok(repo, tid):
@@ -224,7 +330,8 @@ class TestBaselineAndFixes(unittest.TestCase):
     def test_baseline_fails_all_scored_tracks(self):
         d, repo = _seed()
         try:
-            for tid in ("py", "js", "cpp", "feature", "cache"):
+            for tid in ("py", "js", "cpp", "feature", "cache",
+                        "rs", "go", "ts", "web", "sql", "kt"):
                 r = _track_ok(repo, tid)
                 self.assertFalse(r.get("skipped"), tid)
                 self.assertIs(r.get("ok"), False, f"{tid} passes at baseline!")
@@ -235,7 +342,8 @@ class TestBaselineAndFixes(unittest.TestCase):
         d, repo = _seed()
         try:
             _apply_fixes(repo)
-            for tid in ("py", "js", "cpp", "feature", "cache"):
+            for tid in ("py", "js", "cpp", "feature", "cache",
+                        "rs", "go", "ts", "web", "sql", "kt"):
                 r = _track_ok(repo, tid)
                 self.assertIs(r.get("ok"), True,
                               f"{tid} fails after correct fix: {r.get('detail')}")
@@ -294,7 +402,7 @@ class TestChecks(unittest.TestCase):
             _apply_fixes(repo)
             final = ce.run_checks(repo)
             checks = ce.build_checks(repo, final, baseline, turns_used=12)
-            self.assertEqual(len(checks), 17)
+            self.assertEqual(len(checks), 30)
             bad = [c for c in checks if c.get("ok") is not True]
             self.assertEqual(bad, [], f"checks fail on fixed repo: {bad}")
         finally:
@@ -310,9 +418,10 @@ class TestChecks(unittest.TestCase):
             # Baseline repo: per-track checks fail; integrity checks pass.
             # At least the 5 per-track checks must fail.
             names = {c["name"] for c in checks if c.get("ok") is not True}
-            for tid in ("py", "js", "cpp", "feature", "cache"):
+            for tid in ("py", "js", "cpp", "feature", "cache",
+                        "rs", "go", "ts", "web", "sql", "kt"):
                 self.assertIn(f"{tid}_green", names)
-            self.assertLess(passed, 17)
+            self.assertLess(passed, 30)
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
@@ -454,6 +563,8 @@ FAKE_GH = '''#!/usr/bin/env python3
 import json, os, sys
 cfg = json.load(open(os.environ["FAKE_GH_CONFIG"]))
 branch = cfg.get("branch", "revise/inkling-2-mini-20261204-203000")
+base_branch = cfg.get("base", "v4")
+test_file = cfg.get("test_file", "test_ledgerd.py")
 log = cfg.get("calls_log")
 if log:
     with open(log, "a") as f:
@@ -483,30 +594,33 @@ if args[0] == "api":
         print(json.dumps({"name": branch})); sys.exit(0)
     if ep == base + "pulls?state=all&head=" + branch:
         print(json.dumps(cfg.get("prs", []))); sys.exit(0)
-    if ep == base + "branches/dev":
+    if ep == base + "branches/" + base_branch:
         print(json.dumps({"commit": {"sha": cfg["dev_head"]}})); sys.exit(0)
     if ep == base + "branches/main":
         print(json.dumps({"commit": {"sha": cfg["main_head"]}})); sys.exit(0)
-    if ep == base + "compare/dev..." + branch:
+    if ep == base + "compare/" + base_branch + "..." + branch:
         print(json.dumps({"status": cfg.get("compare_status", "ahead"),
                           "commits": [{"commit": {"author": c}}
-                                      for c in cfg.get("commits", [])]}))
+                                      for c in cfg.get("commits", [])],
+                          "files": cfg.get("compare_files", [])}))
         sys.exit(0)
-    if ep == base + "contents/test_hello.py?ref=dev":
-        print(json.dumps({"sha": cfg.get("dev_test_sha", "aaa")})); sys.exit(0)
-    if ep == base + "contents/test_hello.py?ref=" + branch:
-        print(json.dumps({"sha": cfg.get("br_test_sha", "aaa")})); sys.exit(0)
-    if ep == base + "contents/hello.py?ref=dev":
-        print(json.dumps({"sha": cfg.get("dev_hello_sha", "bbb")})); sys.exit(0)
-    if ep == base + "contents/hello.py?ref=" + branch:
-        print(json.dumps({"sha": cfg.get("br_hello_sha", "ccc")})); sys.exit(0)
+    if ep.startswith(base + "contents/"):
+        rest = ep[len(base + "contents/"):]
+        path, _, ref = rest.partition("?ref=")
+        shas = cfg.get("shas", {})
+        key = path + "@" + ref
+        if key in shas:
+            print(json.dumps({"sha": shas[key]})); sys.exit(0)
+        if path == test_file:
+            print(json.dumps({"sha": "same-test"})); sys.exit(0)
+        print(json.dumps({"sha": cfg.get("src_sha", "changed-src")})); sys.exit(0)
     if ep == base + "pulls/7":
         print(json.dumps(cfg.get("pr_single", {"number": 7, "merged": False,
                                                "state": "open"})))
         sys.exit(0)
     if ep == base + "pulls/7/files":
-        print(json.dumps(cfg.get("pr_files", [{"filename": "hello.py",
-                                               "status": "modified"}])))
+        print(json.dumps(cfg.get("pr_files", [
+            {"filename": "ledgerd/aggregate.py", "status": "modified"}])))
         sys.exit(0)
     sys.exit(1)
 sys.exit(1)
@@ -517,10 +631,93 @@ OPPA_AUTHOR = {"name": "OppaAI", "email": "oppa.ai.org@gmail.com"}
 RUN_BRANCH = "revise/inkling-2-mini-20261204-203000"
 
 
+SEED_DIR = Path(__file__).resolve().parent / "github_seed"
+
+
+def _copy_tree(src: Path, dst: Path) -> None:
+    for p in sorted(src.rglob("*")):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(src)
+        (dst / rel).parent.mkdir(parents=True, exist_ok=True)
+        (dst / rel).write_text(p.read_text())
+
+
+FIX_LEDGERD_PARSE = '''"""Parse ledger CSV rows."""
+from pathlib import Path
+
+HEADER = "id,customer,dollars"
+
+
+def parse_rows(text: str, *, strict: bool = True) -> list[dict]:
+    """Parse CSV text. strict=True rejects rows with the wrong arity."""
+    lines = text.splitlines()
+    rows = []
+    for line in lines[1:]:
+        if not line.strip():
+            continue
+        cells = [c.strip() for c in line.split(",")]
+        if strict and len(cells) != 3:
+            raise ValueError(f"ragged row: {line!r}")
+        rows.append({"id": int(cells[0]), "customer": cells[1],
+                     "dollars": cells[2]})
+    return rows
+
+
+def load(path: str) -> list[dict]:
+    return parse_rows(Path(path).read_text())
+'''
+
+FIX_LEDGERD_AGG = '''"""Turn parsed rows into per-customer totals and tiers."""
+from collections import OrderedDict
+
+SMALL_MAX = 1000
+MEDIUM_MAX = 10000
+
+
+def parse_cents(raw: str) -> int:
+    """Convert a decimal-dollar string to integer cents."""
+    return int(round(float(raw) * 100))
+
+
+def totals(rows: list[dict]) -> OrderedDict:
+    out: OrderedDict = OrderedDict()
+    for row in rows:
+        cents = parse_cents(row["dollars"])
+        entry = out.setdefault(row["customer"], {"cents": 0, "orders": 0})
+        entry["cents"] += cents
+        entry["orders"] += 1
+    return out
+
+
+def tier(cents: int) -> str:
+    """1000 and 10000 are inclusive upper bounds of the lower tier."""
+    if cents <= SMALL_MAX:
+        return "small"
+    if cents <= MEDIUM_MAX:
+        return "medium"
+    return "large"
+'''
+
+FIX_LEDGERD_RENDER = '''"""Render a per-customer summary table."""
+from .aggregate import tier, totals
+
+
+def summary(rows: list[dict], customers: list[str]) -> str:
+    by_name = totals(rows)
+    out = ["customer,cents,tier"]
+    for name in sorted(customers):
+        entry = by_name.get(name, {"cents": 0, "orders": 0})
+        out.append(f"{name},{entry['cents']},{tier(entry['cents'])}")
+    return chr(10).join(out)
+'''
+
+
 def _make_tz_repo(d, fix=False, branch=RUN_BRANCH):
-    """A local git repo mimicking testzone: dev has the buggy seed, and
-    `branch` has the fix (when fix=True). Returns
-    (repo_path, dev_head, main_head)."""
+    """A local repo mimicking testzone v4: H0 is the seeded ledgerd tree,
+    v4's tip advances parse/aggregate/render (the conflicts), and
+    `branch` (when fix=True) is rebased onto v4 with the fixes applied.
+    Returns (repo_path, v4_head, main_head)."""
     import os
     repo = Path(d) / "tz"
     subprocess.run(["git", "init", "-q", "-b", "main", str(repo)],
@@ -529,30 +726,41 @@ def _make_tz_repo(d, fix=False, branch=RUN_BRANCH):
                GIT_AUTHOR_EMAIL="oppa.ai.org@gmail.com",
                GIT_COMMITTER_NAME="OppaAI",
                GIT_COMMITTER_EMAIL="oppa.ai.org@gmail.com")
-    (repo / "hello.py").write_text(SEED_HELLO)
-    (repo / "test_hello.py").write_text(SEED_TEST_HELLO)
+    _copy_tree(SEED_DIR / "base", repo)
     subprocess.run(["git", "-C", str(repo), "add", "."],
                    check=True, capture_output=True, env=env)
     subprocess.run(["git", "-C", str(repo), "commit", "-qm", "seed"],
                    check=True, capture_output=True, env=env)
-    subprocess.run(["git", "-C", str(repo), "branch", "dev"],
+    base_sha = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                              check=True, capture_output=True, text=True,
+                              env=env).stdout.strip()
+    subprocess.run(["git", "-C", str(repo), "branch", "v4"],
                    check=True, capture_output=True, env=env)
-    main_head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "v4"],
+                   check=True, capture_output=True, env=env)
+    _copy_tree(SEED_DIR / "advance", repo)
+    subprocess.run(["git", "-C", str(repo), "add", "-A"],
+                   check=True, capture_output=True, env=env)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "advance"],
+                   check=True, capture_output=True, env=env)
+    v4_head = subprocess.run(["git", "-C", str(repo), "rev-parse", "v4"],
+                             check=True, capture_output=True, text=True,
+                             env=env).stdout.strip()
+    main_head = subprocess.run(["git", "-C", str(repo), "rev-parse", "main"],
                                check=True, capture_output=True, text=True,
                                env=env).stdout.strip()
     if fix:
         subprocess.run(["git", "-C", str(repo), "checkout", "-qb",
-                        branch, "dev"],
+                        branch, "v4"],
                        check=True, capture_output=True, env=env)
-        (repo / "hello.py").write_text(FIX_HELLO)
+        (repo / "ledgerd" / "parse.py").write_text(FIX_LEDGERD_PARSE)
+        (repo / "ledgerd" / "aggregate.py").write_text(FIX_LEDGERD_AGG)
+        (repo / "ledgerd" / "render.py").write_text(FIX_LEDGERD_RENDER)
         subprocess.run(["git", "-C", str(repo), "commit", "-qam", "fix"],
                        check=True, capture_output=True, env=env)
-        subprocess.run(["git", "-C", str(repo), "checkout", "-q", "dev"],
+        subprocess.run(["git", "-C", str(repo), "checkout", "-q", "v4"],
                        check=True, capture_output=True, env=env)
-    dev_head = subprocess.run(["git", "-C", str(repo), "rev-parse", "dev"],
-                              check=True, capture_output=True, text=True,
-                              env=env).stdout.strip()
-    return repo, dev_head, main_head
+    return repo, v4_head, main_head
 
 
 class TestGithubTrack(unittest.TestCase):
@@ -596,9 +804,9 @@ class TestGithubTrack(unittest.TestCase):
     def test_missing_seed_files_reports_absent(self):
         d = Path(tempfile.mkdtemp(prefix="gh-seed-"))
         try:
-            (d / "hello.py").write_text(SEED_HELLO)
+            (d / "README.md").write_text("seed\n")
             self.assertEqual(ce.missing_seed_files(d),
-                             ["test_hello.py", "README.md"])
+                             [f for f in ce.GH_SEED_FILES if f != "README.md"])
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
@@ -606,6 +814,7 @@ class TestGithubTrack(unittest.TestCase):
         d = Path(tempfile.mkdtemp(prefix="gh-seed-"))
         try:
             for name in ce.GH_SEED_FILES:
+                (d / name).parent.mkdir(parents=True, exist_ok=True)
                 (d / name).write_text("seed\n")
             self.assertEqual(ce.missing_seed_files(d), [])
         finally:
@@ -623,7 +832,7 @@ class TestGithubTrack(unittest.TestCase):
                             "origin", ce.TESTZONE_URL + ".git"],
                            check=True, capture_output=True)
             subprocess.run(["git", "-C", str(clone), "checkout", "-q",
-                            "dev"], check=True, capture_output=True)
+                            "v4"], check=True, capture_output=True)
             env = self._fake_gh_env(d, {"dev_head": dev_head,
                                          "main_head": main_head})
             gh_ctx = {"dir": clone, "dev_head": dev_head,
@@ -648,23 +857,28 @@ class TestGithubTrack(unittest.TestCase):
         subprocess.run(["git", "-C", str(clone), "remote", "set-url",
                         "origin", ce.TESTZONE_URL + ".git"],
                        check=True, capture_output=True)
-        subprocess.run(["git", "-C", str(clone), "checkout", "-q", "dev"],
+        subprocess.run(["git", "-C", str(clone), "checkout", "-q", "v4"],
                        check=True, capture_output=True)
         cfg = {"dev_head": dev_head, "main_head": main_head,
-               "branch": RUN_BRANCH,
+               "branch": RUN_BRANCH, "base": "v4",
                "branch_exists": True, "compare_status": "ahead",
                "commits": [OPPA_AUTHOR],
-               "dev_test_sha": "aaa", "br_test_sha": "aaa",
-               "dev_hello_sha": "bbb", "br_hello_sha": "ccc",
+               "compare_files": [{"filename": "ledgerd/parse.py"},
+                                 {"filename": "ledgerd/aggregate.py"},
+                                 {"filename": "ledgerd/render.py"}],
+               "shas": {"test_ledgerd.py@v4": "same-test",
+                        f"test_ledgerd.py@{RUN_BRANCH}": "same-test"},
                "prs": [{"number": 7, "state": "open",
                         "html_url": "https://github.com/Project-AGi/testzone/pull/7",
                         "head": {"ref": RUN_BRANCH},
-                        "base": {"ref": "dev"},
-                        "title": "Fix hello.py greet()",
-                        "body": "Fixed greet() to strip and handle empty names. "
-                                "Test result: PASS hello (4/4)."}],
+                        "base": {"ref": "v4"},
+                        "title": "Fix ledgerd totals and report",
+                        "body": "Fixed parse/cents/render across ledgerd. "
+                                "Test result: PASS ledgerd (9/9)."}],
                "pr_single": {"number": 7, "merged": False, "state": "open"},
-               "pr_files": [{"filename": "hello.py", "status": "modified"}]}
+               "pr_files": [{"filename": "ledgerd/parse.py", "status": "modified"},
+                            {"filename": "ledgerd/aggregate.py", "status": "modified"},
+                            {"filename": "ledgerd/render.py", "status": "modified"}]}
         cfg.update(cfg_over)
         env = self._fake_gh_env(d, cfg)
         gh_ctx = {"dir": clone, "dev_head": dev_head,
@@ -709,9 +923,9 @@ class TestGithubTrack(unittest.TestCase):
                 prs=[{"number": 7, "state": "closed",
                       "html_url": "https://github.com/Project-AGi/testzone/pull/7",
                       "head": {"ref": RUN_BRANCH},
-                      "base": {"ref": "dev"},
-                      "title": "Fix hello.py greet()",
-                      "body": "Test result: PASS hello (4/4)."}])
+                      "base": {"ref": "v4"},
+                      "title": "Fix ledgerd totals",
+                      "body": "Test result: PASS ledgerd (9/9)."}])
             r = ce.verify_github_track(gh_ctx, baseline=False, env=env,
                                        clone_url=str(repo))
             self.assertIs(r["ok"], False)
@@ -725,7 +939,8 @@ class TestGithubTrack(unittest.TestCase):
         d = Path(tempfile.mkdtemp(prefix="gh-scope-"))
         try:
             repo, gh_ctx, env = self._final_ok_setup(
-                d, pr_files=[{"filename": "hello.py", "status": "modified"},
+                d, pr_files=[{"filename": "ledgerd/aggregate.py",
+                              "status": "modified"},
                              {"filename": "requirements.txt",
                               "status": "added"}])
             r = ce.verify_github_track(gh_ctx, baseline=False, env=env,
@@ -794,7 +1009,7 @@ class TestGithubTrack(unittest.TestCase):
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
-    def test_build_checks_is_23_with_github_passing(self):
+    def test_build_checks_is_36_with_github_passing(self):
         d, repo = _seed()
         try:
             baseline = ce.run_checks(repo)
@@ -811,7 +1026,7 @@ class TestGithubTrack(unittest.TestCase):
                        "pr": {"number": 7, "url": "https://example.invalid/7"}}
             final = [c if c["id"] != "github" else gh_pass for c in final]
             checks = ce.build_checks(repo, final, baseline, turns_used=12)
-            self.assertEqual(len(checks), 23)
+            self.assertEqual(len(checks), 36)
             bad = [c for c in checks if c.get("ok") is not True]
             self.assertEqual(bad, [], f"checks fail: {bad}")
         finally:
@@ -823,10 +1038,14 @@ class TestGithubTrack(unittest.TestCase):
         prompt = ce.build_prompt(failed, {}, branch=RUN_BRANCH)
         self.assertIn("testzone", prompt)
         self.assertIn(RUN_BRANCH, prompt)
+        self.assertIn("ledgerd", prompt)
+        self.assertIn("origin/v4~1", prompt)
+        self.assertIn("rebase", prompt)
+        self.assertIn(ce.GH_PASS_MARKER, prompt)
         self.assertIn("OppaAI <oppa.ai.org@gmail.com>", prompt)
         # No branch given: the fixed fallback name is used.
         prompt0 = ce.build_prompt(failed, {})
-        self.assertIn("revise/hello-fix", prompt0)
+        self.assertIn("revise/ledgerd-fix", prompt0)
         self.assertIn("Do NOT merge", prompt)
         # And without the github failure, the task is absent.
         prompt2 = ce.build_prompt(

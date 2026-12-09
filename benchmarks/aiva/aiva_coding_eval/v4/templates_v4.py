@@ -177,15 +177,13 @@ now = 30;
 // max 2: adding c must evict the least recently used (b), not a.
 c.set("c", "C");
 eq("lru", [c.get("a"), c.get("b"), c.get("c")], ["A", undefined, "C"]);
-now = 150;
-// a expired at 100; b was evicted; size counts live entries only.
+now = 125;
+// a expired at 100; b was evicted; c (exp 130) is still live.
 eq("expired", c.get("a"), undefined);
 eq("size", c.size, 1);
 
 if (fail.length) {
-  console.error("FAIL");
-  for (const f of fail) console.error(" - " + f);
-  process.exit(1);
+  throw new Error(["FAIL", ...fail].join(String.fromCharCode(10)));
 }
 console.log("PASS ts (4/4)");
 ''',
