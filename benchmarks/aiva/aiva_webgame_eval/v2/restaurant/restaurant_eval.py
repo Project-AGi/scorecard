@@ -115,7 +115,13 @@ def browser_checks(path):
             def state():
                 return page.locator('#game-status').evaluate('(e) => ({...e.dataset})')
             def number(s, key):
-                return float(s[key])
+                # Missing/non-numeric dataset value fails the check
+                # (comparisons against 0/expected), never crashes the
+                # runner. Same pattern as hero's resource_amount.
+                try:
+                    return float(s.get(key, 0))
+                except (TypeError, ValueError):
+                    return 0.0
             def wait_state(expr, timeout=15000):
                 page.wait_for_function(expr, timeout=timeout)
             initial = state()
