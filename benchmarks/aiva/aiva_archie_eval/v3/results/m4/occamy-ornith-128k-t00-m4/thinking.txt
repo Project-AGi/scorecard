@@ -1,0 +1,250 @@
+Let me analyze the Aidon codebase snapshot to understand the goal-execution flow. I need to trace the real flow from the user's goal to completion based on the actual code structure.
+
+Let me trace the goal-execution flow from the snapshot:
+
+1. **User provides a goal** — via `main.py` CLI (`main(argv)`), WebUI, WhatsApp, Slack, or command line. The entry point is `src/system/main.py`.
+
+2. **GoalRunner.run()** — The core loop. From `loop.py`, `GoalRunner.__init__` takes many params including `mode`, `question_ask`, `resume_plan`, etc. The `run(self, goal, spec, research_report, live_actions)` method is the main entry.
+
+3. **Mode selection** — Plan mode (default), Ask mode (guided interview), Execute mode. From the README: "Choose a mode — Plan mode is the default. Choose Ask mode for a guided interview that turns chat answers into a verified spec; an attached spec sheet can also provide the requirements, or run straight through in Execute mode."
+
+4. **Interview** (Ask mode) — `InterviewRunner` in `interview.py` conducts an interview to produce a verified `Spec` (from `spec.py`). The `start_from_message` method.
+
+5. **Spec verification** — `Spec.verify()` in `spec.py`, produces a spec sheet.
+
+6. **Research** — `Researcher.research()` in `research.py` — web search and YouTube, hybrid recall over past episodes and knowledge. `deep_research.py` has `make_deep_researcher`. `research.py` fetches facts with sources.
+
+7. **Planning** — `PlanningMixin._plan()` in `planning.py` — produces a `Plan` (from `run_types.py`) with steps, deliverables, and criteria as a DAG. Uses `DAG` (from `dag.py`).
+
+8. **DAG construction/adaptation** — `adapt_dag` in `adapt.py`, `compose_dags`, `combine_dags`. Recall past workflows from `DagStore` (dag_store.py) and adapt them.
+
+9. **Plan validation** — `verify_plan()` in `verify.py` — evidence-based verification. `budget_currency_criteria`, etc.
+
+10. **Plan execution** — `PlanRunMixin._execute_plan()` in `plan_run.py`. Uses `DAGExecutor` (dag_executor.py) with crash-resume checkpoints. `execute()` / `execute_parallel()`.
+
+11. **Sandbox execution** — `Sandbox.run()` in `sandbox.py` — runs commands in isolated workdir (Modal Sandbox, Docker, subprocess, VM over SSH). Tools via `ToolRegistry.call()` (tools.py).
+
+12. **Repair** — `repair.py` — repair failed steps, at most 3 attempts (MAX_ATTEMPTS, MAX_PLAN_REPAIRS from run_types.py).
+
+13. **Verification** — `verify.py` / `verifier_model.py` — verify by code, optional model second opinion.
+
+14. **Approval gate** — `ApprovalGate.ask()` in `approval.py` — human reviews and approves before live action. Fail-closed on timeout. `Decision`.
+
+15. **Live execution** — execute only what was approved, verify, rollback on failure.
+
+16. **Run finalization** — `RunFinalizationMixin` in `run_finalization.py`. `delivery_summary`, `result_delivery`.
+
+17. **Learn cycle** — `learn_cycle.py` — persist DAG and new skills. `DagStore.learn()`, `skill_lifecycle.py` (candidate → validated → trusted). `acquisition_governor.py`, `plugin_acceptance.py`.
+
+18. **Memory persistence** — `memory.py` — SQLite + FAISS / Qdrant. `experience.py` for past episodes.
+
+Let me now think about the actual flow as depicted in the README's numbered list:
+
+1. Choose a mode (Plan/Ask/Execute)
+2. Research and recall (web search, YouTube, hybrid recall)
+3. Plan (steps, deliverables, criteria, as DAG)
+4. Sandbox (execute in Modal Sandbox/Docker/subprocess/VM over SSH, verify by code, repair only failed steps, at most 3 attempts)
+5. Approve (you) — one decision card before any live action, fail-closed on timeout
+6. Live (execute only what was approved, verify, rollback on failure)
+7. Learn (persist the DAG and new skills)
+
+But the actual code flow in `GoalRunner.run()` is more detailed. Let me trace from the mixins:
+
+- `GoalRunner` inherits from: `CapabilityInterviewMixin`, `PlanExecutionMixin`, `PlanRunMixin`, `ToolDispatchMixin`, `RunFinalizationMixin`, `RunSupportMixin`, `PlanningMixin`.
+
+The `run` method is the orchestrator. Let me construct a reasonable flow based on what I know:
+
+1. **main.py** (entry point / CLI or WebUI) → creates `GoalRunner`
+2. **GoalRunner.run(goal)** → the goal loop
+3. **Mode selection** (Plan/Ask/Execute) — decision shape
+   - Ask mode → **Interview** (`InterviewRunner.start_from_message`) → **Spec** (`Spec.verify`) → back to goal
+4. **Research** (`Researcher.research` / deep research) — with recall from memory
+5. **Planning** (`PlanningMixin._plan`) → produces `Plan` + `DAG`
+   - DAG adaptation from experience (`adapt_dag`, `compose_dags`) — cycle back
+6. **Plan validation** (`verify_plan`) — decision: pass/fail → repair cycle
+7. **DAGExecutor.execute** — sandbox execution with checkpoints
+8. **Repair loop** (at most 3 attempts) — cycle back to execution
+9. **Approval gate** (`ApprovalGate.ask`) — human decision, fail-closed
+10. **Live execution** — execute approved steps, verify, rollback
+11. **Run finalization** (`RunFinalizationMixin`)
+12. **Learn cycle** (`learn_cycle`, `DagStore.learn`, skill lifecycle) — persist to memory
+
+Let me design the flow nodes for the explainer. I'll create a clean, professional flow. Let me define the stages:
+
+Stage 1: **Goal Input** (main.py / interface) — User gives a goal via chat, WhatsApp, Slack, or CLI
+Stage 2: **Mode Selection** (GoalRunner.run) — Plan / Ask / Execute decision
+Stage 3a: **Interview** (Ask mode) — InterviewRunner → verified Spec [branch]
+Stage 3b: **Research & Recall** (Researcher + memory) — web search, YouTube, hybrid recall
+Stage 4: **Planning** (PlanningMixin._plan) — DAG construction
+Stage 5: **DAG Adapt/Compose** (adapt.py) — recall & adapt past workflows [cycle]
+Stage 6: **Plan Verification** (verify_plan) — decision: criteria pass?
+Stage 7: **Sandbox Execution** (DAGExecutor + Sandbox) — execute steps with checkpoints
+Stage 8: **Repair Loop** (repair.py, max 3 attempts) — decision: all verified? [cycle]
+Stage 9: **Approval Gate** (ApprovalGate.ask) — human decision card, fail-closed
+Stage 10: **Live Execution** — execute approved actions, verify, rollback
+Stage 11: **Run Finalization** (RunFinalizationMixin) — delivery summary
+Stage 12: **Learn Cycle** (learn_cycle, DagStore.learn) — persist DAG & skills to memory
+
+Hmm, that's a lot of stages. Let me consolidate to make a clean 9-10 stage flow. The requirement says "Stage indicator (e.g. "Stage 3/9: GoalRunner")". Let me aim for about 9-10 stages.
+
+Let me design the flow carefully. I'll trace the real flow:
+
+Actually, let me reconsider. The `run` method in `loop.py` is the orchestrator. Based on the README's 7 numbered steps and the code structure, here's the flow I'll depict:
+
+1. **Goal Input** — `main.py` / `GoalRunner.run()` — User provides goal
+2. **Mode Router** — `GoalRunner.run()` decides Plan/Ask/Execute (decision shape)
+   - Ask → **Interview** → **Spec** → merges back
+3. **Research** — `Researcher.research()` + memory recall (cycle: research can replan)
+4. **Planning** — `PlanningMixin._plan()` → DAG (with `adapt_dag` recall cycle)
+5. **Plan Verify** — `verify_plan()` (decision: pass → proceed, fail → repair)
+6. **Sandbox Execute** — `DAGExecutor.execute()` + `Sandbox.run()` (repair cycle, max 3)
+7. **Approval Gate** — `ApprovalGate.ask()` (human decision, fail-closed on timeout)
+8. **Live Execution** — approved actions execute, verify, rollback
+9. **Learn & Persist** — `learn_cycle`, `DagStore.learn`, skill lifecycle → memory
+
+That's 9 core stages (counting the interview as part of the Ask branch). Let me make it clean.
+
+Actually, let me reconsider the flow to be faithful to the code. The `GoalRunner.run()` method:
+- Takes `goal, spec, research_report, live_actions`
+- The mode determines the path:
+  - Ask mode → interview → spec
+  - Plan mode (default) → research → plan
+  - Execute mode → straight to execution
+
+Let me design the flow as a vertical/horizontal pipeline. Given the responsive constraint (1280×800 without scrolling sideways), I'll do a vertical flow with some branching.
+
+Let me think about the layout. A vertical flow top-to-bottom works well for 1280×800. I'll place nodes in a central column with branches to the sides.
+
+Let me design:
+
+```
+[Goal Input] (main.py)
+    ↓
+[Mode Selection] (decision diamond) — GoalRunner.run
+    ├→ Ask → [Interview] → [Spec] →─┐
+    └→ Plan/Execute ────────────────┤
+                                    ↓
+                          [Research & Recall] (Researcher + memory)
+                                    ↓  (research replan cycle back to planning)
+                          [Planning / DAG] (PlanningMixin._plan)
+                                    ↓  (adapt cycle from experience)
+                          [DAG Adapt/Compose] (adapt.py)  ── cycle ─┘
+                                    ↓
+                          [Plan Verification] (verify_plan) — decision
+                                    ├→ fail → [Repair] (max 3) ──┘
+                                    └→ pass ──┤
+                                              ↓
+                          [Sandbox Execution] (DAGExecutor + Sandbox)
+                                    ↓
+                          [Approval Gate] (ApprovalGate.ask) — human, fail-closed
+                                    ↓
+                          [Live Execution] (verify, rollback)
+                                    ↓
+                          [Run Finalization] (delivery summary)
+                                    ↓
+                          [Learn & Persist] (learn_cycle, DagStore) → memory
+```
+
+That's a solid flow. Let me count the main stages for the stage indicator. I'll number the primary flow stages:
+
+1. Goal Input (main.py)
+2. Mode Selection (GoalRunner)
+3. Interview & Spec (Ask mode) [branch]
+4. Research & Recall
+5. Planning (DAG)
+6. DAG Adapt (recall past workflows)
+7. Plan Verification
+8. Sandbox Execution + Repair
+9. Approval Gate
+10. Live Execution
+11. Run Finalization
+12. Learn & Persist
+
+Hmm, that's 12. Let me consolidate a bit. Actually the stage indicator example says "Stage 3/9" so 9 stages. But I can have more. Let me make it 10 stages for clarity. Actually, let me not over-constrain; I'll do a stage counter that reflects the actual number of steps I define. Let me aim for a clean set.
+
+Let me reconsider and define the canonical flow stages (the "spine"):
+
+1. **Goal Intake** — `main.py` / `GoalRunner.run(goal)`
+2. **Mode Router** — Plan / Ask / Execute (`GoalRunner.run`)
+3. **Interview → Spec** — Ask mode: `InterviewRunner` + `Spec` (branch, merges back)
+4. **Research & Recall** — `Researcher` + memory hybrid recall
+5. **Plan & DAG** — `PlanningMixin._plan` → DAG with dependencies
+6. **Adapt & Compose** — `adapt_dag` / `compose_dags` (recall past workflows, cycle)
+7. **Verify Plan** — `verify_plan` (decision: pass/repair)
+8. **Sandbox Execute** — `DAGExecutor` + `Sandbox` (repair loop ≤3)
+9. **Approval Gate** — `ApprovalGate.ask` (human, fail-closed)
+10. **Live Execution** — approved actions, verify, rollback
+11. **Learn & Persist** — `learn_cycle` + `DagStore.learn` → memory
+
+That's 11 stages. I'll present them as the spine. The stage indicator will count these. Actually, let me simplify to make the animation clean. Let me do 10 stages by combining interview+spec and keeping the spine tight.
+
+Hmm, let me just go with a clean set of stages and make the counter reflect the actual nodes in the spine. I'll define the spine as:
+
+S1: Goal Intake (main.py)
+S2: Mode Router (GoalRunner.run) — decision
+S3: Interview & Spec (Ask mode branch) 
+S4: Research & Recall (Researcher + memory)
+S5: Plan & DAG (PlanningMixin)
+S6: Adapt & Compose (adapt.py) — cycle
+S7: Verify Plan (verify_plan) — decision
+S8: Sandbox Execute (DAGExecutor + Sandbox) — repair cycle
+S9: Approval Gate (ApprovalGate.ask)
+S10: Live Execution + Finalize
+S11: Learn & Persist (learn_cycle)
+
+I'll make 11 stages. That's fine. The stage indicator will show "Stage X/11".
+
+Wait, but the interview branch — when in Plan mode, it skips. Let me handle the branch in the animation: the packet goes through Mode Router, then if Ask mode → Interview → Spec → merge; otherwise skip to Research. For the stage progression, I'll treat the branch as part of the flow. To keep the stage counter simple, I'll make the spine include the interview as an optional stage but the auto-play will follow the main path.
+
+Actually, let me simplify the animation logic: I'll define a linear sequence of "stages" that the packet visits, following the primary flow. The branch (Ask mode → Interview → Spec) I'll show as a side path. For the stage counter, I'll count the spine nodes.
+
+Let me reconsider — to keep it clean and not overcomplicate the animation, I'll define the spine as a linear list of nodes the packet visits in order, and handle the branch visually. Let me make the spine:
+
+1. Goal Intake
+2. Mode Router
+3. Research & Recall
+4. Plan & DAG
+5. Adapt/Compose
+6. Verify Plan
+7. Sandbox Execute
+8. Approval Gate
+9. Live Execution
+10. Learn & Persist
+
+And the Interview/Spec branch hangs off Mode Router (Ask mode), merging back before Research. That's 10 spine stages. Clean. The stage indicator shows "Stage 3/10".
+
+But wait — the README's numbered list has 7 steps, and the code has more detail. Let me make sure I'm faithful. Let me re-examine.
+
+Actually, I realize I should double check: does the flow go Research → Plan, or Plan → Research? From `planning.py`, `_research_and_replan` suggests research happens as part of planning (research-informed planning). And the README lists research (step 2) before plan (step 3). So Research → Plan is correct.
+
+And DAG adaptation (recall past workflows) happens during planning — `compose_dags`/`adapt_dag` use `dag_from_experience` from memory. So that's part of the planning stage, with a cycle back to recall.
+
+Let me finalize the flow. I'll include the adapt cycle as a loop-back edge.
+
+Now let me design the visual layout. I'll do a vertical pipeline centered on screen. Nodes are rounded glowing boxes. Decision nodes are diamond-shaped. The branch (Ask → Interview → Spec) goes to the right side and merges back.
+
+Let me plan the layout positions. For 1280×800, I'll use a coordinate system. Let me place nodes in a central vertical column with spacing. I'll use SVG for the graphics.
+
+Layout plan (viewBox 1280 800):
+- Title at top (y ~ 50)
+- Legend at bottom or side
+- Flow nodes centered, y from ~120 to ~720
+
+Let me place:
+- S1 Goal Intake: center, y=120
+- S2 Mode Router (diamond): center, y=200
+- Branch right: S2b Interview, S2c Spec → merge point → S3
+- S3 Research: center, y=300
+- S4 Plan & DAG: center, y=380
+- S5 Adapt/Compose (with cycle back): center, y=460
+- S6 Verify Plan (diamond): center, y=540
+- S7 Sandbox Execute (with repair cycle): center, y=620
+- S8 Approval Gate: center, y=700... 
+
+Hmm, that's too many for the vertical space with the title and legend. Let me reconsider. Maybe I should make the nodes smaller and use the full height. Or do a 2-column layout.
+
+Actually, let me reconsider the whole layout. 1280×800 is landscape. A vertical flow in landscape leaves a lot of horizontal space. Let me do a layout where the main spine is on the left-center and the branch goes to the right.
+
+Actually, a cleaner approach: a vertical flow down the center, with the Ask-mode branch extending to the right. Let me space 10 nodes across 800px height (minus title ~100 and legend ~80 = ~620px usable). 10 nodes → ~62px per node. That's tight but doable with compact nodes.
+
+Alternatively, I could make the flow more horizontal-ish or use a

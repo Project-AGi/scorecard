@@ -1,0 +1,342 @@
+The user wants me to read the pinned snapshot of the Aidon codebase and write a single Markdown file `ARCHITECTURE.md` documenting the goal-execution architecture. Let me carefully analyze the snapshot.
+
+Let me understand the key flow-critical files and their signatures to build an accurate architecture diagram.
+
+Key components from the snapshot:
+
+1. **Entry point**: `src/system/main.py` - `main(argv)` - CLI for Aidon. It imports `GoalRunner` from `agentic.loop`, `Sandbox` from `capabilities.sandbox`, `Config`, `ModelClient`, etc.
+
+2. **Goal loop**: `src/agentic/loop.py` - `GoalRunner` class with `run(goal, spec, research_report, live_actions)` method. This is the core goal execution loop. It has mixins:
+   - `PlanningMixin` - plan construction and research replanning
+   - `PlanExecutionMixin` - plan execution
+   - `PlanRunMixin` - plan-wide validation, repair, and execution coordinator
+   - `ToolDispatchMixin` - tool dispatch
+   - `RunFinalizationMixin` - run finalization
+   - `RunSupportMixin` - run support
+   - `CapabilityInterviewMixin` - interview
+
+3. **Interview**: `src/agentic/interview.py` - `InterviewRunner` - interview to a verified spec in chat. `start_from_message`, `load_attached_spec`.
+
+4. **Spec**: `src/agentic/spec.py` - `Spec` class, verified goal specification.
+
+5. **Planning**: `src/agentic/planning.py` - `PlanningMixin` with `_plan`, `_research_and_replan`.
+
+6. **DAG**: `src/agentic/dag.py` - `DAG`, `DAGNode` - adaptive DAG, Aidon edits its own workflow.
+
+7. **DAG Executor**: `src/agentic/dag_executor.py` - `DAGExecutor` - DAG executor with crash-resume checkpoints.
+
+8. **Plan Run**: `src/agentic/plan_run.py` - `PlanRunMixin` with `_execute_plan`.
+
+9. **Verify**: `src/agentic/verify.py` - `verify_plan`, verifier: evidence not assertion.
+
+10. **Sandbox**: `src/capabilities/sandbox.py` - `Sandbox` - run a command in isolated workdir.
+
+11. **Tools**: `src/capabilities/tools.py` - `ToolRegistry`, `Tool` - sandbox tools the loop executes directly.
+
+12. **Plugins**: `src/capabilities/plugins.py` - `PluginRegistry`, `Preflight`, `commit_plugin` - tool, skill, plugin system.
+
+13. **Skill Lifecycle**: `src/capabilities/skill_lifecycle.py` - `LifecycleStore` - skill and plugin lifecycle.
+
+14. **Approval**: `src/interface/approval.py` - `ApprovalGate`, `Decision` - human decides before any live action.
+
+15. **Memory**: `src/memory/memory.py` - `Memory` - SQLite+FAISS/Qdrant.
+
+16. **Governor**: `src/agentic/governor.py` - `Governor` - file-based caps, fail closed.
+
+17. **Learn Cycle**: `src/agentic/learn_cycle.py` - `run_learn_cycle` - idle self-improvement cycle.
+
+18. **DAG Store**: `src/agentic/dag_store.py` - `DagStore` - file-based DAG library.
+
+19. **Adapt**: `src/agentic/adapt.py` - adapt saved workflow to new goal.
+
+20. **Research**: `src/agentic/research.py` - `Researcher` - real research with facts and sources.
+
+21. **Model Client**: `src/system/model_client.py` - `ModelClient`, `HttpModelClient`, `NativeModelClient`, `MetaModelAPIClient`, `FakeClient`.
+
+22. **Config**: `src/system/config.py` - `Config`.
+
+23. **Runtime**: `src/system/runtime.py` - runtime construction helpers.
+
+24. **Run types**: `src/agentic/run_types.py` - `Plan`, `RunReport`, `Step`, constants `MAX_ATTEMPTS`, `MAX_PLAN_REPAIRS`.
+
+Now let me trace the goal-execution flow:
+
+From the README:
+1. Choose a mode (Plan default, Ask for guided interview, Execute straight through)
+2. Research and recall - web search and YouTube, hybrid recall over past episodes and knowledge
+3. Plan - steps, deliverables, criteria, as a DAG
+4. Sandbox - execute in Modal Sandbox, Docker, subprocess, or VM over SSH, verify by code, repair only failed steps, at most 3 attempts
+5. Approve (you) - one decision card before any live action, fail-closed on timeout
+6. Live - execute only what was approved, verify, rollback on failure
+7. Learn - persist the DAG and new skills
+
+From the code signatures, let me build the flow:
+
+`main(argv)` in `system/main.py`:
+- Loads `Config`
+- Builds parser
+- Runs webui or CLI
+- Creates `GoalRunner` with client, sandbox, gate, home, memory, etc.
+- Calls `GoalRunner.run(goal, ...)`
+
+The `GoalRunner.run()` method is the core. It has mixins that handle:
+- Planning (via `PlanningMixin._plan`)
+- Research and replanning (`_research_and_replan`)
+- Plan execution (`PlanExecutionMixin`, `PlanRunMixin._execute_plan`)
+- Tool dispatch (`ToolDispatchMixin`)
+- Finalization (`RunFinalizationMixin`)
+- Support (`RunSupportMixin`)
+
+The interview flow (`InterviewRunner`) produces a `Spec` which is verified.
+
+Let me think about the actual flow based on the signatures:
+
+`GoalRunner.run(self, goal, spec, research_report, live_actions)`
+
+The run method likely:
+1. Takes the goal (and optionally a spec from interview mode)
+2. If no spec, may do an interview (Ask mode) or go straight to planning
+3. Research phase - `_research_and_replan` in PlanningMixin
+4. Planning phase - `_plan` in PlanningMixin produces a DAG/Plan
+5. Validation - `verify_plan` in verify.py
+6. Execution - `_execute_plan` in PlanRunMixin, which uses DAGExecutor
+7. Sandbox execution via Sandbox
+8. Tool dispatch via ToolRegistry
+9. Verification after execution
+10. Repair loop (MAX_ATTEMPTS, MAX_PLAN_REPAIRS)
+11. Approval gate before live actions
+12. Live execution
+13. Learning - persist DAG via DagStore, learn_cycle
+
+Let me look at the run_types to understand Plan and Step:
+- `Plan`, `RunReport`, `Step`, `SIDE_EFFECT_TOOL_WORDS`, `_critic_wanted`, `_mentions_file`, `_model_verifier_wanted`, `_resolve_count`, `_resolve_critic_mode`, `_resolve_model_verifier_mode`, `format_duration`, `format_elapsed`, `format_run_stats`, `plan_is_reversible`
+- `MAX_ATTEMPTS`, `MAX_PLAN_REPAIRS`
+
+The flow from the README and code:
+
+```
+User goal
+  → main() (system/main.py)
+    → GoalRunner.run() (agentic/loop.py)
+      → [Mode selection: Plan / Ask / Execute]
+        → Ask mode: InterviewRunner (agentic/interview.py) → Spec (agentic/spec.py) → verify
+        → Planning: PlanningMixin._plan (agentic/planning.py) → DAG (agentic/dag.py)
+        → Research: _research_and_replan (agentic/planning.py) + Researcher (agentic/research.py)
+        → DAG validation (dag.py validate/validate_strict)
+        → Plan verification: verify_plan (agentic/verify.py)
+        → Execution: PlanRunMixin._execute_plan (agentic/plan_run.py)
+          → DAGExecutor.execute (agentic/dag_executor.py) with checkpoints
+            → ToolDispatchMixin (agentic/tool_dispatch.py)
+              → ToolRegistry.call (capabilities/tools.py)
+                → Sandbox.run (capabilities/sandbox.py)
+            → Repair loop (MAX_ATTEMPTS)
+        → ApprovalGate (interface/approval.py) before live actions
+          → Decision diamond: approve/reject
+        → Live execution
+        → Verification
+        → Rollback on failure
+        → Learning: DagStore.learn (agentic/dag_store.py) + learn_cycle (agentic/learn_cycle.py)
+```
+
+Now let me think about decision diamonds and cycles:
+
+Decision diamonds:
+1. Mode selection: Plan / Ask / Execute
+2. Ask mode: interview loop - ask questions, get answers, until spec verified
+3. Repair loop: failed steps repaired, at most 3 attempts (MAX_ATTEMPTS)
+4. Approval: approve/reject decision
+5. Live execution: verify, rollback on failure
+
+Cycles:
+- Interview loop: ask → answer → check spec → maybe ask more
+- Repair loop: failed step → repair → re-execute (up to 3 attempts)
+- Research replanning: plan → research → replan (MAX_REPLANS)
+
+Let me build the Mermaid diagram carefully.
+
+Nodes (real component/file names):
+- `main.py` (system/main.py)
+- `GoalRunner.run()` (agentic/loop.py)
+- `InterviewRunner` (agentic/interview.py)
+- `Spec` / `verify()` (agentic/spec.py)
+- `PlanningMixin._plan()` (agentic/planning.py)
+- `_research_and_replan()` (agentic/planning.py)
+- `Researcher.research()` (agentic/research.py)
+- `DAG` / `validate()` (agentic/dag.py)
+- `verify_plan()` (agentic/verify.py)
+- `PlanRunMixin._execute_plan()` (agentic/plan_run.py)
+- `DAGExecutor.execute()` (agentic/dag_executor.py)
+- `ToolDispatchMixin` (agentic/tool_dispatch.py)
+- `ToolRegistry.call()` (capabilities/tools.py)
+- `Sandbox.run()` (capabilities/sandbox.py)
+- `ApprovalGate.ask()` (interface/approval.py)
+- `DagStore.learn()` (agentic/dag_store.py)
+- `run_learn_cycle()` (agentic/learn_cycle.py)
+- `Governor.check()` (agentic/governor.py)
+- `Memory.recall()` (memory/memory.py)
+- `adapt_dag()` (agentic/adapt.py)
+- `PluginRegistry.adopt()` (capabilities/plugins.py)
+- `skill_lifecycle` (capabilities/skill_lifecycle.py)
+
+Let me design the flowchart:
+
+```mermaid
+flowchart TD
+    A[main.py<br/>system/main.py] --> B[GoalRunner.run()<br/>agentic/loop.py]
+    B --> C{Mode selection}
+    C -->|Plan mode| D[PlanningMixin._plan()<br/>agentic/planning.py]
+    C -->|Ask mode| E[InterviewRunner.start_from_message()<br/>agentic/interview.py]
+    E --> F{Spec verified?}
+    F -->|No| G[Ask follow-up question]
+    G --> E
+    F -->|Yes| H[Spec.verify()<br/>agentic/spec.py]
+    H --> D
+    C -->|Execute mode| D
+    D --> I[_research_and_replan()<br/>agentic/planning.py]
+    I --> J[Researcher.research()<br/>agentic/research.py]
+    J --> K{Research needed?}
+    K -->|Yes| J
+    K -->|No| L[DAG.validate()<br/>agentic/dag.py]
+    L --> M[verify_plan()<br/>agentic/verify.py]
+    M --> N{Plan valid?}
+    N -->|No| D
+    N -->|Yes| O[PlanRunMixin._execute_plan()<br/>agentic/plan_run.py]
+    O --> P[DAGExecutor.execute()<br/>agentic/dag_executor.py]
+    P --> Q{All steps ok?}
+    Q -->|No - retry|R[Repair failed step<br/>MAX_ATTEMPTS]
+    R --> P
+    Q -->|Yes| S[ToolDispatchMixin<br/>agentic/tool_dispatch.py]
+    S --> T[ToolRegistry.call()<br/>capabilities/tools.py]
+    T --> U[Sandbox.run()<br/>capabilities/sandbox.py]
+    U --> V{Live action needed?}
+    V -->|No - sandbox only| W[Verification]
+    V -->|Yes| X[ApprovalGate.ask()<br/>interface/approval.py]
+    X --> Y{Approve?}
+    Y -->|Reject| Z[Rollback]
+    Y -->|Approve| W
+    Y -->|Timeout| Z
+    W --> AA[Live execution]
+    AA --> AB{Verify pass?}
+    AB -->|No| AC[Rollback]
+    AC --> AD[Repair<br/>MAX_PLAN_REPAIRS]
+    AD --> AA
+    AB -->|Yes| AE[DagStore.learn()<br/>agentic/dag_store.py]
+    AE --> AF[run_learn_cycle()<br/>agentic/learn_cycle.py]
+    AF --> AG[Memory.recall()<br/>memory/memory.py]
+```
+
+Hmm, let me reconsider. I need to be careful not to invent connections. Let me re-read the signatures more carefully.
+
+From `loop.py`:
+- `GoalRunner.run(self, goal, spec, research_report, live_actions)` - the main run method
+- Mixins: `CapabilityInterviewMixin`, `PlanExecutionMixin`, `PlanRunMixin`, `ToolDispatchMixin`, `RunFinalizationMixin`, `RunSupportMixin`, `PlanningMixin`
+
+From `plan_run.py`:
+- `PlanRunMixin._execute_plan(self, goal, plan)` - plan-wide validation, repair, and execution coordinator
+
+From `verify.py`:
+- `verify_plan(workdir, deliverables, criteria)` - verifier: evidence not assertion
+
+From `dag_executor.py`:
+- `DAGExecutor.execute(self)` - DAG executor with crash-resume checkpoints
+- `resume(self)` - crash-resume
+
+From `planning.py`:
+- `PlanningMixin._plan(self, goal, failure_context, spec, research_context, skill_full, triage_note)`
+- `PlanningMixin._research_and_replan(self, plan, goal, spec)`
+
+From `dag.py`:
+- `DAG.validate(self)` and `DAG.validate_strict(self)`
+- `DAG.topological_order(self)`, `DAG.to_plan_steps(self)`
+
+From `run_types.py`:
+- `Plan`, `RunReport`, `Step`, `MAX_ATTEMPTS`, `MAX_PLAN_REPAIRS`
+
+From `approval.py`:
+- `ApprovalGate.ask(self, kind, title, body)` - returns Decision
+- `Decision` class
+
+From `sandbox.py`:
+- `Sandbox.run(self, command, env, input_text)` - returns `SandboxResult`
+- `Sandbox.isolated(self)`
+
+From `tools.py`:
+- `ToolRegistry.call(self, name, args)` - the only tools the loop executes directly
+
+From `dag_store.py`:
+- `DagStore.learn(self, goal, nodes)` - learn a new DAG
+- `DagStore.save(self, dag_id, goal, nodes, memory, merge, layout)`
+
+From `learn_cycle.py`:
+- `run_learn_cycle(home, sandbox, governor_check, max_per_day)`
+
+From `governor.py`:
+- `Governor.check(self, conversation_id, calls, tokens, learns)`
+- `Governor.record(self, conversation_id, calls, tokens, learns)`
+
+From `memory.py`:
+- `Memory.recall(self, collection, query, limit, graph)`
+- `Memory.remember(self, text)`
+- `Memory.recall_both(self, query, episode_limit, knowledge_limit)`
+
+From `adapt.py`:
+- `adapt_dag(experience, new_goal, client)`
+- `adapt_experience(experience, new_goal, client)`
+
+From `plugins.py`:
+- `PluginRegistry.adopt(self, source_dir, gate, approve, ...)`
+- `commit_plugin(registry, source_dir, preflight, ...)`
+
+From `skill_lifecycle.py`:
+- `LifecycleStore` - skill lifecycle
+
+From `research.py`:
+- `Researcher.research(self, question, urls, claims)`
+
+OK, now let me think about what connections are actually supported by the signatures.
+
+The README describes the 7-step flow:
+1. Choose a mode
+2. Research and recall
+3. Plan (DAG)
+4. Sandbox (execute + verify + repair, ≤3 attempts)
+5. Approve (human)
+6. Live (execute approved, verify, rollback)
+7. Learn (persist DAG + skills)
+
+The code signatures support this. Let me build the diagram.
+
+Let me think about the actual execution flow more carefully:
+
+1. `main.py` → creates `GoalRunner` → calls `run(goal, ...)`
+2. `GoalRunner.run()` in loop.py → the main orchestrator
+3. Mode selection happens (Plan/Ask/Execute) - this is in the README
+4. Ask mode → `InterviewRunner` → `Spec` → `verify()`
+5. Planning → `PlanningMixin._plan()` → produces `DAG`
+6. Research → `_research_and_replan()` → `Researcher.research()`
+7. DAG validation → `DAG.validate()` / `validate_strict()`
+8. Plan verification → `verify_plan()`
+9. Execution → `PlanRunMixin._execute_plan()` → `DAGExecutor.execute()`
+10. Tool dispatch → `ToolDispatchMixin` → `ToolRegistry.call()` → `Sandbox.run()`
+11. Repair loop (MAX_ATTEMPTS)
+12. Approval → `ApprovalGate.ask()` → `Decision`
+13. Live execution
+14. Verification
+15. Rollback on failure
+16. Learning → `DagStore.learn()` → `run_learn_cycle()` → `Memory`
+
+Now, for decision diamonds (branches):
+- Mode selection (Plan/Ask/Execute)
+- Spec verified? (interview loop)
+- Research needed? (loop back to research)
+- Plan valid? (replan)
+- Steps ok? / retry (repair loop)
+- Approve? (approve/reject/timeout)
+- Verify pass? (rollback/repair)
+
+For cycles:
+- Interview: ask → answer → check → ask more
+- Repair: failed → repair → re-execute
+- Research replan: plan → research → replan (MAX_REPLANS)
+
+Let me be careful about

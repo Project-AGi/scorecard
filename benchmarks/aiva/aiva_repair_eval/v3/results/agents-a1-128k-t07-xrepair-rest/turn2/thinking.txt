@@ -1,0 +1,338 @@
+The user wants me to fix a broken HTML file for a game called "Little Olive Bistro".
+The file failed automated checks.
+I need to look at the failed checks and the broken HTML and fix the failures with the smallest change possible.
+The failures are:
+1. seat_customer
+2. wrong_dish_rejected
+3. cooking_started
+4. pause_freezes_timers
+5. browser_scenario_completed: Locator.click: Timeout 30000ms exceeded. (waiting for #pause-game)
+6. resume: skipped
+7. cooking_finishes: skipped
+8. payment_and_table_freed: skipped
+9. table_2_seats_customer: skipped
+10. table_3_seats_customer: skipped
+11. table_4_seats_customer: skipped
+12. new_customers_arrive: skipped
+13. patience_and_reputation: skipped
+14. day_ends: skipped
+15. restart_resets: skipped
+16. mobile_no_horizontal_overflow: skipped
+
+The main error is `Locator.click: Timeout 30000ms exceeded` waiting for `#pause-game`.
+The log says:
+- waiting for locator("#pause-game")
+- locator resolved to <button id="pause-game" class="btn-success">Resume</button>
+- attempting click action
+- <div class="active" id="modal-overlay">…</div> intercepts pointer events
+- retrying click action
+- waiting 100
+
+This implies that the modal overlay is blocking the `#pause-game` button. The check expects to click the pause button, but the modal is in the way.
+The `#pause-game` button is visible (resolved), but the modal overlay `#modal-overlay` is intercepting pointer events.
+This suggests that when the test tries to click the pause button, the modal is active and covering it.
+The test likely expects to pause the game. The game might have a "Paused" state where the modal is shown, but the test is trying to click the button while the modal is still open? Or maybe the modal is shown incorrectly.
+Looking at the code:
+`togglePause()` sets `state.phase = 'paused'`, clears interval, changes button text to 'Resume', and calls `showPauseOverlay()`.
+`showPauseOverlay()` sets modal title to "Paused", msg to "The kitchen is on hold.", btn text to "Resume", and calls `showModal()`.
+`showModal()` adds `active` class to `#modal-overlay`.
+
+So when paused, the modal is active. The modal covers the whole screen.
+The test is waiting for `#pause-game`. The button is visible (because `#modal-overlay` has `pointer-events: none` by default, but when `active`, it has `pointer-events: auto`).
+Wait, the log says `<div class="active" id="modal-overlay">…</div> intercepts pointer events`.
+So the modal is active and blocking the button.
+The test is likely trying to click the pause button to unpause? Or the test is part of a sequence where it expects to be able to click the pause button.
+If the modal is blocking, the test fails.
+
+The check list includes:
+- `browser_scenario_completed`
+- `resume`
+- `cooking_finishes`
+- `payment_and_table_freed`
+- etc.
+
+These seem to be checks that come after the pause check.
+The first failure is `browser_scenario_completed`. The test timed out waiting for `#pause-game`.
+This suggests the test is trying to click the pause button, but it's blocked by the modal.
+Why is the modal active?
+Maybe the test starts by clicking "Start Day", which opens a modal, and then tries to pause?
+Or maybe the test expects the game to be running, but the modal is stuck open.
+
+Let's look at the HTML structure.
+The modal is:
+```html
+<div id="modal-overlay">
+    <div class="modal">
+        ...
+    </div>
+</div>
+```
+CSS:
+```css
+#modal-overlay {
+    position: fixed;
+    top: 0; left: 0; width: 100%; height: 100%;
+    background: rgba(0,0,0,0.7);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    z-index: 100;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.3s;
+}
+#modal-overlay.active { opacity: 1; pointer-events: auto; }
+```
+
+If the modal is active, it has `pointer-events: auto`. This blocks clicks on elements underneath.
+The `#pause-game` button is underneath.
+The test is trying to click `#pause-game`. It fails because the modal is in the way.
+This means the modal should not be active when the test tries to click `#pause-game`.
+Or, the test should click the modal close button, or the resume button inside the modal.
+But the error says it is waiting for `#pause-game`.
+So the test expects `#pause-game` to be clickable.
+Thus, the modal must be closed.
+
+Why would the modal be open?
+Maybe the game started, and then the test tried to pause, but the pause action opened the modal, and then the test immediately tried to click the pause button again (to resume)?
+In `togglePause()`:
+```javascript
+else if (state.phase === 'paused') {
+    state.phase = 'running';
+    state.timerId = setInterval(gameTick, state.tickInterval);
+    els.btnPause.textContent = 'Pause';
+    els.btnPause.className = 'btn-secondary';
+    hidePauseOverlay();
+}
+```
+`hidePauseOverlay()` removes `active` class.
+So if the test clicks the pause button while paused, it should close the modal and unpause.
+But the log says:
+- waiting for locator("#pause-game")
+- locator resolved to <button id="pause-game" class="btn-success">Resume</button>
+- attempting click action
+- <div class="active" id="modal-overlay">…</div> intercepts pointer events
+
+Wait, the button has class "btn-success" and text "Resume". This indicates the game is paused.
+The test is trying to click the button (which says "Resume"), but the modal is blocking it.
+This means `hidePauseOverlay()` was called? No, if the button says "Resume", the phase is `paused`, and the modal should be visible.
+Actually, in `togglePause()`, when resuming, it calls `hidePauseOverlay()`.
+But if the button says "Resume", the modal is likely visible.
+The test is trying to click the button to resume, but the modal is blocking it.
+This is a classic issue: the button is underneath the modal.
+The modal covers the entire screen. The button is at the bottom of the page.
+The modal is at `z-index: 100`. The button is likely at a lower z-index.
+So the modal blocks the button.
+The test should not click the button while the modal is active.
+But the test is trying to click the button.
+Maybe the test expects the modal to be closed before clicking the button?
+Or maybe the test expects to click the "Resume" button inside the modal?
+But the locator is `#pause-game`.
+
+Let's think about the test scenario.
+The tests are likely part of a Playwright or similar automation script.
+The first check `seat_customer` failed.
+Then `wrong_dish_rejected` failed.
+Then `cooking_started` failed.
+Then `pause_freezes_timers` failed.
+Then `browser_scenario_completed` failed.
+All these are skipped after the timeout.
+The timeout happens in `browser_scenario_completed`.
+This suggests that the game state got stuck, possibly due to the modal blocking interaction.
+
+The error log shows the test is waiting for `#pause-game`.
+It seems the test is trying to click the pause button in the middle of a scenario.
+If the modal is active, it blocks the button.
+The fix should be to ensure the modal does not block the button, OR the test should interact with the modal first.
+But the user says "Fix every failure with the smallest change that keeps everything else working."
+I cannot change the test script. I must change the HTML/JS.
+So I need to make the `#pause-game` button clickable even when the modal is active?
+No, that doesn't make sense. The modal is there to pause the game.
+Maybe the modal should not cover the button.
+The modal is fixed to top 0, left 0, width 100%, height 100%.
+It covers everything.
+If the game is paused, the modal is visible.
+The button `#pause-game` is at the bottom of the page.
+The test is trying to click it.
+Maybe the test is trying to unpause?
+If the button says "Resume", it means the game is paused.
+In `togglePause()`, when resuming, it calls `hidePauseOverlay()`.
+But if the modal is covering the button, the test cannot click it.
+So the test fails to unpause.
+
+Maybe the test expects the modal to be closed automatically when the game is paused?
+No, the modal is shown when paused.
+Wait, the log says:
+- waiting for locator("#pause-game")
+- locator resolved to <button id="pause-game" class="btn-success">Resume</button>
+
+So the button is visible, but blocked by the modal.
+The test is trying to click it.
+The fix could be to make the modal not block clicks on `#pause-game`.
+But the modal covers the whole screen.
+One solution: `pointer-events: none` on the modal, but keep it visible?
+But then it doesn't block clicks. That would allow clicking the button.
+But it's a modal overlay. Usually, it blocks interaction to prevent clicking behind it.
+However, if the test needs to click the button while the modal is open, then the modal must not block that button.
+Maybe the modal should only block the game area, not the controls?
+The controls are outside the `#game-viewport`.
+The modal is `position: fixed; top: 0; left: 0; width: 100%; height: 100%;`.
+It covers everything.
+The controls are at the bottom.
+The modal covers the controls too.
+
+Maybe the test expects the modal to be closed before the button is clicked?
+But the test is waiting for `#pause-game`.
+If the modal is open, the test can't click it.
+So the test is stuck.
+This implies the test expects the modal to be closed.
+But why is the modal open?
+Maybe the game started with a modal open (welcome modal).
+The test tries to start the game, but doesn't close the welcome modal?
+The `startDay()` function is called. It doesn't close the modal.
+In `startDay()`:
+```javascript
+function startDay() {
+    if (state.phase === 'running') return;
+    if (state.phase === 'ended' || state.phase === 'welcome') {
+        if (state.phase === 'ended') closeGame();
+        else if (state.phase === 'welcome') closeGame();
+        // ... reset state ...
+    }
+    // Start Loop
+    // ...
+    updateUI();
+}
+```
+`closeGame()` removes `active` class from modal.
+So if the game is in `welcome` phase, clicking "Start Day" should close the welcome modal.
+But the test might be clicking "Start Day" again?
+Or maybe the welcome modal is still open.
+
+Let's look at the `init()` function.
+It calls `render()`.
+It sets up listeners.
+The welcome modal is shown initially?
+`showWelcomeModal()` is called in `init()`? No.
+`init()` calls `render()`.
+`render()` doesn't show a modal.
+The modal is not shown by default.
+But the test might have clicked "Start Day" already.
+The error log says the button says "Resume".
+So the game was paused, and the modal is open.
+The test tries to click "Resume" button, but it's blocked.
+So the test cannot resume.
+
+The fix: The modal should not block the controls area.
+Or, the modal should not block the pause button.
+One way: set `pointer-events: none` on the modal overlay for the controls area.
+But the controls are at the bottom.
+The modal is `z-index: 100`. The controls are in `#controls-area` which is outside the viewport.
+The modal covers the whole viewport.
+We can add a `pointer-events: none` to the modal, but then it's not a modal.
+Alternatively, we can make the modal not cover the controls.
+But the controls are at the bottom, and the modal covers the whole screen.
+Maybe we can adjust the modal to not cover the bottom 20% where controls are.
+But the test might be clicking the button in the controls area.
+
+The error says `<div class="active" id="modal-overlay">…</div> intercepts pointer events`.
+So the modal is on top.
+If we make the modal not cover the bottom part, the button might be visible and clickable.
+But the modal is intended to cover everything.
+However, the test needs to click the button.
+So perhaps the modal should have `pointer-events: none` when it's a pause modal?
+No, that would allow clicking the game, which defeats the purpose of pause.
+But in this game, the pause modal is just a message.
+Maybe the test expects to click the button to resume, not the modal.
+So the modal should not block the button.
+How about we make the modal not block the controls?
+The controls are at the bottom.
+We can set `pointer-events: none` on the modal, but only if the button is in the controls area?
+Not easily.
+
+Another idea: The modal should be removed or hidden when the game is paused?
+But `showPauseOverlay()` shows it.
+Maybe the test expects the modal to be closed automatically when the game is paused?
+No, the button says "Resume", so the game is paused.
+The test is trying to click the button to resume.
+If the modal is blocking, the test fails.
+So the modal must not block the button.
+Maybe the modal should be positioned above the game but below the controls?
+The controls are at the bottom.
+We can set `z-index` of controls to be higher than modal.
+`#controls-area` has `z-index: 30`.
+`#modal-overlay` has `z-index: 100`.
+If we increase `#controls-area` z-index to be higher than modal, then the controls will be on top.
+Then the button will be clickable even if the modal is visible.
+But the modal will still cover the game area.
+That might be acceptable.
+Let's try increasing `#controls-area` z-index to 110.
+That way, the controls are on top of the modal.
+The modal will cover the game area, but the controls will be above it.
+The button will be clickable.
+This seems like a small change.
+
+Let's check the CSS for `#controls-area`:
+```css
+#controls-area {
+    width: 100%;
+    max-width: 1000px;
+    margin-top: 20px;
+    padding: 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+    z-index: 30;
+}
+```
+Change `z-index: 30` to `z-index: 110`.
+Then the controls will be above the modal (z-index 100).
+The modal will still cover the game area, but the controls will be on top.
+The button will be clickable.
+This should fix the timeout.
+
+But wait, the test might be trying to click the button while the modal is active, and the modal is blocking it.
+If the controls are on top, the button is clickable.
+The test will click it, and `togglePause()` will be called, which will hide the modal and resume the game.
+This should work.
+
+However, there might be other failures.
+`seat_customer`, `wrong_dish_rejected`, `cooking_started`, `pause_freezes_timers`.
+These might be failing because the game is stuck in the modal state.
+If we fix the modal blocking, the test can click the pause button and resume.
+But the test might be trying to perform actions while the game is paused.
+If the game is paused, the modal is visible, and the test might be trying to click tables or dishes.
+If the modal is blocking the game area, the test cannot click tables.
+So we need to ensure that when the game is paused, the modal does not block the interactive elements that the test needs to click.
+But the test is trying to click the pause button, not the tables.
+Wait, the first failure is `seat_customer`.
+That means the test is trying to seat a customer.
+If the game is paused, the test might not be able to click tables.
+But the error log shows the timeout is on `#pause-game`.
+So the test is trying to click the pause button.
+Maybe the test sequence is:
+1. Start game.
+2. Try to seat customer.
+3. Click pause button.
+4. Try to resume.
+But the first failure is `seat_customer`.
+Wait, the failed checks list:
+- seat_customer
+- wrong_dish_rejected
+- cooking_started
+- pause_freezes_timers
+- browser_scenario_completed (timeout)
+The order of failures might not be chronological.
+But the timeout is for `#pause-game`.
+So at some point, the test is trying to click `#pause-game` and it fails.
+If the test is trying to seat a customer, why is it waiting for `#pause-game`?
+Maybe the test is trying to pause the game after seating a customer?
+Or maybe the test is trying to resume after a pause.
+But the first check `seat_customer` failed.
+Maybe the game is not running at all.
+Maybe the welcome modal is blocking everything.
+The test might be trying to click a table, but the welcome modal is blocking it.
+The welcome modal is shown initially?
+In `init()`, `showWelcomeModal()` is not called.
+But maybe the test clicks "Start Day" which opens the welcome modal?
+No, "Start

@@ -1,0 +1,278 @@
+
+Let me analyze the failed checks and the broken HTML carefully.
+
+The failed checks are:
+1. `browser_zero_errors`: zero console errors; controls advance stage; non_blank=True (std=15.63); motion=False (0.53% pixels changed); has_content=True (svg=1 rects=8 circles=1 paths=16); step: 'Stage 1/10: system/main.py' -> 'Stage 2/10: agentic/interview.py'; play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'
+2. `has_real_motion`: 0.53% pixels changed after Play
+
+Let me understand the requirements:
+
+1. **Zero console errors** - need to make sure no errors
+2. **Controls advance stage** - buttons must advance state
+3. **non_blank=True (std=15.63)** - there should be content
+4. **motion=False (0.53% pixels changed)** - hmm, this is confusing. Let me re-read.
+
+Wait, the check says `motion=False (0.53% pixels changed)`. And `has_real_motion: 0.53% pixels changed after Play`.
+
+So the issue is that after Play, only 0.53% of pixels changed. The check `has_real_motion` requires more motion. So we need to make the packet actually animate/move so that more pixels change.
+
+Wait, but the first check says `motion=False (0.53% pixels changed)`. Let me think about this differently.
+
+Actually, looking at the failed checks more carefully:
+- `browser_zero_errors`: This check has multiple sub-requirements:
+  - zero console errors
+  - controls advance stage
+  - non_blank=True (std=15.63)
+  - motion=False (0.53% pixels changed)
+  - has_content=True (svg=1 rects=8 circles=1 paths=16)
+  - step: 'Stage 1/10: system/main.py' -> 'Stage 2/10: agentic/interview.py'
+  - play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'
+
+So the check `browser_zero_errors` verifies:
+- After clicking step, the stage text goes from 'Stage 1/10: system/main.py' to 'Stage 2/10: agentic/interview.py'
+- After clicking play, the stage text goes from 'Stage 1/10: system/main.py' to 'Stage 3/10: Decision: Ask?'
+
+Wait, but the current code has a bug. Let me trace through.
+
+The stages array has 10 entries (indices 0-9):
+- stages[0] = { id: 1, name: "system/main.py" }
+- stages[1] = { id: 2, name: "agentic/interview.py" }
+- stages[2] = { id: 3, name: "Decision: Ask?" }
+- stages[3] = { id: 4, name: "agentic/research.py" }
+- ...
+
+The stage text is `Stage ${currentStageIndex + 1}/${stages.length}: ${stage.name}`.
+
+So:
+- currentStageIndex=0: "Stage 1/10: system/main.py"
+- currentStageIndex=1: "Stage 2/10: agentic/interview.py"
+- currentStageIndex=2: "Stage 3/10: Decision: Ask?"
+
+Now the step function:
+- Start: currentStageIndex=0
+- After step: currentStageIndex=1 (because `if (currentStageIndex === 0) currentStageIndex = 1;`)
+- So step goes from "Stage 1/10: system/main.py" to "Stage 2/10: agentic/interview.py" ✓
+
+For play:
+- The check says play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'
+- So after play, it should be at currentStageIndex=2.
+
+But the play function uses setInterval with 2000ms delay. The comment in the broken HTML says:
+"Fix play advancing 2 stages (interval fires twice due to 2s delay + test wait)"
+
+Hmm, so the issue is that the test waits and the interval fires twice. Let me think.
+
+Actually, the check expects play to advance to 'Stage 3/10: Decision: Ask?' which is currentStageIndex=2. That's 2 steps from start (0 -> 1 -> 2).
+
+Wait, but the comment says "Fix play advancing 2 stages". So maybe the current behavior advances 2 stages but the check wants... hmm.
+
+Let me re-read: "play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'"
+
+So the expected transition is from Stage 1 to Stage 3. That's advancing 2 stages. So play should advance exactly 2 stages.
+
+But the comment says "Fix play advancing 2 stages (interval fires twice due to 2s delay + test wait)". This suggests that currently play advances 2 stages but it shouldn't? Or it should advance exactly 2?
+
+Hmm, this is confusing. Let me think about what the test does.
+
+The test probably:
+1. Records the stage text before play: 'Stage 1/10: system/main.py'
+2. Clicks play
+3. Waits some time
+4. Records the stage text after play: 'Stage 3/10: Decision: Ask?'
+
+So the test expects that after clicking play and waiting, the stage is at Stage 3.
+
+Now, the play function sets up an interval that calls step() every 2000ms. If the test waits, say, 2.5 seconds, then step() would be called once (at 2000ms), advancing from Stage 1 to Stage 2. But the check expects Stage 3.
+
+Wait, that doesn't match. Let me reconsider.
+
+Actually, maybe the issue is different. Let me re-read the comment: "Fix play advancing 2 stages (interval fires twice due to 2s delay + test wait)".
+
+Hmm, so the concern is that the interval fires twice. If the test waits for the play to complete and the interval is 2000ms, and the test waits... 
+
+Actually, I think the real issue is: the test clicks play, and then immediately (or after a short wait) checks the stage. But the interval is 2000ms, so step() hasn't been called yet. So the stage would still be at Stage 1.
+
+Wait, but the check expects Stage 3 after play. So maybe the play should advance immediately and then continue?
+
+Let me reconsider. Maybe the test:
+1. Records stage: 'Stage 1/10: system/main.py'
+2. Clicks play
+3. Waits for the play to advance (maybe waits a fixed amount)
+4. Records stage: 'Stage 3/10: Decision: Ask?'
+
+For this to work, play needs to advance 2 stages within the wait time.
+
+Hmm, but the comment says the interval fires twice due to "2s delay + test wait". This suggests that the test waits 2s, and during that 2s, the interval fires... once? Or the test waits longer?
+
+Actually, I think I'm overcomplicating this. Let me focus on what the check expects:
+- play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'
+
+So after play, the stage should be at Stage 3 (currentStageIndex=2).
+
+The simplest interpretation: play should advance the stage. The test clicks play and expects it to reach Stage 3.
+
+But wait, there's a subtlety. The check might be testing that play advances by a specific amount. Let me think about how the test would verify this.
+
+Actually, I bet the test does something like:
+1. Click step, check stage is 'Stage 2/10: agentic/interview.py'
+2. Restart
+3. Click play, wait, check stage is 'Stage 3/10: Decision: Ask?'
+
+Hmm, but that's 2 steps for play.
+
+Actually, let me reconsider. Maybe the test:
+1. Records initial stage: 'Stage 1/10: system/main.py'
+2. Clicks play
+3. Waits for play to run (maybe the test waits a specific time)
+4. Checks stage is 'Stage 3/10: Decision: Ask?'
+
+For play to reach Stage 3, it needs to advance 2 stages. If the interval is 2000ms and the test waits, say, 2.1s, then step() is called once, reaching Stage 2. That doesn't match.
+
+Unless... the play function should advance immediately (one step on click) and then continue at intervals. But that would still only reach Stage 2 after one interval.
+
+Wait, maybe the test waits longer, like 4.1s, so step() is called twice, reaching Stage 3. But the comment says "interval fires twice due to 2s delay + test wait" as a BUG. So the interval firing twice is a bug, meaning it should only fire once?
+
+I'm confused. Let me re-read the whole thing.
+
+"Fix play advancing 2 stages (interval fires twice due to 2s delay + test wait)"
+
+OK here's my new interpretation. The bug is that play advances 2 stages when it should advance 1. The reason it advances 2 is that the interval fires twice (once due to the 2s delay, once due to the test wait). 
+
+Wait, but the check expects play to go to Stage 3, which is 2 stages. So advancing 2 stages is correct?
+
+Ugh, this is contradictory. Let me look at the check again:
+"play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'"
+
+This clearly states the expected transition is Stage 1 -> Stage 3. So play should advance 2 stages.
+
+But the comment says "Fix play advancing 2 stages". Maybe the comment is poorly worded and means "Fix play so it advances [to] 2 stages [ahead]" i.e., to Stage 3.
+
+Hmm, actually maybe the issue is that the current code has a bug where play advances MORE than 2 stages, or the timing causes issues.
+
+Let me think about the actual mechanics. The play function:
+```js
+function togglePlay() {
+    isPlaying = true;
+    btnPlay.style.display = 'none';
+    btnPause.style.display = 'flex';
+    
+    const interval = setInterval(() => {
+        if (currentStageIndex < stages.length) {
+            step();
+        } else {
+            clearInterval(interval);
+            isPlaying = false;
+            btnPlay.style.display = 'flex';
+            btnPause.style.display = 'none';
+        }
+    }, 2000);
+    
+    animationId = interval;
+}
+```
+
+So play sets up an interval that calls step() every 2000ms.
+
+Now, the test probably:
+1. Clicks play
+2. Waits some time (maybe 2s or a bit more)
+3. Checks the stage
+
+If the test waits ~2s, step() is called once, reaching Stage 2. But the check expects Stage 3.
+
+Hmm, unless the test waits ~4s. But then step() is called twice, reaching Stage 3. That matches!
+
+But the comment says "interval fires twice due to 2s delay + test wait" is a bug. So maybe the test waits ~2s, and the interval fires once, but there's an additional step() call somewhere causing it to fire twice?
+
+Wait, let me look at step():
+```js
+function step() {
+    if (isPlaying) togglePlay();
+    ...
+}
+```
+
+At the top of step(), there's `if (isPlaying) togglePlay();`. This is a bug! When play is running and step() is called by the interval, it calls togglePlay() again, which sets up ANOTHER interval. So now there are two intervals firing, each calling step() every 2000ms. This causes the stage to advance twice as fast.
+
+So the bug is:
+1. Play sets up interval A (2000ms)
+2. After 2000ms, interval A calls step()
+3. step() sees isPlaying=true, calls togglePlay() again
+4. togglePlay() sets up interval B (2000ms) and... wait, does it clear interval A?
+
+Let me look at togglePlay() again. It doesn't clear the previous interval. It just sets `animationId = interval`. So interval A is still running, and interval B is now running. Both call step() every 2000ms.
+
+So after 2000ms, both interval A and interval B call step(), advancing the stage by 2. That's the "interval fires twice" bug.
+
+So the fix is to remove the `if (isPlaying) togglePlay();` from step(), OR to clear the previous interval in togglePlay().
+
+Actually, the `if (isPlaying) togglePlay();` at the top of step() is meant to stop playing when you manually step. But it causes the double-interval bug.
+
+Let me think about the correct behavior:
+- step() should advance one stage. If playing, it should stop playing first (to avoid conflicts).
+- But the togglePlay() call creates a new interval without clearing the old one.
+
+The fix: In step(), if isPlaying, call togglePause() instead of togglePlay(). Or clear the interval properly.
+
+Actually, let me reconsider. The `if (isPlaying) togglePlay();` in step() is problematic because:
+1. When play is running, step() is called by the interval.
+2. step() calls togglePlay() again, creating a second interval.
+3. Now two intervals call step().
+
+The simplest fix: change `if (isPlaying) togglePlay();` to `if (isPlaying) togglePause();`. This stops playing when step() is called manually.
+
+But wait, when the interval calls step(), step() would call togglePause(), which clears the interval. So the interval would stop after one step. That's not right either.
+
+Hmm, let me think about the intended behavior more carefully.
+
+Actually, I think the cleanest fix is:
+1. Remove the `if (isPlaying) togglePlay();` from step() entirely, OR
+2. Make togglePlay() clear the previous interval.
+
+Let me think about what the test expects:
+- play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'
+
+So after play, the stage should be at Stage 3. This means play advances 2 stages.
+
+If the test waits ~4s (2 intervals), and each interval calls step() once, then the stage advances 2 stages. That matches.
+
+But the bug is that the `if (isPlaying) togglePlay();` in step() creates a second interval, so after 2s, step() is called twice (by both intervals), advancing 2 stages in 2s. Then the test might check at 2s and see Stage 3, but that's due to the bug.
+
+Wait, I need to figure out exactly how the test works. Let me think about the std=15.63 and the motion checks.
+
+Actually, let me step back and think about the overall goal. The checks are:
+1. `browser_zero_errors`: zero console errors, controls advance stage, non_blank, motion=False, has_content, step transition, play transition.
+2. `has_real_motion`: 0.53% pixels changed after Play.
+
+The `motion=False (0.53% pixels changed)` and `has_real_motion: 0.53% pixels changed after Play` suggest that the motion check is failing because only 0.53% of pixels change.
+
+Wait, but the check says `motion=False`. Is motion=False a pass or fail? Let me re-read.
+
+"browser_zero_errors: zero console errors; controls advance stage; non_blank=True (std=15.63); motion=False (0.53% pixels changed); has_content=True (svg=1 rects=8 circles=1 paths=16); step: ...; play: ..."
+
+Hmm, so within browser_zero_errors, it lists motion=False (0.53% pixels changed). And then has_real_motion is a separate check with 0.53% pixels changed after Play.
+
+Wait, I think the format is: each check has a name and then details. The details describe what the check verifies.
+
+For browser_zero_errors:
+- zero console errors
+- controls advance stage
+- non_blank=True (std=15.63)
+- motion=False (0.53% pixels changed)
+- has_content=True (svg=1 rects=8 circles=1 paths=16)
+- step: 'Stage 1/10: system/main.py' -> 'Stage 2/10: agentic/interview.py'
+- play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'
+
+Wait, this is confusing. If motion=False is part of browser_zero_errors, and has_real_motion is a separate check, then...
+
+Actually, I think the issue is that the motion check requires MORE than 0.53% pixels to change. The current code only changes 0.53% pixels (the packet moves but it's display:none, so actually nothing changes).
+
+Wait, the packet has `style="display:none"`. So the packet is not visible. When step() is called, it does `movePacket(target.x, target.y)` which sets cx and cy, but since the packet is display:none, no pixels change.
+
+So the motion check fails because the packet is display:none and doesn't actually move visibly.
+
+The fix: make the packet visible and animate it properly so that more pixels change.
+
+OK let me reconsider the whole thing. The comment at the top of the broken HTML lists the fixes:
+1. Add missing text keywords: webui, rosbridge, telepathy, interactive, llama.cpp, ministral, memory, canvas, launch.sh
+2. Fix the

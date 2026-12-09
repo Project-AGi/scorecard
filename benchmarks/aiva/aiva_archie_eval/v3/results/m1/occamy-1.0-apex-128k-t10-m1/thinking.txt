@@ -1,0 +1,381 @@
+The user wants me to document Aidon's goal-execution architecture based on the provided snapshot. I need to create a single Markdown file `ARCHITECTURE.md` with:
+
+1. A Mermaid flowchart (TD direction) showing the goal-execution flow
+2. At least 150 words of prose describing the architecture
+3. Required headings: `# Architecture`, `## Diagram`, `## How it works`
+4. Valid Mermaid syntax
+5. No invented components or connections
+6. Return ONLY the Markdown content, no markdown fences, no commentary
+
+Let me analyze the codebase snapshot to understand the goal-execution flow:
+
+From the README:
+1. User gives a goal (mode: Plan default, Ask mode interview, Execute mode)
+2. Research and recall - web search, hybrid recall
+3. Plan - steps, deliverables, criteria as DAG
+4. Sandbox - execute in Modal Sandbox/Docker/subprocess/VM over SSH, verify by code, repair failed steps, max 3 attempts
+5. Approve - human decision card before live action, fail-closed on timeout
+6. Live - execute only approved, verify, rollback on failure
+7. Learn - persist DAG and new skills
+
+From the code signatures:
+- `GoalRunner` in `loop.py` is the main orchestrator with `run()` method
+- `InterviewRunner` in `interview.py` for Ask mode
+- `Spec` in `spec.py` for verified specifications
+- `Researcher` in `research.py` for research
+- `PlanningMixin` in `planning.py` for plan construction
+- `PlanRunMixin` in `plan_run.py` for plan execution
+- `DAG` in `dag.py` for DAG representation
+- `DAGExecutor` in `dag_executor.py` for DAG execution with checkpoints
+- `ApprovalGate` in `approval.py` for human approval
+- `Sandbox` in `sandbox.py` for isolated execution
+- `ToolRegistry` in `tools.py` for sandbox tools
+- `PluginRegistry` in `plugins.py` for plugin adoption
+- `Memory` in `memory.py` for knowledge/recall
+- `run_react` in `loop.py` for reaction loop
+- `CrossValidate` in `cross_validate.py` (capabilities)
+- `PlanGuard` in `plan_guard.py`
+- `Execution` in `execution.py`
+- `Repair` in `repair.py`
+- `ClefClient` in `clef_client.py` for decision routing
+- `SemanticRouter` in `semantic_router.py`
+- `LearnCycle` in `learn_cycle.py` for idle self-improvement
+- `SkillLifecycle` in `skill_lifecycle.py` for skill lifecycle
+- `PluginAcceptance` in `plugin_acceptance.py`
+- `Modifier` in `plugin_generation.py`
+
+Let me trace the actual flow based on the code signatures:
+
+`GoalRunner.run(goal, spec, research_report, live_actions)` - main entry
+
+From the README steps and the code, here's the flow:
+
+1. `main.py` → `GoalRunner` (from `loop.py`)
+2. Mode selection (Plan default / Ask / Execute)
+   - Ask mode → `InterviewRunner` (from `interview.py`) creates `Spec` (from `spec.py`)
+   - Plan mode → direct planning
+3. `Researcher` (from `research.py`) for web search
+4. `PlanningMixin._plan` (from `planning.py`) → creates DAG (from `dag.py`)
+5. `PlanRunMixin._execute_plan` (from `plan_run.py`) → `DAGExecutor` (from `dag_executor.py`)
+6. `verify_plan` (from `verify.py`) for verification
+7. `ApprovalGate.ask` (from `approval.py`) for human approval
+8. `Sandbox.run` (from `sandbox.py`) for isolated execution
+9. `ToolRegistry.call` (from `tools.py`) for tool execution
+10. `Repair` (from `repair.py`) for failed step repair
+11. `PluginAcceptance` / `PluginRegistry.adopt` (from `plugins.py`) for plugin adoption
+12. `DAGStore.learn` (from `dag_store.py`) for persistence
+13. `Memory.record` (from `memory.py`) for experience learning
+14. `LearnCycle` (from `learn_cycle.py`) for idle self-improvement
+
+Let me trace connections more carefully:
+
+`GoalRunner.__init__` takes many parameters including:
+- client, sandbox, gate, home, memory, conversation_id
+- plugins, execution_backend, budget, trace
+- model_verifier, kernel_mode, semantic_router
+- run_id, run_control, researcher, extra_tools
+- router, versioned_writes, network_available
+- guidance, image_paths, force_web, stream_callback
+- conversation_context, route_callback, trace_callback
+- allowed_side_effect_tools, gate_context
+- think_max, research_mode, deep_researcher
+- deadline_seconds, mode, question_ask, conversation_key
+- resume_plan, clef_client, acquisition_governor
+- resume_interview, conversation_thread_id
+
+`GoalRunner.run(goal, spec, research_report, live_actions)` - main method
+
+From `planning.py` `PlanningMixin`:
+- `_plan(self, goal, failure_context, spec, research_context, skill_full, triage_note)` - creates plan
+- `_research_and_replan(self, plan, goal, spec)` - replan with research
+- `_memory_query_variants(query)` - query memory
+- `_memory_context(query)` - memory context
+
+From `plan_run.py` `PlanRunMixin`:
+- `_execute_plan(self, goal, plan)` - execute the plan
+
+Key components in execution flow:
+- `verify.py` `verify_plan` - verification
+- `clef_validate.py` - Clef validation
+- `cross_validate.py` - cross validation
+- `repair.py` - repair failed steps
+- `plan_guard.py` - plan guard
+- `execution.py` - execution
+
+Let me re-read the README flow steps:
+1. Choose a mode (Plan default, Ask interview, Execute)
+2. Research and recall (web search, hybrid recall)
+3. Plan (DAG with steps, deliverables, criteria)
+4. Sandbox (execute in Modal Sandbox/Docker/subprocess/VM, verify by code, repair failed steps, max 3 attempts)
+5. Approve (human decision card, fail-closed on timeout)
+6. Live (execute only approved, verify, rollback on failure)
+7. Learn (persist DAG + new skills)
+
+Wait, step 5 (Approve) seems to come BEFORE step 6 (Live). So the flow is:
+- Plan in sandbox
+- Verify by code
+- Show approval card to human
+- If approved → execute live
+- If not approved → rollback
+
+Actually, let me think about this more carefully. The README says:
+"4. Sandbox — execute in Modal Sandbox, Docker, subprocess, or on a VM over SSH, verify by code (with an optional model second opinion, off by default), repair only failed steps, at most 3 attempts
+5. Approve (you) — one decision card before any live action, fail-closed on timeout
+6. Live — execute only what was approved, verify, rollback on failure
+7. Learn — persist the DAG and new skills"
+
+So the sandbox phase is where planning and initial execution happen, then approval, then live execution.
+
+Let me also look at the `src/` layout more carefully. Key flow-critical files:
+
+From `src/agentic/`:
+- `loop.py` - GoalRunner, main goal loop
+- `interview.py` - InterviewRunner for Ask mode
+- `spec.py` - Spec model and parsing
+- `research.py` - Researcher
+- `planning.py` - PlanningMixin
+- `dag.py` - DAG, DAGNode, adapt
+- `dag_executor.py` - DAGExecutor with checkpoints
+- `plan_run.py` - PlanRunMixin
+- `verify.py` - verify_plan, verification criteria
+- `adapt.py` - adapt DAG to new goal
+- `dag_store.py` - DagStore for persistence
+- `learn_cycle.py` - idle self-improvement
+- `governor.py` - resource governor
+- `run_types.py` - Plan, RunReport, Step types
+- `run_finalization.py` - RunFinalizationMixin
+- `run_support.py` - RunSupportMixin
+- `tool_dispatch.py` - ToolDispatchMixin
+- `plan_execution.py` - PlanExecutionMixin
+- `capability_interview.py` - CapabilityInterviewMixin
+- `validation.py` - validation
+- `clef_client.py` - Clef client
+- `clef_dag.py` - Clef DAG
+- `clef_recovery.py` - Clef recovery
+- `clef_router.py` - Clef router
+- `clef_validate.py` - Clef validation
+- `semantic_router.py` - SemanticRouter
+- `router.py` - Router
+- `verify.py` - verifier
+- `verifier_model.py` - model verifier
+- `research_agents.py` - research agents
+- `research_allow.py` - research allow list
+- `research_cache.py` - research cache
+- `deep_research.py` - deep researcher
+- `lifecycle.py` - lifecycle
+- `learn_cycle.py` - learn cycle
+- `governor.py` - governor
+- `checkpoint.py` - checkpoints
+- `metrics.py` - metrics
+- `budgets.py` - budgets
+- `counting.py` - counting
+- `trace.py` - trace
+- `delivery_summary.py` - delivery summary
+
+From `src/capabilities/`:
+- `sandbox.py` - Sandbox
+- `tools.py` - ToolRegistry, Tool
+- `plugins.py` - PluginRegistry, plugins
+- `plugin_acceptance.py` - plugin acceptance
+- `plugin_generation.py` - plugin generation
+- `plugin_scan.py` - plugin scanning
+- `plugin_runtime.py` - plugin runtime
+- `skill_lifecycle.py` - skill lifecycle
+- `skill_library.py` - skill library
+- `skill_import.py` - skill import
+- `capability_hub.py` - capability hub
+- `capability_registry.py` - capability registry
+- `capability_lookup.py` - capability lookup
+- `registry.py` - registry
+- `registry_db.py` - registry DB
+- `chain.py` - chain
+- `cross_validate.py` - cross validation
+- `execution.py` - execution
+- `repair.py` - repair
+- `security_gate.py` - security gate
+- `security_probe.py` - security probe
+- `security_rules/` - security rules
+- `acquisition_governor.py` - acquisition governor
+- `mcp_acquisition.py` - MCP acquisition
+- `mcp_discovery.py` - MCP discovery
+- `tool_catalog.py` - tool catalog
+- `tool_discovery.py` - tool discovery
+
+From `src/interface/`:
+- `approval.py` - ApprovalGate, Decision
+- `messaging.py` - messaging
+- `webui.py` - WebUI
+- `repl.py` - REPL
+- `runs.py` - runs
+- `report.py` - report
+- `result_delivery.py` - result delivery
+- `reply_delivery.py` - reply delivery
+- `mode_stops.py` - mode stops
+- `run_control.py` - run control
+- `scheduler_loop.py` - scheduler loop
+- `triggers.py` - triggers
+- `apikeys.py` - API keys
+- `preapproval.py` - pre-approval
+- `preapproval_gate.py` - pre-approval gate
+
+From `src/system/`:
+- `main.py` - entry point
+- `config.py` - Config
+- `model_client.py` - ModelClient
+- `runtime.py` - runtime construction
+- `goal_tools.py` - goal tools
+- `goal_tool_research.py` - goal tool research
+- `goal_tool_creation.py` - goal tool creation
+- `goal_tool_mcp.py` - goal tool MCP
+- `goal_tool_computer.py` - goal tool computer
+- `model_router.py` - model router
+- `runtime.py` - runtime
+
+Now let me build the flowchart. The goal execution flow:
+
+```
+User Goal
+  → GoalRunner.run() (loop.py)
+    → Mode selection (Plan/Ask/Execute)
+      → Ask mode → InterviewRunner (interview.py) → Spec (spec.py)
+      → Plan mode → PlanningMixin._plan (planning.py)
+    → Researcher.research (research.py) → ResearchReport
+    → PlanningMixin._plan → DAG (dag.py)
+    → DAGExecutor.execute (dag_executor.py) → Sandbox.run (sandbox.py)
+    → ToolRegistry.call (tools.py) → tool execution
+    → verify_plan (verify.py) → verification
+    → Repair (repair.py) → retry failed steps (max 3)
+    → ApprovalGate.ask (approval.py) → human decision
+      → approve → Live execution
+      → reject/timeout → fail-closed
+    → Live execution → verify
+    → DAGStore.learn (dag_store.py) → persist DAG
+    → Memory.record (memory.py) → learn
+    → LearnCycle (learn_cycle.py) → idle self-improvement
+```
+
+Let me think about what decision diamonds to use:
+1. Mode selection (Plan/Ask/Execute)
+2. After verification: pass or fail?
+3. After approval: approve or reject?
+4. Repair loop: max 3 attempts
+
+Let me now write detailed flow:
+
+```
+start([User Goal]) --> runner[GoalRunner.run]
+runner --> modeCheck{Mode?}
+modeCheck -->|Ask| interview[InterviewRunner]
+modeCheck -->|Plan| plan[PlanningMixin._plan]
+modeCheck -->|Execute| exec[Direct Execute]
+interview --> spec[Spec]
+spec --> plan
+plan --> research[Researcher.research]
+research --> plan
+plan --> dag[DAG]
+dag --> dagExec[DAGExecutor.execute]
+dagExec --> sandbox[Sandbox.run]
+sandbox --> tools[ToolRegistry.call]
+tools --> verify[verify_plan]
+verify --> verifyCheck{Verify?}
+verifyCheck -->|fail| repair[Repair]
+repair --> dagExec
+verifyCheck -->|pass| approving[ApprovalGate.ask]
+approving --> approveCheck{Approved?}
+approveCheck -->|no/timeout| failClosed[Fail-Closed]
+approveCheck -->|yes| liveExec[Live Execution]
+liveExec --> liveVerify[Verify]
+liveVerify --> liveVerifyCheck{Pass?}
+liveVerifyCheck -->|fail| rollback[Rollback]
+liveVerifyCheck -->|pass| learn[Learn Cycle]
+learn --> dagStore[DAGStore.learn]
+dagStore --> persist[Persist DAG + Skills]
+persist --> end([Complete])
+failClosed --> end2([End (Rejected)])
+```
+
+Wait, I need to be more careful about what's actually in the code. Let me re-examine the code signatures.
+
+`GoalRunner.run(goal, spec, research_report, live_actions)` - this is the main entry point that takes goal, spec, research_report, and live_actions.
+
+From `planning.py` `PlanningMixin`:
+- `_plan(self, goal, failure_context, spec, research_context, skill_full, triage_note)` - creates a plan
+- `_research_and_replan(self, plan, goal, spec)` - research and replan
+
+From `plan_run.py` `PlanRunMixin`:
+- `_execute_plan(self, goal, plan)` - execute the plan
+
+From `dag_executor.py` `DAGExecutor`:
+- `execute(self)` - execute DAG
+- `execute_parallel(self, max_workers)` - parallel execution
+- `resume(self)` - resume from checkpoint
+
+From `verify.py`:
+- `verify_plan(workdir, deliverables, criteria)` - verify a plan
+
+From `repair.py` - repair failed steps
+
+From `approval.py`:
+- `ApprovalGate.ask(kind, title, body)` - ask for approval
+- `Decision` class
+
+From `sandbox.py`:
+- `Sandbox.run(command, env, input_text)` - run command in sandbox
+- `Sandbox.isolated()` - check if isolated
+
+From `tools.py`:
+- `ToolRegistry.call(name, args)` - call a tool
+- `ToolRegistry.names()` - list tool names
+
+From `dag_store.py`:
+- `DagStore.learn(goal, nodes)` - learn/persist DAG
+- `DagStore.save(...)` - save DAG
+
+From `learn_cycle.py`:
+- `run_learn_cycle(home, sandbox, governor_check, max_per_day)` - idle learn cycle
+
+From `memory.py`:
+- `Memory.record(...)` - record memories
+- `Memory.recall(...)` - recall memories
+
+Now let me trace the actual flow more precisely from the code:
+
+1. `main.py` → `GoalRunner.__init__()` and `.run()`
+2. `GoalRunner.run()` → handles the goal execution
+3. Inside run, there's mode handling (Plan/Ask/Execute)
+4. Ask mode uses `InterviewRunner` → produces `Spec`
+5. `PlanningMixin._plan()` → creates DAG
+6. Planning mixin also handles `_research_and_replan()`
+7. `PlanRunMixin._execute_plan()` → uses `DAGExecutor`
+8. `DAGExecutor.execute()` → uses `Sandbox` and `ToolRegistry`
+9. `verify_plan()` → verification after execution
+10. `Repair` → repair failed steps (max 3 attempts)
+11. `ApprovalGate.ask()` → human approval
+12. Live execution
+13. `DAGStore.learn()` → persist
+14. `Memory.record()` → learn
+15. `run_learn_cycle()` → idle self-improvement
+
+Let me also look at the mixins in loop.py more carefully. The `GoalRunner` class inherits from multiple mixins:
+- `CapabilityInterviewMixin` (capability_interview.py)
+- `PlanExecutionMixin` (plan_execution.py)
+- `PlanRunMixin` (plan_run.py)
+- `ToolDispatchMixin` (tool_dispatch.py)
+- `RunFinalizationMixin` (run_finalization.py)
+- `RunSupportMixin` (run_support.py)
+- `PlanningMixin` (planning.py)
+
+So the flow is:
+1. `GoalRunner.run(goal, spec, research_report, live_actions)`
+2. Inside run:
+   - Mode selection/initialization
+   - Interview (Ask mode) → Spec
+   - Research → ResearchReport
+   - Planning → DAG
+   - DAG execution → Sandbox + Tools
+   - Verification
+   - Repair loop
+   - Approval gate
+   - Live execution
+   - Finalization
+   - Learning

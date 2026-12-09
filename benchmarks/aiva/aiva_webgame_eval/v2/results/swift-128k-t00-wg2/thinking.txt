@@ -1,0 +1,182 @@
+
+Design a complete, self-contained HTML file: "Dot Muncher" — a Pac-Man-style maze chase game with 3D isometric rendering.
+
+Main requirements:
+1. Isometric 3D view — maze floor recedes into depth, walls are 3D blocks with top and sides, hero and ghosts are rounded 3D characters.
+2. Original maze layout (not the classic Pac-Man).
+3. Dark maze with glowing walls, bright floor, yellow round hero with animated mouth, 4 colored ghosts with eyes, pellets, blinking power pellets.
+4. HUD: score, lives, level.
+5. Maze must be fully visible from the 3D angle — walls must not hide pellets/ghosts/hero.
+6. Inline SVG, Canvas, or CSS. No external resources.
+7. Attractive at 1440x900, usable at 390x844 with touch controls.
+
+Gameplay:
+- Start paused on welcome screen with description and Start button.
+- Score 0, 3 lives, level 1, full maze of pellets, 4 power pellets.
+- First power pellet within 8 cells to the right of spawn.
+- Hero starts in a horizontal corridor: moving right from spawn eats pellets with no walls for at least 8 cells.
+- Wall directly above the spawn cell.
+- 4 ghosts start in the ghost house / maze center, chase the hero.
+- Arrow keys and WASD move the hero one cell per press. On-screen direction buttons do the same.
+- Moving into a wall leaves the hero in place.
+- Pellet = 10 points, power pellet = 50 points, 8 seconds of frightened, eating a ghost = 200 points, ghost returns to ghost house.
+- Touching a non-frightened ghost loses a life, resets hero and ghosts to start.
+- 3 lives lost = game over screen.
+- All pellets eaten = level win screen.
+- Pause/Resume and Restart buttons.
+- Pause freezes all timers and ghost movement.
+- Restart resets state and returns to welcome screen.
+
+DOM contract:
+- Buttons: #start-game, #pause-game (toggles Pause/Resume), #restart-game.
+- Direction buttons with data-dir="up|down|left|right".
+- #game-status with data-phase="welcome|running|paused|ended|gameover|victory", data-score, data-lives, data-pellets, data-level, data-mode="normal|frightened".
+- #maze with data-ghosts (ghosts in play), data-power (remaining power pellets).
+- #pacman with numeric data-x, data-y (maze grid cells).
+- Each ghost element with data-ghost="blinky|pinky|inky|clyde" and numeric data-x, data-y.
+
+So the DOM elements for hero and ghosts must exist as visible elements with data attributes. Can render the game on Canvas while also having DOM elements... but the contract says "expose the hero as a visible #pacman element with live numeric data-x and data-y". Visible element. Hmm. Options:
+
+Option A: Render everything in DOM (divs positioned in isometric space). Pellets as divs, walls as divs with 3D CSS transforms, hero/ghosts as divs with SVG inside. This makes the DOM contract natural.
+
+Option B: Canvas for maze + DOM overlay elements for hero/ghosts.
+
+I think a hybrid: Canvas for the maze floor/walls/pellets (fast, easy glow), DOM elements for hero and ghosts (SVG characters) positioned via isometric projection. Actually, DOM elements for ghosts/hero with CSS transforms for isometric positioning is fine and satisfies "visible element".
+
+But walls as 3D blocks — Canvas is easier for drawing isometric blocks with top and sides. Pellets on Canvas too.
+
+Let me design the isometric projection:
+- Grid cell (gx, gy) → screen: x = (gx - gy) * tileW/2, y = (gx + gy) * tileH/2. Standard isometric.
+- tileW = 2*tileH typically. Let's use tileW = 48, tileH = 24 (2:1 iso).
+- Walls drawn as extruded blocks: top face is a diamond at height h, sides are visible.
+
+To keep the maze fully visible from the 3D angle, walls must not hide pellets/ghosts/hero. In isometric, a wall at (gx, gy) is drawn as a block; entities on cells behind (lower on screen, i.e., larger gx+gy) are drawn later and appear in front. Entities on cells in front (smaller gx+gy) are drawn earlier, so the wall in front would cover them. To avoid walls hiding entities: draw order = sort by (gx+gy), and draw entities after walls? No — if we draw all walls first, then all entities, then a wall in front of an entity (larger gx+gy) would be drawn before the entity, and the entity would appear on top of the wall — visually the entity is in front of the wall, which is wrong (entity is behind the wall).
+
+Alternative: draw in depth order (painter's algorithm) by (gx+gy), and entities on the same cell as a wall... entities are on floor cells, walls are on wall cells. An entity at (gx,gy) has depth d = gx+gy. A wall at (wx,wy) with wx+wy > d is in front of the entity. If the wall is tall, it can hide the entity.
+
+Simplest robust approach: keep wall height low relative to tile size, and draw entities with a slight offset. Actually, the classic solution: draw everything in depth order, and since walls are blocks occupying their own cell, an entity on a floor cell is only hidden by walls with greater depth (in front). A wall in front of an entity (closer to camera) can partially hide it. With low wall height (say 14px) and entity size ~26px, the occlusion is minor. But the requirement says "walls must not hide pellets, ghosts, or the hero".
+
+Better approach: draw floor + pellets first (all of them), then walls + entities in depth order? No, same problem.
+
+Alternative: draw walls in depth order with entities, and make wall height small enough that a wall one cell in front doesn't fully cover an entity. Let me compute: iso tile 48x24. Wall block height h=16. A wall at depth d+1 (one row in front, e.g., (gx+1, gy) or (gx, gy+1)) has its top face center at y_screen = (d+1)*tileH/2 = d*12+12, and the entity at depth d has its center at d*12. The wall's top face is 12px lower on screen, and the wall's top face extends up to 12px above its base... The wall block occupies from its top face (y_top = base_y - h) down to base. For a wall at (gx+1, gy): base center y = (gx+1+gy)*12 = d*12+12. Top face center y = d*12+12-16 = d*12-4. The entity at (gx,gy) has center y = d*12, radius ~13, so entity spans d*12-13 to d*12+13. The wall's top face is at d*12-4, which is within the entity's vertical range, and horizontally the wall at (gx+1,gy) is offset by tileW/2=24 to the right. The entity is centered at x = (gx-gy)*24. The wall's top face diamond spans x from (gx+1-gy)*24-24 to (gx+1-gy)*24+24 = entity_x-24+... let me compute: wall center x = (gx+1-gy)*24 = entity_x + 24. Diamond spans entity_x+24±24 → entity_x to entity_x+48. So the wall's top face covers the right half of the entity's x range, and vertically from d*12-4 down. The entity's right half, below y=d*12-4, would be covered. That's partial occlusion — the entity's lower-right portion is hidden behind the wall. That's actually correct 3D! The wall is in front of the entity. The requirement is that walls must not hide pellets/ghosts/hero — meaning the game must remain readable. Partial occlusion of the lower part of an entity by a wall in front is natural 3D and keeps readability. I think that's acceptable and even desirable ("walls rise as solid 3D blocks").
+
+But to be safe, keep wall height modest (14-18px) so occlusion is minimal.
+
+Actually, let me reconsider: draw order by depth (gx+gy), ties broken by... For entities and walls on the same depth, draw walls first, then entities? If an entity is on a floor cell and a wall is on a wall cell at the same depth, they don't overlap much. Fine.
+
+Plan:
+- Canvas for: floor tiles (bright floor), pellets, power pellets, wall blocks (3D), ghost house, glow effects.
+- DOM for: #pacman and 4 ghost elements (SVG inside), positioned absolutely over the canvas with the same isometric projection, updated every frame. These are "visible elements" with data-x/data-y.
+
+Wait — but if walls are on Canvas and entities are DOM on top, then DOM entities are always drawn on top of all Canvas content, including walls in front. That breaks depth: an entity behind a wall would appear on top of the wall. Hmm.
+
+Options:
+1. All Canvas, plus invisible... no, must be visible elements.
+2. All DOM: walls as divs with CSS 3D transforms, entities as divs, z-index by depth. This is fully doable: each wall is a div with 3 faces (top, left, right) using CSS transforms, or simpler: each wall is a div containing an inline SVG that draws the 3D block (top diamond + 2 side faces). Position with left/top computed from iso projection, z-index = depth. Entities also z-index = depth (+0.5). Pellets as small divs, z-index = depth.
+
+DOM count: maze ~21x18 = 378 cells; walls maybe ~150; pellets ~150. Total ~350 divs + 5 entities. Fine for performance. Updating z-index every frame for 5 entities is fine. Pellet z-index is static. Wall z-index is static.
+
+Actually, mixing: static walls/pellets/floor as DOM (built once), dynamic entities as DOM with z-index updated per frame. z-index = (gx+gy)*10 + typeOffset. Entities: z = depth*10 + 5 (above floor/pellets at same depth, below walls at greater depth). Walls: z = depth*10 + 8? Hmm, walls at depth d should be above entities at depth < d, and entities at depth d should be... entities are on floor cells; walls at same depth d: if wall is at (gx+1,gy) and entity at (gx,gy), both depth d... wait (gx+1+gy) = d+1. Let me redo: entity at (gx,gy) depth d=gx+gy. Wall in front at (gx+1,gy) depth d+1. So wall z = (d+1)*10, entity z = d*10+5 → wall is above. Good. Wall behind at (gx-1,gy) depth d-1 → below entity. Good.
+
+Pellets: small, on floor, z = d*10+1. Floor: z = d*10+0.
+
+This gives correct painter's ordering with pure DOM + z-index.
+
+For the 3D look of walls: each wall div contains an SVG (or CSS) that draws:
+- Top face: diamond (rhombus) with bright glowing color.
+- Left face and right face: darker shades.
+This is a "3D block" look. With glow (drop-shadow filter or SVG glow).
+
+Floor: bright floor — draw floor tiles as diamonds, subtle grid. Can be one big Canvas behind, or DOM diamonds. DOM diamonds for 378 cells is fine. Actually, let me use a Canvas for the static floor background (drawn once) — floor + subtle grid + glow. Then walls as DOM on top? Mixing Canvas (below) and DOM (above) is fine: Canvas is the bottom layer (floor), DOM walls/pellets/entities above with z-index.
+
+Hmm, but the floor Canvas is below all DOM — fine, floor is always at the bottom.
+
+Let me structure:
+- #stage (position:relative, sized to fit the iso maze)
+  - canvas#floor (absolute, full stage) — draws floor diamonds, grid lines, ghost house floor, glow.
+  - #maze (absolute, full stage) — contains wall divs, pellet divs, #pacman, ghost divs. data-ghosts, data-power attributes.
+- HUD on top: score, lives, level, buttons.
+- Overlays: welcome, pause, game over, victory.
+
+Maze design (original). Let me design a grid, say 19 wide x 17 tall? Let me design something original with a central ghost house.
+
+Constraints:
+- Hero spawn: horizontal corridor, wall directly above spawn cell, moving right from spawn eats pellets with no walls for at least 8 cells. First power pellet within 8 cells to the right of spawn.
+- Ghost house in maze center.
+- 4 power pellets total.
+
+Let me design a 19x17 grid (cols x rows). Legend: # = wall, . = pellet, o = power pellet, ' ' = empty (no pellet, e.g., corridors near ghost house), H = ghost house interior.
+
+Let me make it symmetric-ish but original. 19 cols (0-18), 17 rows (0-16).
+
+Row 0:  ###################
+Row 1:  #o...........#...#o#  — hmm, let me be careful.
+
+Let me design:
+
+```
+cols: 0123456789012345678
+r0:   ###################
+r1:   #o...........#...#o#
+r2:   #.###.#####.###.#.#
+r3:   #.###.#####.###.#.#
+r4:   #o...........#...#o#
+r5:   #.###.#####.###.###
+r6:   #.###.#####.###.###
+r7:   #...........#.....#
+r8:   ####.######.#####.#
+r9:   #   #.      #.      #  <- ghost house row
+r10:  ####.##HHHH##.#####
+r11:  #     .HHHH.      #
+r12:  ####.##.##.##.#####
+r13:  #.    .      .    .#
+r14:  #.###.#####.###.###
+r15:  #o...........#...#o#
+r16:  ###################
+```
+
+Hmm, this is getting messy. Let me design more carefully with a clean original layout. Let me use 19x17.
+
+Actually, let me design a maze that's clearly original, with a central ghost house, and a spawn corridor.
+
+Spawn: hero starts in a horizontal corridor with a wall above. Let me put spawn at (9, 14) — row 14, col 9. Wall above at (9,13). Moving right from (9,14): cells (10,14)...(17,14) must be open with pellets, at least 8 cells: (10..17) = 8 cells. First power pellet within 8 cells to the right: put power at (12,14) or (14,14).
+
+Let me lay out the grid carefully. 19 cols (0..18), 17 rows (0..16).
+
+```
+r0 : ###################
+r1 : #o...........#...#o#
+r2 : #.###.#####.###.#.#
+r3 : #.###.#####.###.#.#
+r4 : #o...........#...#o#
+r5 : #.###.#####.###.###
+r6 : #.###.#####.###.###
+r7 : #...........#.....#
+r8 : ####.######.#####.#
+r9 : #   #.  ##  #.      #
+r10: ####.## #### ##.####
+r11: #     .     .      #
+r12: ####.##.####.##.####
+r13: #.    .      .    .#
+r14: #.###.#####.###.###
+r15: #o...........#...#o#
+r16: ###################
+```
+
+This is getting complicated. Let me do it systematically. I'll write the maze as an array of strings and verify constraints in my head.
+
+Design goals:
+- Outer border all walls.
+- Central ghost house: rows 9-11, cols 8-10 (3 wide), with door.
+- Spawn at (9,14): row 14. Row 14 must be a long horizontal corridor: cols 1..17 open? "Moving right from spawn eats pellets with no walls for at least 8 cells" — cells (10,14) through (17,14) open (8 cells). Let me make row 15 the long corridor instead. Let me put spawn at (9,15)? Row 15: `#o...........#...#o#` — has walls at col 13. Not a full corridor.
+
+Let me make row 15 a full corridor: `#o...........o...#`? Let me design:
+
+```
+r0 : ###################
+r1 : #o...........#...#o#
+r2 : #.###.#####.###.#.#
+r3 : #.###.#####.###.#.#
+r4 : #o...........#...#o#
+r5 : #.###.#####.###.###
+r6 :

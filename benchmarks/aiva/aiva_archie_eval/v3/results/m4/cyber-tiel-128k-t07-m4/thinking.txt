@@ -1,0 +1,267 @@
+
+Let me analyze this task carefully. I need to create a single self-contained HTML file that renders an animated explainer of Aidon's goal-execution architecture, based on the snapshot provided.
+
+Let me first understand the goal-execution flow from the snapshot. The key file is `src/agentic/loop.py` which contains `GoalRunner` — the goal loop. Let me trace the actual flow.
+
+From the README:
+1. Choose a mode — Plan mode / Ask mode / Execute mode
+2. Research and recall
+3. Plan — DAG
+4. Sandbox — execute, verify, repair
+5. Approve (you) — decision card
+6. Live — execute, verify, rollback
+7. Learn — persist DAG and skills
+
+From `loop.py`:
+- `GoalRunner.__init__` takes client, sandbox, gate, home, memory, etc.
+- `run(self, goal, spec, research_report, live_actions)` — the main entry
+- `PlanningMixin._plan(goal, ...)` — plan construction
+- `PlanningMixin._research_and_replan(plan, goal, spec)` — research replanning
+- `PlanRunMixin._execute_plan(goal, plan)` — execution
+- `verify.verify_plan(workdir, deliverables, criteria)` — verification
+- `interface.approval.ApprovalGate.ask(kind, title, body)` — approval gate
+- `capabilities.sandbox.Sandbox.run(command, env, input_text)` — sandbox execution
+- `dag.py` DAG, DAGNode, adapt_dag, compose_dags
+- `dag_executor.DAGExecutor.execute`
+- `plan_execution.PlanExecutionMixin`
+
+Let me think about what the real goal-execution flow is. Let me reconstruct from the components:
+
+The `GoalRunner.run(goal, spec, research_report, live_actions)` is the main entry point.
+
+Flow:
+1. **User Goal** (input) — the user provides a goal
+2. **Mode selection** — Plan/Ask/Execute. From README: "Choose a mode". The `mode_stops.py` has `mode_stops`. Interview is Ask mode. Let me think about what's flow-critical.
+3. **Interview** (Ask mode) — `InterviewRunner` produces `Spec` via `spec.py`. This produces a verified spec.
+4. **Spec** — `Spec.verify()`, `parse_spec_sheet`
+5. **Research** — `Researcher.research(question, urls, claims)` and recall from memory. From planning: `_research_and_replan`.
+6. **Plan** — `PlanningMixin._plan` produces a `Plan` (DAG). Uses DAG.
+7. **Adapt/Compose** — `adapt_dag`, `compose_dags` — recall past experience and adapt.
+8. **Execute plan** — `PlanRunMixin._execute_plan`, `PlanExecutionMixin`, `dag_executor.execute`, sandbox execution
+9. **Verify** — `verify_plan` with criteria
+10. **Repair** — `repair.py`, `MAX_ATTEMPTS`, `MAX_PLAN_REPAIRS`
+11. **Approve** — `ApprovalGate.ask`, decision card
+12. **Live** — execution, rollback on failure
+13. **Learn** — `dag_store.learn`, `learn_cycle`, persist DAG and skills
+
+Let me be careful not to invent. Let me focus on what's flow-critical and actually in the snapshot.
+
+The 24 flow-critical files — but they gave me the full signature list. Let me identify the goal-execution flow nodes that are real.
+
+Key components from the flow (based on README's own numbered list and the code):
+
+1. **Goal input** — `GoalRunner.run(goal, ...)` and `goal_tool.py` family. The user's goal.
+2. **Mode selection** — `mode_stops.py` `mode_stops`. Plan/Ask/Execute.
+3. **Interview → Spec** — `interview.py` `InterviewRunner`, `spec.py` `Spec`. Ask mode produces a verified spec.
+4. **Research & recall** — `research.py` `Researcher`, memory recall.
+5. **Plan (DAG)** — `planning.py` `PlanningMixin._plan`, `dag.py` `DAG`, `run_types.py` `Plan`.
+6. **Adapt past workflows** — `adapt.py` `adapt_experience`, `dag.py` `adapt_dag`/`compose_dags`, `dag_store.py`.
+7. **Execute (sandbox)** — `plan_execution.py` `PlanExecutionMixin`, `dag_executor.py` `DAGExecutor.execute`, `sandbox.py` `Sandbox.run`, `tools.py` `ToolRegistry.call`.
+8. **Verify** — `verify.py` `verify_plan`, `verifier_model.py`.
+9. **Repair failed steps** — `repair.py`, `MAX_ATTEMPTS`/`MAX_PLAN_REPAIRS`.
+10. **Approve (human)** — `approval.py` `ApprovalGate.ask`, `Decision`.
+11. **Live execution + rollback** — live.
+12. **Learn / persist** — `dag_store.py` `learn`, `learn_cycle.py`, `skill_lifecycle.py`.
+
+Now I need to think about how to structure this as a flow diagram with stages. The README gives a clean 7-step list:
+1. Choose a mode
+2. Research and recall
+3. Plan
+4. Sandbox
+5. Approve (you)
+6. Live
+7. Learn
+
+But the task says "Every step of the flow appears as a node; use decision shapes where the flow branches, and show cycles where the flow loops back."
+
+I should build the flow based on the real code. Let me construct a coherent flow that maps to the components. I'll aim for about 9-11 stages since the stage indicator example says "Stage 3/9".
+
+Let me design the flow:
+
+**Stage 1: Goal Intake** — `GoalRunner.run(goal, ...)` / `goal_tools.py`. User provides a goal.
+
+Actually, let me think about the mode selection as a decision. From README: "Choose a mode — Plan mode is the default. Choose Ask mode for a guided interview... or run straight through in Execute mode."
+
+So there's a decision: which mode?
+- Ask mode → Interview → Spec
+- Plan mode (default) / Execute mode → straight to planning
+
+Let me structure:
+
+1. **Goal** (user input) — `GoalRunner.run`
+2. **Mode Decision** (decision shape) — `mode_stops.py`. Branches: Ask / Plan / Execute.
+3. **Interview → Spec** (decision branch: Ask mode) — `interview.py` `InterviewRunner`, `spec.py` `Spec.verify`. This loops back if more questions needed? Or produces spec.
+4. **Research & Recall** — `research.py` `Researcher.research` + memory recall.
+5. **Plan (DAG)** — `planning.py` `PlanningMixin._plan` → `dag.py` `DAG`, `run_types.py` `Plan`.
+6. **Adapt/Compose workflows** — `adapt.py`, `dag.py` `adapt_dag`/`compose_dags`, `dag_store.py`.
+7. **Execute (sandbox)** — `plan_execution.py`, `dag_executor.py`, `sandbox.py`, `tools.py`.
+8. **Verify** — `verify.py` `verify_plan`.
+9. **Repair decision** (decision shape) — `repair.py`, `MAX_ATTEMPTS`. If repair needed and attempts remaining → loop back to execute. Else continue.
+10. **Approve (human)** — `approval.py` `ApprovalGate.ask`.
+11. **Live** — live execution, verify, rollback.
+12. **Learn** — `dag_store.learn`, `learn_cycle.py`, persist DAG & skills.
+
+That's a lot. Let me consolidate to keep it clean and readable. The example says "Stage 3/9" so ~9 stages is reasonable. But I can do more if needed. Let me aim for a clean, coherent set.
+
+Let me settle on this flow (configuring the "stages" for the stage indicator):
+
+Actually, I think I should map the flow to the README's own 7 capabilities but grounded in the real files. Let me do a flow with these nodes:
+
+**Node 1: Goal** — user's goal input. `GoalRunner.run(goal, ...)`.
+**Node 2: Mode** (decision) — `mode_stops.py`. Ask vs Plan/Execute.
+**Node 3: Interview & Spec** — `interview.py` + `spec.py`. (Ask branch) Produces verified `Spec`.
+**Node 4: Research & Recall** — `research.py` + memory.
+**Node 5: Plan (DAG)** — `planning.py` + `dag.py`.
+**Node 6: Adapt & Compose** — `adapt.py` + `dag_store.py` (recall past workflows).
+**Node 7: Execute (Sandbox)** — `plan_execution.py` + `dag_executor.py` + `sandbox.py`.
+**Node 8: Verify** — `verify.py`.
+**Node 9: Repair** (decision) — `repair.py` + `MAX_ATTEMPTS`. Loop back to Execute if attempts remain.
+**Node 10: Approve** — `approval.py`.
+**Node 11: Live** — live execution + rollback.
+**Node 12: Learn** — persist DAG & skills.
+
+Hmm, that's 12 nodes. With the mode decision and repair decision being decision shapes, and cycles. That's actually a rich, accurate flow. But is it too much for the layout at 1280×800 without scrolling sideways?
+
+Let me think about layout. I need to fit ~12 nodes in a 1280×800 area. That's tight but doable with a careful multi-column layout. Actually, let me reduce to keep it clean.
+
+Let me reconsider. The task says "use decision shapes where the flow branches, and show cycles where the flow loops back." So I want at least the repair cycle and the mode branch.
+
+Let me consolidate the flow to be cleaner. I'll merge Adapt into Plan (both are planning), and I'll keep the mode decision but make it a small branch.
+
+Revised flow (let me target ~9 core stages for the "Stage N/9" indicator, but the actual graph can have more nodes; the stage indicator counts the "stages" of the animation):
+
+Hmm, actually the stage indicator should correspond to the nodes. Let me make the stages = the primary flow nodes.
+
+Let me finalize a clean flow of 9 stages:
+
+1. **Goal** — `GoalRunner.run`
+2. **Mode** (decision) — `mode_stops`
+3. **Interview → Spec** — `interview.py`, `spec.py` (Ask branch)
+4. **Research & Recall** — `research.py`
+5. **Plan (DAG)** — `planning.py`, `dag.py`
+6. **Execute (Sandbox)** — `plan_execution.py`, `dag_executor.py`, `sandbox.py`
+7. **Verify** — `verify.py`
+8. **Repair** (decision) — `repair.py` + MAX_ATTEMPTS (loop back)
+9. **Approve** — `approval.py`
+10. **Live** — live execution + rollback
+11. **Learn** — persist
+
+Wait, I removed Adapt/Compose. But adapt is a real, emphasized feature ("DAG graph generation of workflows after successful runs", "recalling and adapting past workflows"). It's in `adapt.py` and `dag.py` `adapt_dag`/`compose_dags` and `dag_store.py`. This is important to the architecture. Let me keep it.
+
+Let me think about the layout more carefully. I want a nice flow. Given 11-12 nodes plus 2 decisions, I need a good 2D layout.
+
+Let me design a layout grid. I'll use a layout where nodes are placed in a flowing path. A common professional approach: a serpentine/zigzag flow, or a multi-row grid.
+
+Given the constraint of "readable at 1280×800 without scrolling sideways", I have 1280px width. If I do a 3-column × 4-row grid that's 12 cells — tight for 12 nodes. Let me do a more organic flow.
+
+Actually, let me reconsider the whole thing. Let me think about what makes a clean, professional infographic:
+
+- A user avatar on the left (input goal).
+- The system flows through stages.
+- Human-in-the-loop approval node connected back to user.
+- Learn loop back to memory/experience.
+
+Let me design a layout:
+
+Row layout (top to bottom, left to right serpentine):
+
+```
+[User Goal] → [Mode: decision]
+                                   ↓
+                    ┌──────────────┴──────────────┐
+              [Ask] Interview→Spec          [Plan/Exec]
+                    ↓                            ↓
+                    └───────────→ Research & Recall ←──┘
+                                        ↓
+                                   Plan (DAG)
+                                        ↓
+                              Adapt & Compose workflows
+                                        ↓
+                              Execute (Sandbox)
+                                        ↓
+                                   Verify
+                                        ↓
+                              [Repair: decision] ──loop back──► Execute
+                                        ↓ (pass)
+                                   Approve (human)
+                                        ↓
+                                   Live (verify + rollback)
+                                        ↓
+                                   Learn (persist DAG & skills)
+                                        ↓
+                                   [→ memory/experience]
+```
+
+Hmm, this is getting complex. Let me simplify while keeping accuracy.
+
+I think the cleanest accurate flow that captures the essence:
+
+1. **Goal** (user) →
+2. **Mode** (decision: Ask / Plan / Execute) →
+   - Ask branch: **Interview → Spec** → merges back
+   - Plan/Execute: direct
+3. **Research & Recall** →
+4. **Plan (DAG)** →
+5. **Adapt & Compose** →
+6. **Execute (Sandbox)** →
+7. **Verify** →
+8. **Repair** (decision: repair? loop back to Execute if attempts < MAX_ATTEMPTS) →
+9. **Approve** (human) →
+10. **Live** (execute approved, verify, rollback) →
+11. **Learn** (persist DAG & skills) → back to memory
+
+This is the real flow. Let me count: 11 nodes + 2 decisions = 13 shapes. For the stage indicator, I'll count the main flow steps. Let me count the "stages" as the primary progression nodes (not counting the decision branches as separate stages necessarily, but I can include them).
+
+Actually, for the stage indicator "Stage N/Stages", let me count all the nodes in the main path including decisions. That would be ~13. But the example says 9. Let me not over-index on the example. I'll compute it dynamically as the number of main-flow steps.
+
+Hmm, let me reconsider. To keep it clean and hit the "9" ballpark, maybe I should consolidate. But accuracy matters more. Let me include the real components.
+
+Actually, I realize I'm overthinking the count. Let me just make a good flow and count the stages dynamically. The example "Stage 3/9" is just an example.
+
+Let me now think about the layout grid precisely. I'll place nodes on a canvas/SVG. Given 1280×800, and title at top (~120px), controls at bottom (~80px), I have ~600px for the diagram middle.
+
+Let me do a serpentine layout with 3 columns:
+
+Column layout (x positions): col1 x=180, col2 x=480, col3 x=780, col4 x=1080? That's 4 columns. Let me do 4 columns × 3 rows = 12 cells for 12 nodes. That works!
+
+Actually a serpentine 4×3 grid:
+Row 1: L→R (nodes 1,2,3,4)
+Row 2: R→L (nodes 5,6,7,8)
+Row 3: L→R (nodes 9,10,11,12)
+
+With the cycle back from Repair to Execute and Approve looping to user.
+
+Hmm, but a serpentine makes the cycle edges awkward. Let me think differently.
+
+Alternative: a cleaner "pipeline with loops" layout. Let me place the main pipeline in a big loop/figure that's readable.
+
+Let me reconsider. I think the best approach for clarity is:
+
+- User on the far left (top).
+- A vertical-ish pipeline going down the left/center.
+- Approval connects back to user (the human-in-the-loop).
+- Learn at the bottom loops back to a memory store on the right.
+
+Actually, let me just do a well-placed 2-column serpentine with nodes sized appropriately, plus explicit loop-back edges drawn as curved paths.
+
+Let me define node positions in a coordinate system (say 1200×640 working area), then draw connectors with SVG paths (using a coordinate transform), and animate packets along them.
+
+This is getting complicated. Let me simplify my approach:
+
+I'll build the diagram as HTML/SVG where:
+- Each node is a positioned element (absolute positioning within a container).
+- Connectors are SVG paths drawn over the container.
+- Packets are animated along the connectors using SVG ` stroke-dashoffset` animation OR by moving a circle along a path using `getPointAtLength` in a rAF loop.
+
+Using `getPointAtLength` for packet animation is the smoothest and most controllable — I can place a glowing circle at a point along each path segment and animate it. This gives me full control for step-based movement.
+
+So my plan:
+1. Define the graph: nodes with {id, label, desc, x, y, shape, stageIndex, color} and edges with {from, to, label}.
+2. Lay out nodes on a grid with computed x,y.
+3. Render nodes as HTML divs (glowing boxes) or SVG. I'll use HTML divs for rich content (icon, title, desc) — easier styling.
+4. Render connectors as SVG paths.
+5. Animate packets: at each "stage advance", a packet travels along the path from the current node to the next. Use rAF to interpolate along the path.
+
+For step/play control:
+- Maintain a `currentStage` index.
+- "Step" advances currentStage by 1: animate

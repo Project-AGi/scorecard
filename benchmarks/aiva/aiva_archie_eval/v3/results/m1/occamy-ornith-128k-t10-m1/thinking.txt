@@ -1,0 +1,220 @@
+The user wants me to write an `ARCHITECTURE.md` file documenting Aidon's goal-execution architecture based on the provided snapshot. Let me carefully read through the snapshot, understand the flow, and create the documentation.
+
+Let me trace the goal-execution flow based on the README and the file signatures:
+
+1. User provides a goal via `main.py` (CLI/WebUI) → `GoalRunner.run()` in `loop.py`
+2. Goal enters the loop. The mode is chosen (Plan/Ask/Execute).
+3. Interview (Ask mode) → `InterviewRunner` in `interview.py` → produces a `Spec` via `spec.py`
+4. Research → `Researcher` in `research.py` (with deep research via `deep_research.py`, research agents via `research_agents.py`)
+5. Planning → `PlanningMixin._plan()` in `planning.py` → produces a `Plan` with DAG via `dag.py`
+6. Validation → `verify_plan` in `verify.py`, `clef_validate.py`
+7. Sandbox execution → `DAGExecutor` in `dag_executor.py` runs DAG nodes via `plan_run.py` (PlanRunMixin._execute_plan)
+8. Repair — failed steps repaired at most 3 attempts (MAX_ATTEMPTS, MAX_PLAN_REPAIRS)
+9. Human approval gate → `ApprovalGate` in `approval.py` before live actions
+10. Live execution
+11. Learn cycle → `learn_cycle.py`, `dag_store.py` persists DAG, skills via `skill_lifecycle.py`
+
+Let me trace the actual flow more carefully from the signatures:
+
+`GoalRunner.__init__` in `loop.py` takes many parameters: client, sandbox, gate, home, memory, conversation_id, plugins, execution_backend, budget, trace, model_verifier, kernel_mode, semantic_router, etc.
+
+`GoalRunner.run(goal, spec, research_report, live_actions)` — this is the main entry.
+
+From `PlanningMixin` — `_plan(goal, failure_context, spec, research_context, skill_full, triage_note)` and `_research_and_replan(plan, goal, spec)`.
+
+`PlanRunMixin._execute_plan(goal, plan)` — executes the plan.
+
+`DAGExecutor(dag, run_node, state, run_id)` — `execute()`, `execute_parallel()`, `resume()`.
+
+`verify_plan(workdir, deliverables, criteria)` in `verify.py`.
+
+`ApprovalGate.ask(kind, title, body)` in `approval.py`.
+
+`DagStore` in `dag_store.py` — `save()`, `learn()` for persisting.
+
+`run_learn_cycle(home, sandbox, governor_check, max_per_day)` in `learn_cycle.py`.
+
+`SkillLifecycle` / `LifecycleStore` in `skill_lifecycle.py` — candidate → validated → trusted.
+
+Let me also look at the plugins flow:
+`preflight_plugin(source_dir)` → `ask_plugin_approval(gate, approve, preflight, context)` → `commit_plugin()` → `PluginRegistry.adopt()`.
+
+`scan_plugin` in `plugin_scan.py` — scans for unsafe patterns.
+
+`skill_import.py`, `skill_test_backend.py`, `plugin_acceptance.py`.
+
+Now let me build the Mermaid flowchart. I need to be careful to only use components that actually exist in the snapshot and only draw connections that are supported.
+
+Let me construct the flow:
+
+```
+User{User provides goal}
+main[main.py]
+GoalRunner[agentic/loop.py — GoalRunner]
+InterviewRunner[agentic/interview.py — InterviewRunner]
+Spec[agentic/spec.py — Spec]
+Researcher[agentic/research.py — Researcher]
+PlanningMixin[agentic/planning.py — PlanningMixin]
+DAG[agentic/dag.py — DAG]
+verify[agentic/verify.py — verify_plan]
+PlanRunMixin[agentic/plan_run.py — PlanRunMixin]
+DAGExecutor[agentic/dag_executor.py — DAGExecutor]
+Sandbox[capabilities/sandbox.py — Sandbox]
+ToolRegistry[capabilities/tools.py — ToolRegistry]
+PluginRegistry[capabilities/plugins.py — PluginRegistry]
+ApprovalGate[interface/approval.py — ApprovalGate]
+DagStore[agentic/dag_store.py — DagStore]
+learn_cycle[agentic/learn_cycle.py — run_learn_cycle]
+skill_lifecycle[capabilities/skill_lifecycle.py — LifecycleStore]
+```
+
+Now let me think about how the flow actually works based on the README:
+
+1. User gives goal → `main.py` → `GoalRunner.run()`
+2. GoalRunner decides mode (Plan default / Ask interview / Execute)
+3. Ask mode → InterviewRunner interviews user → produces Spec (verified)
+4. Research → Researcher does web/YouTube research → ResearchReport
+5. Planning → PlanningMixin._plan() builds DAG (steps, deliverables, criteria)
+6. Plan validation → verify_plan (code verification)
+7. Execute → PlanRunMixin._execute_plan() → DAGExecutor.execute() → runs nodes in Sandbox via ToolRegistry
+8. Repair loop → failed steps repaired, at most 3 attempts (cycle back)
+9. Human approval gate (before live actions) → ApprovalGate.ask() → decision
+10. Live execution (only approved steps)
+11. Verification + rollback on failure
+12. Learn → DagStore.save() persists DAG, run_learn_cycle adapts skills, skill_lifecycle candidate→validated→trusted
+
+Let me also account for:
+- Skill/plugin adoption cycle: plugin_scan (unsafe patterns) → approval gate → commit to PluginRegistry → tools usable
+- Semantic routing via `clef_router.py` / `clef_client.py`
+- Memory recall via `memory.py` / `stores.py`
+
+I need to keep it clean and valid Mermaid. Let me write it with TD direction.
+
+Let me be careful with node naming in Mermaid — use descriptive IDs.
+
+Let me draft the flowchart:
+
+```mermaid
+flowchart TD
+    U(("User states goal")) --> MAIN[src/system/main.py]
+    MAIN --> GR[src/agentic/loop.py — GoalRunner.run]
+    GR --> MODE{Mode?}
+    MODE -- Ask --> INT[src/agentic/interview.py — InterviewRunner]
+    INT --> SPEC[src/agentic/spec.py — Spec]
+    SPEC --> GR
+    MODE -- Plan --> RESRC[src/agentic/research.py — Researcher]
+    RESRC --> GR
+    GR --> PLAN[src/agentic/planning.py — PlanningMixin._plan]
+    PLAN --> DAG[src/agentic/dag.py — DAG]
+    DAG --> VERIFY[src/agentic/verify.py — verify_plan]
+    VERIFY --> EXEC[src/agentic/plan_run.py — PlanRunMixin._execute_plan]
+    EXEC --> DGEX[src/agentic/dag_executor.py — DAGExecutor.execute]
+    DGEX --> SBX[src/capabilities/sandbox.py — Sandbox]
+    SBX --> TOOL[src/capabilities/tools.py — ToolRegistry]
+    TOOL --> RESULT{Step OK?}
+    RESULT -- No (max 3 attempts) --> REPAIR[src/agentic/repair.py]
+    REPAIR --> DGEX
+    RESULT -- Yes --> APPROVE[interface/approval.py — ApprovalGate]
+    APPROVE --> DECIDE{Approved?}
+    DECIDE -- No/Timeout --> ROLLBACK[rollback on failure]
+    DECIDE -- Yes --> LIVE[Live execution]
+    LIVE --> VERIFY2[verify results]
+    VERIFY2 --> STORE[src/agentic/dag_store.py — DagStore.save]
+    STORE --> LEARN[agentic/learn_cycle.py — run_learn_cycle]
+    LEARN --> SKILL[capabilities/skill_lifecycle.py — LifecycleStore]
+    SKILL -- candidate → validated → trusted --> PLAN
+    TOOL -.-> PLG[capabilities/plugins.py — PluginRegistry]
+    PLG --> SCAN[capabilities/plugin_scan.py — scan_plugin]
+    SCAN --> PLGA[capabilities/plugin_acceptance.py adoption gate]
+```
+
+Hmm, wait. I need to be careful about connections I'm inventing. Let me be stricter. The README describes the flow, and the signatures show the components. Let me connect based on what's clearly supported.
+
+Actually, let me reconsider. The repair component is `src/agentic/run_support.py`? No — the repair is likely `capabilities/repair.py`. The README mentions "failed steps are repaired (at most 3 attempts)". `MAX_ATTEMPTS` and `MAX_PLAN_REPAIRS` are in `run_types.py`. The repair file `capabilities/repair.py` exists. So I can include it.
+
+Let me be careful about what connections exist. From the signatures:
+- `GoalRunner.__init__` takes `sandbox`, `gate`, `plugins`, `model_verifier`, `semantic_router`, `researcher`, `deep_researcher`, `governor` (via `_make_governor`), `memory` (via `_make_memory`), `acquisition_governor`, `clef_client`, `run_control`, `router`, etc.
+- `GoalRunner.run(goal, spec, research_report, live_actions)`
+- `GoalRunner._composed_plan(experiences, goal)` — uses experiences
+- `PlanningMixin._plan(goal, failure_context, spec, research_context, skill_full, triage_note)`
+- `PlanningMixin._research_and_replan(plan, goal, spec)` — replanning loop, `MAX_REPLANS`
+- `PlanRunMixin._execute_plan(goal, plan)`
+- `DAGExecutor.execute()` → `execute_parallel()`, `resume()`
+- `verify_plan(workdir, deliverables, criteria)`
+
+These are strong signals about the connections. Let me build the diagram around `GoalRunner.run` as the central orchestrator.
+
+Let me finalize the flowchart. I'll keep node labels to the real component/file. Let me make it clean.
+
+Let me write the prose too — at least 150 words describing the architecture.
+
+Let me write it now. I'll make the diagram reasonably complete but valid.
+
+For the cycles: the repair loop (failed step → repair → back to DAGExecutor) and the replan loop (`_research_and_replan` with MAX_REPLANS), and the skill lifecycle feeding back into planning (trusted skills enter plan prompts).
+
+Let me construct the final Mermaid carefully. I'll use `style` for diamonds maybe, but keep it simple.
+
+Let me ensure valid Mermaid syntax:
+- Node IDs can't start with a digit or contain special chars without quoting. I'll prefix with letters.
+- Use quotes for labels with special characters.
+
+Let me write it.
+
+I'll name nodes clearly. Let me draft final version:
+
+```mermaid
+flowchart TD
+    U(["User states goal"]) --> MAIN["src/system/main.py"]
+    MAIN --> GR["src/agentic/loop.py — GoalRunner.run"]
+    GR --> MODE{"Mode?"}
+    MODE -->|Ask| INT["src/agentic/interview.py — InterviewRunner"]
+    INT --> SPEC["src/agentic/spec.py — Spec (verified sheet)"]
+    SPEC --> GR
+    MODE -->|Plan| RESRC["src/agentic/research.py — Researcher"]
+    RESRC --> GR
+    GR --> PLAN["src/agentic/planning.py — PlanningMixin._plan"]
+    PLAN --> DAG["src/agentic/dag.py — DAG"]
+    DAG --> VERIFY["src/agentic/verify.py — verify_plan"]
+    VERIFY --> EXEC["src/agentic/plan_run.py — PlanRunMixin._execute_plan"]
+    EXEC --> DGEX["src/agentic/dag_executor.py — DAGExecutor.execute"]
+    DGEX -->|parallel workers| SBX["src/capabilities/sandbox.py — Sandbox"]
+    SBX --> TOOL["src/capabilities/tools.py — ToolRegistry.call"]
+    TOOL --> RESULT{"Step OK?"}
+    RESULT -->|No, retry (max 3)| REPAIR["src/capabilities/repair.py"]
+    REPAIR --> DGEX
+    RESULT -->|Yes| APPROVE["interface/approval.py — ApprovalGate.ask"]
+    APPROVE --> DECIDE{"Approved?"}
+    DECIDE -->|No / timeout (fail closed)| ROLLBACK["rollback on failure"]
+    DECIDE -->|Yes| LIVE["live execution"]
+    LIVE --> VERIFY2["verify results"]
+    VERIFY2 --> STORE["src/agentic/dag_store.py — DagStore.save"]
+    STORE --> LEARN["src/agentic/learn_cycle.py — run_learn_cycle"]
+    LEARN --> SKILL["src/capabilities/skill_lifecycle.py — LifecycleStore"]
+    SKILL -->|"trusted skill"| PLAN
+    TOOL -.-> PLG["src/capabilities/plugins.py — PluginRegistry"]
+    PLG --> SCAN["src/capabilities/plugin_scan.py — scan_plugin"]
+    SCAN -->|unsafe patterns blocked| PLGA["src/capabilities/plugin_acceptance.py adoption gate"]
+    DGEX -->|resume/checkpoint| CKPT["src/agentic/dag_executor.py — checkpoint"]
+```
+
+Hmm, the checkpoint node referencing the same file as DGEX is a bit redundant. Let me simplify — I'll note checkpoints in the prose instead. Actually the `dag_executor.py` has checkpoint methods `_set_checkpoint`/`_get_checkpoint`. I can mention that in prose. Let me drop the redundant node to avoid confusion, or keep it but label clearly. I'll keep the diagram focused.
+
+Actually, let me reconsider whether `plugin_scan` is part of the goal-execution flow. The plugin adoption is a lifecycle that feeds into capabilities. The README mentions "drafting, sandbox-testing, and adopting tools and skills... scanned for unsafe patterns, and adopted only on human approval". This is part of capability growth, which feeds back into the loop. I'll include it as asub-branch connected to the ToolRegistry/PluginRegistry, since `plugins.py` imports `plugin_scan` and `plugin_acceptance`. That's supported by the snapshot (the signatures show these imports).
+
+Let me finalize. I'll produce only the Markdown content.
+
+Let me write the prose (150+ words). I'll describe:
+- Entry point and the GoalRunner orchestrating the loop
+- Mode selection (Ask interview → Spec, Plan with research, Execute)
+- DAG-based planning (steps, deliverables, acceptance criteria, dependencies)
+- Sandbox verification loop (DAGExecutor, Sandbox, ToolRegistry, repair with at most 3 attempts)
+- Human approval gate (fail-closed on timeout) before live actions
+- Live execution + verification + rollback
+- Learning (DagStore persistence, learn_cycle, skill lifecycle candidate→validated→trusted)
+- Plugin adoption cycle (scan → approval → adopt)
+
+Let me write it all now. I need at least 150 words outside the diagram.
+
+Let me make sure I don't reference other systems (AuRoRA, CNC, TIC, HRM). I won't.
+
+Let me write the final output.

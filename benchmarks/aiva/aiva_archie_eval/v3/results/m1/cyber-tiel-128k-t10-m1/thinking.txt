@@ -1,0 +1,299 @@
+
+Let me analyze this carefully. I need to write an ARCHITECTURE.md documenting Aidon's goal-execution architecture based on the provided snapshot of the README and 24 flow-critical files.
+
+Let me first understand what I have in the snapshot:
+
+**README** — describes Aidon's purpose, modes (Plan, Ask, Execute), and the 7-step flow:
+1. Choose a mode
+2. Research and recall
+3. Plan (DAG)
+4. Sandbox (verify by code, repair)
+5. Approve (you)
+6. Live (verify, rollback)
+7. Learn
+
+The key sentence: "Aidon will..." lists those 7 steps.
+
+**24 flow-critical files** (signatures only):
+
+1. `src/system/main.py` — CLI entry point. `def main(argv)`. Imports Config, build_parser, run_webui, GoalRunner, format_run_stats, FakeClient, Sandbox, _goal_extra_tools, runtime helpers.
+
+2.`src/system/model_client.py` — Model client abstraction: ModelClient, FakeClient, HttpModelClient, NativeModelClient, MetaModelAPIClient. Has `chat`, `chat_stream`, `chat_response`.
+
+3. `src/system/config.py` — Config loading.
+
+4. `src/system/runtime.py` — Runtime construction. `make_deep_researcher`, `_make_governor`, `_make_memory`, `_LazyMemory`, etc.
+
+5. `src/agentic/loop.py` — **THE GOAL LOOP**: "Goal loop: plan, execute in sandbox, verify, approve, learn." Class `GoalRunner` with `run(self, goal, spec, research_report, live_actions)`. Uses ApprovalGate, ModelClient, Sandbox, ToolRegistry, verify_plan, various mixins.
+
+6. `src/agentic/interview.py` — InterviewRunner: interview to verified spec.
+
+7. `src/agentic/spec.py` — Spec model and parsing.
+
+8. `src/agentic/research.py` — Researcher: real research with facts and sources.
+
+9. `src/agentic/planning.py` — PlanningMixin: `_plan`, `_research_and_replan`, construction and research replanning.
+
+10. `src/agentic/dag.py` — DAG: adaptive DAG. DAGNode, DAG.
+
+11. `src/agentic/adapt.py` — Adapt a saved workflow to a new goal.
+
+12. `src/agentic/dag_executor.py` — DAGExecutor with crash-resume checkpoints. `execute`, `execute_parallel`, `resume`.
+
+13. `src/agentic/plan_run.py` — PlanRunMixin: `_execute_plan`. Plan-wide validation, repair, execution coordinator.
+
+14. `src/agentic/verify.py` — Verifier: evidence not assertion. verify_plan.
+
+15. `src/agentic/dag_store.py` — DAG library, file-based. DagStore.
+
+16. `src/agentic/learn_cycle.py` — Idle self-improvement cycle over skill library.
+
+17. `src/agentic/governor.py` — Governor: file-based caps, fail closed.
+
+18. `src/memory/memory.py` — Memory and knowledge framework.
+
+19. `src/memory/stores.py` — Memory point models, hybrid ranking, vector-store adapters.
+
+20. `src/capabilities/sandbox.py` — Sandbox class.
+
+21. `src/capabilities/tools.py` — ToolRegistry, Tool, ToolResult. "the only tools the loop executes directly."
+
+22. `src/capabilities/plugins.py` — Tool, skill, plugin system. PluginRegistry, Preflight, commit_plugin.
+
+23. `src/capabilities/skill_lifecycle.py` — Skill and plugin lifecycle, plus a governor.
+
+24. `src/interface/approval.py` — ApprovalGate: "the human decides before any live action." ApprovalGate.ask, Decision.
+
+Now, let me build the goal-execution flow from these.
+
+The core is `GoalRunner` in `loop.py`. Let me trace the flow:
+
+1. **Start / Entry point**: `main(argv)` in `main.py` constructs the runtime helpers (via `runtime.py`), then runs `GoalRunner.run(...)`.
+
+Actually, let me think about how these fit together. `loop.py` imports from main.py. The `run` method is `def run(self, goal, spec, research_report, live_actions)`.
+
+The flow described in README:
+1. Choose a mode → this is the Modes phase. The interview/RUN modes are Ask, Plan, Execute. InterviewRunner handles the Ask-mode guided interview to produce a verified spec.
+2. Research and recall → Researcher + memory recall
+3. Plan → Planner / PlanningMixin produces a DAG
+4. Sandbox → Sandbox + executor + verify + repair (max 3 attempts)
+5. Approve → ApprovalGate (human decision)
+6. Live → execution
+7. Learn → learn_cycle, dag_store
+
+Now, I need to be careful. The task says: "No invented components, no invented connections. If a connection is not in the snapshot, do not draw it or describe it."
+
+So I need to infer connections from the imports and signatures. Let me trace dependencies carefully.
+
+Let me trace the imports:
+
+**main.py imports:**
+- Config
+- build_parser (cli_parser)
+- run_webui (cli_webui)
+- GoalRunner, format_run_stats (agentic.loop)
+- FakeClient (model_client)
+- Sandbox (capabilities.sandbox)
+- _goal_extra_tools (goal_tools)
+- runtime helpers (runtime)
+
+So main.py constructs GoalRunner with client (fake or real), sandbox, gate, etc., then calls run.
+
+**loop.py (GoalRunner) imports:**
+- ApprovalGate, Decision (interface.approval)
+- Message, ModelClient (system.model_client)
+- Sandbox (capabilities.sandbox)
+- ToolRegistry (capabilities.tools)
+- verify_plan (verify)
+- CapabilityInterviewMixin (capability_interview)
+- PlanExecutionMixin (plan_execution)
+- PlanRunMixin (plan_run)
+- ToolDispatchMixin (tool_dispatch)
+- RunFinalizationMixin (run_finalization)
+- RunSupportMixin (run_support)
+- PlanningMixin (planning)
+- ElapsedTimer (elapsed)
+- run_types stuff (run_types)
+- run_react(client, messages, tools) — there's a `run_react` function too
+
+So GoalRunner has: client, sandbox, gate, home, memory, and uses PlanningMixin, PlanRunMixin, PlanExecutionMixin, ToolDispatchMixin, RunFinalizationMixin, RunSupportMixin, CapabilityInterviewMixin.
+
+The `run(self, goal, spec, research_report, live_actions)` method.
+
+**planning.py (PlanningMixin):**
+- imports: Message (model_client), `_resolve_count` (run_types)
+- methods: `_fallback_image_edit_plan`, `_memory_query_variants`, `_memory_context`, `_plan`, `_research_and_replan`, `_failure_lessons_note`
+
+So the plan method `_plan(goal, failure_context, spec, research_context, skill_full, triage_note)` — this is where plan construction happens.
+
+**verify.py:**
+- verify_plan(workdir, deliverables, criteria), and many criterion functions.
+
+**plan_run.py (PlanRunMixin):**
+- imports: Decision (interface.approval), budget_* criteria, requested_* criteria, verify_plan (verify), run_types
+- `_execute_plan(goal, plan)` — the plan-wide execution coordinator
+
+This likely contains the attempt loop (MAX_ATTEMPTS).
+
+**dag.py (DAG):**
+- DAG, DAGNode construction, validate, topological_order, to_plan_steps, adapt_dag, compose_dags, combine_dags.
+
+**dag_executor.py (DAGExecutor):**
+- `__init__(self, dag, run_node, state, run_id)`, execute, execute_parallel, resume, checkpoints.
+
+**adapt.py:**
+- adapt_experience, adapt_tools_skills, instantiate_template, etc.
+
+**dag_store.py (DagStore):**
+- learn, save, get, list_dags — the DAG library.
+
+**learn_cycle.py:**
+- run_learn_cycle(home, sandbox, governor_check, max_per_day)
+
+**governor.py (Governor):**
+- check, record — file-based caps.
+
+**memory.py (Memory):**
+- remember, recall, recall_both, record_episodic — memory/knowledge.
+
+**research.py (Researcher):**
+- research, fetch — research with sources.
+
+**interview.py (InterviewRunner):**
+- start_from_message, load_attached_spec — interview to spec.
+
+**spec.py (Spec):**
+- verified spec model.
+
+**approval.py (ApprovalGate):**
+- ask, Decision — human decides before live action.
+
+**sandbox.py (Sandbox):**
+- run — isolated execution.
+
+**tools.py (ToolRegistry):**
+- call — "the only tools the loop executes directly."
+
+**plugins.py (PluginRegistry):**
+- adopt, call, load_all, commit_plugin — plugin/system.
+
+**skill_lifecycle.py (LifecycleStore):**
+- state, record_success/failure/learn, governor_check.
+
+Now let me construct the architecture narrative.
+
+Goal-execution flow:
+
+1. **Entry / Runtime setup**: `main(argv)` in `main.py` builds the parser, constructs runtime components (config, model client, governor, memory lazy, sandbox, researcher, extra tools) via runtime.py helpers. It wires GoalRunner with a client (real ModelClient or FakeClient), a Sandbox, an ApprovalGate, home, memory, etc.
+
+2. **Phase selection (Mode)**: The user provides a goal. Aidon chooses a mode:
+   - Ask mode → InterviewRunner interviews the user to build a verified Spec (via spec.py).
+   - Attach a spec sheet.
+   - Plan mode (default).
+   - Execute mode.
+   
+   This is a decision branch.
+
+3. **Research and recall**: 
+   - `Researcher.research(...)` uses web search / YouTube sources.
+   - `Memory` recall (recall_both, remember) over past episodes/knowledge.
+   
+4. **Plan construction**:
+   - `PlanningMixin._plan(...)` constructs a DAG (dag.py DAGNode, DAG). Uses research context, memory context, failure lessons.
+   - Recall/adapt: adapt_dag / adapt_experience (adapt.py) adapts past workflows; compose_dags.
+   - If research is insufficient, `_research_and_replan` loops back.
+
+5. **Plan validation**:
+   - `verify_plan(...)` (verify.py) — evidence-based verification of deliverables/acceptance criteria.
+
+6. **Execution**:
+   - `_execute_plan` (plan_run.py) coordinates execution via DAGExecutor (dag_executor.py) which runs nodes in topological order (dag.py topological_order) with checkpoint/resume.
+   - Execution runs in Sandbox (sandbox.py). Tools come from ToolRegistry (tools.py). Plugins from PluginRegistry (plugins.py), skills from skill_lifecycle.
+   - Verify by code after each step; repair failed steps, at most MAX_ATTEMPTS (3).
+   - This creates a loop: execute → verify → repair (retry) → execute.
+
+7. **Approval (human in loop)**:
+   - Before live actions, `ApprovalGate.ask(...)` (approval.py) presents a decision card to the user. Fail-closed on timeout.
+   - Decision (approve/reject) gates live execution.
+
+8. **Live**:
+   - Only approved actions execute; verify; rollback on failure.
+
+9. **Learn**:
+   - On success, persist the DAG (dag_store.py DagStore.learn/save), record success to skill lifecycle, learn_cycle (learn_cycle.py) runs idle self-improvement.
+   - Memory records episodic experiences.
+   - Governor caps calls/tokens.
+
+Now, where do the approval and live fit relative to sandbox/execution? The README says phases in order:
+4. Sandbox (sandbox, verify by code, repair)
+5. Approve (you) — one decision card before any live action
+6. Live (execute only what was approved, verify, rollback)
+
+So the structure is: phantom/sandbox verification happens in sandbox, then a single approval gate before live actions, then live execution.
+
+Hmm, but the flow has both "sandbox" and "live" as distinct execution backends. The sandbox backend is where actions are tested/verified, and the live backend is where approved actions go live.
+
+Let me think about how to represent this. The DAGExecutor runs in the sandbox (testing/verification), then ApprovalGate decides, then live execution.
+
+Actually, let me be careful not to over-invent. The readability: I should describe the architecture accurately based on what's there.
+
+Let me reconsider the "live" vs "sandbox". The Sandbox class has a `backend` param. The README says "execute in Modal Sandbox, Docker, subprocess, or on a VM over SSH". So there are execution backends. The demo/test runs in a sandbox backend, and "live" would be another backend.
+
+But the snapshot signatures don't clearly separate sandbox execution from live execution as two executors. The DAGExecutor has an `run_node` callback. So both sandbox and live go through DAGExecutor with different run_node implementations presumably.
+
+Let me be measured. I'll describe:
+- DAGExecutor executes the DAG (in a sandbox backend) with checkpoints for crash-resume.
+- After sandbox verification, the ApprovalGate asks the human.
+- Approved live actions execute (again through the executor path, a live backend).
+
+Actually, since I can't be 100% sure of the exact wiring of "live", let me describe it based on the README's clear 7-step description and the component signatures, being careful about domains.
+
+Let me re-read the constraint: "No invented components, no invented connections. If a connection is not in the snapshot, do not draw it or describe it."
+
+So the connections I draw must be supported by imports/signatures OR clearly by the README's stated flow (which is documentation of the system, arguably fair game since it's the README of Aidon itself, not "another system"). The README is Aidon's own doc describing Aidon's flow. So the 7-step flow is fine to use. The connections between components should be supported by imports where possible.
+
+Let me now list which connections are supported:
+
+**Confirmed by imports/callable signatures:**
+
+- `main.main(argv)` → constructs GoalRunner (loop) with client, sandbox, gate... → calls `GoalRunner.run(goal, spec, research_report, live_actions)`. (main.py imports GoalRunner, runs it) ✓
+- GoalRunner uses ModelClient (chat/chat_response) — loop imports ModelClient, Message. ✓
+- GoalRunner uses Sandbox — loop imports Sandbox. ✓
+- GoalRunner uses ApprovalGate — loop imports ApprovalGate, Decision. ✓
+- GoalRunner applies PlanningMixin._plan to build DAG. planning._plan. ✓ (GoalRunner inherits PlanningMixin)
+- DAG built via dag.py (DAG, DAGNode). planning.plan likely constructs DAG. Hmm, planning.py doesn't import dag. But DAG construction... Let me check. planning.py only imports Message and _resolve_count. So plan construction in planning.py doesn't directly import DAG. Interesting. But dag.py imports from adapt.py (route_executor etc.) Actually dag.py: `from adapt import _replace_in_args, _replace_word, _word_map, distinctive_words`. So dag.py depends on adapt.py.
+
+Hmm wait, the driver of DAG construction — planning._plan returns a Plan (run_types.Plan). The DAG itself (dag.py) is constructed via DAG(nodes). Where? Maybe in plan_run or dag_executor. Let me not overstate.
+
+Let me trace DAG usage:
+- dag.py: DAG, DAGNode, adapt_dag(experience, new_goal, client), compose_dags(dags), combine_dags, to_plan_steps, topological_order, validate.
+- dag_store.py: `from dag import DAG, DAGNode`. DagStore.save(goal, nodes,...), learn.
+- dag_executor.py: DAGExecutor(dag, run_node, state, run_id) — dag is passed in.
+- adapt.py: adapt_experience(experience, new_goal, client).
+- planning.py: _plan constructs a Plan.
+- adapt: adapt_dag takes client → likely calls the model.
+
+So DAG object (dag.py) is used by dag_executor (dag passed in), dag_store (DAGNode/str), and dag.py itself depends on adapt.py for adaptation.
+
+For the flow:
+- Plan construction produces a Plan (run_types.Plan). 
+- The DAG (dag.py) models steps with dependencies — used to execute in DAGExecutor and to persist in DagStore.
+
+Since planning.py builds a Plan but doesn't import DAG, and dag.py is the DAG modeling — I'm fairly confident the DAG is built and used in execution/persistence. I'll describe the DAG (dag.py) as the plan representation and executor consumes it. The DAGExecutor needs a dag, so something passes it. I'll be moderate and say the DAG models the workflow as a dependency graph consumed by the DAGExecutor (dag_executor.py) and stored in DaStore (dag_store.py).
+
+Actually, to be safe about connections, I'll describe DAG as the DAG representation used by the executor and store, since dag.py → dag_store.py (import) and dag.py → adapt.py (import) are confirmed, and DAGExecutor takes a dag. But DAGExecutor doesn't import dag — it takes dag as a constructor arg. That's a runtime dependency, fine to draw.
+
+Similarly daStore is used in learn_cycle? Not directly. Let me check. dag_store.learns — DagStore.learn, save. learn_cycle imports? `learn_cycle.py`: only `import re`. No imports shown. So learn_cycle doesn't import dag_store. Hmm.
+
+Let me reconsider what learn does:
+- On success, DAG persisted. How? Maybe after run, GoalRunner calls dag_store or memory.record. The DAG library DagStore.learn(goal, nodes) is for the WebUI editor + persisting. Memory records episodic.
+
+Since signatures don't show GoalRunner → DagStore directly, I'll describe learning as: successful runs persist the DAG (dag_store) and record success to the skill library lifecycle (skill_lifecycle), and run_learn_cycle performs idle self-improvement over the skill library. I'll connect learn_cycle to skill_lifecycle via README ("idle self-improvement cycle over the skill library") and the governor check param. Actually learn_cycle imports nothing but takes governor_check — I'll describe it loosely as part of learn, consuming governor caps.
+
+Let me be measured on the learn connections. The snapshot shows:
+- learn_cycle.run_learn_cycle(home, sandbox, governor_check, max_per_day) — self-improvement cycle over the skill library.
+- DagStore.learn/save — persist DAG.
+- skill_lifecycle.lifecycleStore — state tracking.
+- memory.record (episodic) — memory.
+
+I'll describe

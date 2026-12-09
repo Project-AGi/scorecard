@@ -1,0 +1,213 @@
+
+The user wants me to write a research paper (PAPER.md) about Aidon based on a pinned snapshot of the codebase. I need to read the snapshot (README, src/ layout, and signatures of flow-critical files) and write ONE Markdown file following the required structure.
+
+Let me analyze the snapshot carefully.
+
+**What Aidon is:**
+- An autonomous AI agent for safe, verifiable goal execution
+- Built for the Meta Global AI Developer Hackathon (October 26 – November 4, 2026)
+- Experimental status
+- Python 3.12+, Ubuntu 22.04, NVIDIA accelerated
+- Uses Modal/Docker sandbox, SQLite + FAISS → Qdrant memory
+
+**Key capabilities (four):**
+1. Human Natural Language and Interview as source input — understands goals in plain natural language, can interview the user to fill missing details, plan mode default, ask mode for guided interview producing verified spec, chat/WhatsApp/Slack/CLI
+2. Grows its own capabilities with tools/skills creation — drafting, sandbox-testing, adopting tools and skills, tool plugin = directory with manifest and module files, tested in sandbox first, scanned for unsafe patterns, adopted only on human approval, skills follow candidate → validated → trusted lifecycle, only trusted skills enter plan prompts
+3. Keeps a human in the loop for decision — every consequential action passes through human review and approval before live, verification and rollback on failure, nothing unproven goes live, work runs in sandbox first, verified by code, only failed steps repaired (at most 3 attempts), approval card fails closed on timeout, approvals via approve/reject on WhatsApp or Slack
+4. DAG graph generation of workflows after successful runs — plans as DAGs with dependencies, deliverables, acceptance criteria, eligible successful workflows saved and recalled/adapted to similar goals
+
+**Models:**
+- Muse Spark Open (from Baseten API) — reasoning engine: goal understanding, interviewing, plan and DAG construction, recalling/adapting past workflows, repairing failed steps, verifying results
+- Muse Image 1.0 — generates/edits images and diagrams
+- Muse Voice Transcribe — speech-to-text
+- Llama 3.2 via local Ollama — front-end chat
+- Supporting: Clef 9B decision model (Modal), EmbeddingGemma 2, Samsung (SAM), Fish Audio TTS
+- Sandbox: Modal, Bubblewrap, Docker, VM over SSH
+- Search: Tavily or SearXNG, YouTube Data API, Gmail, Slack, Playwright MCP
+
+**Architecture / flow:**
+The README gives a clear 7-step flow:
+1. Choose a mode — Plan mode default, Ask mode guided interview → verified spec, or attached spec sheet, or Execute mode
+2. Research and recall — web search and YouTube, hybrid recall over past episodes and knowledge, facts only if source excerpt contains them
+3. Plan — steps, deliverables, criteria, as a DAG
+4. Sandbox — execute in Modal Sandbox, Docker, subprocess, or VM over SSH, verify by code (optional model second opinion off by default), repair only failed steps, at most 3 attempts
+5. Approve (you) — one decision card before any live action, fail-closed on timeout
+6. Live — execute only what was approved, verify, rollback on failure
+7. Learn — persist DAG and new skills, next similar goal reuses and adapts
+
+Let me look at the flow-critical file signatures to describe the method accurately.
+
+**src/system/main.py** — CLI entry point `main(argv)`. Imports: Config, build_parser, run_webui, GoalRunner/format_run_stats, FakeClient, Sandbox, _goal_extra_tools, runtime helpers.
+
+**src/system/model_client.py** — Model client: one interface, any model behind it. ModelClient with chat, chat_stream, chat_response. FakeClient for testing. HttpModelClient, NativeModelClient, MetaModelAPIClient. Message, ToolCall, ChatResponse classes.
+
+**src/system/config.py** — Config loaded from environment and .env. Config class with load, workdir, library_dir, ingest_path, ensure_home.
+
+**src/system/runtime.py** — Runtime construction helpers. Makes deep researcher, governor, memory, web researcher, checks network, runs workspace/sandbox.
+
+**src/agentic/loop.py** — Goal loop: plan, execute in sandbox, verify, approve, learn. GoalRunner class with many constructor params. run() method. Mixins: CapabilityInterviewMixin, PlanExecutionMixin, PlanRunMixin, ToolDispatchMixin, RunFinalizationMixin, RunSupportMixin, PlanningMixin. run_react function.
+
+**src/agentic/interview.py** — Interview to verified spec, in chat. InterviewRunner. start_from_message, load_attached_spec, _prefill.
+
+**src/agentic/spec.py** — Verified goal specification model and Markdown sheet parsing. Spec class with to_dict, from_dict, verify, spec_sheet, spec_sheet_md. parse_spec_sheet.
+
+**src/agentic/research.py** — Real research: facts with sources. Researcher class with fetch, research. Source, ResearchReport. Uses allowlist, grants, parallel_tools.
+
+**src/agentic/planning.py** — Plan construction and research replanning. PlanningMixin with _plan, _research_and_replan, _failure_lessons_note.
+
+**src/agentic/dag.py** — Adaptive DAG. DAG, DAGNode classes. adapt_dag, compose_dags, combine_dags.
+
+**src/agentic/dag_executor.py** — DAG executor with crash-resume checkpoints. DAGExecutor with execute, execute_parallel, resume.
+
+**src/agentic/plan_run.py** — Plan-wide validation, repair, and execution coordinator. PlanRunMixin with _execute_plan.
+
+**src/agentic/verify.py** — Verifier: evidence not assertion. verify_plan, check_criterion, budget_currency_criteria, etc.
+
+**src/agentic/dag_store.py** — DAG library, file-based. DagStore with list_dags, get, save, learn, delete.
+
+**src/agentic/learn_cycle.py** — Idle self-improvement cycle over skill library. run_learn_cycle.
+
+**src/agentic/governor.py** — Governor, file-based caps, fail closed. Governor with check, record.
+
+**src/memory/memory.py** — Memory and knowledge framework. Memory class with record, recall, recall_both, promote_to_ltm, etc.
+
+**src/memory/stores.py** — Memory point models, hybrid ranking, vector-store adapters. SQLiteFaissStore, QdrantStore, InMemoryStore, SQLiteStore.
+
+**src/capabilities/sandbox.py** — Sandbox: run command in isolated workdir. Sandbox class with run, isolated, _apply_resource_limits, _bwrap_argv.
+
+**src/capabilities/tools.py** — Sandbox tools: the only tools the loop executes directly. Tool, ToolRegistry.
+
+**src/capabilities/plugins.py** — Tool, skill, plugin system. Preflight, ask_plugin_approval, commit_plugin, PluginRegistry with adopt, call, context_for.
+
+**src/capabilities/skill_lifecycle.py** — Skill and plugin lifecycle, plus governor. LifecycleStore with state, record_success, record_failure, record_learn, governor_check.
+
+**src/interface/approval.py** — Approval gate: human decides before any live action. ApprovalGate with ask, Decision.
+
+Now let me think about the method/architecture flow in order, grounded in the snapshot:
+
+The GoalRunner (src/agentic/loop.py) is the orchestrator. Its constructor takes: client, sandbox, gate (approval), home, memory, conversation_id, plugins, execution_backend, budget, trace, model_verifier, kernel_mode, semantic_router, run_id, run_control, researcher, extra_tools, router, versioned_writes, network_available, guidance, image_paths, force_web, stream_callback, conversation_context, route_callback, trace_callback, allowed_side_effect_tools, gate_context, think_max, research_mode, deep_researcher, deadline_seconds, mode, question_ask, conversation_key, resume_plan, clef_client, acquisition_governor, resume_interview, conversation_thread_id.
+
+The run() method: `run(self, goal, spec, research_report, live_actions)`.
+
+So the flow:
+1. **Input / mode selection** — user gives goal in natural language via WebUI, WhatsApp, Slack, or CLI. Modes: Plan (default), Ask (guided interview producing verified spec), or Execute. An attached spec sheet can also provide requirements.
+2. **Interview (optional / Ask mode)** — InterviewRunner produces a Spec via start_from_message, load_attached_spec; Spec.verify() validates.
+3. **Research and recall** — Researcher.fetch / Researcher.research over allowed URLs, web + YouTube; memory.recall / recall_both over episodes and knowledge; facts only if source excerpt contains them.
+4. **Plan** — PlanningMixin._plan produces a Plan; DAG construction; DAG.validate/validate_strict. DAG as DAGNode list with dependencies, deliverables, acceptance criteria.
+5. **Adapt from experience** — adapt_dag / compose_dags / combine_dags adapt saved workflows to new goal.
+6. **Sandbox execution** — Sandbox.run in isolated workdir (Bubblewrap, Docker, subprocess, SSH, Modal). ToolRegistry for tools. DAGExecutor.execute with checkpoints. Verify by code (verify.py) with optional model verifier (off by default). Repair only failed steps, MAX_ATTEMPTS=3.
+7. **Approval** — ApprovalGate.ask before live actions, Decision, fail-closed on timeout.
+8. **Live execution** — only approved actions, verify, rollback on failure.
+9. **Learn** — DAG persisted via DagStore.learn, skills adopted via PluginRegistry.adopt, learn_cycle for idle self-improvement. Governor caps.
+
+Let me describe the honest evaluation and limitations based on the snapshot:
+
+**Evaluation (honest, no invented numbers):**
+- Aidon can take a goal in natural language and execute it through a sandboxed, verified pipeline.
+- It supports multiple input channels (chat, WhatsApp, Slack, CLI).
+- It can interview to produce a verified spec, or use an attached spec sheet.
+- It researches using web search and YouTube with sources.
+- It plans as a DAG with dependencies, deliverables, and acceptance criteria.
+- It executes in sandboxes (Modal, Docker, subprocess, SSH, Bubblewrap).
+- It verifies results by code, with an optional (default-off) model second opinion.
+- It repairs only failed steps, at most 3 attempts.
+- It gates live actions behind a human approval card that fails closed on timeout.
+- It rolls back on failure.
+- It learns by persisting DAGs and adopting tools/skills.
+- Memory uses SQLite + FAISS or Qdrant with EmbeddingGemma 2.
+- Skills follow candidate → validated → trusted lifecycle.
+- Tools/plugins are scanned for unsafe patterns and adopted only on human approval.
+- The governor enforces file-based caps, fail-closed.
+- It can recall and adapt past workflows to similar goals.
+
+No benchmark numbers, accuracy, or speed claims — the README explicitly says it's experimental, built in a 10-day hackathon, not all planned capabilities implemented, demo video "coming soon."
+
+**Limitations (grounded in snapshot):**
+- Experimental, built during a 10-day hackathon.
+- Not all planned agentic capabilities implemented.
+- The autonomous loop's model verifier is off by default; the human approval is the main gate.
+- Some capabilities are described as "ideas only" in the roadmap (procedural 3D game-asset generation, dedicated live toolset, stronger sandbox backend, deterministic plan validation, biological simulation layer) — not in repo.
+- Memory backend selection: automatic, but requires configuration.
+- Single-user, no central Aidon-hosted service; runs on own computer/server.
+- The demo video is "coming soon," so no public evaluation artifacts.
+- Some features require their own credentials/integrations.
+- The autonomous repair loop is capped at 3 attempts.
+
+Now, the "Related work" section should be honest and general, not invent citations. I'll talk about autonomous agents, agentic LLM systems, tool-using agents, sandboxed execution, human-in-the-loop, memory-RAG, workflow planning — but frame them generally without fake citations. I should not invent real paper citations. I can mention general concepts but be careful. The instruction says "keep it honest and general, do not invent citations to real papers." So I can describe the space generally but avoid citing specific real papers with fake years/authors.
+
+Actually, I should be careful. I can mention general research directions (LLM agents, tool-augmented agents, RAG, sandboxed code execution, human-in-the-loop control, workflow/DAG planning, skill acquisition) as general areas without citing specific papers. I'll avoid inventing author names and DOIs.
+
+**References** should be descriptive references to the snapshot and its documents (README, TREE, STRUCTURE, the Aidon repository). I'll reference:
+- The Aidon README (github.com/OppaAI/Aidon)
+- The source tree (TREE)
+- The core structure snapshot (STRUCTURE)
+- The Aidon repository
+
+Note the prompt mentions README, TREE, STRUCTURE as documents. The snapshot I got includes README content, the source tree, and the core structure signatures. So I'll reference these three as the snapshot documents plus the repo.
+
+Let me now write the paper. I need to return ONLY the Markdown file contents, no markdown fences, no commentary. So I should not wrap in ``` ... ```. Just the raw markdown.
+
+Let me be careful about the title. Something like "Aidon: An Autonomous Agent for Safe, Verifiable Goal Execution".
+
+Let me write the abstract (100-300 words).
+
+Abstract:
+Aidon is an experimental autonomous AI agent that takes a user's goal in natural language and carries it to completion through a sandboxed, verifiable, and human-governed pipeline. Built during a 10-day hackathon, Aidon lets a person describe a goal through chat, a messaging platform (WhatsApp or Slack), or the command line; the agent then researches the goal, plans a workflow as a directed acyclic graph (DAG) of steps with dependencies, deliverables, and acceptance criteria, executes work inside an isolated sandbox, verifies results by code, and — before any consequential live action — presents a single human approval card that fails closed on timeout. Its design centers on four ideas: (1) natural language and an optional guided interview as the source of a verified goal specification; (2) self-created and human-approved tools and skills that grow the agent's capabilities; (3) a strict human-in-the-loop decision gate so autonomy never outruns consent; and (4) DAG-based planning with memory so past workflows are recalled and adapted to new goals rather than replayed. Execution runs in sandboxes (Modal, Docker, Bubblewrap, subprocess, or SSH), results are verified by code with an optional default-off model second opinion, only failed steps are repaired (at most three attempts), and successful plans and adopted skills are persisted for reuse. Memory is a hybrid SQLite + FAISS or Qdrant store with EmbeddingGemma 2 embeddings. The whole system runs on the user's own machine with no central Aidon-hosted service. This paper describes the architecture, the goal-execution pipeline, and the safety and learning mechanisms, and discusses what the current snapshot can and cannot do.
+
+That's about 250 words. Good.
+
+Introduction: problem and contributions.
+
+The problem: many people want to use AI for complex tasks but don't know how to prompt or guide the agent. Aidon lets non-technical users drive an autonomous agent by talking. Contributions:
+- Natural-language and interview-driven verified spec
+- DAG planning with deliverables/criteria
+- Sandboxed, code-verified execution with limited repair
+- Human approval gate, fail-closed
+- Self-creation of tools/skills with governance
+- Memory-based recall and adaptation of workflows
+- Runs locally, no central service
+
+Related work: general.
+
+Method/Architecture: the full pipeline in order.
+
+Let me write this carefully, grounding each step in the actual files.
+
+Let me structure the method section with the steps:
+
+1. Entry and configuration — Config from env/.env, runtime construction, ModelClient (one interface, any model), main.py CLI / WebUI.
+2. Goal intake and mode selection — Plan default, Ask interview, Execute.
+3. Interview to verified spec — InterviewRunner, Spec, verify.
+4. Research and recall — Researcher (web + YouTube), memory.recall/recall_both, facts only from excerpts.
+5. Planning as a DAG — PlanningMixin, DAG/DAGNode, validate/validate_strict, adapt from experience.
+6. Sandbox execution and verification — Sandbox, ToolRegistry, DAGExecutor with checkpoints, verify.py code verification, optional model verifier, repair (3 attempts).
+7. Human approval — ApprovalGate, Decision, fail-closed timeout.
+8. Live execution and rollback — only approved actions.
+9. Learning and persistence — DagStore.learn, PluginRegistry.adopt, learn_cycle, governor caps.
+
+Let me describe models used: Muse Spark Open as reasoning engine, Muse Image 1.0 for images, Muse Voice Transcribe for STT, Llama 3.2 via Ollama for front-end chat, Clef 9B for decision routing, EmbeddingGemma 2 for embeddings, SAM for segmentation, Fish Audio for TTS.
+
+Now, I want to make sure I don't overstate. The signatures give me a lot to work with. Let me be precise about what each module does based on names and signatures.
+
+For the method, I'll describe the GoalRunner as the orchestrator that ties these together.
+
+Let me write the Evaluation section honestly. I'll describe what it can do based on the snapshot capabilities, and explicitly say there are no benchmark numbers, accuracy, or speed claims in the snapshot. I'll note the experimental status.
+
+Let me write Limitations grounded in snapshot:
+- Experimental, hackathon-built (Oct 26 – Nov 4, 2026)
+- Not all planned capabilities implemented
+- Roadmap items not in repo (procedural 3D assets, dedicated live toolset, stronger sandbox backend, deterministic plan validation, biological simulation layer)
+- Model verifier off by default; human approval is primary gate
+- Default tools limited; extra tools need credentials
+- Sandbox toolset the loop executes directly is small (per tools.py comment "the only tools the loop executes directly")
+- Single user, no central service
+- Memory backend needs configuration; auto-selection but requires setup
+- Demonstration is a deck + "coming soon" YouTube video; no public evaluation artifacts
+- Repair capped at 3 attempts
+- Approval fails closed on timeout (this is a safety feature but also a limitation in that timeouts block)
+
+Conclusion: short summary.
+
+References: descriptive.
+
+Let me also double-check: the prompt says "Do not describe any other system (no AuRoRA, CNC, TIC, HRM — those are separate systems, not part of Aidon

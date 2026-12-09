@@ -1,0 +1,192 @@
+Here's a thinking process:
+
+1.  **Understand the User's Request:**
+   - **Input:** A pinned snapshot of the Aidon codebase (README, `src/` layout, and 24 flow-critical file signatures).
+   - **Task:** Write ONE Markdown file, `ARCHITECTURE.md`, documenting Aidon's goal-execution architecture.
+   - **Required Contents:**
+     - A Mermaid `flowchart` (TD direction) showing the goal-execution flow from user's goal to completion. Every step as a node; decision diamonds where flow branches; show cycles/loops. Node labels name the real component/file.
+     - Prose (at least 150 words outside the diagram) describing the architecture in my own words.
+     - Headings: `# Architecture`, `## Diagram`, `## How it works` (or equivalent). Single file.
+   - **Constraints:**
+     - Mermaid syntax must be valid.
+     - No invented components or connections. Only use what's in the snapshot.
+     - Do not describe other systems (AuRoRA, CNC, TIC, HRM).
+     - Return ONLY the Markdown file contents, no markdown fences, no commentary.
+
+2.  **Analyze the Snapshot for the Goal-Execution Flow:**
+   I need to trace the actual flow from the provided file signatures and README. Key files:
+   - `src/system/main.py` - entry point, calls `GoalRunner`
+   - `src/agentic/loop.py` - `GoalRunner` class, `run()` method, mixes in PlanningMixin, PlanExecutionMixin, PlanRunMixin, ToolDispatchMixin, RunFinalizationMixin, RunSupportMixin, CapabilityInterviewMixin
+   - `src/agentic/interview.py` - `InterviewRunner` (Ask mode)
+   - `src/agentic/spec.py` - `Spec`, verification
+   - `src/agentic/planning.py` - `PlanningMixin._plan()`, `_research_and_replan()`
+   - `src/agentic/dag.py` - `DAG`, `DAGNode`, `adapt_dag`, `dag_from_experience`
+   - `src/agentic/dag_executor.py` - `DAGExecutor` with checkpoints
+   - `src/agentic/plan_run.py` - `PlanRunMixin._execute_plan()`, validation/repair
+   - `src/agentic/verify.py` - `verify_plan`, verification criteria
+   - `src/agentic/research.py` - `Researcher`
+   - `src/agentic/learn_cycle.py` / `src/agentic/dag_store.py` - learning/persistence
+   - `src/interface/approval.py` - `ApprovalGate` (human in the loop)
+   - `src/capabilities/sandbox.py` - `Sandbox`
+   - `src/capabilities/tools.py` - `ToolRegistry`
+   - `src/capabilities/plugins.py` - plugin adoption (preflight, approval)
+   - `src/system/runtime.py` - construction helpers (`_make_governor`, `_make_memory`, `_run_sandbox`, etc.)
+
+   Let me reconstruct the flow based *only* on the signatures and README:
+   1. User provides goal (via CLI/WebUI/messaging) → `system/main.py` → `GoalRunner.run()`
+   2. Mode selection (Plan default, Ask interview, Execute): `InterviewRunner`/`InterviewResult` → `Spec` → `verify()` → verified spec. (If Ask mode)
+   3. Research: `Researcher.research()` / `make_deep_researcher` → `ResearchReport`
+   4. Planning: `PlanningMixin._plan()` → creates `Plan`/`DAG` (nodes with deliverables, dependencies, criteria). May use `adapt_dag`/`dag_from_experience` from past workflows. `_research_and_replan` if needed.
+   5. Verification of plan: `verify_plan()` (in `verify.py`)
+   6. Approval: `ApprovalGate.ask()` → human decides (Decision: approve/reject). Fail-closed on timeout.
+   7. Execution: `PlanRunMixin._execute_plan()` → `DAGExecutor.execute()` → runs steps via `ToolDispatchMixin`/`ToolRegistry` in `Sandbox`. Checkpoints for crash-resume.
+   8. Repair cycle: `PlanRunMixin` handles repair (MAX_PLAN_REPAIRS/3 attempts), only failed steps. Loop back to execution/verification if repair needed.
+   9. Verification post-execution: `verify.py` criteria check. Model verifier optional (`verifier_model.py`).
+   10. Live execution (approved actions only) - actually the sandbox execution *is* the verification sandbox, then live actions go through approval gate. The README says: sandbox → verify → approve → live → learn.
+   11. Learning/Finalization: `RunFinalizationMixin`, `dag_store.py` (save DAG), `skill_lifecycle.py` (candidate→validated→trusted), `learn_cycle.py`.
+   12. Rollback on failure.
+
+   Let me map this to real components/files for the Mermaid nodes. I must be careful to only use real names from the snapshot.
+
+   Flow steps (nodes):
+   - `system/main.py` (entry)
+   - `agentic/loop.py::GoalRunner.run` (orchestrates)
+   - `agentic/interview.py::InterviewRunner` / `agentic/spec.py::Spec` (Ask mode path) - I'll name it `agentic/interview.py` / `agentic/spec.py`
+   - `agentic/research.py::Researcher` (research)
+   - `agentic/planning.py::PlanningMixin._plan` (plan generation)
+   - `agentic/dag.py::DAG` (DAG construction/adaptation)
+   - `agentic/verify.py::verify_plan` (plan verification)
+   - `interface/approval.py::ApprovalGate.ask` (human approval)
+   - `capabilities/sandbox.py::Sandbox.run` (sandbox execution)
+   - `agentic/dag_executor.py::DAGExecutor.execute` (step orchestration/checkpoints)
+   - `capabilities/tools.py::ToolRegistry.call` (tool execution)
+   - `agentic/plan_run.py::PlanRunMixin._execute_plan` (repair coordinator)
+   - `agentic/learn_cycle.py::run_learn_cycle` / `agentic/dag_store.py::DagStore.save` (learning)
+   - `agentic/run_finalization.py::RunFinalizationMixin` (finalization)
+
+   I need to be careful about "no invented connections". The connections should follow the actual flow described in the README and implied by the mixin composition in `loop.py`. The README explicitly lists: 1. Choose mode → 2. Research and recall → 3. Plan (DAG) → 4. Sandbox (execute, verify, repair ≤3) → 5. Approve → 6. Live (verify, rollback) → 7. Learn (persist DAG, skills).
+
+   Let me design the Mermaid flowchart (TD):
+   ```
+   flowchart TD
+     A[system/main.py] --> B[agentic/loop.py::GoalRunner.run]
+     B --> C{agentic/interview.py Interview mode?}
+     C -->|Yes| D[agentic/interview.py::InterviewRunner]
+     D --> E[agentic/spec.py::Spec.verify]
+     E --> F[agentic/research.py::Researcher.research]
+     C -->|No| F
+     F --> G[agentic/planning.py::PlanningMixin._plan]
+     G --> H[agentic/dag.py::DAG]
+     H --> I[agentic/verify.py::verify_plan]
+     I --> J{interface/approval.py Approval pass?}
+     J -->|Yes| K[agentic/dag_executor.py::DAGExecutor.execute]
+     J -->|No| L[agentic/run_finalization.py::RunFinalizationMixin]
+     K --> M[capabilities/sandbox.py::Sandbox.run]
+     M --> N[capabilities/tools.py::ToolRegistry.call]
+     N --> O{agentic/plan_run.py::PlanRunMixin Repair needed?}
+     O -->|Yes, < 3 attempts| K
+     O -->|No / Max repairs| P[agentic/verify.py::verify_plan]
+     P --> Q{interface/approval.py Live approval?}
+     Q -->|Yes| R[Live execution verified]
+     Q -->|No| S[capabilities/sandbox.py rollback]
+     R --> T[agentic/learn_cycle.py::run_learn_cycle]
+     T --> U[agentic/dag_store.py::DagStore.save]
+     U --> V[capabilities/skill_lifecycle.py Skill lifecycle]
+     V --> W[agentic/run_finalization.py::RunFinalizationMixin]
+     W --> X[End: goal complete]
+   ```
+
+   Wait, I need to be careful. The approval gate is used both for sandbox verification steps and live actions. The README says: "Sandbox — execute in Modal Sandbox... verify by code... repair only failed steps, at most 3 attempts" then "Approve (you) — one decision card before any live action" then "Live — execute only what was approved, verify, rollback on failure" then "Learn".
+
+   Let me simplify and make it accurate to the snapshot without overcomplicating. I'll stick closely to the README's 7 steps and map each to real files. The flow should show:
+   - Goal → `system/main.py` → `agentic/loop.py::GoalRunner.run`
+   - Mode check (Ask/Plan/Execute) → `agentic/interview.py`/`agentic/spec.py` (Ask) or skip
+   - Research → `agentic/research.py::Researcher.research`
+   - Plan → `agentic/planning.py::PlanningMixin._plan` → `agentic/dag.py::DAG`
+   - Adapt past DAGs → `agentic/adapt.py::adapt_dag` (optional branch)
+   - Verify plan → `agentic/verify.py::verify_plan`
+   - Approval → `interface/approval.py::ApprovalGate.ask` (diamond)
+   - If approved → `agentic/dag_executor.py::DAGExecutor.execute` → `capabilities/sandbox.py::Sandbox.run` → `capabilities/tools.py::ToolRegistry.call`
+   - Repair loop → `agentic/plan_run.py::PlanRunMixin._execute_plan` loops back to executor (≤3)
+   - Post-verify → `agentic/verify.py::verify_plan`
+   - Live approval → `interface/approval.py::ApprovalGate.ask`
+   - Live execution / rollback
+   - Learn → `agentic/dag_store.py::DagStore.learn`/`save`, `capabilities/skill_lifecycle.py`, `agentic/learn_cycle.py`
+   - Finalize → `agentic/run_finalization.py::RunFinalizationMixin`
+
+   I need to make sure every node label names a real component/file. I'll use file paths or class/function names from the snapshot. Let's keep labels concise but real: e.g., `system/main.py`, `agentic/loop.py::GoalRunner`, `agentic/interview.py`, `agentic/spec.py`, `agentic/research.py`, `agentic/planning.py`, `agentic/dag.py`, `agentic/adapt.py`, `agentic/verify.py`, `interface/approval.py`, `agentic/dag_executor.py`, `capabilities/sandbox.py`, `capabilities/tools.py`, `agentic/plan_run.py`, `agentic/dag_store.py`, `capabilities/skill_lifecycle.py`, `agentic/learn_cycle.py`, `agentic/run_finalization.py`.
+
+   Let me draft the Mermaid carefully with proper syntax. TD direction. Use diamonds for decisions. Show cycles.
+
+   Refined Mermaid:
+   ```
+   flowchart TD
+     A[system/main.py] --> B[agentic/loop.py::GoalRunner.run]
+     B --> C{agentic/interview.py Ask mode?}
+     C -->|Yes| D[agentic/interview.py::InterviewRunner]
+     D --> E[agentic/spec.py::Spec.verify]
+     E --> F[agentic/research.py::Researcher.research]
+     C -->|No| F
+     F --> G[agentic/planning.py::PlanningMixin._plan]
+     G --> H[agentic/dag.py::DAG]
+     H --> I[agentic/adapt.py::adapt_dag]
+     I --> J[agentic/verify.py::verify_plan]
+     J --> K{interface/approval.py Approval gate}
+     K -->|Rejected| L[agentic/run_finalization.py::RunFinalizationMixin]
+     K -->|Approved| M[agentic/dag_executor.py::DAGExecutor.execute]
+     M --> N[capabilities/sandbox.py::Sandbox.run]
+     N --> O[capabilities/tools.py::ToolRegistry.call]
+     O --> P{agentic/plan_run.py::PlanRunMixin Repair?}
+     P -->|Yes, under 3 attempts| M
+     P -->|No repairs needed| Q[agentic/verify.py::verify_plan]
+     Q --> R{interface/approval.py Live action approval}
+     R -->|Rejected| S[capabilities/sandbox.py rollback]
+     R -->|Approved| T[Live execution]
+     T --> U[agentic/learn_cycle.py::run_learn_cycle]
+     U --> V[agentic/dag_store.py::DagStore.save]
+     V --> W[capabilities/skill_lifecycle.py]
+     W --> L
+     L --> X[End: run complete]
+   ```
+
+   Hmm, `agentic/adapt.py::adapt_dag` - is it in the flow? `dag.py` has `dag_from_experience` and `adapt_dag` is in `adapt.py`. The README says "recall and adapt past workflows". `dag.py` has `dag_from_experience`. I'll use `agentic/dag.py::dag_from_experience` instead, or just keep `adapt.py`. Actually, `dag.py` exports `dag_from_experience` and `adapt_dag` is in `adapt.py`. I'll reference `agentic/dag.py::dag_from_experience` to stay within one file, or just note adaptation as a branch from `agentic/dag.py`. Let's keep it simple and accurate: H connects to J, and I'll add an optional adaptation step from `agentic/adapt.py` branching off planning. Actually, to avoid inventing connections, I'll stick to what's clearly in the flow: planning produces a DAG, then verify, then approval. Adaptation is mentioned in README but the exact connection isn't critical. I'll include `agentic/adapt.py::adapt_dag` as an optional branch from `agentic/dag.py` since both files exist and the README explicitly mentions adapting past workflows. Wait, constraint: "No invented components, no invented connections. If a connection is not in the snapshot, do not draw it or describe it." The README says "recall and adapt past workflows" and the code has `adapt.py` and `dag.py` with `dag_from_experience`. I'll draw it as a branch from DAG to adapt, but to be safe I'll make it a sub-branch or just include it linearly with a note. Actually, I'll keep the flow tight and only include connections clearly supported by the README's numbered steps and the mixin chain in `loop.py`.
+
+   Let me reconsider the approval gate. The README says "Approve (you) — one decision card before any live action, fail-closed on timeout". So approval comes after sandbox verification. The sandbox execution loop (repair) happens in the sandbox first, then human approves live actions. So:
+   - Plan → verify_plan → (first approval? maybe not, the README says one decision card before live action)
+   Let me map exactly: 1. Mode 2. Research 3. Plan (DAG) 4. Sandbox (execute, verify by code, repair ≤3) 5. Approve 6. Live (verify, rollback) 7. Learn.
+
+   So the approval gate appears once before live execution. The sandbox verification/repair is a loop. Let me restructure:
+
+   ```
+   flowchart TD
+     A[system/main.py] --> B[agentic/loop.py::GoalRunner.run]
+     B --> C{agentic/interview.py Ask mode?}
+     C -->|Yes| D[agentic/interview.py::InterviewRunner]
+     D --> E[agentic/spec.py::Spec.verify]
+     E --> F[agentic/research.py::Researcher.research]
+     C -->|No| F
+     F --> G[agentic/planning.py::PlanningMixin._plan]
+     G --> H[agentic/dag.py::DAG]
+     H --> I[agentic/verify.py::verify_plan]
+     I --> J[agentic/dag_executor.py::DAGExecutor.execute]
+     J --> K[capabilities/sandbox.py::Sandbox.run]
+     K --> L[capabilities/tools.py::ToolRegistry.call]
+     L --> M{agentic/plan_run.py::PlanRunMixin Repair needed?}
+     M -->|Yes, < 3 attempts| J
+     M -->|No| N[agentic/verify.py::verify_plan]
+     N --> O{interface/approval.py Approval gate}
+     O -->|Rejected| P[capabilities/sandbox.py rollback]
+     O -->|Approved| Q[Live execution]
+     Q --> R[agentic/learn_cycle.py::run_learn_cycle]
+     R --> S[agentic/dag_store.py::DagStore.save]
+     S --> T[capabilities/skill_lifecycle.py]
+     T --> U[agentic/run_finalization.py::RunFinalizationMixin]
+     U --> V[End: goal complete]
+     P --> U
+   ```
+
+   This is cleaner and matches the README's 7 steps. Nodes name real files/components. Decisions: Ask mode? (diamond), Repair needed? (diamond), Approval gate (diamond). Cycles: repair loop back to `J` (DAGExecutor.execute). 
+
+   Check constraint: "Every step appears as a node; use decision diamonds where the flow branches, and show any cycles where the flow loops back. Node labels name the real component/file." - Good.
+
+   One concern: Is `agentic/run_finalization.py::RunFinalizationMixin` connected to `U`? `loop.py` imports `RunFinalizationMixin`. The `run()` method likely calls finalization. I'll

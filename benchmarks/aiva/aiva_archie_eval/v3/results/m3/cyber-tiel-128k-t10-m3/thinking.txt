@@ -1,0 +1,254 @@
+
+Let me understand the task. I need to read the pinned snapshot of the Aidon codebase (README, src/ layout, and signatures of 24 flow-critical files) and write ONE Markdown file `PAPER.md` — an arXiv-style paper about Aidon.
+
+Let me carefully analyze what I know from the snapshot.
+
+**What is Aidon:**
+- Autonomous AI agent for safe, verifiable goal execution
+- Built for Meta Global AI Developer Hackathon, October 26 – November 4, 2026
+- Python 3.12+, Ubuntu 22.04
+- Experimental status
+- No central Aidon-hosted service; runs on your own computer/server
+- License Apache-2.0
+- Repo: OppaAI/Aidon on GitHub
+
+**The four capabilities it showcases:**
+1. Human Natural Language and Interview as source input — understands goals in plain language, can interview user to fill missing details, plan mode default, ask mode for guided interview producing verified spec, works in chat/WhatsApp/Slack/CLI
+2. Grows its own capabilities with tools/skills creation — drafting, sandbox-testing, adopting tools and skills; tool plugin is a directory with manifest and module files, tested in sandbox, scanned for unsafe patterns, adopted on human approval; skills follow candidate → validated → trusted lifecycle, only trusted skills enter plan prompts
+3. Keeps human in the loop for decision — every consequential action passes via human review/approval before going live, verification and rollback on failure, work runs in sandbox first, verified by code, only failed steps repaired (at most 3 attempts), approval card fails closed on timeout, approvals via approve/reject on WhatsApp/Slack
+4. DAG graph generation of workflows after successful runs — plans as DAGs of steps with dependencies, deliverables, acceptance criteria; eligible successful workflows saved, recalled and adapted to similar goals
+
+**Modes:**
+- Plan mode (default): plans then asks approval
+- Ask mode: guided interview that produces verified spec
+- Execute mode: pass through straight
+
+**Pipeline (from README "You give it one goal"):**
+1. Choose a mode — Plan/Ask/Execute
+2. Research and recall — web search, YouTube, hybrid recall over past episodes/knowledge, facts only if source excerpt contains them
+3. Plan — steps, deliverables, criteria, as DAG
+4. Sandbox — execute in Modal Sandbox, Docker, subprocess, or VM over SSH, verify by code (optional model second opinion off by default), repair only failed steps, at most 3 attempts
+5. Approve (you) — one decision card before any live action, fail-closed on timeout
+6. Live — execute only what approved, verify, rollback on failure
+7. Learn — persist DAG and new skills, next similar goal reuses/adapts
+
+**Models used:**
+- Muse Spark Open (Baseten) — reasoning engine: goal understanding, interviewing, plan/DAG construction, recalling/adapting past workflows, repairing failed steps, verifying results. Lightweight phases use fast model tier.
+- Muse Image 1.0 — generates/edits images/diagrams, approval-gated, credit-aware
+- Muse Voice Transcribe — speech-to-text
+- Llama 3.2 via local Ollama — front-end chat
+- Additional stack:
+  - Decision model: Clef 9B for routing/ranking, Modal serves
+  - Embedding: Google EmbeddingGemma 2, local via Sentence Transformers and PyTorch
+  - Memory: SQLite, FAISS, Qdrant
+  - TTS: Fish Audio
+  - Sandbox/inference: Modal, Bubblewrap, Docker, SSH
+  - Other: Tavily/SearXNG web search, YouTube Data API, Gmail API, Slack API, Playwright MCP, Three.js/three-vrm avatar, FFmpeg/Pillow
+
+**The memory system:**
+- SQLite + FAISS preferred with Qdrant fallback
+- RAG: EmbeddingGemma 2
+- Automatic memory backend selection
+- Episodic memory, LTH memory promotion, conversation summaries, entity graph, KB, experience, redaction
+
+**Skills lifecycle:** candidate → validated → trusted
+
+**Layout details** — the full src/ tree.
+
+Now, the 24 flow-critical file signatures are what really matter for the architecture/method section. Let me extract the architecture from these.
+
+**Flow-critical files:**
+
+1. `src/system/main.py` — CLI entry point. `main(argv)`. Uses GoalRunner, Sandbox, models.
+
+2. `src/system/model_client.py` — one interface, any model behind it. ModelClient with chat, chat_stream, chat_response. HttpModelClient, NativeModelClient, MetaModelAPIClient, FakeClient. This is the model abstraction.
+
+3. `src/system/config.py` — config loaded from env and .env. Config class.
+
+4. `src/system/runtime.py` — runtime construction helpers. `_make_memory`, `_make_governor`, `_make_web_researcher`, `make_deep_researcher`, `_run_sandbox`, Gateway construction, ApprovalGate.
+
+5. `src/agentic/loop.py` — Goal loop: plan, execute in sandbox, verify, approve, learn. GoalRunner class. This is the core orchestrator. Defines `run(goal, spec, research_report, live_actions)`.
+
+6. `src/agentic/interview.py` — Interview to verified spec. InterviewRunner. start_from_message, load_attached_spec, _prefill.
+
+7. `src/agentic/spec.py` — verified goal specification model and Markdown sheet parsing. Spec class, verify(spec_sheet_md).
+
+8. `src/agentic/research.py` — Real research: facts with sources. Researcher, research(question, urls, claims), Source, ResearchReport.
+
+9. `src/agentic/planning.py` — Plan construction and research replanning. PlanningMixin, _plan, _research_and_replan.
+
+10. `src/agentic/dag.py` — Adaptive DAG. DAG, DAGNode. DAG supports add/remove/modify/reorder, validate, topological_order, adapt, compose, combine. DAGs edited by task not tool list.
+
+11. `src/agentic/adapt.py` — Adapt saved workflow to new goal. adapt_experience, adapt_tools_skills, generalize_nodes, instantiate_template.
+
+12. `src/agentic/dag_executor.py` — DAG executor with crash-resume checkpoints. DAGExecutor, execute, execute_parallel, resume.
+
+13. `src/agentic/plan_run.py` — Plan-wide validation, repair, execution coordinator. PlanRunMixin, _execute_plan.
+
+14. `src/agentic/verify.py` — Verifier: evidence not assertion. verify_plan, criteria functions, reads deliverables.
+
+15. `src/agentic/dag_store.py` — DAG library, file-based, for WebUI DAG editor. DagStore, learn, save, list_dags.
+
+16. `src/agentic/learn_cycle.py` — Idle self-improvement cycle over skill library. run_learn_cycle.
+
+17. `src/agentic/governor.py` — file-based caps, fail closed. Governor, check, record.
+
+18. `src/memory/memory.py` — Memory and knowledge framework. Memory class, recall, record, conversation history, promote_to_ltm.
+
+19. `src/memory/stores.py` — Memory point models, hybrid ranking, vector-store adapters. SQLiteFaissStore, QdrantStore, InMemoryStore, hybrid search (RRF).
+
+20. `src/capabilities/sandbox.py` — Sandbox: run command in isolated workdir. Sandbox.run, isolated, resource limits, bwrap.
+
+21. `src/capabilities/tools.py` — Sandbox tools: the only tools the loop executes directly. Tool, ToolRegistry.
+
+22. `src/capabilities/plugins.py` — Tool, skill, plugin system, arena side. PluginRegistry, adopt, commit_plugin, plugin_tree_hash.
+
+23. `src/capabilities/skill_lifecycle.py` — Skill and plugin lifecycle, plus governor. LifecycleStore, candidate→validated→trusted, governor_check.
+
+24. `src/interface/approval.py` — Approval gate: human decides before any live action. ApprovalGate.ask, Decision.
+
+Now let me construct the paper method/architecture section based purely on the flow order visible in signatures and README.
+
+The plan execution flow (from loop.py, plan_run.py, dag_executor.py, verify.py, approval.py):
+- GoalRunner.run(goal, spec, research_report, live_actions) orchestrates
+- PlanningMixin._plan builds plan
+- plan_run._execute_plan executes
+- dag_executor DAGExecutor.execute runs DAG nodes with checkpoints and resume
+- For sandbox execution: plan runs in sandbox (isolated workdir), uses sandbox tools
+- verify.verify_plan checks deliverables against criteria
+- repair only failed steps (MAX_ATTEMPTS=3) via run_types
+- approval gate before live actions, fails closed on timeout
+- live execution, rollback on failure
+
+The learn cycle:
+- dag_store learns DAGs
+- adapt_experience adapts saved workflows
+- learn_cycle runs idle self-improvement
+- skill lifecycle: candidate → validated → trusted
+
+Memory:
+- Memory class with record, recall, record_episodic, conversation_history, promote_to_ltm
+- Stores: SQLiteFaissStore, QdrantStore, InMemoryStore with hybrid ranking
+- embedder EmbeddingGemma 2
+
+Governor:
+- file-based caps, fail closed: max_calls, max_tokens, max_learns
+
+Models abstraction:
+- ModelClient interface, HttpModelClient, NativeModelClient, MetaModelAPIClient, FakeClient
+
+Now let me write the paper. I need to be honest about the snapshot — experimental, built in 10 days, not all capabilities implemented.
+
+Let me think about the constraints:
+- No invented components
+- No invented benchmark numbers/accuracy/speed claims. If no measurement, say so.
+- Don't describe other systems (AuRoRA, CNC, TIC, HRM)
+- Single file
+
+Let me be careful about what I can claim. The README explicitly says:
+- "Aidon is still under active development — it was built during this 10-day hackathon, and not all planned agentic capabilities are implemented yet."
+- "Aidon was created to address a simple problem... during this 10-day hackathon... implementation is still under development, with components continue to be tested as more features are added and deployed."
+
+Let me also be careful: The workflows/skills/tools saving is described in the README as showing four capabilities. But some are "spike" or "not built." Let me be careful. From the whole README:
+
+The four capabilities:
+1. Natural language and interview
+2. Grows its own capabilities with tools/skills creation
+3. Human in the loop for decision
+4. DAG graph generation of workflows after successful runs
+
+These four are stated as what it showcases. But the flag also says "not all planned agentic capabilities are implemented yet." The future roadmap items (procedural 3D game asset generation, dedicated live toolset, stronger sandbox backend spike, deterministic plan validation, biological simulation layer) are explicitly NOT built.
+
+So the four core capabilities — I should describe based on what's demonstrated. The signatures confirm there's real code for: goal loop, interview, spec, research, planning, DAG, adapt, dag_executor, plan_run, verify, dag_store, learn_cycle, governor, memory stores, sandbox, tools, plugins, skill_lifecycle, approval. These are all present in the snapshot with signatures.
+
+So I can describe them as implemented (they exist in the snapshot). But I should note they're experimental and under development. I should not claim benchmark numbers.
+
+Let me write about "what Aidon can do" honestly:
+- Goal understanding, interview to spec
+- Web search + YouTube research, hybrid recall over past episodes/knowledge
+- DAG planning
+- Sandbox execution with isolation
+- Code-based verification
+- Resume/checkpoint execution
+- Repair failed steps (≤3)
+- Human approval gate (fail-closed)
+- Live execution + rollback
+- Persist DAGs, recall/adapt similar workflows
+- Skills lifecycle → trusted skills
+- Tool/plugin adoption with scanning + sandbox testing + approval
+
+Limitations (grounded in snapshot):
+- Experimental status, built in 10-day hackathon
+- Not all planned agentic capabilities implemented
+- Optional model verifier second opinion is off by default
+- Plan validation is not yet deterministic (a roadmap item: "Deterministic plan validation")
+- Made-to-order: nothing unproven goes live
+- The memory backend: "Automatic selection preserves an existing/configured Qdrant store, otherwise prefers SQLite+FAISS and falls back to Qdrant, then plain SQLite" — so it degrades gracefully
+- Personal deployment: no central Aidon-hosted service; user must run locally
+- Sandbox backends: Bubblewrap staying default until probes say otherwise (Tier-2 backend is a spike)
+- Some future features not built (3D asset gen etc.)
+
+I need to be careful and honest. Let me reference the README's "Future — post-hackathon" for capabilities that aren't built.
+
+Now, let me think about whether to use "reference" to snapshot documents: README, TREE, STRUCTURE. The snapshot is named "Pinned snapshot." The repository OppaAI/Aidon. DeepWiki.
+
+Let me construct references section:
+1. Aidon README — GitHub OppaAI/Aidon
+2. Aidon source tree (src TREE) — the snapshot tree listing
+3. Aidon core structure signatures — the 24 file signatures snapshot
+4. Aidon docs: FEATURES.md, INSTALLATION.md, CONFIGURATION.md, USAGE.md, SECURITY.md, ARCHITECTURE.md, ROADMAP.md
+
+I shouldn't invent fake DOIs. I'll describe them descriptively.
+
+Now let me write the abstract (100-300 words).
+
+Let me draft:
+
+---
+
+Aidon is an experimental autonomous AI agent that turns a user's goal — expressed in plain natural language, an interview conversation, or an attached spec — into verifiable work. ...
+
+Let me write it carefully now.
+
+Actually, let me think about the paper structure carefully and write each section.
+
+**Title:** 
+Something like: "Aidon: An Autonomous Agent for Safe, Verifiable Goal Execution via Adaptive DAG Workflows"
+
+Maybe: "Aidon: A Compositionally Safe, Stateless-Coordinated Agent for Verifiable Goal Execution"
+Let me keep it grounded. "Aidon: An Autonomous AI Agent for Safe, Verifiable Goal Execution"
+
+Let me write.
+
+**Abstract:**
+
+Aidon is an experimental, locally deployable autonomous agent that turns a user's stated goal in natural language into verifiable work. The agent resembles a loop rather than a static model: it first understands and, when needed, interviews the user into a verified spec; it gathers grounded facts through web and YouTube research and hybrid recall over its own episodes and knowledge; it represents intent as a directed acyclic graph (DAG) of steps with dependencies, deliverables, and acceptance criteria; it executes sandboxed work in an isolated shell, verifies results by inspecting produced artifacts rather than trusting the model's own claims; it halts before consequential live actions for human approval, failing closed on timeout; and, finally, it persists successful workflows and adopted skills so future similar goals reuse and adapt them. This paper describes the goal-execution pipeline as it appears in the snapshot: a model-abstracting client, a goal loop coordinating planning, sandbox execution, DAG-based execution with crash-resume checkpoints, code-based verification, attempt-limited repair, and a fail-closed approval gate, backed by a SQLite/FAISS/Qdrant memory backend, a skill/plugin acquisition system with preflight scanning and sandbox testing, and a file-based governor with call/token/learn caps. Aidon runs entirely on the user's own machine with no central hosted service and is still under active development, having been written during a 10-day hackathon; several planned agentic capabilities remain unimplemented. Because it is verified by code against deliverables rather than by assertion, its autonomy is designed to stay within human consent. **[~word count]}**
+
+Let me count words roughly — should be ~250-290. Good.
+
+Now **Introduction:**
+
+The problem: many people want to use AI for complex tasks but don't know how to prompt or guide the model through steps. Aidon addresses this by letting AI figure out the workflow from a natural-language goal, using minimal time and tokens. Contribution: a safe, verifiable autonomous loop with human-in-the-loop decision and self-growing capabilities.
+
+Let me be honest: this is an experimental project, built for a hackathon, written in 10 days, not all features implemented.
+
+**Related work (brief, honest):**
+
+I'll describe in general terms without inventing citations. Related approaches: agent loops (ReAct, planning agents), sandboxed execution environments (e.g., Codex-like agents that execute code in sandboxes), human-in-the-loop approval for agents (partial natural language interface), workflow graphs / DAG execution, retrieval-augmented memory and episodic recall for agents, capability libraries / plugin systems. Keep general.
+
+I should not invent paper titles/authors. So I'll say things like "ReACT-style reasoning-loop agents " but that's a real concept — is it a "real paper"? The prompt says do not invent citations to real papers or authors. Namin Pappaset al introduced ReAct. I could mention it generically without a formal citation. But to be safe, I'll keep it very general or mention as known concepts. The instruction: "do not invent citations to real papers" and "Do not invent fake citations to real papers, authors, or DOIs." So I can describe the general area of related work conceptually, and I can reference well-known general concepts but should not fabricate specific citations. I'll use phrases like "agents built on iterative reasoning-and-action loops" without citing a specific author. That's safest.
+
+Actually, mentioning a real known concept like "ReAct" by name without a citation is arguably fine (it's a known real concept), but to absolutely avoid risk, I'll describe conceptually. Let me mention concepts generically: reasoning-and-action loops, code-execution sandboxes, retrieval-augmented language models, workflow engines, operator-like agent interfaces (Copilot), capability/extension systems. I'll avoid in-text citations to specific real authors and instead cite the snapshot documents in references.
+
+**Method / Architecture:**
+
+Describe in order from goal to completion:
+
+1. Entry and configuration (system/main.py, config.py, runtime.py, model_client.py)
+2. Mode selection (Plan/Ask/Execute) — loop.py, interview.py, spec.py
+3. Research and recall (research.py, memory)
+4. Planning as DAG (planning.py, dag.py, run_types Plan/Step)
+5. Execution in sandbox (sandbox.py, tools.py, dag_executor.py)
+6. Verification by code (verify.py)
+7. Repair (plan_run, run_types MAX_ATTEMPTS=3)
+8.

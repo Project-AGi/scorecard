@@ -1,0 +1,332 @@
+
+The user wants me to read the pinned snapshot of the Aidon codebase and write a single Markdown file `ARCHITECTURE.md` documenting the goal-execution architecture.
+
+Let me analyze the snapshot carefully.
+
+Key files for the goal-execution flow:
+- `src/system/main.py` — entry point, calls `GoalRunner`, `Sandbox`, creates memory, governor, web researcher
+- `src/agentic/loop.py` — GoalRunner, the main goal loop
+- `src/agentic/interview.py` — InterviewRunner, interview to verified spec
+- `src/agentic/spec.py` — Spec model, spec sheet parsing
+- `src/agentic/research.py` — Researcher, real research
+- `src/agentic/planning.py` — PlanningMixin, plan construction
+- `src/agentic/dag.py` — DAG, DAGNode
+- `src/agentic/adapt.py` — adapt saved workflow
+- `src/agentic/dag_executor.py` — DAGExecutor
+- `src/agentic/plan_run.py` — PlanRunMixin, plan execution coordinator
+- `src/agentic/verify.py` — Verifier
+- `src/agentic/dag_store.py` — DagStore
+- `src/agentic/learn_cycle.py` — idle self-improvement
+- `src/agentic/governor.py` — Governor
+- `src/memory/memory.py` — Memory
+- `src/memory/stores.py` — memory stores
+- `src/capabilities/sandbox.py` — Sandbox
+- `src/capabilities/tools.py` — ToolRegistry
+- `src/capabilities/plugins.py` — plugin system
+- `src/capabilities/skill_lifecycle.py` — skill lifecycle
+- `src/interface/approval.py` — ApprovalGate
+- `src/system/model_client.py` — ModelClient
+- `src/system/config.py` — Config
+- `src/system/runtime.py` — runtime helpers
+
+Now let me trace the goal-execution flow from the README and the signatures.
+
+From the README:
+1. **Choose a mode** — Plan mode (default), Ask mode (guided interview → verified spec), Execute mode, or attach a spec sheet.
+2. **Research and recall** — web search and YouTube, plus hybrid recall over past episodes and knowledge.
+3. **Plan** — steps, deliverables, criteria, as a DAG.
+4. **Sandbox** — execute in Modal Sandbox, Docker, subprocess, or VM over SSH, verify by code (optional model second opinion off by default), repair only failed steps, at most 3 attempts.
+5. **Approve (you)** — one decision card before any live action, fail-closed on timeout.
+6. **Live** — execute only what was approved, verify, rollback on failure.
+7. **Learn** — persist the DAG and new skills.
+
+Now let me trace through the code signatures.
+
+`GoalRunner.__init__` takes a lot of params: `client, sandbox, gate, home, memory, conversation_id, plugins, execution_backend, budget, trace, model_verifier, kernel_mode, semantic_router, use_semantic_router_skip, run_id, run_control, researcher, extra_tools, router, versioned_writes, network_available, guidance, image_paths, force_web, stream_callback, conversation_context, route_callback, trace_callback, allowed_side_effect_tools, gate_context, think_max, research_mode, deep_researcher, deadline_seconds, mode, question_ask, conversation_key, resume_plan, clef_client, acquisition_governor, resume_interview, conversation_thread_id`
+
+Methods:
+- `run(self, goal, spec, research_report, live_actions)` — main entry
+- `_chat(self, phase, messages, usage_phase)`
+- `_chat_goal_with_memory(self, goal)`
+- `_backend_name(self)`
+- `run_react(client, messages, tools)` — top-level function
+
+Mixins in GoalRunner:
+- `CapabilityInterviewMixin` — interview
+- `PlanExecutionMixin` — plan execution
+- `PlanRunMixin` — plan-wide validation, repair, and execution coordinator
+- `ToolDispatchMixin` — tool dispatch
+- `RunFinalizationMixin` — run finalization
+- `RunSupportMixin` — run support
+- `PlanningMixin` — plan construction and research replanning
+
+Let me think about the flow.
+
+The `run(self, goal, spec, research_report, live_actions)` is the main entry.
+
+From the README and planning.py:
+- `PlanningMixin._plan(self, goal, failure_context, spec, research_context, skill_full, triage_note)` — plan construction
+- `PlanningMixin._research_and_replan(self, plan, goal, spec)` — research replanning
+- `PlanningMixin._failure_lessons_note(self, goal)`
+
+DAG:
+- `DAGNode`, `DAG`
+- `adapt_dag(experience, new_goal, client)` — adapt
+- `compose_dags(dags)`, `combine_dags(dags, join)`
+- `dag_from_experience(experience)`
+
+adapt.py:
+- `adapt_experience(experience, new_goal, client)`
+- `adapt_tools_skills(experience, new_goal)`
+
+plan_run.py:
+- `PlanRunMixin._execute_plan(self, goal, plan)` — this is the coordinator
+- imports: `from interface.approval import Decision`, `from verify import ...`, `from run_types import MAX_ATTEMPTS, MAX_PLAN_REPAIRS, ...`
+
+verify.py:
+- `verify_plan(workdir, deliverables, criteria)`
+- criterion functions
+
+dag_executor.py:
+- `DAGExecutor` — executes the DAG with checkpoints
+- `execute`, `execute_parallel`, `resume`
+
+sandbox.py:
+- `Sandbox.run(command, env, input_text)`
+
+tools.py:
+- `ToolRegistry.call(name, args)`
+
+Now let me think about the mode selection. The README says three modes: Plan (default), Ask (interview), Execute. Plus attach a spec sheet.
+
+InterviewRunner:
+- `start_from_message(self, message, ask, approve, use_memory)` — starts interview
+- `load_attached_spec(self, sheet_text, approve)` — loads attached spec
+- `ensure_template(self)`
+- `_save_spec(self, spec)`
+
+spec.py:
+- `Spec` with `verify`, `spec_sheet`, `spec_sheet_md`, `parse_spec_sheet`
+
+So the flow for mode selection:
+- If Ask mode or a spec sheet is attached → InterviewRunner produces a Spec.
+- Otherwise → Plan mode directly.
+
+Let me think about the memory recall. From README: "hybrid recall over past episodes and knowledge, facts only if a source excerpt contains them". And adapt.py uses experience. DagStore stores DAGs.
+
+Memory:
+- `Memory.recall_both(query, episode_limit, knowledge_limit)`
+- `Memory.recall(collection, query, limit, graph)`
+
+adapt.py uses `dag_from_experience`, `adapt_experience`, `compose_dags`, `combine_dags` in dag.py.
+
+So the recall → adapt flow:
+- Recall past experiences/DAGs
+- `adapt_dag(experience, new_goal, client)` adapts a saved workflow to the new goal
+- `compose_dags(dags)` / `combine_dags(dags, join)` combine
+
+Now let me think about the loop structure.
+
+The `run` method:
+1. Takes goal, spec, research_report, live_actions
+2. Plan construction via PlanningMixin._plan
+3. Research/replanning via _research_and_replan
+4. Plan execution via PlanRunMixin._execute_plan
+
+PlanRunMixin._execute_plan:
+- Max attempts (MAX_ATTEMPTS = ?), MAX_PLAN_REPAIRS
+- verify_plan
+- repair failed steps
+
+Now, the DAGExecutor executes the DAG. The sandbox runs commands. Tools are called via ToolRegistry.
+
+Let me think about the approval gate. The README says: "one decision card before any live action, fail-closed on timeout". And the ApprovalGate:
+- `ApprovalGate.ask(kind, title, body)`
+- `Decision`
+
+So there's a decision point: approve or not before live action.
+
+Live execution:
+- "execute only what was approved, verify, rollback on failure"
+
+Let me think about the cycles:
+- Repair loop: failed steps repaired, at most 3 attempts (MAX_ATTEMPTS), MAX_PLAN_REPAIRS
+- Replanning: _research_and_replan loops back to planning
+- Resume via DAGExecutor checkpoints
+
+Governor:
+- `Governor.check(conversation_id, calls, tokens, learns)` — caps, fail closed
+- `Governor.record(conversation_id, calls, tokens, learns)`
+
+This is a budget/cap gate.
+
+Learn cycle:
+- `run_learn_cycle(home, sandbox, governor_check, max_per_day)` — idle self-improvement over skill library
+
+Now let me construct the flowchart.
+
+The goal-execution flow:
+
+1. `main.py` (entry point) → constructs GoalRunner, Sandbox, etc. via runtime helpers.
+2. GoalRunner.run(goal, spec, research_report, live_actions)
+   - Actually, before run, there's mode selection / interview.
+
+Wait, let me reconsider. The goal comes in. The README says step 1 is "Choose a mode". Then research, plan, sandbox, approve, live, learn.
+
+Let me think about how interview fits. InterviewRunner produces a Spec. The spec feeds into planning.
+
+Let me structure:
+
+```
+main.py (entry) → GoalRunner.run
+```
+
+Actually, let me trace where interview is invoked. The InterviewRunner is a separate runner. In the README, the flow starts with "Choose a mode". Let me think about the architecture.
+
+Given the constraints (no invented connections), I need to be careful. Let me only draw connections that are evident from the signatures and README.
+
+Let me think about what I can confidently state:
+
+1. `main.py` `main(argv)` is the entry point (README: "Run it with `python -m src.system.main goal`"). It constructs `GoalRunner`, `Sandbox`, and uses `_make_governor`, `_make_memory` from runtime.
+
+2. `GoalRunner.run(goal, spec, research_report, live_actions)` is the main loop entry.
+
+3. Mode selection (Plan/Ask/Execute) — the README describes this. The `mode` param to GoalRunner. InterviewRunner (interview.py) produces Spec via spec.py. This happens before planning.
+
+Let me think about the phases in the loop from the README steps:
+1. Mode selection / interview → Spec
+2. Research + recall → ResearchReport
+3. Plan → DAG
+4. Sandbox execute → DAGExecutor + Sandbox + ToolRegistry
+5. Verify → verify.py
+6. Approve → ApprovalGate
+7. Live execution
+8. Learn → learn_cycle, DagStore, memory
+
+Now, cycles:
+- Repair loop (at most 3 attempts)
+- Research replanning loop
+- Resume checkpoints
+
+Let me design the diagram carefully.
+
+Let me think about the actual call chain based on signatures:
+
+`main.py`:
+- `main(argv)` — entry
+- Constructs `GoalRunner(client, sandbox, gate, home, memory, ...)`, `Sandbox`, `_make_governor`, `_make_memory`, `_make_web_researcher`
+
+`GoalRunner`:
+- `run(goal, spec, research_report, live_actions)` — main
+- Uses mixins: CapabilityInterviewMixin, PlanExecutionMixin, PlanRunMixin, ToolDispatchMixin, RunFinalizationMixin, RunSupportMixin, PlanningMixin
+
+Now, the interview is a separate Runner (InterviewRunner) not a mixin of GoalRunner. But CapabilityInterviewMixin is a mixin. Hmm.
+
+Let me be careful. The README says the conversation works in chat/WhatsApp/Slack/CLI. The InterviewRunner.start_from_message starts the interview.
+
+Given I can't see the bodies, I need to rely on signatures + README. Let me construct a reasonable architecture that doesn't invent connections.
+
+Let me think about what's clearly connected:
+- `main.py` creates `GoalRunner` — yes, main.py imports `GoalRunner` from `agentic.loop`.
+- `GoalRunner` has `run` method — the loop entry.
+- `PlanningMixin._plan` — plan construction, part of GoalRunner.
+- `DAG` — produced by plan.
+- `DAGExecutor` — executes DAG. But is DAGExecutor called by GoalRunner? Not directly evident from signatures. PlanRunMixin._execute_plan is the coordinator. Let me be careful.
+
+Hmm. Let me think. The signatures show:
+- `plan_run.py`: `PlanRunMixin._execute_plan(self, goal, plan)` — "Plan-wide validation, repair, and execution coordinator."
+- `dag_executor.py`: `DAGExecutor.execute()` — "DAG executor with crash-resume checkpoints."
+- `dag.py`: `DAG.to_plan_steps()`, `DAG.topological_order()`
+- `verify.py`: `verify_plan(workdir, deliverables, criteria)`
+- `sandbox.py`: `Sandbox.run(...)`
+- `tools.py`: `ToolRegistry.call(...)`
+
+I think the safest architecture is to show:
+- GoalRunner.run → PlanningMixin._plan → DAG
+- DAG → DAGExecutor (execute) → Sandbox/ToolRegistry
+- verify → ApprovalGate → live
+
+But I need to avoid inventing connections. Let me be moderate — use the README's described flow which maps to these components, and connect them in the order the README describes.
+
+Actually, the README explicitly describes the 7-step flow, and the components map to them. So I can build the flowchart following the README order, naming the components. The README is authoritative for the architecture description.
+
+Let me map:
+1. Choose a mode / Interview → Spec: `InterviewRunner` (interview.py), `Spec` (spec.py). Decision: mode (Plan/Ask/Execute).
+2. Research and recall: `Researcher` (research.py), `Memory` (memory.py), `DagStore`/recall, `adapt` (adapt.py/dag.py).
+3. Plan: `PlanningMixin._plan` → `DAG` (dag.py).
+4. Sandbox execute: `DAGExecutor` (dag_executor.py) → `Sandbox` (sandbox.py), `ToolRegistry` (tools.py), `plugins` (plugins.py), `skill_lifecycle` (skill_lifecycle.py).
+5. Verify: `verify.py` (verify_plan).
+6. Approve: `ApprovalGate` (approval.py) — decision diamond.
+7. Live: execute approved steps, verify, rollback.
+8. Learn: `learn_cycle.py`, `DagStore`, `memory` (experience).
+
+Cycles:
+- Repair: `PlanRunMixin._execute_plan` with MAX_ATTEMPTS (3) and MAX_PLAN_REPAIRS → loops back to repair failed steps.
+- Research replanning: `PlanningMixin._research_and_replan` → loops back to plan.
+- Resume: `DAGExecutor.resume` / checkpoints.
+- Governor caps: `Governor.check` — fail closed.
+
+Let me now think about how to represent this as a valid Mermaid flowchart with TD direction, decision diamonds, and cycles.
+
+Let me draft the Mermaid:
+
+```mermaid
+flowchart TD
+    A[system/main.py entry] --> B[agentic.loop GoalRunner.run]
+    B --> C{interface/approval decision + mode}
+    ...
+```
+
+Hmm, wait. Let me reconsider the mode selection. The README says the user gives a goal, then the agent chooses a mode. The `mode` is a parameter to GoalRunner. InterviewRunner is separate.
+
+Let me think about where the interview is triggered. Given the README: "Plan mode is the default. Choose Ask mode for a guided interview... an attached spec sheet can also provide the requirements, or run straight through in Execute mode."
+
+So the flow:
+- User goal arrives.
+- Decide mode (Plan/Ask/Execute). This is a decision.
+- If Ask: InterviewRunner.start_from_message → interview → Spec.
+- If spec sheet attached: load_attached_spec → Spec.
+- If Plan/Execute: proceed with goal directly (spec may be optional).
+
+Then the Spec (or goal) feeds into planning.
+
+Let me represent:
+- Node: `agentic.loop GoalRunner.run`
+- Diamond: `{Mode: Plan/Ask/Execute?}`
+  - Ask → `interface... InterviewRunner.start_from_message` → `agentic.spec Spec`
+  - Attach spec → `load_attached_spec` → `agentic.spec Spec`
+- `agentic.spec Spec` → planning
+
+Hmm, but I need to be careful about "invented connections". The interview producing a Spec is clearly stated in interview.py and spec.py. The mode decision is in the README.
+
+Let me think about whether to include the interview inside GoalRunner's run or as a branch. The README lists "Choose a mode" as step 1, before research (step 2). And InterviewRunner is a separate class. But CapabilityInterviewMixin is a mixin of GoalRunner. Actually, wait — let me re-read.
+
+GoalRunner mixins: CapabilityInterviewMixin, PlanExecutionMixin, PlanRunMixin, ToolDispatchMixin, RunFinalizationMixin, RunSupportMixin, PlanningMixin.
+
+So GoalRunner has a CapabilityInterviewMixin. But there's also a separate InterviewRunner class. Hmm. I think the interview can be part of the pre-run conversation. Given the README says the interview "works in chat, on WhatsApp or Slack, or on the command line", and InterviewRunner.start_from_message(message, ...) takes a message, it seems the interview is driven from the interface layer before GoalRunner.run.
+
+But to keep it clean and not invent, let me place the mode/interview as a phase that produces a Spec, and then Spec feeds into planning. I'll note that InterviewRunner produces the Spec.
+
+Actually, let me reconsider. The cleanest interpretation consistent with the signatures:
+
+- `main.py` entry constructs the GoalRunner and calls it.
+- The GoalRunner handles the goal loop.
+- Mode selection happens at the start. If Ask mode, an interview (InterviewRunner) produces a Spec.
+- The Spec + goal feed planning.
+
+Let me not overcomplicate. I'll draw:
+
+```
+A[system/main.py] --> B[agentic.loop GoalRunner]
+B --> C{Mode?}
+C -->|Ask| D[agentic.interview InterviewRunner]
+C -->|Attach spec| E[agentic.interview load_attached_spec]
+D --> F[agentic.spec Spec]
+E --> F
+C -->|Plan/Execute| F2[goal]
+F --> G[agentic.planning PlanningMixin._plan]
+F2 --> G
+G --> H[agentic.dag DAG]
+```
+
+Hmm, but I'm not 100% sure the interview feeds into planning directly vs. the goal. Let me keep it

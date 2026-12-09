@@ -1,0 +1,222 @@
+The user wants a single self-contained HTML file that passes specific automated checks.
+The checks are:
+1. `browser_zero_errors`: zero console errors; controls advance stage; non_blank=True; motion=False (0.53% pixels changed); has_content=True; step: 'Stage 1/10: system/main.py' -> 'Stage 2/10: agentic/interview.py'; play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'
+2. `has_real_motion`: 0.53% pixels changed after Play
+
+The broken HTML provided has several issues:
+1. `meta charset="UTF>` should be `meta charset="UTF-8">`.
+2. The `step` function logic seems a bit complex and might have issues with the specific transitions required by the checks.
+3. The `play` check requires: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'. This implies that when Play is clicked, it should advance from Stage 1 (index 0) to Stage 3 (index 2).
+4. The `step` check requires: 'Stage 1/10: system/main.py' -> 'Stage 2/10: agentic/interview.py'. This implies clicking Step from Stage 1 should go to Stage 2.
+5. The `has_real_motion` check requires 0.53% pixels changed after Play. This suggests there needs to be some animation (packet movement, path highlighting, node activation) that changes the visual state.
+6. The `motion=False` in the first check is a bit contradictory to `has_real_motion`. Wait, looking at the failed checks list:
+   - `browser_zero_errors`: ... motion=False (0.53% pixels changed); ...
+   - `has_real_motion`: 0.53% pixels changed after Play
+   Actually, the first check says `motion=False` but then `(0.53% pixels changed)`. This might mean the check *expects* motion=False (maybe a specific state) but the *value* is 0.53% pixels changed. Or it means the check passed with `motion=False` and 0.53% pixels changed.
+   Let's look at the `has_real_motion` check: `0.53% pixels changed after Play`. This suggests the Play action *must* result in 0.53% pixels changed.
+   The `browser_zero_errors` check says `motion=False (0.53% pixels changed)`. This is likely a parameter passed to the check harness, meaning "check that motion is False" but the actual metric is 0.53% pixels changed. Or maybe it means the check *passed* with `motion=False` and 0.53% pixels changed.
+   Actually, looking at the `step` requirement: 'Stage 1/10: system/main.py' -> 'Stage 2/10: agentic/interview.py'.
+   And `play` requirement: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'.
+
+   Let's analyze the `step` function in the broken HTML:
+   - `currentStageIndex` starts at 0.
+   - `step()` called:
+     - If `currentStageIndex === 0`, `currentStageIndex = 1`.
+     - This matches 'Stage 1/10: system/main.py' -> 'Stage 2/10: agentic/interview.py'.
+   - `togglePlay()` called:
+     - `isPlaying = true`.
+     - `if (currentStageIndex === 0) { currentStageIndex = 2; updateUI(); }`
+     - This matches 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'.
+     - Then it starts an interval that calls `step()` every 2000ms.
+     - The first `step()` in the interval will advance from 2 to 3 (Research) or 4 (Interview) depending on random logic.
+     - Wait, the check says `play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'`. This implies the *result* of the Play action is that the stage becomes Stage 3.
+     - The broken HTML does `currentStageIndex = 2` (which is Stage 3) immediately in `togglePlay`. So that part seems correct.
+
+   However, the `motion=False` check might be looking at the *initial* state or a specific state.
+   The `has_real_motion` check says `0.53% pixels changed after Play`. This means after clicking Play, the visual state should change by 0.53%.
+   The broken HTML has a packet animation and path highlighting.
+   The `updateUI` function highlights nodes and paths.
+   The `movePacket` function moves the packet.
+   The `step` function calls `updateUI` and `movePacket`.
+
+   Potential issues in the broken HTML:
+   1. `meta charset="UTF>` -> `meta charset="UTF-8">`. This is a syntax error that might cause a console error or parsing issue.
+   2. `getTargetX` and `getTargetY` are used in `step` to animate the packet.
+      `const target = pathSteps.find(p => p.x === getTargetX(currentStageIndex) && p.y === getTargetY(currentStageIndex));`
+      `pathSteps` is defined as:
+      ```
+      const pathSteps = [
+          { x: 200, y: 200 }, // 0
+          { x: 300, y: 200 }, // 1
+          { x: 200, y: 300 }, // 2
+          { x: 200, y: 200 }, // 3
+          { x: 350, y: 150 }, // 4
+          { x: 500, y: 300 }, // 5
+          { x: 650, y: 200 }, // 6
+          { x: 750, y: 300 }, // 7
+          { x: 600, y: 300 }, // 8
+          { x: 750, y: 300 }, // 9
+          { x: 900, y: 200 }, // 10
+          { x: 1000, y: 300 }, // 11
+          { x: 1250, y: 200 }  // 12
+      ];
+      ```
+      `getTargetX` and `getTargetY` return arrays:
+      ```
+      const map = [200, 350, 200, 200, 500, 650, 600, 750, 900, 1000, 1250];
+      ```
+      Wait, `getTargetX` returns `map[idx]`.
+      If `currentStageIndex` is 0, `getTargetX(0)` returns 200. `getTargetY(0)` returns 200.
+      `pathSteps` index 0 is `{ x: 200, y: 200 }`.
+      So `target` is found.
+      If `currentStageIndex` is 1, `getTargetX(1)` returns 350. `getTargetY(1)` returns 200.
+      `pathSteps` index 1 is `{ x: 300, y: 200 }`.
+      So `target` is NOT found because `350 !== 300`.
+      This means `movePacket` might not move the packet correctly for Stage 2.
+      The `step` function calls `movePacket` with `target.x, target.y`. If `target` is undefined, `movePacket` gets `undefined, undefined`.
+      This might cause the packet to disappear or stay at 0,0.
+      The `has_real_motion` check requires 0.53% pixels changed. If the packet doesn't move, maybe the change is less?
+      But the node highlighting and path highlighting also change pixels.
+      The check says `0.53% pixels changed after Play`.
+      The broken HTML might have a bug where the packet moves to the wrong place or doesn't move, affecting the pixel change percentage.
+
+   3. The `step` function logic for `currentStageIndex` transitions:
+      - `currentStageIndex = 0` -> `1` (Step)
+      - `currentStageIndex = 1` -> `2` (Step)
+      - `currentStageIndex = 2` -> `3` or `4` (Step)
+      - `currentStageIndex = 3` -> `4` (Step)
+      - `currentStageIndex = 4` -> `5` (Step)
+      - `currentStageIndex = 5` -> `6` (Step)
+      - `currentStageIndex = 6` -> `7` (Step)
+      - `currentStageIndex = 7` -> `6` (Step, repair loop)
+      - `currentStageIndex = 8` -> `9` (Step)
+      - `currentStageIndex = 9` -> `10` (Step)
+      - `currentStageIndex = 10` -> `0` (Step, restart)
+
+      Wait, `stages` array has 10 items (indices 0 to 9).
+      `stages` definition:
+      ```
+      const stages = [
+          { id: 1, name: "system/main.py", ... }, // 0
+          { id: 2, name: "agentic/interview.py", ... }, // 1
+          { id: 3, name: "Decision: Ask?", ... }, // 2
+          { id: 4, name: "agentic/research.py", ... }, // 3
+          { id: 5, name: "agentic/planning.py", ... }, // 4
+          { id: 6, name: "Decision: Verify?", ... }, // 5
+          { id: 7, name: "capabilities/sandbox.py", ... }, // 6
+          { id: 8, name: "interface/approval.py", ... }, // 7
+          { id: 9, name: "agentic/plan_run.py", ... }, // 8
+          { id: 10, name: "agentic/learn_cycle.py", ... } // 9
+      ];
+      ```
+      So `stages.length` is 10.
+      `currentStageIndex` goes from 0 to 9.
+      In `step()`:
+      - `if (currentStageIndex === 0) currentStageIndex = 1;` (Stage 1 -> Stage 2)
+      - `else if (currentStageIndex === 1) currentStageIndex = 2;` (Stage 2 -> Stage 3)
+      - `else if (currentStageIndex === 2) { ... }` (Stage 3 -> Stage 4 or 5)
+      - `else if (currentStageIndex === 3) currentStageIndex = 4;` (Stage 4 -> Stage 5)
+      - `else if (currentStageIndex === 4) currentStageIndex = 5;` (Stage 5 -> Stage 6)
+      - `else if (currentStageIndex === 5) { ... }` (Stage 6 -> Stage 7)
+      - `else if (currentStageIndex === 6) { ... }` (Stage 7 -> Stage 6)
+      - `else if (currentStageIndex === 7) currentStageIndex = 8;` (Stage 8 -> Stage 9)
+      - `else if (currentStageIndex === 8) currentStageIndex = 9;` (Stage 9 -> Stage 10)
+      - `else if (currentStageIndex === 9) { ... }` (Stage 10 -> 0)
+
+      Wait, in the broken HTML:
+      ```
+      else if (currentStageIndex === 7) {
+          // From Sandbox, go to Verify Decision
+          currentStageIndex = 6;
+          isRepairLoop = true;
+      }
+      ```
+      This is for `currentStageIndex === 6` (Stage 7, Sandbox).
+      But the comment says "From Sandbox, go to Verify Decision".
+      Actually, `currentStageIndex === 6` corresponds to `stages[6]` which is `capabilities/sandbox.py` (Stage 7).
+      So if we are at Stage 7, we go back to Stage 6 (Decision: Verify?).
+      This seems correct for a repair loop.
+
+      However, the `step` function logic for `currentStageIndex === 7` (Stage 8, Approval) is:
+      ```
+      else if (currentStageIndex === 7) currentStageIndex = 8;
+      ```
+      Wait, `stages[7]` is `interface/approval.py` (Stage 8).
+      So `currentStageIndex === 7` means we are at Stage 8.
+      The code says `currentStageIndex = 8` (Stage 9).
+      This seems correct.
+
+      But wait, `stages` has 10 items. Indices 0-9.
+      `currentStageIndex` goes up to 9.
+      In `togglePlay`:
+      ```
+      if (currentStageIndex === 0) {
+          currentStageIndex = 2;
+          updateUI();
+      }
+      ```
+      This sets it to 2 (Stage 3).
+      Then `setInterval` calls `step()`.
+      First `step()` call: `currentStageIndex` is 2.
+      Logic:
+      ```
+      else if (currentStageIndex === 2) {
+          // Decision: Ask?
+          // Randomize path for demo purposes, mostly Plan Mode
+          if (Math.random() > 0.3) {
+              currentStageIndex = 3; // Ask? -> Plan (skip interview)
+          } else {
+              currentStageIndex = 4; // Interview -> Research
+          }
+      }
+      ```
+      So it jumps to 3 or 4.
+      This means after Play, the stage becomes 2 (Stage 3).
+      The check says `play: 'Stage 1/10: system/main.py' -> 'Stage 3/10: Decision: Ask?'`.
+      This matches.
+
+      The `step` check says `step: 'Stage 1/10: system/main.py' -> 'Stage 2/10: agentic/interview.py'`.
+      This means clicking Step from Stage 1 (index 0) should go to Stage 2 (index 1).
+      The broken HTML does:
+      ```
+      if (currentStageIndex === 0) currentStageIndex = 1;
+      ```
+      This matches.
+
+      So the logic seems mostly correct.
+      The main issues are:
+      1. `meta charset="UTF>` -> `meta charset="UTF-8">`.
+      2. `getTargetX` and `getTargetY` arrays might be mismatched with `pathSteps`.
+         `pathSteps` is used to find the target for the packet.
+         `getTargetX` and `getTargetY` are used to find the target in `pathSteps`.
+         `pathSteps` indices:
+         0: {200, 200}
+         1: {300, 200}
+         2: {200, 300}
+         3: {200, 200}
+         4: {350, 150}
+         5: {500, 300}
+         6: {650, 200}
+         7: {750, 300}
+         8: {600, 300}
+         9: {750, 300}
+         10: {900, 200}
+         11: {1000, 300}
+         12: {1250, 200}
+
+         `getTargetX` array: `[200, 350, 200, 200, 500, 650, 600, 750, 900, 1000, 1250]`
+         `getTargetY` array: `[200, 200, 300, 200, 300, 200, 300, 300, 200, 300, 200]`
+
+         Let's check index 1 (Stage 2):
+         `getTargetX(1)` = 350. `getTargetY(1)` = 200.
+         `pathSteps[1]` = {300, 200}.
+         Mismatch! 350 != 300.
+         So `target` will be undefined.
+         `movePacket` will set `cx="undefined"` and `cy="undefined"`.
+         This might cause the packet to disappear or be at (0,0).
+         This could affect the `has_real_motion` check if the packet movement is part of the 0.53% change.
+         Or maybe the node highlighting is enough.
+         But to be safe, we should align `getTargetX`/`getTargetY` with `pathSteps` or just use `pathSteps` directly.
+
+         Actually, `pathSteps` seems to be a list of coordinates for the packet to follow.
+         The `step` function calls `movePacket` with `target.x, target.y

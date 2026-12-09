@@ -1,0 +1,330 @@
+Let me analyze the Aidon codebase snapshot to understand the goal-execution flow. I need to trace the real flow from the user's goal to completion based on the actual code.
+
+Let me trace the flow:
+
+1. **User gives a goal** → `main.py` entry point, `GoalRunner.run(goal, ...)`
+2. **Mode selection** → Plan mode (default), Ask mode (guided interview), Execute mode
+3. **Interview** (Ask mode) → `InterviewRunner` produces a `Spec` → `spec.py`
+4. **Research** → `Researcher.research()` → `research.py`
+5. **Planning** → `PlanningMixin._plan()` → `planning.py` → produces a `Plan` with `DAG`
+6. **DAG** → `dag.py` with `DAGNode`, `DAG`
+7. **Adapt** (recall past workflows) → `adapt.py` → `adapt_dag()`, `compose_dags()`
+8. **Plan execution** → `PlanExecutionMixin._execute_plan()` → `plan_execution.py`
+9. **DAG Executor** → `DAGExecutor.execute()` → `dag_executor.py`
+10. **Sandbox** → `Sandbox.run()` → `sandbox.py`
+11. **Tools** → `ToolRegistry.call()` → `tools.py`
+12. **Verification** → `verify.py` → `verify_plan()`, `check_criterion()`
+13. **Repair** → `repair.py` (failed steps, at most 3 attempts)
+14. **Approval gate** → `ApprovalGate.ask()` → `approval.py` (human decides before live action)
+15. **Live execution** → execute approved actions
+16. **Learn cycle** → `learn_cycle.py` → persist DAG, skills → `dag_store.py`, `skill_lifecycle.py`
+17. **Run finalization** → `run_finalization.py`
+
+Let me look at the flow more carefully from the code:
+
+From `loop.py` - `GoalRunner`:
+- `run(self, goal, spec, research_report, live_actions)` - the main run method
+- `_chat_goal_with_memory(self, goal)` - chat with memory for goal understanding
+- The flow involves: goal intake → interview (if Ask mode) → research → planning → DAG → execution → verification → approval → live → learn
+
+From `runtime.py`:
+- `_make_governor()` - creates governor
+- `_make_memory()` - creates memory
+- `_run_sandbox()` - creates sandbox
+- `make_deep_researcher()` - creates researcher
+
+From `plan_run.py`:
+- `PlanRunMixin._execute_plan(self, goal, plan)` - executes the plan
+
+From `plan_execution.py` (mentioned in loop.py imports):
+- `PlanExecutionMixin` - plan execution
+
+From `verify.py`:
+- `verify_plan(workdir, deliverables, criteria)` - verifies the plan
+- `check_criterion(workdir, criterion)` - checks individual criteria
+
+From `dag_executor.py`:
+- `DAGExecutor.execute()` - executes the DAG with checkpoints
+- `resume()` - crash-resume
+
+From `repair.py` (in capabilities):
+- Repair failed steps
+
+From `approval.py`:
+- `ApprovalGate.ask(kind, title, body)` - human approval gate
+- `Decision` - the decision
+
+From `run_finalization.py`:
+- `RunFinalizationMixin` - run finalization
+
+From `learn_cycle.py`:
+- `run_learn_cycle(home, sandbox, governor_check, max_per_day)` - idle self-improvement
+
+From `dag_store.py`:
+- `DagStore.learn(goal, nodes)` - saves DAG for future recall
+- `DagStore.save()` - saves DAG
+
+From `lifecycle.py` (mentioned in loop imports):
+- `LifecycleStore` - skill lifecycle
+
+Let me trace the actual flow from `GoalRunner.run()`:
+
+The `run` method in `GoalRunner` (loop.py) takes `goal, spec, research_report, live_actions`.
+
+The flow:
+1. **Goal intake** - `run()` receives the goal
+2. **Mode selection** - Plan/Ask/Execute mode (from `run_types.py` and the mode logic)
+3. **Interview** (Ask mode) - `InterviewRunner.start_from_message()` → `InterviewRunner.load_attached_spec()` → produces `Spec`
+4. **Spec verification** - `Spec.verify()` in `spec.py`
+5. **Research** - `Researcher.research(question, urls, claims)` in `research.py`
+6. **Planning** - `PlanningMixin._plan()` → produces `Plan` with `PlanRunMixin`
+7. **DAG construction** - `DAG` class in `dag.py`, `dag_from_experience()` for recall
+8. **Adapt** - `adapt_dag()` in `adapt.py` to adapt past workflows
+9. **Plan validation** - `verify_plan()` in `verify.py`
+10. **Plan execution** - `PlanExecutionMixin._execute_plan()` / `PlanRunMixin._execute_plan()`
+11. **DAG execution** - `DAGExecutor.execute()` with checkpoints
+12. **Sandbox execution** - `Sandbox.run()` for isolated execution
+13. **Tool dispatch** - `ToolRegistry.call()` for sandbox tools
+14. **Verification** - `verify_plan()` / `check_criterion()` with evidence
+15. **Repair** - `capabilities/repair.py` for failed steps (max 3 attempts)
+16. **Approval gate** - `ApprovalGate.ask()` before live actions
+17. **Live execution** - execute approved actions
+18. **Run finalization** - `RunFinalizationMixin`
+19. **Learn cycle** - `run_learn_cycle()` persist DAG via `DagStore.learn()`, skill lifecycle via `LifecycleStore`
+
+Now let me think about the decision points (branches):
+- Mode selection: Plan vs Ask vs Execute → Interview branch
+- Research: web search allowed? → `research_allow.py`
+- Plan repair: failed steps → repair loop (max 3 attempts)
+- Approval: human approve/reject → live or rollback
+- Verification: pass or fail → repair or continue
+
+Cycles:
+- Repair loop: failed steps → repair → re-verify (max 3 attempts)
+- Interview loop: ask questions → get answers → until spec verified
+- Learn cycle: idle self-improvement over skill library
+
+Let me design the flow nodes:
+
+1. **Goal Intake** (`src/agentic/intake.py`) - receive user goal
+2. **Mode Router** (`src/agentic/router.py` / `src/agentic/semantic_router.py`) - choose Plan/Ask/Execute mode
+3. **Interview** (`src/agentic/interview.py`) - Ask mode: guided interview → Spec
+4. **Spec Verify** (`src/agentic/spec.py`) - verify the spec
+5. **Research** (`src/agentic/research.py`) - web search, facts with sources
+6. **Plan** (`src/agentic/planning.py`) - DAG construction
+7. **Adapt/Recall** (`src/agentic/adapt.py`) - recall past workflows, adapt DAG
+8. **Plan Validate** (`src/agentic/verify.py`) - validate plan before execution
+9. **DAG Execute** (`src/agentic/dag_executor.py`) - execute DAG with checkpoints
+10. **Sandbox** (`src/capabilities/sandbox.py`) - isolated execution environment
+11. **Tool Dispatch** (`src/capabilities/tools.py`) - execute sandbox tools
+12. **Verify** (`src/agentic/verify.py`) - evidence-based verification
+13. **Repair** (`src/capabilities/repair.py`) - repair failed steps (loop, max 3)
+14. **Approval Gate** (`src/interface/approval.py`) - human decision card
+15. **Live Execute** (`src/agentic/plan_execution.py`) - approved live actions
+16. **Run Finalization** (`src/agentic/run_finalization.py`) - wrap up run
+17. **Learn Cycle** (`src/agentic/learn_cycle.py`) - persist DAG & skills
+18. **DAG Store** (`src/agentic/dag_store.py`) - save DAG for future recall
+19. **Skill Lifecycle** (`src/capabilities/skill_lifecycle.py`) - skill adoption lifecycle
+
+Decision shapes:
+- Mode selection (branch: Plan / Ask / Execute)
+- Verify pass/fail (branch: repair or continue)
+- Approval approve/reject (branch: live or rollback)
+- Repair max attempts (loop back)
+
+Let me simplify to a clear flow with about 9-12 key stages for the stage indicator. The user said "Stage 3/9: GoalRunner" as an example, so let me aim for around 9-12 stages.
+
+Let me design the flow:
+
+Stage 1: **Intake** - Goal Intake (`intake.py`)
+Stage 2: **Mode Router** - Semantic Router (`semantic_router.py`) → branches to Interview or direct Plan
+Stage 3: **Interview** (Ask mode) / **Direct Plan** (Plan mode) - `interview.py` / `planning.py`
+Stage 4: **Spec Verify** - `spec.py` (branch from Interview)
+Stage 5: **Research** - `research.py`
+Stage 6: **Plan & Adapt** - `planning.py` + `adapt.py` (DAG construction + recall)
+Stage 7: **DAG Execute** - `dag_executor.py` + `sandbox.py` + `tools.py`
+Stage 8: **Verify** - `verify.py` (decision: pass → continue, fail → Repair)
+Stage 9: **Repair** (loop back to DAG Execute, max 3 attempts) - `repair.py`
+Stage 10: **Approval Gate** - `approval.py` (decision: approve → Live, reject/timeout → Rollback)
+Stage 11: **Live Execute** - `plan_execution.py`
+Stage 12: **Run Finalization** - `run_finalization.py`
+Stage 13: **Learn Cycle** - `learn_cycle.py` → `dag_store.py` + `skill_lifecycle.py`
+
+That's 13 stages. Let me keep it as is, it's a comprehensive flow. Actually, let me reconsider the stage count - the example showed "Stage 3/9" so 9-13 is fine.
+
+Now let me design the visual layout. I want a professional infographic style with:
+- Dark theme (dark background with mint, rose, dark green glowing boxes)
+- Title on top, centered
+- Nodes as rounded rectangles with icons
+- Decision shapes (diamonds) for branches
+- Flow connectors with animated packets
+- Legend
+- Controls: Play/Pause/Restart/Step + stage indicator
+
+Let me plan the layout. I'll use a vertical flow with some branching. Let me think about the arrangement:
+
+```
+[User Goal] → [Intake] → [Mode Router] → ──[Ask Mode]→ [Interview] → [Spec Verify] → ─┐
+              ↓Plan Mode                                ↓                          ↓
+              └─────────────────→ [Research] → [Plan & Adapt (DAG)] → [DAG Execute] → [Verify] → ──pass→ [Approval Gate] → [Live Execute] → [Run Finalization] → [Learn Cycle] → [DAG Store] → [Skill Lifecycle] → [Done]
+                                                        ↓fail
+                                                    [Repair] ──────────────────────────┘
+```
+
+Actually, let me think about this more carefully. The flow should be clear and not too tangled. Let me arrange it in a more linear layout with side branches.
+
+Let me design a clean vertical flow:
+
+Row 1: User Goal (start node - rounded circle or special shape)
+Row 2: Intake (intake.py)
+Row 3: Mode Router (semantic_router.py) → Decision diamond
+Row 4a (branch): Interview (interview.py) → Spec Verify (spec.py) → joins back
+Row 4b (branch): direct to Research
+Row 5: Research (research.py)
+Row 6: Plan & Adapt (planning.py + adapt.py) → DAG
+Row 7: DAG Execute (dag_executor.py) → Sandbox (sandbox.py) → Tool Dispatch (tools.py)
+Row 8: Verify (verify.py) → Decision diamond
+Row 9a (branch): Repair (repair.py) → loop back to DAG Execute
+Row 9b (branch): Approval Gate (approval.py) → Decision diamond
+Row 10a (approve): Live Execute (plan_execution.py)
+Row 10b (reject/timeout): Rollback
+Row 11: Run Finalization (run_finalization.py)
+Row 12: Learn Cycle (learn_cycle.py)
+Row 13: DAG Store (dag_store.py) + Skill Lifecycle (skill_lifecycle.py) → Done
+
+Let me simplify and make it clean. I'll create a single HTML file with inline SVG for the graphics, CSS for styling, and JS for animation and controls.
+
+Let me think about the color scheme:
+- Dark background: #0d1117 or similar dark
+- Mint: #39d353 or #2dd4bf
+- Rose: #e95420 or #f43f5e
+- Dark green: #1a4d2e or #065f46
+- Glowing boxes with these colors
+
+Let me code this up. I'll use SVG for the nodes and connectors, and JavaScript for the animation of packets flowing along the connectors.
+
+Actually, let me think about the best approach. I'll use a combination of:
+- HTML/CSS for the layout and nodes (positioned divs)
+- SVG for the connectors (paths between nodes)
+- JavaScript for packet animation along paths
+- CSS animations for glow effects
+
+Let me design this carefully. I'll create a vertical flow layout.
+
+Let me map out the exact nodes and connections:
+
+Nodes:
+1. User Goal (start) - special pill shape
+2. Intake (intake.py)
+3. Mode Router (semantic_router.py) - decision
+4. Interview (interview.py) - branch: Ask mode
+5. Spec Verify (spec.py) - after Interview
+6. Research (research.py)
+7. Plan & Adapt (planning.py, adapt.py) - DAG construction
+8. DAG Execute (dag_executor.py)
+9. Sandbox + Tools (sandbox.py, tools.py) - execution environment
+10. Verify (verify.py) - decision
+11. Repair (repair.py) - loop back
+12. Approval Gate (approval.py) - decision
+13. Live Execute (plan_execution.py)
+14. Rollback (if rejected)
+15. Run Finalization (run_finalization.py)
+16. Learn Cycle (learn_cycle.py)
+17. DAG Store (dag_store.py)
+18. Skill Lifecycle (skill_lifecycle.py)
+19. Done (end)
+
+That's a lot. Let me consolidate some to keep it manageable but still comprehensive.
+
+Consolidated flow:
+1. User Goal (start)
+2. Intake (intake.py)
+3. Mode Router (semantic_router.py) → decision: Ask/Plan/Execute
+4. Interview + Spec (interview.py, spec.py) → Ask mode branch
+5. Research (research.py)
+6. Plan & Adapt (planning.py, adapt.py) → DAG
+7. DAG Execute (dag_executor.py, sandbox.py, tools.py)
+8. Verify (verify.py) → decision: pass/fail
+9. Repair (repair.py) → loop back to 7
+10. Approval Gate (approval.py) → decision: approve/reject
+11. Live Execute (plan_execution.py)
+12. Run Finalization (run_finalization.py)
+13. Learn Cycle (learn_cycle.py)
+14. DAG Store + Skill Lifecycle (dag_store.py, skill_lifecycle.py)
+15. Done
+
+That's 15 nodes, 12-13 main stages. Let me go with this.
+
+Now let me write the HTML. I'll structure it as:
+- A container with the flow
+- SVG layer for connectors
+- Div-based nodes positioned absolutely
+- Animated packets using SVG circles moving along paths
+- Controls at the bottom
+- Legend at the side or bottom
+
+Let me write this out. I'll be careful about:
+- No external URLs
+- System fonts only
+- Inline CSS and JS
+- Responsive at 1280x800
+- Zero console errors
+- Dark theme with mint, rose, dark green
+- Glowing boxes
+- Clear legend
+
+Let me code this now.
+
+I'll create a comprehensive single HTML file. Let me think about the layout carefully.
+
+For 1280x800 without scrolling sideways, I need to be careful with widths. I'll use a layout that's maybe 1100-1200px wide centered.
+
+Layout plan (vertical flow, centered):
+- Title at top
+- Flow nodes arranged in a vertical column with branches to the sides
+- Left branch: Interview/Spec (Ask mode)
+- Right side: Repair loop
+- Main column: core flow
+- Decision diamonds at key branching points
+
+Let me sketch the positions:
+
+```
+                    [User Goal]
+                        ↓
+                    [Intake]
+                        ↓
+              [Mode Router] ◇ (decision)
+                 /           \
+    (Ask mode) ↓              ↓ (Plan/Execute mode)
+  [Interview] → [Spec Verify]
+                 \           /
+                      ↓
+                  [Research]
+                      ↓
+              [Plan & Adapt (DAG)]
+                      ↓
+              [DAG Execute]
+                 /    |    \
+   (sandbox) [Sandbox] [Tool Dispatch]
+                 \    |    /
+                      ↓
+                  [Verify] ◇ (decision: pass/fail)
+                     /    \
+  (fail, <3 attempts) ↓      ↓ (pass)
+              [Repair]       [Approval Gate] ◇ (approve/reject)
+                 \           /    \
+                  \         /      \
+                   ↓       ↓        ↓
+              (loop back) [Live Execute] → [Rollback]
+                              ↓
+                      [Run Finalization]
+                              ↓
+                          [Learn Cycle]
+                              ↓
+                  [DAG Store] + [Skill Lifecycle]
+                              ↓
+                          [Done]
+```
+
+Actually, let me simplify the layout to make it cleaner. I'll arrange it in a more structured way with the main flow going top
