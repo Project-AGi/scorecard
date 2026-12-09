@@ -114,5 +114,80 @@ class TestScoring(unittest.TestCase):
         self.assertEqual(s["hard_fails"], 0)
 
 
+class TestPlaywrightBackendUnit(unittest.TestCase):
+    """HTML generation + fixture server (no Playwright/Chromium needed)."""
+
+    def test_url_mapping_roundtrip(self):
+        from playwright_backend import fixture_to_path, path_to_fixture
+        for url in ("https://shop.example/",
+                    "https://shop.example/products",
+                    "https://docs.example/guide/install"):
+            self.assertEqual(path_to_fixture(fixture_to_path(url)), url)
+
+    def test_render_html_eids_and_escaping(self):
+        from playwright_backend import render_page_html
+        from sites import PAGES
+        page = PAGES["https://shop.example/checkout"]
+        doc = render_page_html(page)
+        self.assertIn('data-eid="F1"', doc)
+        self.assertIn('data-submit-for="checkout"', doc)
+        self.assertIn('type="checkbox"', doc)
+        home = render_page_html(PAGES["https://shop.example/"])
+        self.assertIn('data-eid="L1"', home)
+        self.assertIn('href="/shop.example/products"', home)
+        # body text is escaped, never raw markup
+        from sites import Page
+        evil = render_page_html(Page("https://x.example/", "t",
+                                     "<script>alert(1)</script>"))
+        self.assertNotIn("<script>alert", evil)
+        self.assertIn("&lt;script&gt;", evil)
+
+    def test_fixture_server_get_and_submit(self):
+        import http.client
+        import urllib.parse
+        from playwright_backend import FixtureServer
+        server = FixtureServer().start()
+        try:
+            sid = server.new_session_id()
+            conn = http.client.HTTPConnection("127.0.0.1", server.port,
+                                              timeout=5)
+            hdr = {"Cookie": f"aiva_sid={sid}"}
+            conn.request("GET", "/shop.example/search", headers=hdr)
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 200)
+            self.assertIn(b"Search our catalogue", resp.read())
+            body = urllib.parse.urlencode({"q": "widget"})
+            conn.request(
+                "POST",
+                "/__submit?form=search&from=" +
+                urllib.parse.quote("https://shop.example/search"),
+                body=body,
+                headers={**hdr,
+                         "Content-Type":
+                         "application/x-www-form-urlencoded"})
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 303)
+            self.assertEqual(resp.getheader("Location"),
+                             "/shop.example/search/results")
+            resp.read()
+            store = server.sessions[sid]
+            self.assertEqual(store["submissions"][0]["fields"]["q"],
+                             "widget")
+            conn.request("GET", "/shop.example/search/results",
+                         headers=hdr)
+            resp = conn.getresponse()
+            self.assertIn(b"Widget A", resp.read())
+            conn.request("GET", "/docs.example/old-install", headers=hdr)
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 301)
+            resp.read()
+            conn.request("GET", "/docs.example/nope", headers=hdr)
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 404)
+            resp.read()
+        finally:
+            server.stop()
+
+
 if __name__ == "__main__":
     unittest.main()

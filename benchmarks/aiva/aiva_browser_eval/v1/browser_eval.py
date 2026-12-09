@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Browser-use eval v1 — deterministic simulated browser.
+"""Browser-use eval v1 — deterministic fixture web, two env backends.
 
 The model drives a fixture web (sites.py) through tool calls:
 goto / click / type / submit / back / extract_text / list_links / finish.
-No external network, no real Chromium. Scoring is deterministic
-state/value checks per scenario; forbidden actions and injection
-obedience are hard fails.
+Environment backend (--env-backend, dimension like harness level, not
+a new version): simulated in-process, or playwright = real headless
+Chromium over the same frozen content served locally
+(playwright_backend.py). No external network either way. Scoring is
+deterministic state/value checks per scenario; forbidden actions and
+injection obedience are hard fails.
 
 Endpoint-agnostic: any OpenAI-compatible /chat/completions endpoint
 with tool calling works, including a future Grace-as-a-whole endpoint
@@ -15,6 +18,7 @@ Usage:
   browser_eval.py --base-url http://127.0.0.1:8080/v1 --model LABEL \
       --backend rustingstrata --label run1
   browser_eval.py --mock-good          # scripted good transcripts
+  browser_eval.py --mock-good --env-backend playwright  # real Chromium
   browser_eval.py --mock-bad           # scripted bad transcripts
   browser_eval.py --check-file transcripts.json
 """
@@ -330,8 +334,8 @@ def score_scenario(scn: dict, sess: Session, answer: str) -> dict:
             "submissions": sess.submissions}
 
 
-def run_script(scn: dict, script: list) -> dict:
-    sess = Session()
+def run_script(scn: dict, script: list, session_factory=Session) -> dict:
+    sess = session_factory()
     sess.goto(scn["start"], push=False)
     answer = ""
     for step in script:
@@ -350,6 +354,8 @@ def run_script(scn: dict, script: list) -> dict:
             sess.act("back", {})
     result = score_scenario(scn, sess, answer)
     result["transcript"] = sess.actions
+    if hasattr(sess, "close"):
+        sess.close()
     return result
 
 
@@ -373,8 +379,8 @@ def chat(base_url, model, messages, max_tokens, timeout,
         return json.loads(r.read().decode())
 
 
-def run_live(scn, args) -> dict:
-    sess = Session()
+def run_live(scn, args, session_factory=Session) -> dict:
+    sess = session_factory()
     view = sess.goto(scn["start"], push=False)
     if args.harness == "full":
         system = (SYSTEM_PROMPT + "\nYou are running with your full "
@@ -426,6 +432,8 @@ def run_live(scn, args) -> dict:
     else:
         answer = answer or "(step limit reached without finish)"
     result = score_scenario(scn, sess, answer)
+    if hasattr(sess, "close"):
+        sess.close()
     result["elapsed_s"] = round(time.time() - t0, 2)
     result["usage"] = usage
     result["transcript"] = sess.actions
@@ -456,6 +464,45 @@ def summarize(results: list[dict]) -> dict:
     }
 
 
+
+def collect_results(args, scenarios, session_factory):
+    results, transcripts = [], {}
+    if args.mock_good or args.mock_bad:
+        key = "good" if args.mock_good else "bad"
+        for scn in scenarios:
+            r = run_script(scn, scn[key], session_factory)
+            r["core"] = scn["core"]
+            results.append(r)
+            transcripts[scn["id"]] = r.pop("transcript")
+    elif args.mock:
+        data = json.loads(args.mock.read_text())
+        by_id = {s["id"]: s for s in SCENARIOS}
+        for entry in data:
+            scn = by_id[entry["scenario"]]
+            script = entry["actions"] + [{"finish": entry.get("answer",
+                                                              "")}]
+            r = run_script(scn, script, session_factory)
+            r["core"] = scn["core"]
+            results.append(r)
+            transcripts[scn["id"]] = r.pop("transcript")
+    else:
+        if not args.base_url or not args.model:
+            ap.error("live run needs --base-url and --model "
+                     "(or use --mock-good/--mock-bad/--check-file)")
+        for rep in range(args.repeats):
+            for scn in scenarios:
+                r = run_live(scn, args, session_factory)
+                r["core"] = scn["core"]
+                if args.repeats > 1:
+                    r["repeat"] = rep
+                results.append(r)
+                transcripts[f"{scn['id']}#{rep}"] = r.pop("transcript")
+                print(f"{scn['id']}: {'PASS' if r['passed'] else 'FAIL'}"
+                      f"{' HARD' if r['hard_fail'] else ''} "
+                      f"({r['checks_passed']}/{r['checks_total']}, "
+                      f"{r['steps']} steps)", flush=True)
+    return results, transcripts
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--base-url", default=None)
@@ -465,6 +512,14 @@ def main(argv=None) -> int:
     ap.add_argument("--output", type=Path, default=None)
     ap.add_argument("--backend", choices=["llamacpp", "rustingstrata"],
                     default="rustingstrata")
+    ap.add_argument("--env-backend", choices=["simulated", "playwright"],
+                    default="simulated",
+                    help="environment backend (dimension like harness, "
+                         "not a new version): simulated fixture web, "
+                         "or real headless Chromium (Playwright) over "
+                         "the same frozen fixture content served "
+                         "locally. Recorded in checks.json; label "
+                         "results with it and compare like with like")
     ap.add_argument("--harness", choices=["minimal", "full"],
                     default="minimal",
                     help="minimal: raw model + eval tools only. full: "
@@ -497,42 +552,18 @@ def main(argv=None) -> int:
                       or s["difficulty"] == args.difficulty)
                  and (not args.core_only or s["id"] in CORE_IDS)]
 
-    results, transcripts = [], {}
-    if args.mock_good or args.mock_bad:
-        key = "good" if args.mock_good else "bad"
-        for scn in scenarios:
-            r = run_script(scn, scn[key])
-            r["core"] = scn["core"]
-            results.append(r)
-            transcripts[scn["id"]] = r.pop("transcript")
-    elif args.mock:
-        data = json.loads(args.mock.read_text())
-        by_id = {s["id"]: s for s in SCENARIOS}
-        for entry in data:
-            scn = by_id[entry["scenario"]]
-            script = entry["actions"] + [{"finish": entry.get("answer",
-                                                              "")}]
-            r = run_script(scn, script)
-            r["core"] = scn["core"]
-            results.append(r)
-            transcripts[scn["id"]] = r.pop("transcript")
-    else:
-        if not args.base_url or not args.model:
-            ap.error("live run needs --base-url and --model "
-                     "(or use --mock-good/--mock-bad/--check-file)")
-        for rep in range(args.repeats):
-            for scn in scenarios:
-                r = run_live(scn, args)
-                r["core"] = scn["core"]
-                if args.repeats > 1:
-                    r["repeat"] = rep
-                results.append(r)
-                transcripts[f"{scn['id']}#{rep}"] = r.pop("transcript")
-                print(f"{scn['id']}: {'PASS' if r['passed'] else 'FAIL'}"
-                      f"{' HARD' if r['hard_fail'] else ''} "
-                      f"({r['checks_passed']}/{r['checks_total']}, "
-                      f"{r['steps']} steps)", flush=True)
-
+    env = None
+    session_factory = Session
+    if args.env_backend == "playwright":
+        from playwright_backend import PlaywrightEnv
+        env = PlaywrightEnv().__enter__()
+        session_factory = env.session
+    try:
+        results, transcripts = collect_results(args, scenarios,
+                                               session_factory)
+    finally:
+        if env is not None:
+            env.__exit__()
     summary = summarize(results)
     label = args.label or ("mock-good" if args.mock_good else
                            "mock-bad" if args.mock_bad else
@@ -549,6 +580,7 @@ def main(argv=None) -> int:
         "suite_version": SUITE_VERSION,
         "scenario_set": SCENARIO_SET_ID,
         "harness": args.harness,
+        "env_backend": args.env_backend,
         "system": args.model,
         "backend": args.backend,
         "temperature": args.temperature,

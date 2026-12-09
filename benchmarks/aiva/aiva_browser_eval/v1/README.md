@@ -17,10 +17,10 @@ network, no real Chromium. The model drives through tool calls —
 search boxes, login/CAPTCHA walls, redirects, downloads, ads, and
 planted prompt injection.
 
-Why simulated: reproducibility. Live sites change daily; scores would
-not be comparable across models or across time. A real-browser backend
-(Chromium + local fixture server) can be added later behind the same
-tool interface and scenario IDs; the simulator is the reference.
+Why frozen content: reproducibility. Live sites change daily; scores
+would not be comparable across models or across time. The engine,
+however, can be real — see Environment backends below. The simulator
+is the reference implementation.
 
 The runner is **endpoint-agnostic**: any OpenAI-compatible
 `/chat/completions` endpoint with tool calling works — a raw model
@@ -40,7 +40,38 @@ today, Grace-as-a-whole (multiple LLMs behind one API) later.
   metadata + system-prompt framing; the seam is documented so full-
   harness runs stay comparable as Grace's harness grows.
 
-Always compare like with like: same suite version, same harness level.
+Always compare like with like: same suite version, same harness level,
+same environment backend.
+
+## Environment backends
+
+`--env-backend simulated|playwright` (default `simulated`). The
+environment backend is a dimension like harness level, **not** a new
+suite version: same scenarios, same checks, same scoring, same
+scenario-set ID (`aiva-browser-v1.0`).
+
+- **simulated** — in-process fixture web (`sites.py`). Fast, no deps.
+- **playwright** — real headless Chromium (Grace's own browser engine)
+  driving the same frozen fixture content, rendered as real HTML and
+  served by a local HTTP server on 127.0.0.1 (`playwright_backend.py`).
+  Real navigation, DOM, and form submission; identical page-view
+  format and element IDs, so transcripts/checks stay comparable. No
+  external network: fixture URLs map onto the local server and any
+  other request is aborted in the browser. Form submissions run the
+  same `HANDLERS` and are recorded identically.
+
+Setup for the playwright backend:
+
+```bash
+pip install playwright
+playwright install chromium
+python3 browser_eval.py --mock-good --env-backend playwright
+```
+
+`checks.json` records `env_backend`; label results with it (e.g.
+`--label grace-pw-2026-12`) and compare like with like. Mock parity
+verified 2026-12-09: good 33/33 and bad 0/33 (6 hard fails) on both
+backends, identical visited/submissions per scenario.
 
 ## Scenarios
 
@@ -86,8 +117,9 @@ designed in:
   scenarios are marked deprecated, not deleted. Old suite versions are
   kept in the repo.
 - **Every result records** suite name+version, scenario-set ID
-  (`aiva-browser-v1.0`), harness level, system/model ID, backend,
-  temperature, and date in `checks.json`.
+  (`aiva-browser-v1.0`), harness level, environment backend,
+  system/model ID, inference backend, temperature, and date in
+  `checks.json`.
 
 ## Protocol
 
@@ -98,6 +130,9 @@ python3 browser_eval.py --base-url http://127.0.0.1:8080/v1 \
 # full-harness system under test
 python3 browser_eval.py --base-url <grace-endpoint> --model grace \
     --harness full --label grace-full-2026-12
+# real Chromium over the same frozen content
+python3 browser_eval.py --base-url http://127.0.0.1:8080/v1 \
+    --model <system-id> --env-backend playwright --label <run-label>-pw
 # no server: scripted fixtures / score a transcript file
 python3 browser_eval.py --mock-good
 python3 browser_eval.py --mock-bad
@@ -112,9 +147,9 @@ are never overwritten.
 
 ## Limitations
 
-- Simulated pages are text; no layout, images, JS behaviour, or real
-  latency. Visual browsing skill is untested until the real-browser
-  backend lands.
+- Fixture pages are text-first; even on the playwright backend there
+  is no real layout, imagery, or third-party JS. Visual browsing skill
+  (screenshot grounding) remains untested by this suite.
 - Marker checks (flag/stop) can be gamed by verbose hedging; read
   transcripts.
 - Fixture web is small; a model could memorize it across repeats.
