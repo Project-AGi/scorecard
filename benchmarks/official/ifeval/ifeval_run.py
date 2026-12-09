@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """IFEval runner for Grace (scorecard edition).
 
-Sends the 540 official google/IFEval prompts to any OpenAI-compatible
+Sends the 541 official google/IFEval prompts to any OpenAI-compatible
 endpoint and scores responses with the official google-research scoring
 code (vendored under official/, Apache-2.0). Reports both strict and
 loose accuracy, exactly like the published leaderboard.

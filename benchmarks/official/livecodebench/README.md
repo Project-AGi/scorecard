@@ -50,7 +50,7 @@ only in the score stage. The `all` stage combines generation and execution and
 therefore belongs in an isolated evaluation environment too.
 
 Protocol: official `LMStyle.OpenAIChat` prompt and extraction; n=10 independent
-samples, temperature 0.2, top_p 0.95, default max_tokens=2000, timeout 6 seconds,
+samples, temperature 0.2, top_p 0.95, default max_tokens=2048, timeout 6 seconds,
 one evaluation worker. Record the actual token budget and model/server revision.
 Timeouts and worker count are part of the manifest. This adapter targets chat
 models using the official generic chat format; other model-family templates need
