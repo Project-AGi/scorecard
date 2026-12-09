@@ -83,7 +83,8 @@ def main() -> None:
     ap.add_argument("--mtp", type=int, default=0)
     ap.add_argument("--vram-margin", type=int, default=512)
     ap.add_argument("--device", default="0,1")
-    ap.add_argument("--kv", default="f16", choices=["f16", "q8", "q4"])
+    ap.add_argument("--kv", default="f16",
+                    choices=["f16", "q8", "q4", "q2", "turbo4", "turbo4-3", "turbo4-2", "turbo3", "turbo2", "turbo3-2"])
     ap.add_argument("--draft-model", default=None)
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
