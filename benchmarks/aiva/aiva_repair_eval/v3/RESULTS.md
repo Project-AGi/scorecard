@@ -7,6 +7,17 @@ as the v2 128K finals. Reports carry `cross:true` and labels use
 [`../v2/RESULTS.md`](../v2/RESULTS.md) — do not mix v2 and v3 scores in one
 table; denominators and difficulty differ by design.
 
+> **Ruler change (2026-12-08, PR #61):** merged 17:58 MST, before the
+> cross-repair rerun, not after as planned. Runs from this date file the
+> best-scoring turn's artifact (keep-last-good; original = incumbent turn 0,
+> ranked by passed count then fewer failures; report field `kept_turn`),
+> with M4 play-wait 3000ms, the `number()` missing-key guard, and
+> per-scenario generation files (`generation_rest/pacman/hero.json`).
+> Earlier runs filed the last turn whatever it scored, so scores across
+> this boundary are not like-for-like. Denominator fix still pending,
+> sequenced after cross-repair. The verdict below calling keep-best
+> "parked as ruler-C" predates the merge and is superseded by this note.
+
 ## Fixed sources (worst artifacts by same-ruler failure count)
 
 | Source | Input dir | Same-ruler orig | Why this one |
