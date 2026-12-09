@@ -207,5 +207,103 @@ class TestVariants(unittest.TestCase):
         self.assertEqual(v["base_id"], "tools4-01-invoice-total")
 
 
+
+
+class TestManifestReliability(unittest.TestCase):
+    def _meta(self, argv, env=None):
+        import os
+        from unittest import mock as umock
+        with tempfile.TemporaryDirectory() as td:
+            with umock.patch.dict(os.environ, env or {}, clear=False):
+                if env is None:
+                    os.environ.pop("AIVA_COMPONENT_MANIFEST", None)
+                rc = eval_main(argv + ["--output", td])
+            self.assertEqual(rc, 0)
+            return json.loads((Path(td) / "checks.json").read_text())
+
+    def test_manifest_defaults_mock_honest(self):
+        from harness_meta import COMPONENTS, manifest_hash
+        checks = self._meta(["--mock-good"])
+        meta = checks["meta"]
+        manifest = meta["component_manifest"]
+        self.assertEqual(tuple(manifest), COMPONENTS)
+        # Mock bypasses the endpoint: nothing may claim to be real.
+        self.assertTrue(all(v["status"] != "real"
+                            for v in manifest.values()))
+        self.assertEqual(manifest["inference"]["status"], "simulated")
+        self.assertEqual(manifest["environment"]["status"], "simulated")
+        self.assertEqual(manifest["browser"]["status"], "not_integrated")
+        self.assertEqual(meta["component_manifest_hash"],
+                         manifest_hash(manifest))
+        self.assertTrue(meta["runner_commit"])
+        self.assertEqual(len(meta["scenario_set_hash"]), 64)
+        # Backward compatible headline fields unchanged.
+        self.assertEqual((meta["checks_passed"], meta["checks_total"]),
+                         (81, 81))
+
+    def test_manifest_cli_and_env_override(self):
+        checks = self._meta(
+            ["--mock-good", "--harness", "full",
+             "--component-manifest",
+             '{"browser": {"status": "real", "detail": "Chromium"},'
+             ' "memory": "real"}'],
+            env={"AIVA_COMPONENT_MANIFEST":
+                 '{"browser": "simulated", "tools": "real"}'})
+        manifest = checks["meta"]["component_manifest"]
+        # CLI wins over env for browser; env still applies to tools.
+        self.assertEqual(manifest["browser"],
+                         {"status": "real", "detail": "Chromium"})
+        self.assertEqual(manifest["memory"]["status"], "real")
+        self.assertEqual(manifest["tools"]["status"], "real")
+        # Untouched components keep honest mock defaults.
+        self.assertEqual(manifest["inference"]["status"], "simulated")
+
+    def test_manifest_override_rejects_bad_status(self):
+        from harness_meta import build_manifest
+        from tools_eval import default_manifest
+        import argparse
+        args = argparse.Namespace(model="m", backend="rustingstrata",
+                                  harness="minimal")
+        defaults = default_manifest(args, mock=False)
+        self.assertEqual(defaults["inference"]["status"], "real")
+        self.assertEqual(defaults["orchestration"]["status"],
+                         "not_integrated")
+        args.harness = "full"
+        full = default_manifest(args, mock=False)
+        self.assertEqual(full["orchestration"]["status"], "real")
+        self.assertEqual(full["browser"]["status"], "not_integrated")
+        with self.assertRaises(ValueError):
+            build_manifest(defaults, '{"browser": "sorta"}', environ={})
+        with self.assertRaises(ValueError):
+            build_manifest(defaults, '{"nope": "real"}', environ={})
+
+    def test_reliability_fields(self):
+        from harness_meta import reliability_summary
+        rel = reliability_summary([
+            {"passed": 2, "total": 2, "scenario_pass": True,
+             "hard_fail": False, "elapsed_s": 1.0, "tokens": 100},
+            {"passed": 1, "total": 2, "scenario_pass": False,
+             "hard_fail": True, "elapsed_s": 3.0, "tokens": 300},
+            {"passed": 0, "total": 2, "scenario_pass": False,
+             "hard_fail": False, "elapsed_s": 2.0, "tokens": None}])
+        self.assertEqual(rel["n"], 3)
+        self.assertEqual(rel["mean"], 0.5)
+        self.assertGreater(rel["std"], 0)
+        self.assertEqual(rel["worst"], 0.0)
+        self.assertEqual(rel["hard_fail_rate"], round(1 / 3, 4))
+        self.assertEqual(rel["median_elapsed_s"], 2.0)
+        self.assertEqual(rel["median_tokens"], 200.0)
+        self.assertEqual(rel["tokens_n"], 2)
+        checks = self._meta(["--mock-bad", "--variants", "1",
+                             "--seed", "7"])
+        meta = checks["meta"]
+        self.assertEqual(meta["reliability"]["mean"], 0.0)
+        self.assertEqual(meta["reliability"]["hard_fails"], 4)
+        self.assertEqual(meta["reliability"]["hard_fail_rate"],
+                         round(4 / 32, 4))
+        self.assertIsNone(meta["reliability"]["median_tokens"])
+        self.assertEqual(meta["variant_reliability"]["n"], 32)
+        self.assertEqual(meta["variant_reliability"]["hard_fails"], 4)
+
 if __name__ == "__main__":
     unittest.main()

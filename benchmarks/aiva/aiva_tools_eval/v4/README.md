@@ -66,3 +66,34 @@ python3 -m unittest test_tools_checks
 
 Live runs need a vision model (mmproj) behind the endpoint; images are
 sent as base64 PNG data URIs. PIL is a dependency.
+
+## Component manifest + reliability
+
+`checks.json` (and `summary.json`) metadata records a
+`component_manifest` — `inference`, `orchestration`, `memory`,
+`tools`, `approval`, `browser`, `delegation`, `environment`, each
+`{status: real|simulated|not_integrated, detail}` — plus
+`component_manifest_hash`, `runner_commit` (with
+`runner_worktree_dirty`), and `scenario_set_hash` over the frozen
+scenario definitions. See `benchmarks/aiva/HARNESS_CONTRACT.md`
+([../../HARNESS_CONTRACT.md](../../HARNESS_CONTRACT.md)) for the
+shared contract. Defaults are honest for this suite: mock runs are
+simulated inference/orchestration over a simulated fixture
+environment, with browser/tools/memory/approval/delegation
+`not_integrated` (screenshots are fixtures, not a browser; no tool
+calls are offered); a live minimal run has real inference only; a
+live `--harness full` run additionally records orchestration as
+real, operator-declared and not verified by the runner. Declare
+other real components explicitly with a partial JSON override,
+`--component-manifest '{"browser": {"status": "real", "detail":
+"Playwright Chromium"}}'` or the `AIVA_COMPONENT_MANIFEST` env var
+(CLI wins); `--runner-commit` / `AIVA_RUNNER_COMMIT` override the
+recorded commit.
+
+Metadata also carries a `reliability` summary over the original
+scenarios (and `variant_reliability` over variant rows): per-scenario
+check-fraction `mean`/`std` (population)/`worst`, `pass_rate`,
+`hard_fail_rate`, and `median_elapsed_s` / `median_tokens` where
+measured (`null` for mock tokens; live tokens come from endpoint
+usage when reported). All additions are backward compatible —
+existing fields and scores are unchanged.

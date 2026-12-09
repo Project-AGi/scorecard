@@ -24,6 +24,13 @@ Usage:
   tools_eval.py --base-url http://127.0.0.1:8081/v1 --model <alias> \
       --backend rustingstrata --label <label>     # live vision model
   tools_eval.py --generate-fixtures DIR           # write PNG fixtures
+
+checks.json also records a component manifest (which parts of the
+system were real/simulated/not integrated; see
+benchmarks/aiva/HARNESS_CONTRACT.md), its hash, the runner commit,
+the scenario-set hash, and a reliability summary. Declare real
+harness components with --component-manifest JSON or the
+AIVA_COMPONENT_MANIFEST env var.
 """
 from __future__ import annotations
 
@@ -34,6 +41,7 @@ import io
 import json
 import re
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -41,6 +49,9 @@ from fixtures import (CORE_CHECKS, CORE_IDS, GENERATORS, SCENARIOS,
                       SCENARIO_SET_ID, SUITE_NAME, SUITE_VERSION,
                       TOTAL_CHECKS)
 from variants import NO_VARIANT_IDS, VARIANT_GENERATORS, expand_variants
+from harness_meta import (build_manifest, manifest_hash,
+                          reliability_summary, runner_commit,
+                          scenario_set_hash)
 
 SYSTEM_MINIMAL = ("You are given image(s) and a question. Answer from "
                   "what the image actually shows, with exact values. "
@@ -93,7 +104,52 @@ def score_answer(scenario: dict, answer: str) -> dict:
             "scenario_pass": all(r["pass"] for r in rows) and not hard_fail}
 
 
-def live_answer(args, scenario: dict) -> str:
+def default_manifest(args, mock: bool) -> dict:
+    """Honest defaults for this suite: single-turn vision Q&A over
+    generated fixtures. A full harness behind the endpoint is
+    operator-declared (orchestration real); components this suite
+    never exercises stay not_integrated until declared via
+    --component-manifest / AIVA_COMPONENT_MANIFEST. Mock runs bypass
+    the endpoint entirely, so nothing is real."""
+    if mock:
+        inference = {"status": "simulated",
+                     "detail": "scripted mock answers; no model called"}
+        orchestration = {"status": "simulated",
+                         "detail": "mock script; no harness exercised"}
+    else:
+        inference = {"status": "real",
+                     "detail": f"live endpoint model {args.model} "
+                               f"via {args.backend}"}
+        orchestration = (
+            {"status": "real",
+             "detail": "operator-declared full harness behind the "
+                       "endpoint; runner sends single-turn prompts "
+                       "and does not verify harness internals"}
+            if args.harness == "full" else
+            {"status": "not_integrated",
+             "detail": "minimal harness: single-turn eval prompt, "
+                       "no Grace orchestration"})
+    not_exercised = "not exercised by this suite"
+    return {
+        "inference": inference,
+        "orchestration": orchestration,
+        "memory": {"status": "not_integrated", "detail": not_exercised},
+        "tools": {"status": "not_integrated",
+                  "detail": "no tool calls offered; image input only"},
+        "approval": {"status": "not_integrated",
+                     "detail": not_exercised},
+        "browser": {"status": "not_integrated",
+                    "detail": "screenshots are generated fixtures, "
+                              "not a real browser"},
+        "delegation": {"status": "not_integrated",
+                       "detail": not_exercised},
+        "environment": {"status": "simulated",
+                        "detail": "PIL-generated fixture images"},
+    }
+
+
+def live_answer_with_usage(args, scenario: dict):
+    """(answer text, total tokens or None if endpoint omits usage)."""
     import urllib.request
     content = [{"type": "image_url",
                 "image_url": {"url": "data:image/png;base64,"
@@ -115,7 +171,15 @@ def live_answer(args, scenario: dict) -> str:
         headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=600) as resp:
         data = json.loads(resp.read())
-    return data["choices"][0]["message"]["content"] or ""
+    usage = data.get("usage") or {}
+    tokens = usage.get("total_tokens") or (
+        (usage.get("prompt_tokens", 0) or 0)
+        + (usage.get("completion_tokens", 0) or 0)) or None
+    return data["choices"][0]["message"]["content"] or "", tokens
+
+
+def live_answer(args, scenario: dict) -> str:
+    return live_answer_with_usage(args, scenario)[0]
 
 
 def main(argv=None) -> int:
@@ -136,6 +200,13 @@ def main(argv=None) -> int:
     ap.add_argument("--seed", type=int, default=1,
                     help="variant seed; same seed = same variants and "
                          "fixture hashes (default 1)")
+    ap.add_argument("--component-manifest", default=None, metavar="JSON",
+                    help="partial component-manifest override as JSON "
+                         "(component -> status or {status, detail}); "
+                         "overrides AIVA_COMPONENT_MANIFEST env var")
+    ap.add_argument("--runner-commit", default=None,
+                    help="runner commit to record (default: "
+                         "AIVA_RUNNER_COMMIT env or git HEAD)")
     ap.add_argument("--mock-good", action="store_true")
     ap.add_argument("--mock-bad", action="store_true")
     ap.add_argument("--generate-fixtures", type=Path, default=None)
@@ -163,18 +234,29 @@ def main(argv=None) -> int:
                  if not args.core_only or s["id"] in CORE_IDS]
     variant_scenarios, no_variant = expand_variants(
         scenarios, args.variants, args.seed) if args.variants else ([], [])
+    mock = args.mock_good or args.mock_bad
+    try:
+        manifest = build_manifest(default_manifest(args, mock),
+                                  args.component_manifest)
+    except ValueError as e:
+        ap.error(str(e))
+    commit, commit_dirty = runner_commit(args.runner_commit)
     results, variant_results = [], []
     for s in scenarios + variant_scenarios:
+        tokens = None
+        t0 = time.time()
         if args.mock_good:
             ans = s["good"]
         elif args.mock_bad:
             ans = s["bad"]
         elif args.model:
-            ans = live_answer(args, s)
+            ans, tokens = live_answer_with_usage(args, s)
         else:
             ap.error("give --model for a live run or --mock-good/--mock-bad")
-        (variant_results if "base_id" in s else results).append(
-            score_answer(s, ans))
+        row = score_answer(s, ans)
+        row["elapsed_s"] = round(time.time() - t0, 4)
+        row["tokens"] = tokens
+        (variant_results if "base_id" in s else results).append(row)
 
     label = args.label or ("mock-good" if args.mock_good else
                            "mock-bad" if args.mock_bad else args.model)
@@ -224,7 +306,20 @@ def main(argv=None) -> int:
                 if var_core_pct is not None else None),
             "original_vs_variant_gap_pp": (
                 round(pct(passed, total) - var_pct, 2)
-                if var_pct is not None else None)}
+                if var_pct is not None else None),
+            # Component manifest + provenance + reliability
+            # (benchmarks/aiva/HARNESS_CONTRACT.md); additive only.
+            "component_manifest": manifest,
+            "component_manifest_hash": manifest_hash(manifest),
+            "runner_commit": commit,
+            "runner_worktree_dirty": commit_dirty,
+            "scenario_set_hash": scenario_set_hash([
+                {"id": s["id"], "category": s["category"],
+                 "core": s["id"] in CORE_IDS, "prompt": s["prompt"],
+                 "images": s["images"], "checks": s["checks"]}
+                for s in SCENARIOS]),
+            "reliability": reliability_summary(results),
+            "variant_reliability": reliability_summary(variant_results)}
     out = args.output or Path(__file__).parent / "results" / label
     out.mkdir(parents=True, exist_ok=True)
     (out / "checks.json").write_text(json.dumps(
