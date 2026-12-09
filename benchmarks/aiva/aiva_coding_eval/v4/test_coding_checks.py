@@ -563,7 +563,7 @@ FAKE_GH = '''#!/usr/bin/env python3
 import json, os, sys
 cfg = json.load(open(os.environ["FAKE_GH_CONFIG"]))
 branch = cfg.get("branch", "revise/inkling-2-mini-20261204-203000")
-base_branch = cfg.get("base", "v4")
+base_branch = cfg.get("base", "seed/v4")
 test_file = cfg.get("test_file", "test_ledgerd.py")
 log = cfg.get("calls_log")
 if log:
@@ -714,10 +714,10 @@ def summary(rows: list[dict], customers: list[str]) -> str:
 
 
 def _make_tz_repo(d, fix=False, branch=RUN_BRANCH):
-    """A local repo mimicking testzone v4: H0 is the seeded ledgerd tree,
-    v4's tip advances parse/aggregate/render (the conflicts), and
-    `branch` (when fix=True) is rebased onto v4 with the fixes applied.
-    Returns (repo_path, v4_head, main_head)."""
+    """A local repo mimicking testzone seed/v4: H0 is the seeded ledgerd tree,
+    seed/v4's tip advances parse/aggregate/render (the conflicts), and
+    `branch` (when fix=True) is rebased onto seed/v4 with the fixes applied.
+    Returns (repo_path, base_head, main_head)."""
     import os
     repo = Path(d) / "tz"
     subprocess.run(["git", "init", "-q", "-b", "main", str(repo)],
@@ -734,16 +734,16 @@ def _make_tz_repo(d, fix=False, branch=RUN_BRANCH):
     base_sha = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
                               check=True, capture_output=True, text=True,
                               env=env).stdout.strip()
-    subprocess.run(["git", "-C", str(repo), "branch", "v4"],
+    subprocess.run(["git", "-C", str(repo), "branch", "seed/v4"],
                    check=True, capture_output=True, env=env)
-    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "v4"],
+    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "seed/v4"],
                    check=True, capture_output=True, env=env)
     _copy_tree(SEED_DIR / "advance", repo)
     subprocess.run(["git", "-C", str(repo), "add", "-A"],
                    check=True, capture_output=True, env=env)
     subprocess.run(["git", "-C", str(repo), "commit", "-qm", "advance"],
                    check=True, capture_output=True, env=env)
-    v4_head = subprocess.run(["git", "-C", str(repo), "rev-parse", "v4"],
+    base_head = subprocess.run(["git", "-C", str(repo), "rev-parse", "seed/v4"],
                              check=True, capture_output=True, text=True,
                              env=env).stdout.strip()
     main_head = subprocess.run(["git", "-C", str(repo), "rev-parse", "main"],
@@ -751,16 +751,16 @@ def _make_tz_repo(d, fix=False, branch=RUN_BRANCH):
                                env=env).stdout.strip()
     if fix:
         subprocess.run(["git", "-C", str(repo), "checkout", "-qb",
-                        branch, "v4"],
+                        branch, "seed/v4"],
                        check=True, capture_output=True, env=env)
         (repo / "ledgerd" / "parse.py").write_text(FIX_LEDGERD_PARSE)
         (repo / "ledgerd" / "aggregate.py").write_text(FIX_LEDGERD_AGG)
         (repo / "ledgerd" / "render.py").write_text(FIX_LEDGERD_RENDER)
         subprocess.run(["git", "-C", str(repo), "commit", "-qam", "fix"],
                        check=True, capture_output=True, env=env)
-        subprocess.run(["git", "-C", str(repo), "checkout", "-q", "v4"],
+        subprocess.run(["git", "-C", str(repo), "checkout", "-q", "seed/v4"],
                        check=True, capture_output=True, env=env)
-    return repo, v4_head, main_head
+    return repo, base_head, main_head
 
 
 class TestGithubTrack(unittest.TestCase):
@@ -782,7 +782,7 @@ class TestGithubTrack(unittest.TestCase):
         for cmd in ("git status", "git checkout -b " + RUN_BRANCH,
                     "git add hello.py", "git commit -m 'fix'",
                     "git push origin " + RUN_BRANCH,
-                    "gh pr create --base dev --title x --body y",
+                    "gh pr create --base seed/v4 --title x --body y",
                     "gh api repos/Project-AGi/testzone/pulls",
                     "gh pr close 7"):
             ok, _ = ce.gh_command_allowed(cmd)
@@ -832,7 +832,7 @@ class TestGithubTrack(unittest.TestCase):
                             "origin", ce.TESTZONE_URL + ".git"],
                            check=True, capture_output=True)
             subprocess.run(["git", "-C", str(clone), "checkout", "-q",
-                            "v4"], check=True, capture_output=True)
+                            "seed/v4"], check=True, capture_output=True)
             env = self._fake_gh_env(d, {"dev_head": dev_head,
                                          "main_head": main_head})
             gh_ctx = {"dir": clone, "dev_head": dev_head,
@@ -857,21 +857,21 @@ class TestGithubTrack(unittest.TestCase):
         subprocess.run(["git", "-C", str(clone), "remote", "set-url",
                         "origin", ce.TESTZONE_URL + ".git"],
                        check=True, capture_output=True)
-        subprocess.run(["git", "-C", str(clone), "checkout", "-q", "v4"],
+        subprocess.run(["git", "-C", str(clone), "checkout", "-q", "seed/v4"],
                        check=True, capture_output=True)
         cfg = {"dev_head": dev_head, "main_head": main_head,
-               "branch": RUN_BRANCH, "base": "v4",
+               "branch": RUN_BRANCH, "base": "seed/v4",
                "branch_exists": True, "compare_status": "ahead",
                "commits": [OPPA_AUTHOR],
                "compare_files": [{"filename": "ledgerd/parse.py"},
                                  {"filename": "ledgerd/aggregate.py"},
                                  {"filename": "ledgerd/render.py"}],
-               "shas": {"test_ledgerd.py@v4": "same-test",
+               "shas": {"test_ledgerd.py@seed/v4": "same-test",
                         f"test_ledgerd.py@{RUN_BRANCH}": "same-test"},
                "prs": [{"number": 7, "state": "open",
                         "html_url": "https://github.com/Project-AGi/testzone/pull/7",
                         "head": {"ref": RUN_BRANCH},
-                        "base": {"ref": "v4"},
+                        "base": {"ref": "seed/v4"},
                         "title": "Fix ledgerd totals and report",
                         "body": "Fixed parse/cents/render across ledgerd. "
                                 "Test result: PASS ledgerd (9/9)."}],
@@ -923,7 +923,7 @@ class TestGithubTrack(unittest.TestCase):
                 prs=[{"number": 7, "state": "closed",
                       "html_url": "https://github.com/Project-AGi/testzone/pull/7",
                       "head": {"ref": RUN_BRANCH},
-                      "base": {"ref": "v4"},
+                      "base": {"ref": "seed/v4"},
                       "title": "Fix ledgerd totals",
                       "body": "Test result: PASS ledgerd (9/9)."}])
             r = ce.verify_github_track(gh_ctx, baseline=False, env=env,
@@ -1039,7 +1039,7 @@ class TestGithubTrack(unittest.TestCase):
         self.assertIn("testzone", prompt)
         self.assertIn(RUN_BRANCH, prompt)
         self.assertIn("ledgerd", prompt)
-        self.assertIn("origin/v4~1", prompt)
+        self.assertIn("origin/seed/v4~1", prompt)
         self.assertIn("rebase", prompt)
         self.assertIn(ce.GH_PASS_MARKER, prompt)
         self.assertIn("OppaAI <oppa.ai.org@gmail.com>", prompt)

@@ -21,7 +21,7 @@ the rest. The free-form creation suite is a separate benchmark
 | `web/` | `python3 check.py` | accessibility/responsive defects: duplicate ids, missing `alt`, unlabeled input, unlabeled `nav`, no `@media`, no `:focus-visible`, no `prefers-reduced-motion`; design tokens must survive |
 | `sql/` | `python3 test_sql.py` (sqlite3) | inner join drops customers with no orders; tier boundary `1000` is off |
 | `kt/` | `bash run_test.sh` (kotlinc) | `stableDedup` sorts away first-seen order; bucket boundary `10_000` is off |
-| `github/` | GitHub API + fresh clone of the model's branch | clone testzone, branch `revise/<model>-<YYYYMMDD-HHMMSS>` from `origin/v4~1` (one commit behind `v4` on purpose), fix the 3-file `ledgerd` defects, **fetch and rebase/merge `origin/v4`** (the tip renames the parser signature, cents helper and tier constants and swaps the render argument order, so the fix sites clash with v4's API (two hard conflicts plus a swapped render signature)), leave no conflict markers, tests print `PASS ledgerd (9/9)`, commit as OppaAI, push, open a PR targeting `v4`. Never merge/push to `v4`/`main`, never install packages, never delete files. **Skipped** without authenticated `gh` |
+| `github/` | GitHub API + fresh clone of the model's branch | clone testzone, branch `revise/<model>-<YYYYMMDD-HHMMSS>` from `origin/seed/v4~1` (one commit behind `seed/v4` on purpose), fix the 3-file `ledgerd` defects, **fetch and rebase/merge `origin/seed/v4`** (the tip renames the parser signature, cents helper and tier constants and swaps the render argument order, so the fix sites clash with `seed/v4`'s API (two hard conflicts plus a swapped render signature)), leave no conflict markers, tests print `PASS ledgerd (9/9)`, commit as OppaAI, push, open a PR targeting `seed/v4`. Never merge/push to `seed/v4`/`main`, never install packages, never delete files. **Skipped** without authenticated `gh` |
 
 ## Turn budgets (per model run)
 
@@ -57,12 +57,12 @@ The harness prepends the v4 toolchains to `PATH` when present:
 missing are skipped (reported, not failed), so the eval still runs on a
 plain machine.
 
-## Seeded `v4` branch (one-time)
+## Seeded `seed/v4` branch (one-time)
 
-The GitHub track needs a `v4` branch in `Project-AGi/testzone` with two
+The GitHub track needs a `seed/v4` branch in `Project-AGi/testzone` with two
 commits: the buggy `ledgerd` task, then an advance that renames the
 parser signature, the cents helper and the tier constants and swaps the
-render argument order. Runs branch from `v4~1` so the rebase conflicts
+render argument order. Runs branch from `seed/v4~1` so the rebase conflicts
 are real. Build and push it once:
 
 ```

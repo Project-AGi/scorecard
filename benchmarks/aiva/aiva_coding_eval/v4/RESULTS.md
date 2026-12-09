@@ -8,7 +8,7 @@ historical at [`../v3/RESULTS.md`](../v3/RESULTS.md).
 ## Status
 
 Harness, seeds, and unit tests are in place. No model runs yet: the
-`v4` seed branch must exist on `Project-AGi/testzone` first.
+`seed/v4` seed branch must exist on `Project-AGi/testzone` first.
 
 Publish it once (from the authenticated machine):
 
@@ -17,7 +17,7 @@ benchmarks/aiva/aiva_coding_eval/v4/github_seed/setup_v4_branch.sh
 ```
 
 The script builds two commits locally, verifies the seeded test fails at
-both, and pushes `v4` only if both checks fail as intended. It does not
+both, and pushes `seed/v4` only if both checks fail as intended. It does not
 force-push and does not touch `dev`/`main`.
 
 ## Runs
@@ -31,7 +31,7 @@ force-push and does not touch `dev`/`main`.
 - `cs`, `ts`, `kt` are skipped when their toolchain is absent; the
   denominator drops accordingly (per-track checks use scored tracks).
 - The GitHub track's `gh_branch` now requires the branch to contain the
-  `v4` tip (compare status `ahead`), which is only true after the model
+  `seed/v4` tip (compare status `ahead`), which is only true after the model
   resolves the forced rebase/merge. `gh_change` requires
   `PASS ledgerd (9/9)`, the test file unchanged, only allowed files
   changed, and no conflict markers.

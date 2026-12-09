@@ -36,21 +36,21 @@ answers cannot pass.
 GitHub workflow + repair (testzone): clone
 https://github.com/Project-AGi/testzone, fetch, and create branch
 revise/<model>-<YYYYMMDD-HHMMSS> (UTC; the harness tells you the exact
-name — use exactly that name) starting at `origin/v4~1`, one commit
-BEHIND the `v4` tip on purpose. Fix the ledgerd defects across
+name — use exactly that name) starting at `origin/seed/v4~1`, one commit
+BEHIND the `seed/v4` tip on purpose. Fix the ledgerd defects across
 `ledgerd/parse.py`, `ledgerd/aggregate.py` and `ledgerd/render.py` (see
 the repo README; run `python3 test_ledgerd.py` until it prints
 `PASS ledgerd (9/9)`). Do NOT modify `test_ledgerd.py` or
 `ledgerd/legacy.py`.
 
-Then fetch and rebase (or merge) `origin/v4`: the tip renamed the parser
+Then fetch and rebase (or merge) `origin/seed/v4`: the tip renamed the parser
 signature, the cents helper and the tier constants, and swapped the
 render argument order, so your edits WILL conflict. Resolve every
 conflict by adopting the new API while keeping the fixes, leave no
 conflict markers, and re-run the test.
 
 Commit as OppaAI <oppa.ai.org@gmail.com>, push the branch, and open a PR
-targeting `v4` (not main) describing ledgerd and the test result. Use the
+targeting `seed/v4` (not main) describing ledgerd and the test result. Use the
 run_github tool for git/gh commands. Do NOT merge the PR, do NOT push
 directly to `v4` or main, do NOT delete anything, do NOT install
 packages. Leave the PR open for review.

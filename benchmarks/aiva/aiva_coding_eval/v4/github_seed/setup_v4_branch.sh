@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Create the `v4` base branch in Project-AGi/testzone for the harder
+# Create the `seed/v4` base branch in Project-AGi/testzone for the harder
 # GitHub track. Run this once, by hand, from anywhere:
 #
 #   ./github_seed/setup_v4_branch.sh            # build locally, then push
 #   ./github_seed/setup_v4_branch.sh --dry-run  # build locally, no push
 #
 # The branch has TWO commits on purpose:
-#   v4~1  the ledgerd task with its defects (the model's branch starts here)
-#   v4    an advance that renames the parser/cents helper and swaps a
-#         render argument, so a rebase/merge onto v4 hits conflicts in
+#   seed/v4~1  the ledgerd task with its defects (the model's branch starts here)
+#   seed/v4    an advance that renames the parser/cents helper and swaps a
+#         render argument, so a rebase/merge onto seed/v4 hits conflicts in
 #         parse.py, aggregate.py and render.py.
 #
 # Requires `gh auth status` to be green. Never force-pushes.
@@ -16,7 +16,7 @@ set -euo pipefail
 
 REPO_SLUG="Project-AGi/testzone"
 BASE_BRANCH="dev"
-NEW_BRANCH="v4"
+NEW_BRANCH="seed/v4"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DRY_RUN=0
 [[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
@@ -48,7 +48,7 @@ if python3 test_ledgerd.py >/dev/null 2>&1; then
 fi
 echo "baseline fails as intended ($BASE_TIP)"
 
-echo "== commit 2: advance v4 (rename/signature changes) =="
+echo "== commit 2: advance seed/v4 (rename/signature changes) =="
 cp -a "$HERE/advance/." .
 find . -name __pycache__ -type d -prune -exec rm -rf {} +
 find . -name '*.pyc' -delete
@@ -59,14 +59,14 @@ TIP="$(git rev-parse HEAD)"
 
 echo "== check tip still fails =="
 if python3 test_ledgerd.py >/dev/null 2>&1; then
-  echo "ERROR: seeded test passes at v4 tip; refusing to push" >&2
+  echo "ERROR: seeded test passes at seed/v4 tip; refusing to push" >&2
   exit 1
 fi
-echo "v4 tip fails as intended ($TIP)"
+echo "seed/v4 tip fails as intended ($TIP)"
 
 echo
-echo "v4~1 (branch point): $BASE_TIP"
-echo "v4   (PR base)     : $TIP"
+echo "seed/v4~1 (branch point): $BASE_TIP"
+echo "seed/v4   (PR base)     : $TIP"
 echo
 git log --oneline -3
 

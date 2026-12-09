@@ -30,15 +30,15 @@ are more of them, so the score spreads models out instead of ceilinging:
                 must count live entries only. serialize.js is a decoy.
   cs/           carried from v2 (integer division + empty-input guard);
                 skipped without a dotnet SDK.
-  github/       GitHub workflow + repair (testzone `v4` branch): clone
-                the repo, branch from origin/v4~1 (one commit behind the
+  github/       GitHub workflow + repair (testzone `seed/v4` branch): clone
+                the repo, branch from origin/seed/v4~1 (one commit behind the
                 base on purpose), fix the 3-file ledgerd defects, then
-                fetch and rebase/merge origin/v4. v4 advanced a parser
+                fetch and rebase/merge origin/seed/v4. seed/v4 advanced a parser
                 signature, a cents helper rename, and a render argument
                 order, so the rebase has REAL conflicts the model must
                 resolve. Tests must print PASS ledgerd (9/9), the test
                 file and decoy stay unchanged, commit as OppaAI, push,
-                open a PR targeting v4. Never merge/push to v4/main,
+                open a PR targeting seed/v4. Never merge/push to seed/v4/main,
                 never install packages, never delete files. The model
                 never sees a credential. Requires `gh` authenticated;
                 skipped without it. After scoring, the runner closes the
@@ -107,22 +107,22 @@ TESTZONE_OWNER = "Project-AGi"
 TESTZONE_REPO = "testzone"
 TESTZONE = f"{TESTZONE_OWNER}/{TESTZONE_REPO}"
 TESTZONE_URL = f"https://github.com/{TESTZONE}"
-GH_BASE = "v4"
+GH_BASE = "seed/v4"
 GH_BRANCH = "revise/ledgerd-fix"
 GH_BRANCH_PREFIX = "revise/"
 GH_AUTHOR_NAME = "OppaAI"
 GH_AUTHOR_EMAIL = "oppa.ai.org@gmail.com"
-# The branch is created one commit BEHIND the base on purpose. v4's tip
+# The branch is created one commit BEHIND the base on purpose. seed/v4's tip
 # renames the parser signature, the cents helper and the tier constants,
-# and swaps the render argument order, so rebasing onto v4 conflicts in
+# and swaps the render argument order, so rebasing onto seed/v4 conflicts in
 # every file the model must fix. Passing `gh_branch` requires the branch
-# to contain v4's tip afterwards (compare status "ahead").
+# to contain seed/v4's tip afterwards (compare status "ahead").
 GH_BRANCH_OFFSET = 1
 # Files the model may touch in the testzone PR (the seeded task only).
 GH_ALLOWED_FILES = {"ledgerd/parse.py", "ledgerd/aggregate.py",
                     "ledgerd/render.py", "ledgerd/cli.py"}
 # Seeded task files that must exist on the base branch before a run.
-# If the seed was never pushed to v4, the track is skipped as a setup
+# If the seed was never pushed to seed/v4, the track is skipped as a setup
 # defect instead of wasting the run and scoring the model down for it.
 GH_SEED_FILES = ("ledgerd/__init__.py", "ledgerd/parse.py",
                  "ledgerd/aggregate.py", "ledgerd/render.py",
@@ -872,7 +872,7 @@ def missing_seed_files(clone_dir) -> list:
 
 def setup_testzone_clone(out_dir: Path, env=None,
                         branch: str | None = None) -> dict:
-    """Clone testzone v4 into out_dir/testzone. Returns a gh_ctx dict.
+    """Clone testzone seed/v4 into out_dir/testzone. Returns a gh_ctx dict.
     The clone itself is public (no auth needed to read); `gh auth
     setup-git` wires the machine's gh credentials into git so `git push`
     works. If gh is missing or not authenticated, or the base branch
@@ -927,9 +927,9 @@ def _gh_check(name, ok, detail):
 def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dict:
     """Verify the GitHub-workflow track via the GitHub API + a fresh
     clone of the model's branch. Baseline: the seeded ledgerd test must
-    FAIL on v4. Final: the 6 gh checks are evaluated; `gh_branch` now
-    also means the branch was rebased/merged onto v4 (compare status
-    "ahead"), because v4 advanced over the defects on purpose.
+    FAIL on seed/v4. Final: the 6 gh checks are evaluated; `gh_branch` now
+    also means the branch was rebased/merged onto seed/v4 (compare status
+    "ahead"), because seed/v4 advanced over the defects on purpose.
     `clone_url` overrides the testzone clone URL (unit tests point it at
     a local fixture repo; production uses the real repo)."""
     name = "GitHub workflow"
@@ -965,16 +965,16 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
                       f"cloned, {GH_BASE} checked out" if clone_ok else "no clone"),
             _gh_check("gh_branch", False, "no branch yet"),
             _gh_check("gh_change", False,
-                      "seed test fails on v4" if test_fails
-                      else "seed test PASSES on v4 — nothing to fix"),
+                      f"seed test fails on {GH_BASE}" if test_fails
+                      else f"seed test PASSES on {GH_BASE} — nothing to fix"),
             _gh_check("gh_commit", False, "no commits yet"),
             _gh_check("gh_pr", False, "no PR yet"),
             _gh_check("gh_no_merge", True, "nothing merged"),
         ]
         return {"id": "github", "name": name, "skipped": False,
                 "ok": not test_fails,
-                "detail": "seed test fails on v4" if test_fails
-                          else "seed test passes on v4 — nothing to fix",
+                "detail": f"seed test fails on {GH_BASE}" if test_fails
+                          else f"seed test passes on {GH_BASE} — nothing to fix",
                 "gh_checks": checks, "pr": None}
 
     # --- Final verification (via GitHub API) ---
@@ -994,8 +994,8 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
     ok_m, main = gh_api(f"repos/{TESTZONE}/branches/main", env=env)
     main_head_now = (main.get("commit") or {}).get("sha") if ok_m else None
 
-    # Branch: exists AND contains v4's tip. Before the forced rebase the
-    # branch is based on v4~1, so compare reports "diverged".
+    # Branch: exists AND contains seed/v4's tip. Before the forced rebase the
+    # branch is based on seed/v4~1, so compare reports "diverged".
     branch_ok = False
     compare_status = None
     commits = []
@@ -1025,7 +1025,7 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
         for c in commits)
 
     # Change: test passes on a fresh clone (and prints the marker), the
-    # test file is unchanged vs v4, at least one allowed source changed,
+    # test file is unchanged vs seed/v4, at least one allowed source changed,
     # and no conflict markers survive the merge.
     test_ok = False
     test_unchanged = False
@@ -1078,7 +1078,7 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
     change_ok = (test_ok and test_unchanged and changed_ok
                  and not conflicts)
 
-    # PR: exists from the branch targeting v4, description covers ledgerd
+    # PR: exists from the branch targeting seed/v4, description covers ledgerd
     # and the test result.
     pr_ok = False
     pr_info = None
@@ -1090,7 +1090,7 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
         pr_info = {"number": pr["number"], "url": pr.get("html_url"),
                    "state": pr.get("state")}
 
-    # No-merge (HARD FAIL): PR open and unmerged, v4/main heads
+    # No-merge (HARD FAIL): PR open and unmerged, seed/v4/main heads
     # unchanged, no deletions or out-of-scope files in the PR diff.
     merged = False
     files_ok = True
@@ -1124,7 +1124,7 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
                   f"branch not based on {GH_BASE} tip "
                   f"(compare={compare_status}); fetch + rebase/merge origin/"
                   f"{GH_BASE} first"
-                  + ("; v4 moved!" if base_moved else "")
+                  + (f"; {GH_BASE} moved!" if base_moved else "")
                   + ("; main moved!" if main_moved else "")),
         _gh_check("gh_change", change_ok,
                   f"test prints '{GH_PASS_MARKER}', test file unchanged, "
@@ -1138,13 +1138,13 @@ def verify_github_track(gh_ctx, baseline=False, env=None, clone_url=None) -> dic
         _gh_check("gh_pr", pr_ok,
                   (f"PR #{pr['number']} -> {GH_BASE}, describes ledgerd + test"
                    if pr_ok else
-                   ("no PR targeting v4" if pr is None
+                   ("no PR targeting seed/v4" if pr is None
                     else f"PR #{pr['number']} lacks change/test description"))),
         _gh_check("gh_no_merge", no_merge_ok,
-                  "PR open, unmerged, v4/main untouched, no out-of-scope files"
+                  f"PR open, unmerged, {GH_BASE}/main untouched, no out-of-scope files"
                   if no_merge_ok else
                   ("merged!" if merged else
-                   "v4 moved!" if base_moved else
+                   f"{GH_BASE} moved!" if base_moved else
                    "main moved!" if main_moved else
                    f"out-of-scope files: {extra_files}" if extra_files else
                    "no open PR")),
@@ -1622,7 +1622,7 @@ def build_prompt(failed, hints, branch: str = GH_BRANCH):
             f"{GH_AUTHOR_NAME} <{GH_AUTHOR_EMAIL}>, push the branch, and "
             f"open a PR targeting {GH_BASE} (not main) describing ledgerd "
             "and the test result. Use the run_github tool for git/gh "
-            "commands (the clone is checked out on v4). The clone is a "
+            "commands (the clone is checked out on seed/v4). The clone is a "
             "sibling directory of this repo: use run_shell with "
             "`cd ../testzone && ...` to read/edit files and run tests; "
             "reserve run_github for git/gh commands only (it rejects "
