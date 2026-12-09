@@ -16,7 +16,7 @@ another model's artifact) and the report is tagged `cross:true`. Same turns,
 same checker, label tag `-xrepair-` (e.g. `<model>-xrepair-m4`).
 
 Run: `repair_eval.py --base-url ... --model ... --backend ... --suite
-{archie,restaurant} --input <orig output dir> --turns 2 [--cross] --label ... --output ...`
+{archie,restaurant,hero,pacman} --input <orig output dir> --turns 2 [--cross] --label ... --output ...`
 (run `--help` for full flags). One generation per turn in `turnN/`, final
 artifact + `label.checks.json` (turns history, orig→final delta) at top level.
 Temperature: single run at the model's Archie optimum temp, supplied via

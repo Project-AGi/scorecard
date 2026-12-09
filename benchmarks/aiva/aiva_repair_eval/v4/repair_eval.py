@@ -199,7 +199,7 @@ def main():
     ap.add_argument('--model', required=True)
     ap.add_argument('--label', required=True)
     ap.add_argument('--output', type=Path, required=True)
-    ap.add_argument('--suite', choices=['archie', 'restaurant'], required=True)
+    ap.add_argument('--suite', choices=['archie', 'restaurant', 'hero', 'pacman'], required=True)
     ap.add_argument('--input', type=Path, required=True,
                     help='Original (failed) output dir holding label.html + label.checks.json')
     ap.add_argument('--turns', type=int, default=2)
@@ -228,26 +228,35 @@ def main():
         suite_mod = load_module('archie_transport',
                                 SCOREBOARD / 'aiva_archie_eval/v2/archie_eval.py')
         run_checks = check_archie
-    else:
+    elif args.suite == 'restaurant':
         suite_mod = load_module('restaurant_transport',
                                 SCOREBOARD / 'aiva_webgame_eval/v2/restaurant/restaurant_eval.py')
         run_checks = check_restaurant
-
-    orig_htmls = list(args.input.glob('*.html'))
-    # Skip screenshots: the full-page artifact is the largest HTML.
-    orig_htmls = [p for p in orig_htmls if p.suffix == '.html']
-    # Suite-own artifact only: a WebGame results dir holds restaurant +
-    # pacman + hero artifacts, and largest-bytes would grab whichever game
-    # is biggest (usually hero) instead of the suite under repair.
-    if args.suite == 'restaurant':
-        orig_htmls = [p for p in orig_htmls
-                      if not (p.name.endswith('-hero.html')
-                              or p.name.endswith('-pacman.html'))]
-        rep_paths = [p for p in args.input.glob('*.checks.json')
-                     if not (p.name.endswith('-hero.checks.json')
-                             or p.name.endswith('-pacman.checks.json'))]
+    elif args.suite == 'hero':
+        suite_mod = load_module('hero_transport',
+                                SCOREBOARD / 'aiva_webgame_eval/v2/hero/hero_eval.py')
+        run_checks = check_restaurant
     else:
-        rep_paths = list(args.input.glob('*.checks.json'))
+        suite_mod = load_module('pacman_transport',
+                                SCOREBOARD / 'aiva_webgame_eval/v2/pacman/pacman_eval.py')
+        run_checks = check_restaurant
+
+    orig_htmls = [p for p in args.input.glob('*.html') if p.suffix == '.html']
+    rep_paths = list(args.input.glob('*.checks.json'))
+    # Suite-own artifact only: a WebGame results dir may hold multiple games.
+    # For frozen single-source dirs (generic names) keep the only file.
+    def _for_suite(paths, suffix):
+        if args.suite == 'archie':
+            return paths
+        if args.suite == 'restaurant':
+            out = [p for p in paths if not (p.name.endswith(f'-hero{suffix}') or p.name.endswith(f'-pacman{suffix}'))]
+            return out or paths
+        # hero/pacman: prefer matching suffix, fall back to any (frozen single-source)
+        tag = f'-{args.suite}{suffix}'
+        out = [p for p in paths if p.name.endswith(tag)]
+        return out or paths
+    orig_htmls = _for_suite(orig_htmls, '.html')
+    rep_paths = _for_suite(rep_paths, '.checks.json')
     if not orig_htmls:
         ap.error(f'no suite .html in {args.input}')
     if not rep_paths:
