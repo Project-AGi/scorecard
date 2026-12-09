@@ -134,6 +134,7 @@ def complete(base_url: str, model: str, api_key: str, max_tokens: int,
         body["thinking_budget" if backend == "rustingstrata" else "reasoning_budget_tokens"] = reasoning_budget
     # Sample VRAM while the request is in flight (nvidia-smi, per-GPU).
     vram_samples: list[list[int]] = []
+    ram_samples: list[tuple[int, int]] = []  # (pss_mib, rss_mib), server process
     vram_stop = threading.Event()
 
     def _vram_sampler():
@@ -145,6 +146,31 @@ def complete(base_url: str, model: str, api_key: str, max_tokens: int,
                 vals = [int(x.strip()) for x in out.split() if x.strip().isdigit()]
                 if vals:
                     vram_samples.append(vals)
+            except Exception:
+                pass
+            try:
+                # Server-process RAM (PSS/RSS via /proc smaps_rollup).
+                # No match (remote endpoint) -> no sample, ram stays None.
+                pss_kb = rss_kb = 0
+                for pid in os.listdir("/proc"):
+                    if not pid.isdigit() or int(pid) == os.getpid():
+                        continue
+                    try:
+                        cmd = Path(f"/proc/{pid}/cmdline").read_bytes().decode(
+                            "utf-8", "replace").lower()
+                        if not any(s in cmd for s in
+                                   ("rustingstrata", "llama-server", "strata")):
+                            continue
+                        rollup = Path(f"/proc/{pid}/smaps_rollup").read_text()
+                        for line in rollup.splitlines():
+                            if line.startswith("Pss:"):
+                                pss_kb += int(line.split()[1])
+                            elif line.startswith("Rss:"):
+                                rss_kb += int(line.split()[1])
+                    except Exception:
+                        continue
+                if pss_kb or rss_kb:
+                    ram_samples.append((pss_kb // 1024, rss_kb // 1024))
             except Exception:
                 pass
             vram_stop.wait(1.0)
@@ -208,6 +234,15 @@ def complete(base_url: str, model: str, api_key: str, max_tokens: int,
             "total_peak_mib": sum(peaks),
             "total_avg_mib": sum(avgs),
         }
+    ram_summary = None
+    if ram_samples:
+        ram_summary = {
+            "samples": len(ram_samples),
+            "pss_peak_mib": max(s[0] for s in ram_samples),
+            "pss_avg_mib": round(sum(s[0] for s in ram_samples) / len(ram_samples)),
+            "rss_peak_mib": max(s[1] for s in ram_samples),
+            "rss_avg_mib": round(sum(s[1] for s in ram_samples) / len(ram_samples)),
+        }
     comp_tokens = (usage or {}).get("completion_tokens")
     decode_time = (elapsed - ttft) if (ttft is not None and elapsed > ttft) else None
     throughput = (round(comp_tokens / decode_time, 2) if (comp_tokens and decode_time) else None)
@@ -217,7 +252,7 @@ def complete(base_url: str, model: str, api_key: str, max_tokens: int,
         "decode_tok_s": throughput,
         "usage": usage,
         "finish_reason": finish_reason,
-        "vram": vram_summary,
+        "vram": vram_summary, "ram": ram_summary,
         "request": body, "response": data,
     }, indent=2))
     msg = data["choices"][0]["message"]
