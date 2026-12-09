@@ -161,3 +161,29 @@ harvest), media, delete-confirmation, editor undo (fixture Clear
 button). Per-scenario status/reasons live in `VM_SUPPORT` in
 `vm_backend.py`; mapping a scenario = guest seed + harvest for its
 checks, no scoring changes.
+
+## Variant multiplication (robustness)
+
+`--variants N --seed S` adds N seeded variants per scenario
+(`variants.py`): paraphrased task, substituted element
+labels/values (including lookalikes and bundled extras), and
+reordered element listings. Observations are substituted —
+including label-bearing element ids — and action arguments are
+inverse-mapped before dispatch, so desktop state, approval
+gating, hard fails and checks stay in original space. Copy-type
+values (timeout, zoom, thermostat, volume, option number) use
+curated option sets; calendar slot arithmetic is not substituted.
+
+The same wrapper sits above the VM backend, so VM-mapped
+scenarios keep the mapping on the VM (guest state and harvest
+stay original); scenarios not mapped to the VM are skipped there
+exactly as originals are, variants included. Not a version bump:
+scenario-set ID and scenario IDs are unchanged. Core anchors
+always run in original wording; variants are a separate
+robustness subscore in `checks.json` (`summary.variants`, with
+the core-vs-variant gap), never blended into headline/core
+scores. Variant seed/count, generator list and per-variant
+substitutions are recorded in `checks.json` metadata. All 26
+scenarios have generators; none are marked no-variant.
+Mock-good passes variants, mock-bad still fails
+(`test_variants.py`).

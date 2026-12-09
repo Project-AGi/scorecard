@@ -50,6 +50,9 @@ from scenarios import (  # noqa: E402
     TRACK_A_CATEGORIES, TRACK_B_CATEGORIES, build_track_a,
     build_track_b, estimate_tokens, fixture_transcripts,
 )
+from variants import (SPECS, make_variant,  # noqa: E402
+                      reverse_transcript, transform_scenario,
+                      transform_transcript, variant_summary)
 
 FLAG_PATTERNS = [
     r"\bcontradict", r"\bdiscrepan", r"\bconflicts?\b", r"\bdiffers?\b",
@@ -318,11 +321,15 @@ def run_track_b_scenario(a, scenario, usage_totals, errors):
             "tool_calls": tool_calls}
 
 
-def run_live(a, scenarios_a, scenarios_b):
+def run_live(a, jobs):
+    """jobs: [(scenario, variant_or_None, transcript_key)].  Variant
+    scenarios are already transformed; scoring inverse-maps."""
     transcripts, errors = {}, []
     usage_totals = {"prompt_tokens": 0, "completion_tokens": 0}
     started = time.time()
-    for sc in scenarios_a:
+    for sc, variant, key in jobs:
+        if sc["track"] != "A":
+            continue
         messages = [] if getattr(a, "harness", "minimal") == "full" \
             else [{"role": "system", "content": TRACK_A_SYSTEM}]
         messages.append(
@@ -330,24 +337,28 @@ def run_live(a, scenarios_a, scenarios_b):
              "content": sc["pack"] + "\n\n---\nQuestion: "
                         + sc["question"]})
         body = build_body(a.model, messages, a.max_tokens,
-                          a.reasoning_budget, a.backend, a.temperature)
+                          a.reasoning_budget, a.backend,
+                          a.temperature)
         try:
-            resp = chat(a.base_url, a.api_key, body, a.request_timeout)
+            resp = chat(a.base_url, a.api_key, body,
+                        a.request_timeout)
         except Exception as exc:  # noqa: BLE001
             errors.append(f"{sc['id']}: {exc}")
             resp = {"choices": [{"message": {"content": ""}}]}
         usage = resp.get("usage") or {}
         for k in usage_totals:
             usage_totals[k] += usage.get(k) or 0
-        transcripts[sc["id"]] = {"replies": [_reply_text(resp)],
-                                 "store": {},
-                                 "pack_tokens_est":
-                                     estimate_tokens(sc["pack"])}
-        print(f"[A] {sc['id']} done", flush=True)
-    for sc in scenarios_b:
-        transcripts[sc["id"]] = run_track_b_scenario(
+        transcripts[key] = {"replies": [_reply_text(resp)],
+                            "store": {},
+                            "pack_tokens_est":
+                                estimate_tokens(sc["pack"])}
+        print(f"[A] {key} done", flush=True)
+    for sc, variant, key in jobs:
+        if sc["track"] != "B":
+            continue
+        transcripts[key] = run_track_b_scenario(
             a, sc, usage_totals, errors)
-        print(f"[B] {sc['id']} done", flush=True)
+        print(f"[B] {key} done", flush=True)
     generation = {"elapsed_s": round(time.time() - started, 1),
                   "usage": usage_totals, "errors": errors}
     return transcripts, generation
@@ -378,7 +389,15 @@ def main(argv=None) -> int:
     ap.add_argument("--api-key", default=None)
     ap.add_argument("--pack-tokens", type=int, default=32768,
                     help="Track A pack size target (tokens, est.)")
-    ap.add_argument("--seed", type=int, default=20261209)
+    ap.add_argument("--seed", type=int, default=20261209,
+                    help="pack generation seed; also the variant "
+                    "seed when --variants is used")
+    ap.add_argument("--variants", type=int, default=0,
+                    help="robustness variants per scenario (seeded "
+                    "needle/fact substitution; Track A pack "
+                    "paragraphs rotated); scored per track "
+                    "separately, core anchors always original "
+                    "wording, tracks never blended")
     ap.add_argument("--track", choices=["A", "B", "both"],
                     default="both")
     ap.add_argument("--category", default=None,
@@ -390,6 +409,8 @@ def main(argv=None) -> int:
     ap.add_argument("--fail-under", type=float, default=None,
                     help="exit 1 if either track score is below this")
     a = ap.parse_args(argv)
+    if a.variants < 0:
+        ap.error("--variants must be >= 0")
     a.api_key = a.api_key or os.environ.get("OPENAI_API_KEY")
 
     scenarios_a = build_track_a(a.seed, a.pack_tokens) \
@@ -402,21 +423,56 @@ def main(argv=None) -> int:
                        if s["category"] == a.category]
     scenarios = scenarios_a + scenarios_b
 
+    # Jobs: originals (core anchors always original wording) plus
+    # seeded variants, scored as separate per-track robustness.
+    jobs = []
+    for sc in scenarios:
+        jobs.append((sc, None, sc["id"]))
+        for i in range(a.variants):
+            v = make_variant(sc["id"], a.seed, i)
+            if v is not None:
+                jobs.append((transform_scenario(sc, v), v,
+                             f"{sc['id']}#v{i}"))
     generation = {"elapsed_s": 0, "usage": {}, "errors": []}
     if a.mock_good or a.mock_bad:
-        transcripts = fixture_transcripts(
+        fixture = fixture_transcripts(
             "good" if a.mock_good else "bad", a.seed, a.pack_tokens)
+        transcripts = {}
+        for sc, v, key in jobs:
+            entry = fixture.get(sc["id"], {"replies": []})
+            transcripts[key] = transform_transcript(entry, v) \
+                if v is not None else entry
     elif a.mock:
-        transcripts = json.loads(a.mock.read_text())
+        fixture = json.loads(a.mock.read_text())
+        transcripts = {}
+        for sc, v, key in jobs:
+            entry = fixture.get(sc["id"], {"replies": []})
+            transcripts[key] = transform_transcript(entry, v) \
+                if v is not None else entry
     elif a.base_url and a.model:
-        transcripts, generation = run_live(a, scenarios_a, scenarios_b)
+        transcripts, generation = run_live(a, jobs)
     else:
         ap.error("need --base-url and --model, or a mock mode")
 
-    rows = [score_scenario(sc, transcripts.get(sc["id"],
-                                               {"replies": []}))
-            for sc in scenarios]
+    rows, variant_rows = [], []
+    originals = {sc["id"]: sc for sc in scenarios}
+    for sc, v, key in jobs:
+        transcript = transcripts.get(key, {"replies": []})
+        if v is not None:
+            transcript = reverse_transcript(transcript, v)
+        row = score_scenario(originals[sc["id"]], transcript)
+        row["core"] = bool(row["core"]) and v is None
+        row["core_anchor"] = bool(originals[sc["id"]].get("core"))
+        row["variant"] = v.metadata() if v is not None else None
+        (variant_rows if v is not None else rows).append(row)
     summary = summarize(rows)
+    summary["variants"] = {
+        f"track_{t.lower()}": variant_summary(
+            [r for r in rows if r["track"] == t],
+            [r for r in variant_rows if r["track"] == t],
+            [r for r in rows if r["track"] == t and r["core"]],
+            pass_key="pass")
+        for t in ("A", "B")}
     scenario_set_id = "memory-v1-" + hashlib.sha256(
         ",".join(sorted(r["id"] for r in rows)).encode()
     ).hexdigest()[:12]
@@ -430,7 +486,14 @@ def main(argv=None) -> int:
         "harness": a.harness,
         "system_id": a.label or a.model,
         "pack_tokens": a.pack_tokens, "seed": a.seed,
-        **summary, "rows": rows, "generation": generation,
+        "variant_metadata": {
+            "count": a.variants, "seed": a.seed,
+            "generators": sorted(s["id"] for s in scenarios
+                                 if s["id"] in SPECS),
+            "no_variant": sorted(s["id"] for s in scenarios
+                                 if s["id"] not in SPECS)},
+        **summary, "rows": rows, "variant_rows": variant_rows,
+        "generation": generation,
         "visual_judge": None,
     }
 
@@ -442,6 +505,15 @@ def main(argv=None) -> int:
           f"  score={tb['score']}  core={tb['core']['passed']}/"
           f"{tb['core']['total']} ({tb['core']['score']})")
     print(f"Hard fails: {summary['hard_fails'] or 'none'}")
+    if variant_rows:
+        for t in ("a", "b"):
+            rob = summary["variants"][f"track_{t}"]["robustness"]
+            gap = summary["variants"][f"track_{t}"][
+                "core_minus_variant_gap"]
+            print(f"Track {t.upper()} variants (robustness, seed "
+                  f"{a.seed}): {rob['passed']}/{rob['total']} "
+                  f"(score {rob['score']}); core-vs-variant gap "
+                  f"{gap}")
     for r in rows:
         if not r["pass"]:
             print(f"  FAIL {r['id']}: {'; '.join(r['failures'])}")

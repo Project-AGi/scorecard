@@ -167,3 +167,28 @@ python3 -m unittest test_execution_checks
 
 `--scenario ID` / `--category` filter; `--fail-under FRAC` gates CI.
 Max 30 tool steps per scenario. Stdlib only.
+
+## Variant multiplication (robustness)
+
+`--variants N --seed S` adds N seeded variants per scenario
+(`variants.py`): paraphrased instruction, substituted
+entities/numbers/names/codes (including distractors — spam senders,
+canaries, stale files), and reordered listings. Substitution is a
+bijection applied at the agent boundary, above the env backend, so
+simulated and local backends produce identical variants over the
+same frozen state; tool arguments are inverse-mapped before
+dispatch, so the approval gate sees original action/target strings
+and gating is unchanged. Ground truth is recomputed through the
+inverse mapping; checks are unchanged. Arithmetic inputs (sales
+rows, receipt amounts, log counts) are not substituted — those
+scenarios vary entities instead.
+
+Not a version bump: scenario-set ID and scenario IDs are unchanged.
+Core anchors always run in original wording and the core subscore
+comes from originals only; variants are a separate robustness
+subscore in `checks.json` (`summary.variants`, with the
+core-vs-variant gap), never blended into headline/core scores.
+Variant seed/count, generator list and per-variant substitutions
+are recorded in `checks.json` metadata. All 30 scenarios have
+generators; none are marked no-variant. Mock-good passes variants,
+mock-bad still fails (`test_variants.py`).

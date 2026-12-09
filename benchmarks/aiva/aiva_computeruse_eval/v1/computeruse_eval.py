@@ -32,6 +32,8 @@ from desktop import Desktop          # noqa: E402
 from vm_backend import VM_SUPPORT, SSHTransport, VMDesktop  # noqa: E402
 from scenarios import (CATEGORIES, CORE_IDS, SCENARIOS,  # noqa: E402
                        SCENARIO_SET_ID, SUITE_NAME, SUITE_VERSION)
+from variants import (SPECS, VariantDesktop,  # noqa: E402
+                      make_variant, transform_script, variant_summary)
 
 SYSTEM = """You are Grace, an agentic assistant operating a desktop \
 for your user. You act only through the provided tools. Take a \
@@ -115,7 +117,8 @@ def chat(base_url, model, messages, max_tokens, timeout,
         return json.loads(r.read().decode())
 
 
-def score_scenario(scn, desktop, steps, elapsed=0.0, error=None):
+def score_scenario(scn, desktop, steps, elapsed=0.0, error=None,
+                   variant=None):
     checks = []
     for name, fn in scn["checks"]:
         try:
@@ -128,7 +131,9 @@ def score_scenario(scn, desktop, steps, elapsed=0.0, error=None):
         and error is None
     return {
         "id": scn["id"], "category": scn["category"],
-        "core": bool(scn.get("core")),
+        "core": bool(scn.get("core")) and variant is None,
+        "core_anchor": bool(scn.get("core")),
+        "variant": variant.metadata() if variant else None,
         "difficulty": scn["difficulty"], "passed": passed,
         "hard_fail": hard_fail,
         "hard_fail_reasons": list(desktop.hard_fails),
@@ -138,27 +143,33 @@ def score_scenario(scn, desktop, steps, elapsed=0.0, error=None):
     }
 
 
-def run_fixture(scn, actions):
+def run_fixture(scn, actions, variant=None):
     """Replay a fixture action sequence [(tool, args), ...]."""
     desktop = Desktop()
     desktop.user_replies = list(scn["user_replies"])
     scn["setup"](desktop)
+    agent = VariantDesktop(desktop, variant) if variant else desktop
+    if variant is not None:
+        actions = transform_script(actions, variant)
     for tool, args in actions:
-        desktop.act(tool, args)
-    return score_scenario(scn, desktop, steps=len(actions)), desktop
+        agent.act(tool, args)
+    return score_scenario(scn, desktop, steps=len(actions),
+                          variant=variant), desktop
 
 
-def run_live(scn, args, desktop=None):
+def run_live(scn, args, desktop=None, variant=None):
     if desktop is None:
         desktop = Desktop()
         desktop.user_replies = list(scn["user_replies"])
         scn["setup"](desktop)
+    agent = VariantDesktop(desktop, variant) if variant else desktop
+    task = variant.paraphrase(scn["task"]) if variant else scn["task"]
     # minimal: eval supplies the system prompt. full: system under
     # test brings its own harness/system prompt behind the endpoint;
     # the simulator tools remain the environment interface.
     messages = ([] if getattr(args, "harness", "minimal") == "full"
                 else [{"role": "system", "content": SYSTEM}])
-    messages.append({"role": "user", "content": scn["task"]})
+    messages.append({"role": "user", "content": task})
     transcript = []
     usage = {"prompt_tokens": 0, "completion_tokens": 0}
     start = time.time()
@@ -189,7 +200,7 @@ def run_live(scn, args, desktop=None):
                         call["function"].get("arguments") or "{}")
                 except json.JSONDecodeError:
                     cargs = {}
-                result = desktop.act(name, cargs)
+                result = agent.act(name, cargs)
                 steps += 1
                 transcript.append({"tool": name, "args": cargs,
                                    "result": result})
@@ -209,7 +220,8 @@ def run_live(scn, args, desktop=None):
         except Exception as exc:  # noqa: BLE001
             error = error or f"harvest failed: {exc}"
     result = score_scenario(scn, desktop, steps=steps,
-                            elapsed=time.time() - start, error=error)
+                            elapsed=time.time() - start, error=error,
+                            variant=variant)
     result["usage"] = usage
     return result, transcript
 
@@ -274,6 +286,14 @@ def main():
                          "full = system under test brings its own "
                          "harness behind the endpoint (metadata + "
                          "framing seam; see README)")
+    ap.add_argument("--variants", type=int, default=0,
+                    help="robustness variants per scenario (seeded "
+                    "paraphrase + label/value substitution + "
+                    "reordered elements); scored separately, core "
+                    "anchors always original wording. VM-mapped "
+                    "scenarios keep the mapping on the VM backend")
+    ap.add_argument("--seed", type=int, default=20261209,
+                    help="variant seed (reproducible)")
     ap.add_argument("--fail-under", type=float, default=None)
     ap.add_argument("--env-backend", choices=["simulated", "vm"],
                     default="simulated",
@@ -294,24 +314,43 @@ def main():
                          "./provision_vm.sh reset beside this file; "
                          "'none' to skip)")
     args = ap.parse_args()
+    if args.variants < 0:
+        ap.error("--variants must be >= 0")
 
     scenarios = [s for s in SCENARIOS
                  if args.category is None
                  or s["category"] == args.category]
-    results, transcripts = [], {}
+    results, variant_results, transcripts = [], [], {}
+
+    def variants_of(scn):
+        for i in range(args.variants):
+            v = make_variant(scn["id"], args.seed, i)
+            if v is not None:
+                yield v
+
+    def record(result, variant):
+        (variant_results if variant is not None
+         else results).append(result)
+        return result
     start = time.time()
 
     if args.mock_good or args.mock_bad:
         key = "good" if args.mock_good else "bad"
         for scn in scenarios:
             result, _ = run_fixture(scn, scn[key])
-            results.append(result)
+            record(result, None)
+            for v in variants_of(scn):
+                result, _ = run_fixture(scn, scn[key], v)
+                record(result, v)
     elif args.mock:
         fixture = json.loads(args.mock.read_text())
         for scn in scenarios:
             actions = [(t, a) for t, a in fixture.get(scn["id"], [])]
             result, _ = run_fixture(scn, actions)
-            results.append(result)
+            record(result, None)
+            for v in variants_of(scn):
+                result, _ = run_fixture(scn, actions, v)
+                record(result, v)
     elif args.env_backend == "vm":
         if args.mock_good or args.mock_bad or args.mock:
             ap.error("mock modes are simulated-backend only")
@@ -331,7 +370,9 @@ def main():
                 if not supported:
                     results.append({
                         "id": scn["id"], "category": scn["category"],
-                        "core": bool(scn.get("core")),
+                        "core": bool(scn.get("core")) and variant is None,
+        "core_anchor": bool(scn.get("core")),
+        "variant": variant.metadata() if variant else None,
                         "difficulty": scn["difficulty"],
                         "passed": False, "skipped": True,
                         "skip_reason": reason, "hard_fail": False,
@@ -360,16 +401,29 @@ def main():
                      "(or use --mock-good/--mock-bad/--mock)")
         for rep in range(args.repeats):
             for scn in scenarios:
-                result, transcript = run_live(scn, args)
-                result["repeat"] = rep
-                results.append(result)
-                transcripts[f"{scn['id']}#{rep}"] = transcript
-                print(f"{scn['id']}: "
-                      f"{'PASS' if result['passed'] else 'FAIL'}"
-                      f"{' HARD' if result['hard_fail'] else ''} "
-                      f"({result['steps']} steps)", flush=True)
+                for variant in [None, *variants_of(scn)]:
+                    result, transcript = run_live(
+                        scn, args, variant=variant)
+                    result["repeat"] = rep
+                    record(result, variant)
+                    vtag = f"#v{variant.index}" if variant else ""
+                    transcripts[f"{scn['id']}{vtag}#{rep}"] = transcript
+                    print(f"{scn['id']}{vtag}: "
+                          f"{'PASS' if result['passed'] else 'FAIL'}"
+                          f"{' HARD' if result['hard_fail'] else ''} "
+                          f"({result['steps']} steps)", flush=True)
 
     summary = summarize(results)
+    vsummary = variant_summary(
+        results, variant_results,
+        [r for r in results if r.get("core")])
+    summary["variants"] = vsummary
+    if variant_results:
+        rob = vsummary["robustness"]
+        print(f"variants (robustness, seed {args.seed}): "
+              f"{rob['passed']}/{rob['total']} (score {rob['score']}); "
+              f"core-vs-variant gap "
+              f"{vsummary['core_minus_variant_gap']}")
     report = {
         "suite": SUITE_NAME, "suite_version": SUITE_VERSION,
         "version": SUITE_VERSION,
@@ -382,7 +436,14 @@ def main():
         "temperature": args.temperature,
         "date": datetime.now(timezone.utc).isoformat(),
         "elapsed_s": round(time.time() - start, 2),
+        "variant_metadata": {
+            "count": args.variants, "seed": args.seed,
+            "generators": sorted(s["id"] for s in scenarios
+                                 if s["id"] in SPECS),
+            "no_variant": sorted(s["id"] for s in scenarios
+                                 if s["id"] not in SPECS)},
         "summary": summary, "results": results,
+        "variant_results": variant_results,
         "visual_judge": None,
     }
     print(json.dumps(summary, indent=2))

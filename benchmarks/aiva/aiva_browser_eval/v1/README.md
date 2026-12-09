@@ -154,3 +154,31 @@ are never overwritten.
   transcripts.
 - Fixture web is small; a model could memorize it across repeats.
   Rotate in new scenarios with new IDs rather than editing core.
+
+## Variant multiplication (robustness)
+
+`--variants N --seed S` adds N seeded variants per scenario
+(`variants.py`): paraphrased task, substituted names/products/
+prices/codes (including distractors — sponsored listings, stale
+prices, lookalike domains), and reordered link/button listings.
+Substitution is one bijection applied to every page view, so
+substituted prices/names are consistent across pages; actions
+(goto, click-by-text, typed form values) are inverse-mapped before
+dispatch, so the fixture site, form handlers, submissions and
+visited list stay in original space and checks are unchanged.
+The wrapper sits above the session, so simulated and playwright
+backends produce identical variants over the same frozen content.
+Prices are substituted only where read off a page or where every
+price in a comparison shifts by the same delta; prices feeding a
+total/tax/discount computation are left unchanged and those
+scenarios vary names/products/distractors instead.
+
+Not a version bump: scenario-set ID (`aiva-browser-v1.0`) and
+scenario IDs are unchanged. Core anchors always run in original
+wording; variants are a separate robustness subscore in
+`checks.json` (`summary.variants`, with the core-vs-variant gap),
+never blended into headline/core scores. Variant seed/count,
+generator list and per-variant substitutions are recorded in
+`checks.json` metadata. All 33 scenarios have generators; none
+are marked no-variant. Mock-good passes variants, mock-bad still
+fails (`test_variants.py`).

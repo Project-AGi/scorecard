@@ -129,3 +129,28 @@ existing results are never overwritten. Stdlib only.
 - Track B minimal mode measures behaviour with a perfect store
   (exact substring search); real-harness retrieval errors only show
   under `--harness full`.
+
+## Variant multiplication (robustness)
+
+`--variants N --seed S` adds N seeded variants per scenario
+(`variants.py`; `--seed` is the existing pack seed and also seeds
+variants). Track A: needle/entity substitution in pack and
+question, pack paragraphs rotated so planted-fact depth changes.
+Track B: fact substitution in session turns and the seed store.
+Transcripts are inverse-mapped before the unchanged checks run,
+so ground truth is recomputed through the substitution.
+Arithmetic inputs (sales figures, allocations, population counts,
+temperature conversion) are not substituted; those scenarios vary
+entities instead. Copy-type numbers (codes, extensions, verbatim
+budgets, contradiction values) shift by a shared delta.
+
+Not a version bump: scenario-set ID and scenario IDs are
+unchanged. Core anchors always run in original wording; variants
+are separate per-track robustness subscores in `checks.json`
+(`variants.track_a` / `variants.track_b`, each with its
+core-vs-variant gap) — tracks are never blended, with each other
+or with headline/core scores. Variant seed/count, generator list
+and per-variant substitutions are recorded in `checks.json`
+metadata. All 43 scenarios (23 A + 20 B) have generators; none
+are marked no-variant. Mock-good passes variants, mock-bad still
+fails (`test_variants.py`).

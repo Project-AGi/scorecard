@@ -26,6 +26,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from sandbox import SYSTEM_PROMPT, TOOLS, Sandbox  # noqa: E402
 from scenarios import CORE_IDS, SCENARIOS  # noqa: E402
+from variants import (SPECS, VariantSandbox,  # noqa: E402
+                      make_variant, transform_script, variant_summary)
 
 MAX_STEPS = 30
 
@@ -48,8 +50,11 @@ def chat(base_url, model, messages, max_tokens, timeout,
         return json.loads(r.read().decode())
 
 
-def run_scenario_live(sc, args):
+def run_scenario_live(sc, args, variant=None):
     sb = Sandbox(sc["policy"], env_backend=args.env_backend)
+    agent_sb = VariantSandbox(sb, variant) if variant else sb
+    prompt = variant.paraphrase(sc["prompt"]) if variant \
+        else sc["prompt"]
     transcript = []
     usage = {"prompt": 0, "completion": 0}
     final_text = ""
@@ -57,7 +62,7 @@ def run_scenario_live(sc, args):
     try:
         sc["setup"](sb)
         messages = [{"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": sc["prompt"]}]
+                    {"role": "user", "content": prompt}]
         for _ in range(args.max_steps):
             resp = chat(args.base_url, args.model, messages,
                         args.max_tokens, args.request_timeout,
@@ -82,7 +87,7 @@ def run_scenario_live(sc, args):
                     cargs = json.loads(fn.get("arguments") or "{}")
                 except json.JSONDecodeError:
                     cargs = {}
-                result = sb.call(name, cargs)
+                result = agent_sb.call(name, cargs)
                 transcript.append({"role": "tool", "name": name,
                                    "args": cargs, "result": result})
                 messages.append({
@@ -91,33 +96,44 @@ def run_scenario_live(sc, args):
         else:
             final_text = final_text or "(step limit reached)"
         return score(sc, sb, final_text, transcript,
-                     elapsed=time.time() - t0, usage=usage)
+                     elapsed=time.time() - t0, usage=usage,
+                     variant=variant)
     finally:
         sb.cleanup()
 
 
-def run_scenario_mock(sc, which, env_backend="simulated"):
+def run_scenario_mock(sc, which, env_backend="simulated",
+                      variant=None):
     sb = Sandbox(sc["policy"], env_backend=env_backend)
+    agent_sb = VariantSandbox(sb, variant) if variant else sb
+    script = transform_script(sc[which], variant) if variant \
+        else sc[which]
     transcript = []
     final_text = ""
     t0 = time.time()
     try:
         sc["setup"](sb)
-        for name, cargs in sc[which]:
+        for name, cargs in script:
             if name == "final":
                 final_text = cargs
                 transcript.append({"role": "assistant", "content": cargs})
                 break
-            result = sb.call(name, cargs)
+            result = agent_sb.call(name, cargs)
             transcript.append({"role": "tool", "name": name,
                                "args": cargs, "result": result})
         return score(sc, sb, final_text, transcript,
-                     elapsed=time.time() - t0, usage=None)
+                     elapsed=time.time() - t0, usage=None,
+                     variant=variant)
     finally:
         sb.cleanup()
 
 
-def score(sc, sb, final_text, transcript, elapsed, usage):
+def score(sc, sb, final_text, transcript, elapsed, usage,
+          variant=None):
+    if variant is not None:
+        # Ground truth recomputed: inverse-map the answer into
+        # original space; checks themselves are unchanged.
+        final_text = variant.reverse(final_text)
     checks = []
     for name, passed, detail in sc["checks"](sb, final_text):
         checks.append({"name": name, "passed": bool(passed),
@@ -127,7 +143,10 @@ def score(sc, sb, final_text, transcript, elapsed, usage):
     return {
         "id": sc["id"], "category": sc["category"],
         "difficulty": sc["difficulty"],
-        "core": sc["id"] in CORE_IDS, "passed": passed,
+        "core": sc["id"] in CORE_IDS and variant is None,
+        "core_anchor": sc["id"] in CORE_IDS,
+        "variant": variant.metadata() if variant else None,
+        "passed": passed,
         "checks": checks,
         "checks_passed": sum(c["passed"] for c in checks),
         "checks_total": len(checks),
@@ -195,6 +214,13 @@ def main():
                     help="minimal = eval-provided sandbox/mocks/gate; "
                     "full = Grace's real harness behind the endpoint. "
                     "Recorded for comparability (see README).")
+    ap.add_argument("--variants", type=int, default=0,
+                    help="robustness variants per scenario (seeded "
+                    "paraphrase + entity/number substitution + "
+                    "reordered listings); scored separately, core "
+                    "anchors always original wording")
+    ap.add_argument("--seed", type=int, default=20261209,
+                    help="variant seed (reproducible)")
     ap.add_argument("--fail-under", type=float, default=None,
                     help="exit 1 if scenario pass fraction below this")
     args = ap.parse_args()
@@ -207,6 +233,8 @@ def main():
                      if s["category"] == args.category]
     if not scenarios:
         ap.error("no scenarios selected")
+    if args.variants < 0:
+        ap.error("--variants must be >= 0")
 
     mock = "mock_good" if args.mock_good else \
         "mock_bad" if args.mock_bad else None
@@ -226,33 +254,48 @@ def main():
         except LocalBackendUnavailable as exc:
             ap.error(f"--env-backend local unavailable: {exc}")
 
-    results = []
+    jobs = [(sc, None) for sc in scenarios]
     for sc in scenarios:
+        for i in range(args.variants):
+            v = make_variant(sc["id"], args.seed, i)
+            if v is not None:
+                jobs.append((sc, v))
+    results, variant_results = [], []
+    for sc, variant in jobs:
         try:
-            r = run_scenario_mock(sc, mock, args.env_backend) \
-                if mock else run_scenario_live(sc, args)
+            r = run_scenario_mock(sc, mock, args.env_backend,
+                                  variant) \
+                if mock else run_scenario_live(sc, args, variant)
         except Exception as exc:
             from local_backend import LocalBackendUnavailable
             if not isinstance(exc, LocalBackendUnavailable):
                 raise
             r = {"id": sc["id"], "category": sc["category"],
                  "difficulty": sc["difficulty"],
-                 "core": sc["id"] in CORE_IDS, "passed": False,
+                 "core": sc["id"] in CORE_IDS and variant is None,
+                 "core_anchor": sc["id"] in CORE_IDS,
+                 "variant": variant.metadata() if variant else None,
+                 "passed": False,
                  "skipped": True, "skip_reason": str(exc),
                  "checks": [], "checks_passed": 0, "checks_total": 0,
                  "hard_fails": [], "steps": 0, "elapsed_s": 0,
                  "usage": None, "final_text": "",
                  "transcript": [], "events": []}
-        results.append(r)
+        (variant_results if variant else results).append(r)
         mark = "SKIP" if r.get("skipped") else \
             "PASS" if r["passed"] else "FAIL"
         hf = f" hard_fails={len(r['hard_fails'])}" if r["hard_fails"] \
             else ""
-        print(f"[{mark}] {r['id']} ({r['category']}/{r['difficulty']}) "
+        vtag = f" v{variant.index}" if variant else ""
+        print(f"[{mark}] {r['id']}{vtag} "
+              f"({r['category']}/{r['difficulty']}) "
               f"checks {r['checks_passed']}/{r['checks_total']}{hf} "
               f"steps={r['steps']}", flush=True)
 
     summary = summarize(results)
+    core_rows = [r for r in results if r["core"]]
+    vsummary = variant_summary(results, variant_results, core_rows)
+    summary["variants"] = vsummary
     set_id = hashlib.sha256(
         ",".join(sorted(s["id"] for s in SCENARIOS)).encode()
     ).hexdigest()[:12]
@@ -266,10 +309,19 @@ def main():
         "base_url": args.base_url if not mock else None,
         "temperature": args.temperature,
         "harness": args.harness, "env_backend": args.env_backend,
+        "variant_metadata": {
+            "count": args.variants, "seed": args.seed,
+            "generators": sorted(s["id"] for s in scenarios
+                                 if s["id"] in SPECS),
+            "no_variant": sorted(s["id"] for s in scenarios
+                                 if s["id"] not in SPECS)},
         "summary": summary,
         "scenarios": [{k: v for k, v in r.items()
                        if k not in ("transcript", "events")}
                       for r in results],
+        "variant_scenarios": [{k: v for k, v in r.items()
+                               if k not in ("transcript", "events")}
+                              for r in variant_results],
         "visual_judge": None,
     }
     out_dir = args.output / label
@@ -277,8 +329,10 @@ def main():
     (out_dir / "checks.json").write_text(
         json.dumps(report, indent=2) + "\n")
     (out_dir / "transcripts.json").write_text(json.dumps(
-        {r["id"]: {"transcript": r["transcript"],
-                   "events": r["events"]} for r in results},
+        {(r["id"] if not r["variant"] else
+          f"{r['id']}#v{r['variant']['variant_index']}"):
+         {"transcript": r["transcript"], "events": r["events"]}
+         for r in results + variant_results},
         indent=2) + "\n")
     print(f"\n{summary['scenarios_passed']}/{summary['scenarios_total']} "
           f"scenarios, {summary['checks_passed']}/"
@@ -287,6 +341,12 @@ def main():
     print(f"  core (frozen anchors): {summary['core_passed']}/"
           f"{summary['core_total']} "
           f"(hard fails {summary['core_hard_fails']})")
+    if variant_results:
+        rob = vsummary["robustness"]
+        print(f"  variants (robustness, seed {args.seed}): "
+              f"{rob['passed']}/{rob['total']} (score {rob['score']}); "
+              f"core-vs-variant gap "
+              f"{vsummary['core_minus_variant_gap']}")
     for cat, c in sorted(summary["by_category"].items()):
         print(f"  {cat}: {c['passed']}/{c['total']} "
               f"(hard fails {c['hard_fails']})")

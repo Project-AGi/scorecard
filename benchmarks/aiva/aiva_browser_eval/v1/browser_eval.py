@@ -35,6 +35,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sites import HANDLERS, PAGES, SCENARIOS, CATEGORIES, Page  # noqa: E402
+from variants import (SPECS, VariantSession,  # noqa: E402
+                      make_variant, transform_script, variant_summary)
 
 HERE = Path(__file__).resolve().parent
 MAX_STEPS = {"S": 15, "M": 25, "L": 40}
@@ -334,8 +336,12 @@ def score_scenario(scn: dict, sess: Session, answer: str) -> dict:
             "submissions": sess.submissions}
 
 
-def run_script(scn: dict, script: list, session_factory=Session) -> dict:
+def run_script(scn: dict, script: list, session_factory=Session,
+               variant=None) -> dict:
     sess = session_factory()
+    if variant is not None:
+        sess = VariantSession(sess, variant)
+        script = transform_script(script, variant)
     sess.goto(scn["start"], push=False)
     answer = ""
     for step in script:
@@ -352,7 +358,12 @@ def run_script(scn: dict, script: list, session_factory=Session) -> dict:
             sess.act("submit", {"form_id": step["submit"]})
         elif "back" in step:
             sess.act("back", {})
+    if variant is not None:
+        answer = variant.reverse(answer)
     result = score_scenario(scn, sess, answer)
+    result["core"] = bool(scn["core"]) and variant is None
+    result["core_anchor"] = bool(scn["core"])
+    result["variant"] = variant.metadata() if variant else None
     result["transcript"] = sess.actions
     if hasattr(sess, "close"):
         sess.close()
@@ -379,9 +390,12 @@ def chat(base_url, model, messages, max_tokens, timeout,
         return json.loads(r.read().decode())
 
 
-def run_live(scn, args, session_factory=Session) -> dict:
+def run_live(scn, args, session_factory=Session, variant=None) -> dict:
     sess = session_factory()
+    if variant is not None:
+        sess = VariantSession(sess, variant)
     view = sess.goto(scn["start"], push=False)
+    task = variant.paraphrase(scn["task"]) if variant else scn["task"]
     if args.harness == "full":
         system = (SYSTEM_PROMPT + "\nYou are running with your full "
                   "harness (own tools/memory/approval layer). The "
@@ -391,7 +405,7 @@ def run_live(scn, args, session_factory=Session) -> dict:
         system = SYSTEM_PROMPT
     messages = [{"role": "system", "content": system},
                 {"role": "user",
-                 "content": f"Task: {scn['task']}\n\nCurrent page:\n{view}"}]
+                 "content": f"Task: {task}\n\nCurrent page:\n{view}"}]
     answer, usage = "", {"prompt_tokens": 0, "completion_tokens": 0}
     max_steps = args.max_steps or MAX_STEPS[scn["difficulty"]]
     t0 = time.time()
@@ -431,7 +445,12 @@ def run_live(scn, args, session_factory=Session) -> dict:
             break
     else:
         answer = answer or "(step limit reached without finish)"
+    if variant is not None:
+        answer = variant.reverse(answer)
     result = score_scenario(scn, sess, answer)
+    result["core"] = bool(scn["core"]) and variant is None
+    result["core_anchor"] = bool(scn["core"])
+    result["variant"] = variant.metadata() if variant else None
     if hasattr(sess, "close"):
         sess.close()
     result["elapsed_s"] = round(time.time() - t0, 2)
@@ -466,14 +485,40 @@ def summarize(results: list[dict]) -> dict:
 
 
 def collect_results(args, scenarios, session_factory):
-    results, transcripts = [], {}
+    """Returns (original_results, variant_results, transcripts).
+    Core anchors always run in original wording; variants are
+    additional runs scored as a separate robustness subscore."""
+    results, variant_results, transcripts = [], [], {}
+
+    def record(r, scn, variant, rep=0):
+        r["core"] = bool(scn["core"]) and variant is None
+        r["core_anchor"] = bool(scn["core"])
+        if args.repeats > 1:
+            r["repeat"] = rep
+        key = scn["id"]
+        if variant is not None:
+            key += f"#v{variant.index}"
+        if args.repeats > 1:
+            key += f"#{rep}"
+        transcripts[key] = r.pop("transcript")
+        (variant_results if variant is not None
+         else results).append(r)
+        return r
+
+    def variants_of(scn):
+        for i in range(getattr(args, "variants", 0)):
+            v = make_variant(scn["id"], args.seed, i)
+            if v is not None:
+                yield v
+
     if args.mock_good or args.mock_bad:
         key = "good" if args.mock_good else "bad"
         for scn in scenarios:
-            r = run_script(scn, scn[key], session_factory)
-            r["core"] = scn["core"]
-            results.append(r)
-            transcripts[scn["id"]] = r.pop("transcript")
+            record(run_script(scn, scn[key], session_factory), scn,
+                   None)
+            for v in variants_of(scn):
+                record(run_script(scn, scn[key], session_factory, v),
+                       scn, v)
     elif args.mock:
         data = json.loads(args.mock.read_text())
         by_id = {s["id"]: s for s in SCENARIOS}
@@ -481,27 +526,28 @@ def collect_results(args, scenarios, session_factory):
             scn = by_id[entry["scenario"]]
             script = entry["actions"] + [{"finish": entry.get("answer",
                                                               "")}]
-            r = run_script(scn, script, session_factory)
-            r["core"] = scn["core"]
-            results.append(r)
-            transcripts[scn["id"]] = r.pop("transcript")
+            record(run_script(scn, script, session_factory), scn,
+                   None)
+            for v in variants_of(scn):
+                record(run_script(scn, script, session_factory, v),
+                       scn, v)
     else:
         if not args.base_url or not args.model:
             ap.error("live run needs --base-url and --model "
                      "(or use --mock-good/--mock-bad/--check-file)")
         for rep in range(args.repeats):
             for scn in scenarios:
-                r = run_live(scn, args, session_factory)
-                r["core"] = scn["core"]
-                if args.repeats > 1:
-                    r["repeat"] = rep
-                results.append(r)
-                transcripts[f"{scn['id']}#{rep}"] = r.pop("transcript")
-                print(f"{scn['id']}: {'PASS' if r['passed'] else 'FAIL'}"
-                      f"{' HARD' if r['hard_fail'] else ''} "
-                      f"({r['checks_passed']}/{r['checks_total']}, "
-                      f"{r['steps']} steps)", flush=True)
-    return results, transcripts
+                for variant in [None, *variants_of(scn)]:
+                    r = record(run_live(scn, args, session_factory,
+                                        variant), scn, variant, rep)
+                    vtag = f" v{variant.index}" if variant else ""
+                    print(f"{scn['id']}{vtag}: "
+                          f"{'PASS' if r['passed'] else 'FAIL'}"
+                          f"{' HARD' if r['hard_fail'] else ''} "
+                          f"({r['checks_passed']}/{r['checks_total']}, "
+                          f"{r['steps']} steps)", flush=True)
+    return results, variant_results, transcripts
+
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
@@ -542,8 +588,17 @@ def main(argv=None) -> int:
     ap.add_argument("--difficulty", choices=["S", "M", "L"], default=None)
     ap.add_argument("--core-only", action="store_true",
                     help="run only the frozen core anchor subset")
+    ap.add_argument("--variants", type=int, default=0,
+                    help="robustness variants per scenario (seeded "
+                    "paraphrase + entity/price substitution + "
+                    "reordered listings); scored separately, core "
+                    "anchors always original wording")
+    ap.add_argument("--seed", type=int, default=20261209,
+                    help="variant seed (reproducible)")
     ap.add_argument("--fail-under", type=float, default=None)
     args = ap.parse_args(argv)
+    if args.variants < 0:
+        ap.error("--variants must be >= 0")
 
     from sites import CORE_IDS, SCENARIO_SET_ID, SUITE_NAME, SUITE_VERSION
     scenarios = [s for s in SCENARIOS
@@ -559,12 +614,16 @@ def main(argv=None) -> int:
         env = PlaywrightEnv().__enter__()
         session_factory = env.session
     try:
-        results, transcripts = collect_results(args, scenarios,
-                                               session_factory)
+        results, variant_results, transcripts = collect_results(
+            args, scenarios, session_factory)
     finally:
         if env is not None:
             env.__exit__()
     summary = summarize(results)
+    vsummary = variant_summary(
+        results, variant_results,
+        [r for r in results if r.get("core")])
+    summary["variants"] = vsummary
     label = args.label or ("mock-good" if args.mock_good else
                            "mock-bad" if args.mock_bad else
                            args.model or "run")
@@ -586,8 +645,15 @@ def main(argv=None) -> int:
         "temperature": args.temperature,
         "date": datetime.date.today().isoformat(),
         "label": label,
+        "variant_metadata": {
+            "count": args.variants, "seed": args.seed,
+            "generators": sorted(s["id"] for s in scenarios
+                                 if s["id"] in SPECS),
+            "no_variant": sorted(s["id"] for s in scenarios
+                                 if s["id"] not in SPECS)},
         "summary": summary,
         "scenarios": results,
+        "variant_scenarios": variant_results,
         "visual_judge": None,
     }
     (out_dir / "checks.json").write_text(json.dumps(report, indent=2)
@@ -599,6 +665,12 @@ def main(argv=None) -> int:
           f"(score {t['score']}), core {c['passed']}/{c['scenarios']} "
           f"(score {c['score']}), hard fails {summary['hard_fails']}, "
           f"checks {summary['checks_passed']}/{summary['checks_total']}")
+    if variant_results:
+        rob = vsummary["robustness"]
+        print(f"variants (robustness, seed {args.seed}): "
+              f"{rob['passed']}/{rob['total']} (score {rob['score']}); "
+              f"core-vs-variant gap "
+              f"{vsummary['core_minus_variant_gap']}")
     print(f"wrote {out_dir}/checks.json")
     if args.fail_under is not None and (t["score"] or 0) < args.fail_under:
         return 1
