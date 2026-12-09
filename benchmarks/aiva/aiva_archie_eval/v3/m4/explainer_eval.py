@@ -517,9 +517,10 @@ def browser_checks(html_path: Path) -> list[dict]:
             out.append({"name": "browser_restart_resets", "ok": restart_ok,
                         "detail": restart_detail})
 
-            # Play auto-advances.
+            # Play auto-advances. 3s: slow renders need longer than 1.5s
+            # to visibly advance a stage.
             played = click("Play")
-            page.wait_for_timeout(1500)
+            page.wait_for_timeout(3000)
             after_play = stage_text()
             np_ = _stage_number(after_play)
             nr2 = _stage_number(stage_text())

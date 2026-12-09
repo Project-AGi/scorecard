@@ -177,6 +177,22 @@ def ship_browser_checks(path, suite):
     return checks
 
 
+def score_key(checks):
+    """Keep-last-good ranking: more passed wins; ties go to fewer failures.
+
+    Passed count is primary (not fraction) so a shrunken denominator from
+    an early-death run cannot outrank a fuller run that passed more checks.
+    """
+    passed = sum(1 for c in checks if c.get('ok') is True)
+    failed = sum(1 for c in checks if not c.get('ok'))
+    return (passed, -failed)
+
+
+def is_better(checks, incumbent_checks):
+    """True when checks strictly outrank the incumbent under score_key."""
+    return score_key(checks) > score_key(incumbent_checks)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--base-url', required=True)
@@ -262,6 +278,12 @@ def main():
     orig_passed = sum(1 for c in cur0 if c.get('ok') is True)
     orig_total = len(cur0)
     history = []
+    # Keep-last-good: the original artifact is the incumbent. A repair
+    # turn only replaces it by strictly outscoring it, so a later turn
+    # that regresses (or crashes into prose) cannot destroy an earlier
+    # turn's recovery. The loop still feeds each turn's own output to
+    # the next turn; only the filed artifact is the best turn.
+    best = {'turn': 0, 'html': html, 'checks': cur0}
     for turn in range(1, args.turns + 1):
         # Re-check current html so the failure list is always fresh.
         tmp_path = args.output / f'_turn{turn}_current.html'
@@ -287,17 +309,23 @@ def main():
         raw = json.loads((turn_dir / 'generation.json').read_text())
         html = raw['response']['choices'][0]['message'].get('content') or ''
         turns_used = turn
-        history.append({'turn': turn,
-                        'failed_before': [c['name'] for c in cur_failed]})
         # Cheap full re-check decides the stop, reusing the written file.
         (args.output / f'_turn{turn}_new.html').write_text(html)
         rec = run_checks(suite_mod, html, args.output / f'_turn{turn}_new.html')
+        history.append({'turn': turn,
+                        'failed_before': [c['name'] for c in cur_failed],
+                        'passed': sum(1 for c in rec if c.get('ok') is True),
+                        'total': len(rec)})
+        if is_better(rec, best['checks']):
+            best = {'turn': turn, 'html': html, 'checks': rec}
         if all(c.get('ok') for c in rec):
             break
 
+    kept_turn = best['turn']
+    html = best['html']
     final_path = args.output / (args.label + '.html')
     final_path.write_text(html)
-    final_checks = run_checks(suite_mod, html, final_path)
+    final_checks = best['checks']
     final_passed = sum(1 for c in final_checks if c.get('ok') is True)
     functional_ok = all(c.get('ok') for c in final_checks)
 
@@ -320,6 +348,7 @@ def main():
                                'Now fix these SHIP-GRADE issues:\n' + ship_failures)
                       .replace('@@HTML@@', html))
             transport.PROMPT = prompt
+            prev_html, prev_checks = html, final_checks
             sdir = args.output / f'ship{sturn}'
             sdir.mkdir(parents=True, exist_ok=True)
             transport.complete(args.base_url, args.model,
@@ -336,7 +365,11 @@ def main():
             final_path.write_text(html)
             final_checks = run_checks(suite_mod, html, final_path)
             if not all(c.get('ok') for c in final_checks):
-                break  # ship turn regressed functional: stop, keep last good
+                # Ship turn regressed functional: restore the last good
+                # artifact and its checks, then stop.
+                html, final_checks = prev_html, prev_checks
+                final_path.write_text(html)
+                break
         if ship_final is not None:
             final_path.write_text(html)
     report = {'label': args.label, 'model': args.model, 'suite': args.suite,
@@ -346,6 +379,7 @@ def main():
               'filed_passed': filed_passed, 'filed_total': filed_total,
               'orig_failed': [c['name'] for c in failed0],
               'turns_allowed': args.turns, 'turns_used': turns_used,
+              'kept_turn': kept_turn,
               'history': history,
               'passed': final_passed, 'total': len(final_checks),
               'recovered': all(c.get('ok') for c in final_checks),

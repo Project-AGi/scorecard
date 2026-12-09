@@ -9,6 +9,12 @@ the `visual_judge` format. **Run them in one folder in the order below and
 score each separately — there is no merged number** (one combined score would
 hide which board failed).
 
+Each runner saves its generation metrics as `generation_rest.json`,
+`generation_pacman.json`, or `generation_hero.json` in the shared run
+folder, so scenarios do not overwrite each other. Plain
+`generation.json` is also written and holds the last scenario's copy,
+for readers that expect the plain name.
+
 Shared sampling/context (default for every v2 run): **128K server ctx
 with q4 KV cache** (`--ctx 131072 --kv q4`), `--max-tokens 32000`,
 reasoning budget 4096, single run at the model's Archie optimum
