@@ -302,7 +302,7 @@ Rejected sweeps are retained under `results/reject/`.
 
 | Model | Preset (winner) | 16K prefill/decode/TTFT @VRAM | 129K (q4) | 256K (q4) | Notes |
 |---|---|---:|---:|---:|---|
-| agents-a1-apex (A, own) | chunk=4096 short=32 spec=ngram-mod n=8 mtp=2 vrm=512 dev=0 kv=f16 | 120.7 / 1523 / ~5.4s @11118 | 57.7 / 749 @11068 | 32.3 / 468 @10844 | Q6 confirmed (218 Q6_K + 131 Q8_0 + 63 IQ4_XS + 1 Q4_K); beats ornithB-on-apex |
+| agents-a1-apex (A, unc SC117, 1.8.1 recalib 2026-12-08) | chunk=512 short=32 spec=ngram-mod n=12 mtp=2 vrm=256 dev=0 kv=f16 | 89.6 / 513 / 16.4s @11232 (8K) / 117.2 / 579 / 3.5s (2K) | 57.7 / 749 @11068 (1.6.1 q4) | 32.3 / 468 @10844 (1.6.1 q4) | 2026-12-08 recalib on uncensored weights (agents-a1-apex-unc-*); winner replaced censored 2026-12-05 cfg. 129K/256K cells = earlier 1.6.1 q4 longctx (kept). |
 | agents-a1 (non-apex) | chunk=4096 short=32 spec=ngram-simple n=12 mtp=0 vrm=512 dev=0 kv=f16 | 106 / 1927 / 4.3s @11400 | 49.7 / 846 @11094 | 32.2 / 528 @11094 | baseline claim 144.77/2270 withdrawn (surviving partial 84.6/538) |
 | occamy-ornith (B) | chunk=4096 short=32 spec=ngram-simple n=12 mtp=512 dev=0 kv=f16 | 105.3 / 1892 / 4.3s @11382 | 54 / 897 @11086 | 33.8 / 552 @11310 | |
 | occamy-1.0-apex (4096) | chunk=4096 short=32 spec=ngram-simple n=12 mtp=0 vrm=512 dev=0 kv=f16 | 98 / 1797 / 4.6s @11382 | 48.5 / 810 @11054 | 31.3 / 510 @11054 | |

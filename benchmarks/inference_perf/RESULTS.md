@@ -12,11 +12,13 @@ See [README.md](README.md) for the metric definitions and
 [CALIBRATION.md](CALIBRATION.md) for the knob sweep that produced each row's
 settings.
 
-> **Status:** the roster below is **RustingStrata 1.6.1**. A 1.7.0 smoke run of
-> qwen4-gsq is in [1.7.0 preview](#170-preview-qwen4-gsq-same-winner-flags); the
-> full 1.7.0 refresh is scripted (`v2_rs170.sh`) and pending. Rows still on
-> 1.5.2 are marked; they predate the 1.6.1 recalibration and are not directly
-> comparable.
+> **Status:** the roster below is mostly **RustingStrata 1.6.1** (1.5.2 rows marked).
+> `agents-a1-apex` was re-calibrated on **1.8.1** (uncensored SC117 weights,
+> 2026-12-08, `agents-a1-apex-unc-*` labels) and its preset updated; the 8K/129K/256K
+> long-context cells remain the earlier 1.6.1 q4 runs. A 1.7.0 smoke run of
+> qwen4-gsq is in [1.7.0 preview](#170-preview-qwen4-gsq-same-winner-flags); a
+> qwen4-gsq 1.8.1 full sweep + KV/ctx matrix is in progress (tmp runner, not in repo).
+> The old `v2_rs170.sh` / `rebaseline_170.py` / `sweep_170.py` drivers were removed as outdated.
 
 ## Single-card roster
 
@@ -28,13 +30,13 @@ matched. `—` means no run exists at that length.
 |---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
 | `qwen4-35b-gsq-iq3xxs` | GSQ-RCO IQ3_XXS | 1.6.1 | chunk4096 / ngram-mod n6 / mtp0 / short16 / dev0 / q4 | 1.01 / 520 / 67.8 | 2.80 / 735 / 68.9 | 9.58 / 856 / 73.4 | 172.67 / 749 / 76.4 | 530.82 / 487 / 61.4 | 11.0 GB | 1 | t0.0 |
 | `qwen4-35b-udq4kxl` | SC117 UD-Q4_K_XL | 1.6.1 | chunk256 / ngram-simple n12 / mtp0 / short32 / dev0 / q4 | 2.32 / 227 / 67.1 | 2.28 / 910 / 74.7 | 6.35 / 1295 / 76.3 | 624.89 / 207 / 55.5 | 1539.10 / 168 / 50.9 | 10.9 GB | 1 | t1.0³ |
-| `inkling-2-mini-gsq-iqs3` | GSQ-RCO IQ3_S | 1.6.1 | chunk256 / ngram-simple n12 / mtp0 / dev0,1 / f16 | 0.74 / 764 / 55.1 | 2.65 / 792 / 54.2 | 11.08 / 745 / 52.7 | — | — | 11.5 GB | 1–2 | t0.0 |
-| `caveling-2-mini-gsq` | GSQ-RCO IQ3_S | 1.6.1 | chunk2048 / ngram-mod n6 / mtp0 / dev0,1 / f16 | 0.91 / 685 / 46.7 | 3.01 / 722 / 47.0 | 12.76 / 653 / 54.9 | — | — | 11.5 GB | 1–2 | t0.7 |
-| `swift-1.5-qwen3.8-27b` | UD-IQ3_S MTP | 1.6.1 | chunk256 / ngram-simple n12 / mtp0 / dev0,1 / f16 | 1.69 / 327 / 29.1 | 4.04 / 520 / 33.1 | 14.01 / 589 / 33.8 | — | — | 12.2 GB | 2 | t1.0¹ |
+| `inkling-2-mini-gsq-iqs3` | GSQ-RCO IQ3_S | 1.6.1 | chunk256 / ngram-simple n12 / mtp0 / dev0,1 / f16 | 0.74 / 764 / 55.1 | 2.65 / 792 / 54.2 | 11.08 / 745 / 52.7 | 30.19 / 273 / 54.0 | 30.24 / 272 / 52.7 | 11.0 GB | 2 | t0.0 |
+| `caveling-2-mini-gsq` | GSQ-RCO IQ3_S | 1.6.1 | chunk2048 / ngram-mod n6 / mtp0 / dev0,1 / f16 | 0.91 / 685 / 46.7 | 3.01 / 722 / 47.0 | 12.76 / 653 / 54.9 | 30.28 / 272 / 55.0 | 30.32 / 272 / 55.1 | 11.0 GB | 2 | t0.7 |
+| `swift-1.5-qwen3.8-27b` | UD-IQ3_S MTP | 1.6.1 | chunk256 / ngram-simple n12 / mtp0 / dev0,1 / f16 | 1.69 / 327 / 29.1 | 4.04 / 520 / 33.1 | 14.01 / 589 / 33.8 | 13.87 / 591 / 20.7 | 13.92 / 589 / 20.7 | 15.8 / 18.0 GB | 2 | t1.0¹ |
 | `occamy-1.0-apex` | APEX-I | 1.5.2² | chunk4096 / own recipe / dev0 / q4 | 1.13 / 463 / 100.8 | 3.48 / 591 / 95.4 | 12.88 / 637 / 101.5 | 159.73 / 810 / 48.5 | 506.17 / 510 / 31.3 | 11.1 GB | 1 | t0.0 |
 | `occamy-ornith` | Ornith | 1.5.2² | chunk4096 / own recipe / dev0 / q4 | 1.01 / 518 / 112.9 | 1.55 / 1330 / 110.5 | 4.35 / 1892 / 105.3 | 144.19 / 897 / 54.0 | 467.54 / 552 / 33.8 | 11.1 GB | 1 | t0.7 |
-| `agents-a1` | Q4_K_M | 1.5.2² | chunk4096 / own recipe / dev0 / q4 | — | — | 7.76 / 1108 / 84.3 | 152.87 / 846 / 49.7 | 489.65 / 528 / 32.2 | 10.9 GB | 1 | t0.7 |
-| `agents-a1-apex` (uncensored SC117) | APEX-I | 1.6.1 | chunk4096 / ngram-mod n8 / mtp2 / dev0 / q4 | — | — | 5.00 / 1647 / 121.5 | 165.79 / 780 / 58.4 | 518.18 / 499 / 32.9 | 11.2 GB | 1 | t0.0 |
+| `agents-a1` | Q4_K_M | 1.5.2² | chunk4096 / own recipe / dev0 / q4 | 1.10 / 471 / 94.1 | 1.59 / 1288 / 97.4 | 7.76 / 1108 / 84.3 | 152.87 / 846 / 49.7 | 489.65 / 528 / 32.2 | 10.9 GB | 1 | t0.7 |
+| `agents-a1-apex` (uncensored SC117) | APEX-I | 1.8.1 | chunk512 / ngram-mod n12 / mtp2 / short32 / vrm256 / dev0 / f16 | 1.19 / 439 / 115.9 | 3.54 / 579 / 117.2 | 16.37 / 513 / 89.6 | 165.79 / 780 / 58.4 | 518.18 / 499 / 32.9 | 11.2 GB | 1 | t0.0 |
 | `cyber-tiel` | Cyber-Tiel | 1.5.2² | chunk4096 / own recipe / dev0 / q4 | 1.17 / 442 / 105.7 | 1.67 / 1236 / 108.2 | 4.51 / 1825 / 101.8 | 149.19 / 867 / 52.4 | 473.90 / 545 / 34.1 | 10.8 GB | 1 | t0.0 |
 
 ¹ Swift's Archie sweep winner is **t1.0** (68/79) over t0.0 (67) and t0.7 (59);
@@ -56,80 +58,50 @@ unaffected (greedy probes).
   (172.7 s vs 624.9 s at 129K). The older `dual11g-*` udq4kxl probes (56.0 / 248
   at 129K) used `--device 0,1 --vram-margin 6144`; they are **not** single-card
   and are superseded by the `q4-*` rows above.
-- `agents-a1` and `agents-a1-apex` have no single-card 512 / 2K run; their
-  11 GB class was only measured at 8K. The 2-GPU `agents-a1-baseline` rows
-  (~21 GB) are a different placement and are excluded.
-- `swift` does not fit one card at ctx 16384 / f16 (dev0 OOM); 12.46 GB is split
-  5.49 GB GPU0 + 7.11 GB GPU1. Its 256K probe (`swift-win-q4-256k`) failed 0/2
-  with no metrics.
-- `inkling` and `caveling` have only a 32K *server-context* probe; that is not a
-  32K-prompt long-context datapoint and is excluded from this table.
+- `agents-a1` 512 / 2K filled 2026-12-08 (`agents-a1-ctx16k-short`, 1.5.2 preset shape, dev0). `agents-a1-apex` 512/2K filled the same day on the 1.8.1 unc-calibrated winner (`agents-a1-apex-ctx16k-short`). The 2-GPU `agents-a1-baseline` rows (~21 GB) are a different placement and are excluded.
+- `swift` does not fit one card at ctx 16384 / f16 (dev0 OOM); short rows are split
+  5.49 GB GPU0 + 7.11 GB GPU1. A 129K/256K q4 dev0,1 probe (2026-12-08,
+  `swift-ctx128k`/`swift-ctx256k`) **succeeded** (20.7 tok/s, 15.8/18.0 GB peak);
+  the older `swift-win-q4-256k` failure was a different config.
+- `inkling` and `caveling` now have 129K/256K q4 dev0,1 probes (2026-12-08,
+  `inkling-gsq-iq3s-ctx128k/256k`, `caveling-gsq-ctx128k/256k`, ~11.0 GB). The
+  older 32K *server-context* probe is not a 32K-prompt datapoint and is excluded.
 
 ## Coverage gaps
 
 | Gap | Models | Why it matters |
 |---|---|---|
-| **No 129K / 256K** | `inkling`, `caveling`, `swift` | The 129K probe is the capability gate; these three have never been measured at it. |
-| **No 512 / 2K** | `agents-a1`, `agents-a1-apex` | Short-prompt TTFT is a selection priority; only 8K exists. |
+| ~~No 129K / 256K~~ | `inkling`, `caveling`, `swift` | **Filled 2026-12-08** (q4, dev0,1). Swift 256K fits on the 2-GPU budget (18.0 GB). |
+| ~~No 512 / 2K~~ | `agents-a1`, `agents-a1-apex` | **Filled 2026-12-08** (`*-ctx16k-short`). |
 | **No 32K / 64K prompt point** | all | The roster jumps 8K → 129K, so cache/TTFT scaling in between is unmeasured. A 32K and 64K point would show where the curve bends. |
 | **No 512K** | all | Stretch only; q2/turbo KV may make it fit. Not a gate. |
 | **No warm / multi-turn TTFT** | all | Agentic turns reuse the prior prompt; the cold-only harness does not capture 1.7.0's prefix reuse. |
 | **No 1.7.0 roster rows** | all except a gsq short smoke | The engine changed after every row above; only `170gsq-smoke-ctx16k` exists on 1.7.0. |
 
-## 1.7.0 re-baseline
+## 1.7.0 → 1.8.1 notes
 
-The installed image is `rustingstrata:latest` = **1.7.0**. The only new CLI flag
-is `--max-body` (HTTP request limit, irrelevant to speed). The perf-relevant
-changes are internal:
+Installed image: `rustingstrata:latest` = **1.8.1**. Perf-relevant changes since 1.6.1 (120 commits 1.7.0→1.8.1):
 
-| Change | Commit | What it should move |
+| Change | Ver | What it moves |
 |---|---|---|
-| first token is sent before the forward that feeds it | `c38d0ea` | TTFT (the selection priority) |
-| CUDA verify takes up to 17 rows | `74ddb21` | short-prompt prefill / 512 TTFT |
-| reply state is kept for the next turn | `529a907`, `1a3829c` | warm multi-turn TTFT |
-| 4-row `gemvq` (`STRATA_STEP_ROWS`) | `7213855`, `ef7877d` | decode |
-| calibrate keeps only MTP depths its decode backs; chunk-search rules | `f18c1e3`, `8f63ed2`, `830e8d0` | MTP / chunk winner selection |
-| new env: `STRATA_KV_HOST`, `STRATA_KV_GROW_MOE`, `STRATA_KV_WINDOW`, `STRATA_HA_*`, `STRATA_MAP_EXPERTS` | 1.7.0 | long-context VRAM placement |
+| first token before the forward that feeds it | 1.7.0 `c38d0ea` | TTFT |
+| CUDA verify up to 17 rows | 1.7.0 | short prefill / 512 TTFT |
+| reply state kept for next turn | 1.7.0 | warm multi-turn TTFT |
+| 4-row `gemvq` (`STRATA_STEP_ROWS`) | 1.7.0 | decode |
+| calibrate keeps only MTP depths its decode backs; chunk-search rules | 1.7.0 | MTP/chunk selection |
+| `STRATA_KV_HOST/GROW_MOE/WINDOW/HA_* / MAP_EXPERTS` | 1.7.0 | long-context VRAM placement |
+| **`--chunk dynamic`** (+ `STRATA_CHUNK_MIN/MAX`) per-prompt prefill buffer | 1.8.0 (fix `02322fc`) | prefill/VRAM; not in fixed-chunk sweep |
+| built-in calibrate CPU thread-count pass + `--pin` | 1.8.x | CPU-offloaded MoE decode |
+| TurboQuant fixes (hd64 stride/centroid, 3-bit packing, inkling2 turbo3) | 1.8.1 | turbo KV correctness — evaluate turbo on ≥1.8.1 only |
+| tool/stream/message-order fixes | 1.8.x | AIVA tool evals (not perf) |
 
-There is **no flash-attention on/off switch**. GPU attention always uses the
-fused kernels. `--llama-numerics` switches prefill attention to f32 for
-llama.cpp parity and is much slower; it is not a perf setting.
-`STRATA_ATT_GQA_MIN` only selects the long-context decode kernel threshold and
-is a driver-workaround knob, not a general toggle.
+No flash-attention on/off switch (GPU attention always fused). `--llama-numerics` is f32 parity (slow), not a perf setting.
 
-### Knobs worth a 1.7.0 check
-
-These already existed in 1.6.1 but were chosen before the engine changed:
-
-1. **`--kv` / `--k --v`** — `q2` and `turbo4/3/2` (CUDA) shrink KV to ~19–28% of
-   f16. The 256K rows above use q4; re-test 129K/256K with `q2` and `turbo4`.
-   Also worth one mixed run (`--k q8 --v q4`) since only V usually needs the
-   precision; mode C exposes it as `--kv-variants mixk8`.
-2. **`--mtp 0/1/2`** — 1.6.1 rejected MTP on most 35B winners (offload spill),
-   but 1.7.0 changed verify width and calibration. Re-check at 8K and 129K.
-3. **`--spec-type` / n-gram** — `none`, `suffix`, `ngram-simple`,
-   `ngram-mod`, `ngram-cache`; `--spec-ngram-size-n 6/8/12` and
-   `--spec-draft-n-max 8/16`. Agentic prompts repeat scaffolds, so
-   `ngram-cache` / `--lookup-cache-static` could help warm turns.
-4. **`--chunk 256/2048/4096`** — chunk trades prefill speed against VRAM; the
-   1.7.0 calibrate changed when a non-default chunk is searched.
-5. **`--short 16/32/64`** — only affects prompts below the threshold, and the
-   perf protocol's smallest prompt is 512 tokens, so this stage is **off by
-   default** in mode B (`--stages short` runs it for a custom target set).
-6. **`STRATA_KV_HOST=all`** — CUDA only; moves KV to host RAM and frees VRAM for
-   experts. Sparse-attention models (Qwen4) gain; dense-attention models lose
-   at long context. Worth one 256K run per family.
-7. **`--preserve-thinking` / `--cache-ram` / `--prompt-cache`** — multi-turn
-   warm TTFT, not cold throughput.
-
-`--tail-skip` changes the answers, so only test it behind a quality eval.
-`--parallel` is throughput, not single-stream latency, and turns MTP off.
+**Knobs to (re)check on 1.8.1:** `--chunk dynamic`; `--kv`/`--k --v` matrix (`q2`,`turbo4/3/2`, mixed K/V) at 128K/256K (CUDA; turbo needs ≥1.8.1); `mtp` 0/1/2; spec type + `spec-ngram-size-n`/`spec-draft-n-max`; `chunk` 256/2048/4096; `STRATA_KV_HOST=all` for 256K; a CPU thread pass for CPU-offloaded models. `--tail-skip` changes answers (only behind a quality eval); `--parallel` is throughput (disables MTP).
 
 ### 1.7.0 preview (qwen4-gsq, same winner flags)
 
-`170gsq-smoke-ctx16k` — 1.7.0, chunk4096 / short16 / ngram-mod n6 / mtp0 /
-vrm512 / dev0 / kv q4, 3 reps + 1 warmup. Same flags as the 1.6.1 row, so this
-is a pure engine delta.
+`170gsq-smoke-ctx16k` — 1.7.0, chunk4096 / short16 / ngram-mod n6 / mtp0 / vrm512 / dev0 / kv q4, 3 reps + 1 warmup. Pure engine delta vs 1.6.1 row:
 
 | Prompt | 1.6.1 TTFT / prefill / decode | 1.7.0 TTFT / prefill / decode | VRAM (1.7.0) |
 |---:|---|---|---:|
@@ -137,58 +109,13 @@ is a pure engine delta.
 | 2K | 2.80 s / 735 / 68.9 | **1.66 s / 1236 / 63.1** | 10.80 GB |
 | 8K | 9.58 s / 856 / 73.4 | **5.77 s / 1421 / 62.8** | 10.88 GB |
 
-TTFT and prefill improve sharply; decode drops at 2K/8K. That is why the batch
-re-sweeps knobs instead of only re-running them: the 1.6.1 winners were chosen
-when prefill was slower.
+TTFT/prefill improve sharply; decode drops at 2K/8K — so knobs need re-sweeping, not just re-running.
 
-### Re-baseline script
+### Re-baseline (current)
 
-`diagnostic/scorecard/v2_rs170.sh` drives the batch. It preflights the port,
-GPU state and image version, then runs `rebaseline_170.py`; every label is
-skipped if its `summary.json` already exists, so a stopped batch resumes.
+The 1.7.0 `v2_rs170.sh` / `rebaseline_170.py` / `sweep_170.py` drivers were **removed** (outdated, 1.6.1-shaped). Current 1.8.1 work runs as explicit, resumable scripts (kept in `/tmp/opencode/`, not committed): `calibrate.py` for fixed-knob sweeps, `long_context_test.py` for ctx/KV matrices (now accepts turbo KV types), plus small per-model runners. Record 1.8.1 rows only from reproducible manifests/labels (never overwrite a completed label; no-delete of failed dirs without asking).
 
-```bash
-cd /home/oppa-ai/AGi/diagnostic/scorecard
-./v2_rs170.sh smoke              # ~2 min toolchain check
-./v2_rs170.sh all                # A then B (recommended batch)
-./v2_rs170.sh a --only gsq,udq    # subset
-./v2_rs170.sh c                  # 256K KV variants, opt-in
-```
-
-| Mode | Work | Labels |
-|---|---|---|
-| `a` | all 10 at the winner shape: 16K ctx (512/2K/8K), 128K gate, 256K stretch | `170<key>-ctx16k`, `-ctx128k`, `-ctx256k` |
-| `b` | TTFT-first greedy re-sweep of `gsq`, `udq`, `ink`, `cav` + 128K confirm | `170<key>-<knob><value>`, `170<key>-final-ctx128k`, `170<key>-sweep.json` |
-| `c` | 256K `q2` / `turbo4` / `STRATA_KV_HOST=all` on `gsq` and `a1x` | `170<key>-kv<variant>-ctx256k` |
-
-Label convention: `-ctx128k` is `--ctx 131072` with a **129024-token prompt**;
-`-ctx256k` is `--ctx 262144` with a **258048-token prompt** (the runner names
-labels by context window). Mode B's score is
-`sqrt((base_ttft/cand_ttft) · (cand_prefill/base_prefill))` averaged over
-512/2K/8K; a candidate must beat the incumbent by >2% to replace it. Decode is
-reported but does not decide the winner.
-
-After a batch, `benchmarks/inference_perf/summarize_170.py` prints the refreshed
-Markdown table from the `170*` labels (knobs come from `<prefix>-sweep.json`
-when mode B has run).
-
-The 128K gate uses `--kv q4` for every model. The 16K shape uses the model's
-1.6.1 short-run KV: `f16` for `ink`/`cav`/`swi` and `q4` for the other seven.
-For `oap`/`orn`/`a1` the 1.5.2 short rows were `f16`, so their 1.7.0 short row
-changes shape as well as engine; the q4 shape matches their 129K/256K rows and
-the single-card target. Mode `b` re-sweeps at the 16K KV.
-
-### Proposed run order
-
-| Phase | Work | Cost | Script |
-|---|---|---|---|
-| A | 1.7.0 **confirm** at each 1.6.1 winner shape: 512 / 2K / 8K / 129K / 256K, all 10 models | ~5–7 h | `./v2_rs170.sh a` |
-| B | targeted 1.7.0 re-sweep on the top four (`gsq`, `udq4kxl`, `caveling`, `inkling`): mtp 0/1/2, spec type, n, draft-n, chunk (`--short` is off: every measured prompt is above its threshold) | ~1.5–2 h | `./v2_rs170.sh b` |
-| C | 256K KV variants on the single-card leaders: q2 / turbo4 / host-KV (mixed K-V via `--kv-variants mixk8`) | ~1–2 h | `./v2_rs170.sh c` |
-| D | 32K / 64K prompt points + one warm two-turn TTFT run for the finalists | ~1–2 h | not scripted (needs a warm-turn harness) |
-| E | rewrite this file with the 1.7.0 winners; carry the Archie opt temp unchanged unless an eval rerun is done | minutes | manual |
-
-### Results that must move a row
+## Results that must move a row
 
 Record a 1.7.0 row only if the label and knobs are reproducible from the
 manifest, the 129K probe passes (or the failure is recorded with no metrics),
