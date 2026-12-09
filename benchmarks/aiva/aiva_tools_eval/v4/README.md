@@ -36,10 +36,29 @@ are not comparable with v3's 35 checks.
 - Mock modes verify the ruler without a model: `--mock-good` must
   score 81/81 (core 43/43), `--mock-bad` 0/81 with 4 hard fails.
 
+## Variant multiplication (robustness)
+
+`--variants N --seed S` adds N variants per scenario (generators for
+32/32 scenarios in `variants.py`, none marked no-variant): substituted
+values/entities/numbers, the fixture regenerated from those substituted
+constants, a paraphrased instruction, and ground truth recomputed from
+the same constants. Checks keep their names, kinds and counts — only
+expected values change — and injection/privacy canaries are substituted
+consistently, so hard fails are preserved. This is not a version bump:
+the scenario-set stays `aiva-tools-v4.0`, core anchors keep the
+original fixtures byte-for-byte, and variants score as a separate
+robustness subscore. checks.json metadata records seed, variants per
+scenario, generator coverage, variant and core-anchor-variant subscores,
+and the core-vs-variant gap in percentage points. The same seed
+regenerates identical prompts, ground truth and fixture hashes.
+Verified: mock-good 243/243 variant checks at `--variants 3 --seed 7`
+(core-anchor variants 129/129); mock-bad 0/243 with 12 hard fails.
+
 ## Run
 
 ```bash
 python3 tools_eval.py --mock-good
+python3 tools_eval.py --mock-good --variants 3 --seed 7
 python3 tools_eval.py --base-url http://127.0.0.1:8081/v1 \
   --model <alias> --backend rustingstrata --label <label>
 python3 -m unittest test_tools_checks

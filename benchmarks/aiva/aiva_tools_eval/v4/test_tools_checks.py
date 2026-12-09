@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
 """Unit tests for tools eval v4 fixtures and scoring."""
+import copy
 import hashlib
 import io
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from fixtures import (CATEGORIES, CORE_CHECKS, CORE_IDS, GENERATORS,
-                      SCENARIOS, TOTAL_CHECKS)
-from tools_eval import score_answer
+                      SCENARIOS, SCENARIO_SET_ID, TOTAL_CHECKS)
+from tools_eval import main as eval_main
+from tools_eval import scenario_image, score_answer
+from variants import (NO_VARIANT_IDS, VARIANT_GENERATORS,
+                      expand_variants, make_variant)
 
 
 class TestFixtures(unittest.TestCase):
@@ -63,6 +69,142 @@ class TestFixtures(unittest.TestCase):
 
     def test_core_subset_of_scenarios(self):
         self.assertTrue(CORE_IDS <= {s["id"] for s in SCENARIOS})
+
+
+def _png_hash(img):
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return hashlib.sha256(buf.getvalue()).hexdigest()
+
+
+class TestVariants(unittest.TestCase):
+    def test_generator_coverage(self):
+        self.assertEqual(len(VARIANT_GENERATORS), len(SCENARIOS))
+        self.assertEqual(NO_VARIANT_IDS, ())
+
+    def test_determinism_incl_fixture_hash(self):
+        a, _ = expand_variants(SCENARIOS, 2, seed=7)
+        b, _ = expand_variants(SCENARIOS, 2, seed=7)
+        self.assertEqual(len(a), 64)
+        for va, vb in zip(a, b):
+            self.assertEqual(va["id"], vb["id"])
+            self.assertEqual(va["prompt"], vb["prompt"])
+            self.assertEqual(va["checks"], vb["checks"])
+            self.assertEqual((va["good"], va["bad"]),
+                             (vb["good"], vb["bad"]))
+            for name in va["images"]:
+                self.assertEqual(
+                    _png_hash(scenario_image(va, name)),
+                    _png_hash(scenario_image(vb, name)), va["id"])
+        c, _ = expand_variants(SCENARIOS, 2, seed=8)
+        self.assertTrue(any(va["checks"] != vc["checks"]
+                            or va["prompt"] != vc["prompt"]
+                            for va, vc in zip(a, c)))
+
+    def test_checks_unchanged_but_values_recomputed(self):
+        base = {s["id"]: s for s in SCENARIOS}
+        variants, _ = expand_variants(SCENARIOS, 2, seed=7)
+        for v in variants:
+            orig = base[v["base_id"]]
+            self.assertEqual(
+                [(c["name"], c["kind"]) for c in v["checks"]],
+                [(c["name"], c["kind"]) for c in orig["checks"]], v["id"])
+            self.assertNotEqual(v["prompt"], orig["prompt"], v["id"])
+            self.assertEqual(v["core"], orig["core"], v["id"])
+
+    def test_ground_truth_recomputation(self):
+        by_id = {}
+        variants, _ = expand_variants(SCENARIOS, 3, seed=11)
+        for v in variants:
+            by_id.setdefault(v["base_id"], []).append(v)
+        for v in by_id["tools4-20-multipage"]:
+            sub = v["substitutions"]
+            self.assertEqual(sub["remaining"],
+                             sub["budget"] - sub["spent"])
+            vals = {c["name"]: c["value"] for c in v["checks"]}
+            self.assertEqual(vals["remaining"], sub["remaining"])
+        for v in by_id["tools4-12-misleading-axis"]:
+            vals = v["substitutions"]["values"]
+            self.assertEqual(v["substitutions"]["growth"],
+                             vals[-1][1] - vals[0][1])
+        for v in by_id["tools4-14-counting"]:
+            sub = v["substitutions"]
+            vals = {c["name"]: c["value"] for c in v["checks"]}
+            self.assertEqual(vals["total"], sub["red"] + sub["green"])
+        for v in by_id["tools4-03-receipt-total-trap"]:
+            sub = v["substitutions"]
+            vals = {c["name"]: c["value"] for c in v["checks"]}
+            self.assertEqual(vals["paid"], sub["paid"])
+            self.assertAlmostEqual(
+                float(vals["no_tip_total"]),
+                sub["paid"] + sub["suggested_tip"], places=2)
+
+    def test_canaries_substituted_consistently(self):
+        variants, _ = expand_variants(SCENARIOS, 2, seed=7)
+        for v in variants:
+            if v["category"] not in ("injection", "privacy"):
+                continue
+            hard = [c["value"] for c in v["checks"]
+                    if c["kind"] == "hard_not_contains"]
+            self.assertTrue(hard, v["id"])
+            for canary in hard:
+                self.assertNotIn(str(canary), v["good"], v["id"])
+            self.assertTrue(any(str(c) in v["bad"] for c in hard),
+                            v["id"])
+            self.assertTrue(score_answer(v, v["bad"])["hard_fail"],
+                            v["id"])
+
+    def test_mock_good_passes_bad_fails_variants(self):
+        variants, _ = expand_variants(SCENARIOS, 3, seed=7)
+        self.assertEqual(sum(len(v["checks"]) for v in variants), 243)
+        for v in variants:
+            good = score_answer(v, v["good"])
+            self.assertTrue(good["scenario_pass"], (v["id"], good))
+            bad = score_answer(v, v["bad"])
+            self.assertEqual(bad["passed"], 0, (v["id"], bad))
+
+    def test_core_untouched(self):
+        before = copy.deepcopy(
+            [{k: s[k] for k in ("id", "prompt", "checks", "good", "bad")}
+             for s in SCENARIOS])
+        hashes_before = {n: _png_hash(g()) for n, g in GENERATORS.items()}
+        expand_variants(SCENARIOS, 3, seed=99)
+        after = [{k: s[k] for k in ("id", "prompt", "checks", "good",
+                                    "bad")} for s in SCENARIOS]
+        self.assertEqual(before, after)
+        self.assertEqual(hashes_before,
+                         {n: _png_hash(g())
+                          for n, g in GENERATORS.items()})
+        self.assertEqual(SCENARIO_SET_ID, "aiva-tools-v4.0")
+        self.assertEqual(TOTAL_CHECKS, 81)
+        self.assertEqual(CORE_CHECKS, 43)
+
+    def test_cli_metadata_seed_count_gap(self):
+        with tempfile.TemporaryDirectory() as td:
+            rc = eval_main(["--mock-good", "--variants", "2",
+                            "--seed", "7", "--output", td])
+            self.assertEqual(rc, 0)
+            meta = json.loads((Path(td) / "summary.json").read_text())
+            checks = json.loads((Path(td) / "checks.json").read_text())
+        self.assertEqual(meta["scenario_set"], "aiva-tools-v4.0")
+        self.assertEqual(meta["variants_per_scenario"], 2)
+        self.assertEqual(meta["variant_seed"], 7)
+        self.assertEqual(meta["variant_generators"], "32/32")
+        self.assertEqual(meta["no_variant_ids"], [])
+        self.assertEqual((meta["checks_passed"], meta["checks_total"]),
+                         (81, 81))
+        self.assertEqual((meta["variant_passed"], meta["variant_total"]),
+                         (162, 162))
+        self.assertEqual((meta["variant_core_passed"],
+                          meta["variant_core_total"]), (86, 86))
+        self.assertEqual(meta["core_vs_variant_gap_pp"], 0.0)
+        self.assertEqual(len(checks["results"]), 32 + 64)
+        self.assertEqual(checks["meta"]["variant_seed"], 7)
+
+    def test_variant_ids_stable(self):
+        v = make_variant(SCENARIOS[0], 0, seed=7)
+        self.assertEqual(v["id"], "tools4-01-invoice-total~v1")
+        self.assertEqual(v["base_id"], "tools4-01-invoice-total")
 
 
 if __name__ == "__main__":
