@@ -34,3 +34,36 @@ Enter-activation of every control, no overflow at 390/768/1440,
 `prefers-reduced-motion` + `:focus-visible` in CSS, double-action robustness.
 A model can win "recovered" without winning "shippable". Aesthetics stay
 explicitly ungraded.
+
+## Frozen sources (`sources/`, anonymized snapshot)
+
+Two frozen input artifacts live in `sources/` for repeatable cross-repair runs
+(no model/origin metadata in filenames or contents; see `sources/MANIFEST.json`
+for hashes). Point `--input` at the source dir.
+
+### `sources/m4/` (Archie, repair-ruler 15/25 — 10 fails)
+
+Failing checks (the repair target):
+- `mentions_webui` — missing "webui" / WebUI term
+- `mentions_rosbridge` — missing "rosbridge"
+- `mentions_telepathy` — missing "telepathy"
+- `mentions_interactive` — missing "interactive"
+- `mentions_llama_cpp` — missing "llama.cpp" / llama_cpp
+- `mentions_ministral` — missing "ministral"
+- `mentions_canvas` — missing "canvas"
+- `mentions_launch_sh` — missing "launch.sh"
+- `browser_zero_errors` — browser console/runtime errors on load
+- `has_real_motion` — no real motion detected after Play
+
+Static structure/render checks pass; the break is missing required Archie terms
++ console error + no real motion.
+
+### `sources/restaurant/` (WebGame restaurant, native 9/11 — 2 fails)
+
+Failing checks (the repair target):
+- `wrong_dish_rejected` — serving the wrong dish is not rejected as expected
+- `browser_scenario_completed` — scripted browser scenario does not complete
+
+The rest of the 11-check pack passes (loads, start day, seat, cook, pay/free,
+pause/resume, timer). Genuine gameplay bugs, not a contract/denom-degenerate
+artifact.
