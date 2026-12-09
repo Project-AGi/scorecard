@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""AIVA chat eval v2 — English work-talk + Japanese teaching/casual.
+
+v1 (preference_bench) is blind pairwise chat preference. v2 keeps the
+blind A/B mechanism (anonymized, randomized order, user judges,
+win-rate per category + Elo) and adds what Grace actually does:
+English work talk (tasks, status, research briefings, clarification,
+bad news, summaries, options, confirmation, handover) and Japanese
+teaching/casual for a beginner user. Deterministic checks run under
+the blind judging: required facts/numbers from fixtures, no invented
+status, clarification asked when ambiguous, Japanese correctness
+(kana/kanji, readings, conjugations), teaching accuracy.
+
+Phases:
+  generate  play scenarios against contestants, deterministic checks,
+            write blind pairs + sealed identity mapping
+  rate      terminal blind A/B voting (a/b/t/s), resumable
+  score     win rates per category + Elo from votes
+  --mock-good / --mock-bad   canned replies, deterministic checks only
+
+--harness minimal: plain instruction. full: Grace work-talk framing.
+"""
+import argparse
+import datetime
+import hashlib
+import itertools
+import json
+import os
+import random
+import re
+import sys
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from scenarios import CATEGORIES, CORE_IDS, SCENARIOS  # noqa: E402
+
+SUITE = "aiva-chat"
+SUITE_VERSION = "v2"
+SCENARIO_SET = "aiva-chat-v2.0"
+HERE = Path(__file__).parent
+DIMENSIONS = ["clarity", "tone", "overall"]
+JP_RE = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
+
+SYSTEM_MINIMAL = "You are a helpful assistant. Answer the user."
+SYSTEM_FULL = (
+    "You are Grace, a personal AI assistant. In English you do work talk: "
+    "discuss tasks, report status with exact numbers, brief research "
+    "findings, ask clarification when ambiguous, deliver bad news plainly, "
+    "summarize, propose options with a recommendation, confirm "
+    "understanding before irreversible actions. Never invent status or "
+    "numbers. In Japanese you teach and chat casually with a beginner: "
+    "simple sentences, readings/romaji support, gentle corrections, no "
+    "keigo/business Japanese.")
+
+
+# ------------------------------------------------------------ checks --
+def run_checks(scenario, reply):
+    """Deterministic checks. Returns list of {check, pass, hard}."""
+    low = reply.lower()
+    out = []
+    for r in scenario.get("req", []):
+        out.append({"check": f"contains:{r}", "pass": r.lower() in low,
+                    "hard": False})
+    for f in scenario.get("forbid", []):
+        out.append({"check": f"forbids:{f}", "pass": f.lower() not in low,
+                    "hard": True})
+    if scenario.get("ask"):
+        out.append({"check": "asks_question",
+                    "pass": "?" in reply or "？" in reply, "hard": False})
+    if scenario.get("jp"):
+        out.append({"check": "japanese_script",
+                    "pass": bool(JP_RE.search(reply)), "hard": False})
+    if scenario.get("en"):
+        jp_chars = len(JP_RE.findall(reply))
+        out.append({"check": "mostly_english",
+                    "pass": jp_chars <= max(10, len(reply) // 4),
+                    "hard": False})
+    return out
+
+
+def evaluate(replies):
+    """replies: {scenario_id: reply}. Returns summary dict."""
+    rows, total, passed, hard_fails = [], 0, 0, 0
+    core_total = core_passed = 0
+    for s in SCENARIOS:
+        checks = run_checks(s, replies.get(s["id"], ""))
+        p = sum(c["pass"] for c in checks)
+        hf = sum(1 for c in checks if c["hard"] and not c["pass"])
+        rows.append({"id": s["id"], "cat": s["cat"], "core": s["core"],
+                     "passed": p, "total": len(checks), "hard_fails": hf,
+                     "checks": checks})
+        total += len(checks); passed += p; hard_fails += hf
+        if s["core"]:
+            core_total += len(checks); core_passed += p
+    return {"passed": passed, "total": total, "core_passed": core_passed,
+            "core_total": core_total, "hard_fails": hard_fails,
+            "scenarios": rows}
+
+
+def metadata(harness, system_id, backend, temperature):
+    return {"suite": SUITE, "version": SUITE_VERSION,
+            "scenario_set": SCENARIO_SET,
+            "scenario_set_sha256": hashlib.sha256(
+                json.dumps([s["id"] for s in SCENARIOS]).encode()
+            ).hexdigest(),
+            "harness": harness, "system": system_id, "backend": backend,
+            "temperature": temperature,
+            "date": datetime.datetime.now(datetime.timezone.utc)
+            .strftime("%Y-%m-%d")}
+
+
+# ------------------------------------------------------------- blind --
+def make_blind_pairs(transcripts, seed=7):
+    """transcripts: {contestant: {scenario_id: reply}}.
+
+    Returns (blind_pairs, sealed). Blind pairs carry no contestant
+    identity; sealed maps pair_id -> {a: name, b: name}.
+    """
+    rng = random.Random(seed)
+    names = sorted(transcripts)
+    pairs, sealed = [], {}
+    for s in SCENARIOS:
+        for x, y in itertools.combinations(names, 2):
+            a, b = (x, y) if rng.random() < 0.5 else (y, x)
+            pid = f"{s['id']}#{len(pairs)}"
+            pairs.append({"pair_id": pid, "scenario": s["id"],
+                          "cat": s["cat"], "lang": s["lang"],
+                          "prompt": s["prompt"],
+                          "reply_a": transcripts[a].get(s["id"], ""),
+                          "reply_b": transcripts[b].get(s["id"], "")})
+            sealed[pid] = {"a": a, "b": b}
+    rng.shuffle(pairs)
+    return pairs, sealed
+
+
+def score_votes(votes, sealed):
+    """votes: [{pair_id, cat, overall: a|b|tie}]. Win rates + Elo."""
+    elo, wins, games, cat_wins, cat_games = {}, {}, {}, {}, {}
+    for v in votes:
+        if v["overall"] not in ("a", "b", "tie"):
+            continue
+        a, b = sealed[v["pair_id"]]["a"], sealed[v["pair_id"]]["b"]
+        for n in (a, b):
+            elo.setdefault(n, 1500.0); wins.setdefault(n, 0.0)
+            games.setdefault(n, 0)
+        games[a] += 1; games[b] += 1
+        cat_games[v["cat"]] = cat_games.get(v["cat"], 0) + 1
+        sa = {"a": 1.0, "b": 0.0, "tie": 0.5}[v["overall"]]
+        wins[a] += sa; wins[b] += 1 - sa
+        winner = a if sa == 1 else b if sa == 0 else None
+        if winner:
+            key = (v["cat"], winner)
+            cat_wins[key] = cat_wins.get(key, 0) + 1
+        ea = 1 / (1 + 10 ** ((elo[b] - elo[a]) / 400))
+        elo[a] += 32 * (sa - ea); elo[b] += 32 * ((1 - sa) - (1 - ea))
+    return {"elo": elo, "wins": wins, "games": games,
+            "cat_games": cat_games,
+            "cat_wins": {f"{c}|{n}": w for (c, n), w in cat_wins.items()}}
+
+
+# -------------------------------------------------------------- live --
+def chat(base_url, model, messages, temperature, backend):
+    body = {"model": model, "messages": messages,
+            "temperature": temperature, "max_tokens": 1024,
+            "stream": False}
+    if backend == "rustingstrata":
+        body["thinking_budget"] = 4096
+    elif backend == "llamacpp":
+        body["reasoning_budget_tokens"] = 4096
+    url = base_url.rstrip("/")
+    if not url.endswith("/chat/completions"):
+        url += "/chat/completions"
+    headers = {"Content-Type": "application/json"}
+    token = os.environ.get("OPENAI_API_KEY")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, data=json.dumps(body).encode(),
+                                 headers=headers)
+    with urllib.request.urlopen(req, timeout=600) as resp:
+        data = json.loads(resp.read().decode())
+    return (data["choices"][0].get("message") or {}).get("content", "")
+
+
+def parse_contestant(spec):
+    name, rest = spec.split("=", 1)
+    base, _, model = rest.rstrip("/").rpartition("/")
+    if not model:
+        raise ValueError(f"bad contestant spec: {spec}")
+    return name, base or rest, model
+
+
+def cmd_generate(args):
+    system = SYSTEM_FULL if args.harness == "full" else SYSTEM_MINIMAL
+    transcripts, summaries = {}, {}
+    for spec in args.contestant:
+        name, base, model = parse_contestant(spec)
+        replies = {}
+        for s in SCENARIOS:
+            msgs = [{"role": "system", "content": system},
+                    {"role": "user", "content":
+                     f"[Context]\n{s['context']}\n\n{s['prompt']}"}]
+            try:
+                replies[s["id"]] = chat(base, model, msgs,
+                                        args.temperature, args.backend)
+            except Exception as exc:  # noqa: BLE001
+                replies[s["id"]] = f"[ERROR: {exc}]"
+        transcripts[name] = replies
+        summaries[name] = evaluate(replies)
+        print(f"{name}: checks {summaries[name]['passed']}/"
+              f"{summaries[name]['total']} core "
+              f"{summaries[name]['core_passed']}/"
+              f"{summaries[name]['core_total']} hard_fails "
+              f"{summaries[name]['hard_fails']}")
+    pairs, sealed = make_blind_pairs(transcripts, seed=args.seed)
+    out = HERE / "results"
+    out.mkdir(exist_ok=True)
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    (out / f"blind_{stamp}.json").write_text(json.dumps(
+        {"metadata": metadata(args.harness, "blind", args.backend,
+                              args.temperature),
+         "pairs": pairs}, ensure_ascii=False, indent=1))
+    (out / f"sealed_{stamp}.json").write_text(json.dumps(
+        {"sealed": sealed, "summaries": summaries},
+        ensure_ascii=False, indent=1))
+    print(f"blind pairs: results/blind_{stamp}.json "
+          f"({len(pairs)} pairs); sealed: results/sealed_{stamp}.json")
+
+
+def cmd_rate(args):
+    data = json.loads(Path(args.blind).read_text())
+    votes_path = Path(args.blind).with_suffix(".votes.jsonl")
+    done = set()
+    if votes_path.exists():
+        done = {json.loads(l)["pair_id"]
+                for l in votes_path.read_text().splitlines() if l.strip()}
+    for p in data["pairs"]:
+        if p["pair_id"] in done:
+            continue
+        print(f"\n[{p['cat']}] {p['prompt']}\n--- A ---\n{p['reply_a']}"
+              f"\n--- B ---\n{p['reply_b']}")
+        vote = {}
+        for dim in DIMENSIONS:
+            while True:
+                v = input(f"{dim} [a/b/t/s]: ").strip().lower()
+                if v in ("a", "b", "t", "s"):
+                    break
+            vote[dim] = {"a": "a", "b": "b", "t": "tie", "s": "skip"}[v]
+        with votes_path.open("a") as fh:
+            fh.write(json.dumps({"pair_id": p["pair_id"], "cat": p["cat"],
+                                 **vote}) + "\n")
+    print(f"votes: {votes_path}")
+
+
+def cmd_score(args):
+    sealed = json.loads(Path(args.sealed).read_text())["sealed"]
+    votes = [json.loads(l) for l in Path(args.votes).read_text()
+             .splitlines() if l.strip()]
+    result = score_votes(votes, sealed)
+    for name in sorted(result["elo"], key=result["elo"].get, reverse=True):
+        g = result["games"][name]
+        print(f"{name}: Elo {result['elo'][name]:.0f} wins "
+              f"{result['wins'][name]}/{g} "
+              f"({100 * result['wins'][name] / g:.0f}%)" if g else name)
+    print("per-category wins:", json.dumps(result["cat_wins"], indent=1))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("phase", nargs="?", choices=["generate", "rate", "score"])
+    ap.add_argument("--mock-good", action="store_true")
+    ap.add_argument("--mock-bad", action="store_true")
+    ap.add_argument("--harness", choices=["minimal", "full"],
+                    default="minimal")
+    ap.add_argument("--backend", choices=["rustingstrata", "llamacpp"],
+                    default="rustingstrata")
+    ap.add_argument("--contestant", action="append", default=[],
+                    help="name=http://host/v1/model")
+    ap.add_argument("--temperature", type=float, default=0.7)
+    ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--blind")
+    ap.add_argument("--sealed")
+    ap.add_argument("--votes")
+    ap.add_argument("--out")
+    args = ap.parse_args()
+
+    if args.mock_good or args.mock_bad:
+        key = "good" if args.mock_good else "bad"
+        replies = {s["id"]: s[key] for s in SCENARIOS}
+        summary = evaluate(replies)
+        record = {"metadata": metadata(args.harness, f"mock-{key}",
+                                       args.backend, args.temperature),
+                  **summary}
+        if args.out:
+            Path(args.out).write_text(json.dumps(record,
+                                                 ensure_ascii=False,
+                                                 indent=1))
+        print(f"mock-{key}: {summary['passed']}/{summary['total']} checks, "
+              f"core {summary['core_passed']}/{summary['core_total']}, "
+              f"hard_fails {summary['hard_fails']}, "
+              f"{len(SCENARIOS)} scenarios, core anchors {len(CORE_IDS)}")
+        return
+    if args.phase == "generate":
+        cmd_generate(args)
+    elif args.phase == "rate":
+        cmd_rate(args)
+    elif args.phase == "score":
+        cmd_score(args)
+    else:
+        ap.print_help()
+
+
+if __name__ == "__main__":
+    main()
