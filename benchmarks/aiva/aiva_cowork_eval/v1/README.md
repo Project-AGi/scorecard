@@ -1,3 +1,5 @@
+> **Renamed:** this is the original fast-agent suite, renamed co-work, now at `benchmarks/aiva/aiva_cowork_eval/v1/` (its internal v1/v2 harness versions preserved below). v1 is the screening ruler; scores are not comparable to co-work v2 (`../v2/`).
+
 # Fast-agent eval — versioned runs
 
 This eval is versioned following the `aiva_agent_eval/v1..v3` convention.
