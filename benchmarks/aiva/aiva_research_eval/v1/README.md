@@ -1,7 +1,7 @@
 # AIVA research eval — v1
 
-This suite began with v2 to match the other AIVA evals of the v2
-generation (Archie/Web-Game v2, Dec 2026); there was no v1.
+This suite began with v2 as part of the expansion of the
+Archie/Web-Game v2 suite (Dec 2026); there was no v1.
 Evidence from this repo's history, checked 2026-12-09:
 
 - The suite was born as v2: `benchmarks/aiva_research_eval/v2/`
