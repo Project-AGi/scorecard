@@ -75,6 +75,37 @@ Mirrors v1 DNA:
 Output is long (18 jobs, ≥3,000 words by check); default
 `--max-tokens` is 49152 and request timeout 1800s, up from v1.
 
+## Variant multiplication (robustness subscore)
+
+`--variants N --seed S` adds N seeded whole-document variant runs
+after the original protocol runs, at the winning temperature (or the
+resolved temperature with `--single-run`). All eighteen jobs have
+generators (`variant_gen.py`); none are no-variant. Each variant
+paraphrases the job instructions and substitutes entities/numbers —
+function/parameter/column names, region data (names permuted),
+timestamps, MCP port/stock/confirmation, source percentages and
+order, signup and response-time series, inbox order/times/invoice,
+calendar names/cities/windows, nginx ports, meeting names/dates,
+budget items/prices/discount/tax rates, conflicting figures, client
+name/start date — and recomputes the exact ground truth the 74
+checks verify against. Structural anchors are preserved by
+construction (best month December, outlier row r06, inbox priority
+roles, no valid calendar slot) while every checked value changes,
+so a memorized answer scores roughly half against variant ground
+truth. This is not a version bump — the scenario-set ID stays
+aiva-cowork-v3.0, and `--check-file` still scores the original
+fixture only.
+
+Core anchor jobs always run in original wording in the original
+runs. Variant runs land in `<label>-variant-<k>/` with their prompt
+saved as `PROMPT.variant.md` and seed/count/index recorded in
+checks.json; `summary.json` reports the robustness subscore (mean
+variant score) and `core_vs_variant_gap` (mean original core
+subscore − robustness). The same seed reproduces the same variants.
+The unit tests prove the mock-good fixture, transformed by the same
+substitutions, passes all 74 checks on variants while empty and
+memorized answers fail.
+
 ## Human review (required)
 
 Static checks verify presence and exact values; they cannot prove

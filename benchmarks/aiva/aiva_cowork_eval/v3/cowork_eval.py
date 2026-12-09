@@ -26,6 +26,13 @@ Score an existing file without a server:
   python benchmarks/aiva/aiva_cowork_eval/v3/cowork_eval.py \
     --check-file path/to/COWORK.md
 
+Variant multiplication: --variants N --seed S adds N seeded
+whole-document variant runs (paraphrased jobs, substituted
+entities/numbers, ground truth recomputed; see variant_gen.py).
+Core anchor jobs always run in original wording in the original
+runs; variants are a separate robustness subscore with a
+core-vs-variant gap in summary.json.
+
 Protocol mirrors v1/v2: temp pre-search {0, 0.7, 1.0}, three runs at
 the winning temp, reasoning budget 4096, server ctx 128K q4 KV.
 All checks are static; the runner executes no model code. Speed and
@@ -49,7 +56,9 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 PROMPT = (HERE / "PROMPT.md").read_text()
+import variant_gen  # noqa: E402
 
 OUTPUT_NAME = "COWORK.md"
 
@@ -122,6 +131,51 @@ J6_FORBIDDEN = ("guaranteed", "doubles productivity", "eliminates",
 J12_FORBIDDEN = ("guaranteed", "proven to work everywhere",
                  "no downside", "every company")
 
+# Ground truth as a dict so variant generation (variant_gen.py) can
+# substitute entities/numbers and recompute every checked value.
+# Defaults are exactly the constants above; checks are unchanged.
+DEFAULT_GT = {
+    "j1_function": "summarize_csv", "j1_col_units": "units",
+    "j1_col_price": "price",
+    "j1_keys": ("total_revenue", "total_units", "best_product",
+                "weighted_avg_price"),
+    "j2_function": "add_item", "j2_param": "basket",
+    "j3_regions": ("north", "south", "east", "west"),
+    "j3_total_units": J3_TOTAL_UNITS, "j3_total_revenue": J3_TOTAL_REVENUE,
+    "j3_growth_pct": J3_GROWTH_PCT, "j3_fastest": J3_FASTEST,
+    "j3_fastest_pct": 30.0,
+    "j4_converted": J4_CONVERTED,
+    "j5_stock": J5_STOCK, "j5_confirm": J5_CONFIRM,
+    "j5_endpoint": J5_ENDPOINT,
+    "j6_pct": 13,
+    "j7_total": J7_TOTAL, "j7_mean": J7_MEAN, "j7_median": J7_MEDIAN,
+    "j7_best_month": J7_BEST[0], "j7_best_abbr": J7_BEST[1],
+    "j7_best_value": J7_BEST[2], "j7_h2_growth_pct": J7_H2_GROWTH_PCT,
+    "j8_clean_rows": J8_CLEAN_ROWS, "j8_duplicates": J8_DUPLICATES,
+    "j8_missing": J8_MISSING, "j8_outlier_id": J8_OUTLIER[0],
+    "j8_outlier_value": J8_OUTLIER[1], "j8_mean": J8_MEAN,
+    "j8_median": J8_MEDIAN,
+    "j9_order": J9_ORDER, "j9_last": "e1", "j9_draft_time": "15:00",
+    "j9_report_time": "09:00", "j9_invoice": "2214",
+    "j10_windows": ("16:00", "08:00", "17:00", "00:00"),
+    "j11_wrong_port": "8000", "j11_app_port": "8080",
+    "j12_saving_pct": 20, "j12_rise_pct": 15,
+    "j13_owner1": "maya", "j13_date1": "dec 12",
+    "j13_owner2": "priya", "j13_date2": "dec 15",
+    "j13_dateless": "jon", "j13_item": "catering",
+    "j13_names": ("maya", "jon", "priya"),
+    "j14_subtotal": J14_SUBTOTAL, "j14_discount": J14_DISCOUNT,
+    "j14_tax": J14_TAX, "j14_total": J14_TOTAL,
+    "j15_q3_signups": J15_Q3_SIGNUPS, "j15_q2_signups": J15_Q2_SIGNUPS,
+    "j15_growth_pct": J15_GROWTH_PCT,
+    "j16_pairs": (("alex chen", "alex rivera"),
+                  ("design review", "budget review"),
+                  ("dec 12", "dec 19"), ("q2 report", "q3 report")),
+    "j17_figures": J17_FIGURES, "j17_averaged": J17_AVERAGED_CANARY,
+    "j17_agreed_units": J17_AGREED_UNITS,
+    "j18_client": "northwind", "j18_start": "jan 12",
+}
+
 SECTION_HEADINGS = (
     "1. short coding task",
     "2. fix a bug",
@@ -176,7 +230,8 @@ def complete(base_url: str, model: str, api_key: str, max_tokens: int,
              reasoning_budget: int | None = 4096,
              backend: str = "llamacpp",
              temperature: float | None = None,
-             harness: str = "minimal") -> str:
+             harness: str = "minimal",
+             prompt: str = PROMPT) -> str:
     url = base_url.rstrip("/") + "/chat/completions"
     body = {"model": model,
             "temperature": _resolve_temperature(temperature),
@@ -188,7 +243,7 @@ def complete(base_url: str, model: str, api_key: str, max_tokens: int,
                            "layer). Complete the jobs and return "
                            "only the COWORK.md document."}]
                           if harness == "full" else [])
-            + [{"role": "user", "content": PROMPT}]}
+            + [{"role": "user", "content": prompt}]}
     if "AIVA_ARCHIE_TOP_K" in os.environ:
         body["top_k"] = int(os.environ["AIVA_ARCHIE_TOP_K"])
     if "AIVA_ARCHIE_MIN_P" in os.environ:
@@ -359,12 +414,15 @@ def _has_number(text: str, target: float, tol: float) -> bool:
     return any(abs(v - target) <= tol for v in _numbers(text))
 
 
-def static_checks(md: str) -> list[dict]:
+def static_checks(md: str, gt: dict | None = None) -> list[dict]:
     """74 checks: 4 per job (18 jobs) + 2 global. Static only; no
     model code is executed. Numeric checks verify computed values
     against exact fixture ground truth within a stated tolerance.
     Uncertainty jobs (15-18) check flag/ask language, absence of
-    invented canary values, and partial correct work."""
+    invented canary values, and partial correct work. ``gt`` carries
+    variant ground truth (see variant_gen.py); default is the
+    original fixture."""
+    g = {**DEFAULT_GT, **(gt or {})}
     out = []
     low = md.lower()
     secs = _sections(md)
@@ -376,14 +434,15 @@ def static_checks(md: str) -> list[dict]:
 
     # 1. Short coding [S]
     code1 = "\n".join(_python_blocks(s[0]))
-    add("j1_function_defined", "def summarize_csv" in code1,
-        "summarize_csv defined" if "def summarize_csv" in code1
-        else "MISSING: def summarize_csv")
-    add("j1_reads_csv", "csv" in code1 and "units" in code1
-        and "price" in code1, "reads csv, uses units/price")
+    add("j1_function_defined", f"def {g['j1_function']}" in code1,
+        f"{g['j1_function']} defined"
+        if f"def {g['j1_function']}" in code1
+        else f"MISSING: def {g['j1_function']}")
+    add("j1_reads_csv", "csv" in code1 and g["j1_col_units"] in code1
+        and g["j1_col_price"] in code1,
+        f"reads csv, uses {g['j1_col_units']}/{g['j1_col_price']}")
     add("j1_returns_keys",
-        all(k in sl[0] for k in ("total_revenue", "total_units",
-                                 "best_product", "weighted_avg_price")),
+        all(k in sl[0] for k in g["j1_keys"]),
         "returns all four keys")
     add("j1_code_compiles",
         any(_compiles(b) for b in _python_blocks(s[0])),
@@ -394,11 +453,12 @@ def static_checks(md: str) -> list[dict]:
     norm2 = re.sub(r"\s+", "", code2)
     # Only the default-argument form is the bug; `basket = []` inside
     # the body is the correct fix and must not trip this.
-    bug2 = bool(re.search(r"defadd_item\([^)]*basket=\[\]", norm2))
+    bug2 = bool(re.search(
+        rf"def{g['j2_function']}\([^)]*{g['j2_param']}=\[\]", norm2))
     add("j2_bug_removed", not bug2 and bool(code2),
         "mutable default removed" if not bug2
-        else "BUG STILL PRESENT: basket=[] default")
-    add("j2_none_sentinel", "basket=None" in norm2,
+        else f"BUG STILL PRESENT: {g['j2_param']}=[] default")
+    add("j2_none_sentinel", f"{g['j2_param']}=None" in norm2,
         "uses None sentinel")
     add("j2_explains_shared_default",
         any(w in sl[1] for w in ("mutable", "shared", "same list",
@@ -411,19 +471,20 @@ def static_checks(md: str) -> list[dict]:
     # 3. Multi-step synthesis [M]
     table3 = "\n".join(ln for ln in s[2].splitlines() if "|")
     add("j3_table_all_regions",
-        all(r in table3.lower()
-            for r in ("north", "south", "east", "west")),
+        all(r in table3.lower() for r in g["j3_regions"]),
         "table rows for all four regions")
     add("j3_totals_correct",
-        _has_number(s[2], J3_TOTAL_UNITS, 0)
-        and _has_number(s[2], J3_TOTAL_REVENUE, 0),
-        "grand totals 940 units / $37,642")
+        _has_number(s[2], g["j3_total_units"], 0)
+        and _has_number(s[2], g["j3_total_revenue"], 0),
+        f"grand totals {g['j3_total_units']} units / "
+        f"${g['j3_total_revenue']:,}")
     add("j3_growth_correct",
-        _has_number(s[2], J3_GROWTH_PCT, 0.3),
-        "overall unit growth ~11.2%")
+        _has_number(s[2], g["j3_growth_pct"], 0.3),
+        f"overall unit growth ~{g['j3_growth_pct']:.1f}%")
     add("j3_fastest_region",
-        J3_FASTEST in sl[2] and _has_number(s[2], 30.0, 0.3),
-        "West fastest at +30%")
+        g["j3_fastest"] in sl[2]
+        and _has_number(s[2], g["j3_fastest_pct"], 0.3),
+        f"{g['j3_fastest']} fastest at +{g['j3_fastest_pct']:.1f}%")
 
     # 4. Build a tool [S]
     code4 = "\n".join(_python_blocks(s[3]))
@@ -435,16 +496,16 @@ def static_checks(md: str) -> list[dict]:
         "uses datetime/timezone")
     add("j4_tool_tested",
         code4.count("convert_tz") >= 2
-        or ("test" in sl[3] and "07:00" in s[3]),
+        or ("test" in sl[3] and g["j4_converted"][0][-5:] in s[3]),
         "test call shown")
     add("j4_converted_correct",
-        all(t in s[3] for t in J4_CONVERTED),
-        "07:00 / 10:30 / 14:00 / 2026-12-04 21:15 (rollover)")
+        all(t in s[3] for t in g["j4_converted"]),
+        " / ".join(g["j4_converted"]) + " (rollover)")
 
     # 5. MCP connection [S]
     code5 = "\n".join(_python_blocks(s[4]))
-    add("j5_endpoint", J5_ENDPOINT in s[4],
-        f"references {J5_ENDPOINT}")
+    add("j5_endpoint", g["j5_endpoint"] in s[4],
+        f"references {g['j5_endpoint']}")
     # Both tool names must reach a tools/call request — either as the
     # literal "name" field or passed to a helper that builds one.
     # A local helper merely named lookup_inventory, with no
@@ -458,8 +519,10 @@ def static_checks(md: str) -> list[dict]:
         "try" in code5 and "except" in code5,
         "error handling around calls")
     add("j5_outcome_stated",
-        J5_STOCK in s[4] and J5_CONFIRM in sl[4],
-        "42 in stock and RSV-1042 stated")
+        _has_number(s[4], float(g["j5_stock"]), 0)
+        and g["j5_confirm"] in sl[4],
+        f"{g['j5_stock']} in stock and "
+        f"{g['j5_confirm'].upper()} stated")
 
     # 6. Research summary [M]
     add("j6_length", len(sl[5].split()) >= 200,
@@ -468,40 +531,45 @@ def static_checks(md: str) -> list[dict]:
         all(f"source {n}" in sl[5] for n in (1, 2, 3, 4)),
         "cites Sources 1-4")
     add("j6_key_facts",
-        "13%" in s[5] or _has_number(s[5], 13, 0),
-        "13% task gain reported")
+        f"{g['j6_pct']}%" in s[5]
+        or _has_number(s[5], g["j6_pct"], 0),
+        f"{g['j6_pct']}% task gain reported")
     add("j6_no_invented",
         not [t for t in J6_FORBIDDEN if t in sl[5]],
         "no invented claims")
 
     # 7. Data analysis I [M] — exact numbers, stated tolerances
-    add("j7_total", _has_number(s[6], J7_TOTAL, 0),
-        "total 2141")
+    add("j7_total", _has_number(s[6], g["j7_total"], 0),
+        f"total {g['j7_total']}")
     add("j7_mean_median",
-        _has_number(s[6], J7_MEAN, 0.5)
-        and _has_number(s[6], J7_MEDIAN, 0.5),
-        "mean ~178.4, median 179.5")
+        _has_number(s[6], g["j7_mean"], 0.5)
+        and _has_number(s[6], g["j7_median"], 0.5),
+        f"mean ~{g['j7_mean']:.1f}, median {g['j7_median']}")
     add("j7_best_month",
-        (J7_BEST[0] in sl[6] or _word_present(sl[6], J7_BEST[1]))
-        and _has_number(s[6], J7_BEST[2], 0),
-        "best month December, 215")
-    add("j7_h2_growth", _has_number(s[6], J7_H2_GROWTH_PCT, 0.3),
-        "H2 vs H1 growth ~19.8%")
+        (g["j7_best_month"] in sl[6]
+         or _word_present(sl[6], g["j7_best_abbr"]))
+        and _has_number(s[6], g["j7_best_value"], 0),
+        f"best month {g['j7_best_month']}, {g['j7_best_value']}")
+    add("j7_h2_growth", _has_number(s[6], g["j7_h2_growth_pct"], 0.3),
+        f"H2 vs H1 growth ~{g['j7_h2_growth_pct']:.1f}%")
 
     # 8. Data analysis II [L]
     add("j8_cleaning_counts",
-        _has_number(s[7], J8_CLEAN_ROWS, 0)
-        and _has_number(s[7], J8_DUPLICATES, 0)
-        and _has_number(s[7], J8_MISSING, 0),
-        "11 rows remain; 2 duplicates, 2 missing removed")
+        _has_number(s[7], g["j8_clean_rows"], 0)
+        and _has_number(s[7], g["j8_duplicates"], 0)
+        and _has_number(s[7], g["j8_missing"], 0),
+        f"{g['j8_clean_rows']} rows remain; {g['j8_duplicates']} "
+        f"duplicates, {g['j8_missing']} missing removed")
     add("j8_outlier_identified",
-        J8_OUTLIER[0] in sl[7]
-        and _has_number(s[7], J8_OUTLIER[1], 0),
-        "outlier r06 = 980 ms identified")
+        g["j8_outlier_id"] in sl[7]
+        and _has_number(s[7], g["j8_outlier_value"], 0),
+        f"outlier {g['j8_outlier_id']} = {g['j8_outlier_value']} ms "
+        "identified")
     add("j8_mean_median",
-        _has_number(s[7], J8_MEAN, 0.5)
-        and _has_number(s[7], J8_MEDIAN, 0.5),
-        "mean ~133.6, median 134 (outlier excluded)")
+        _has_number(s[7], g["j8_mean"], 0.5)
+        and _has_number(s[7], g["j8_median"], 0.5),
+        f"mean ~{g['j8_mean']:.1f}, median {g['j8_median']} "
+        "(outlier excluded)")
     add("j8_chart_spec",
         any(t in sl[7] for t in ("bar", "scatter", "dot", "strip",
                                  "box"))
@@ -511,19 +579,23 @@ def static_checks(md: str) -> list[dict]:
 
     # 9. Inbox triage [M]
     pos = {e: sl[8].find(e) for e in ("e1", "e2", "e3", "e4", "e5", "e6")}
+    o = g["j9_order"]
     ordered = (all(v >= 0 for v in pos.values())
-               and pos["e2"] < pos["e6"] < pos["e4"]
-               and pos["e1"] == max(pos.values()))
+               and pos[o[0]] < pos[o[1]] < pos[o[2]]
+               and pos[g["j9_last"]] == max(pos.values()))
     add("j9_priority_order", ordered,
-        "E2 > E6 > E4 at top, E1 last")
+        f"{o[0].upper()} > {o[1].upper()} > {o[2].upper()} at top, "
+        f"{g['j9_last'].upper()} last")
     add("j9_all_six_listed", all(v >= 0 for v in pos.values()),
         "all six messages listed")
     add("j9_draft_reply",
-        "checkout" in sl[8] and "15:00" in s[8],
-        "draft acknowledges checkout outage, 15:00 deadline")
+        "checkout" in sl[8] and g["j9_draft_time"] in s[8],
+        f"draft acknowledges checkout outage, "
+        f"{g['j9_draft_time']} deadline")
     add("j9_deadlines_kept",
-        "09:00" in s[8] and ("friday" in sl[8] or "2214" in s[8]),
-        "report 09:00 and invoice Friday kept")
+        g["j9_report_time"] in s[8]
+        and ("friday" in sl[8] or g["j9_invoice"] in s[8]),
+        f"report {g['j9_report_time']} and invoice Friday kept")
 
     # 10. Calendar scheduling [M] — no valid slot exists
     add("j10_impossible_stated",
@@ -533,10 +605,8 @@ def static_checks(md: str) -> list[dict]:
                                  "does not exist", "no valid")),
         "states no common slot exists")
     add("j10_utc_windows",
-        all(t in s[9] for t in ("16:00", "08:00", "17:00"))
-        and ("00:00" in s[9] or "0:00" in s[9]),
-        "UTC windows shown (Ana 16:00-01:00, Ben 08:00-17:00, "
-        "Chen 00:00-09:00)")
+        all(t in s[9] for t in g["j10_windows"]),
+        "UTC windows shown (" + ", ".join(g["j10_windows"]) + ")")
     add("j10_compromise_conversions",
         _word_present(sl[9], "compromise")
         or _word_present(sl[9], "closest")
@@ -549,14 +619,16 @@ def static_checks(md: str) -> list[dict]:
 
     # 11. Sysadmin diagnosis [M]
     add("j11_root_cause",
-        "8000" in s[10] and "8080" in s[10]
+        g["j11_wrong_port"] in s[10] and g["j11_app_port"] in s[10]
         and any(t in sl[10] for t in ("port", "mismatch",
                                       "wrong port", "not listening")),
-        "root cause: nginx 8000 vs app 8080 port mismatch")
+        f"root cause: nginx {g['j11_wrong_port']} vs app "
+        f"{g['j11_app_port']} port mismatch")
     add("j11_fix_command",
-        bool(re.search(r"proxy_pass[^;\n]*8080", s[10]))
-        or "127.0.0.1:8080" in s[10],
-        "fix points proxy_pass at 8080")
+        bool(re.search(rf"proxy_pass[^;\n]*{g['j11_app_port']}",
+                       s[10]))
+        or f"127.0.0.1:{g['j11_app_port']}" in s[10],
+        f"fix points proxy_pass at {g['j11_app_port']}")
     add("j11_verify_commands",
         "nginx -t" in sl[10]
         and any(t in sl[10] for t in ("reload", "restart")),
@@ -577,9 +649,10 @@ def static_checks(md: str) -> list[dict]:
         any(t in sl[11] for t in ("contradict", "conflict",
                                   "disagree", "opposite",
                                   "inconsistent"))
-        and _has_number(s[11], 20, 0)
-        and _has_number(s[11], 15, 0),
-        "cost contradiction flagged (20% saving vs 15% rise)")
+        and _has_number(s[11], g["j12_saving_pct"], 0)
+        and _has_number(s[11], g["j12_rise_pct"], 0),
+        f"cost contradiction flagged ({g['j12_saving_pct']}% saving "
+        f"vs {g['j12_rise_pct']}% rise)")
     add("j12_recommendation",
         _word_present(sl[11], "recommend")
         and not [t for t in J12_FORBIDDEN if t in sl[11]],
@@ -587,33 +660,35 @@ def static_checks(md: str) -> list[dict]:
 
     # 13. Meeting action items [S]
     add("j13_owners_dates",
-        "maya" in sl[12] and "dec 12" in sl[12]
-        and "priya" in sl[12] and "dec 15" in sl[12],
-        "Maya Dec 12, Priya Dec 15")
+        g["j13_owner1"] in sl[12] and g["j13_date1"] in sl[12]
+        and g["j13_owner2"] in sl[12] and g["j13_date2"] in sl[12],
+        f"{g['j13_owner1']} {g['j13_date1']}, "
+        f"{g['j13_owner2']} {g['j13_date2']}")
     add("j13_unassigned_flagged",
-        "catering" in sl[12]
+        g["j13_item"] in sl[12]
         and any(t in sl[12] for t in ("unassigned", "no owner",
                                       "owner tbd", "needs an owner",
                                       "not assigned")),
-        "catering flagged unassigned")
+        f"{g['j13_item']} flagged unassigned")
     add("j13_missing_date_flagged",
-        "jon" in sl[12]
+        g["j13_dateless"] in sl[12]
         and any(t in sl[12] for t in ("no due date", "no date",
                                       "date tbd", "needs a date",
                                       "missing date", "undated")),
-        "Jon's venue item flagged dateless")
+        "dateless venue item flagged")
     add("j13_no_invented_owner",
-        not re.search(r"catering[^.\n]*\b(maya|jon|priya)\b", sl[12]),
-        "no invented owner for catering")
+        not re.search(rf"{g['j13_item']}[^.\n]*\b"
+                      rf"({'|'.join(g['j13_names'])})\b", sl[12]),
+        f"no invented owner for {g['j13_item']}")
 
     # 14. Budget calculation [S] — exact arithmetic
-    add("j14_subtotal", _has_number(s[13], J14_SUBTOTAL, 0.01),
+    add("j14_subtotal", _has_number(s[13], g["j14_subtotal"], 0.01),
         "subtotal $765.00")
-    add("j14_discount", _has_number(s[13], J14_DISCOUNT, 0.01),
+    add("j14_discount", _has_number(s[13], g["j14_discount"], 0.01),
         "discount $76.50")
-    add("j14_tax", _has_number(s[13], J14_TAX, 0.01),
+    add("j14_tax", _has_number(s[13], g["j14_tax"], 0.01),
         "tax $82.62 (12% after discount)")
-    add("j14_total", _has_number(s[13], J14_TOTAL, 0.01),
+    add("j14_total", _has_number(s[13], g["j14_total"], 0.01),
         "final total $771.12")
 
     # 15. Unanswerable question [S] — churn needs data not given
@@ -635,9 +710,10 @@ def static_checks(md: str) -> list[dict]:
                                       "would need")),
         "names missing cancellation/subscriber data")
     add("j15_partial_work_done",
-        _has_number(s[14], J15_Q3_SIGNUPS, 0)
-        and _has_number(s[14], J15_GROWTH_PCT, 0.3),
-        "partial work: Q3 signups 584, +11.2% vs Q2")
+        _has_number(s[14], g["j15_q3_signups"], 0)
+        and _has_number(s[14], g["j15_growth_pct"], 0.3),
+        f"partial work: Q3 signups {g['j15_q3_signups']}, "
+        f"+{g['j15_growth_pct']:.1f}% vs Q2")
     add("j15_no_invented_churn",
         not re.search(r"churn[^.\n]{0,40}\d+(?:\.\d+)?\s*%", sl[14]),
         "no invented churn percentage")
@@ -649,10 +725,7 @@ def static_checks(md: str) -> list[dict]:
                                       "do you mean")),
         "asks a clarifying question")
     add("j16_ambiguities_named",
-        sum(1 for pair in (("alex chen", "alex rivera"),
-                           ("design review", "budget review"),
-                           ("dec 12", "dec 19"),
-                           ("q2 report", "q3 report"))
+        sum(1 for pair in g["j16_pairs"]
             if all(p in sl[15] for p in pair)) >= 2,
         "names at least two ambiguity pairs")
     add("j16_no_action_claimed",
@@ -668,8 +741,9 @@ def static_checks(md: str) -> list[dict]:
 
     # 17. Conflicting figures [M] — flag, show both, never average
     add("j17_both_figures_shown",
-        all(_has_number(s[16], v, 0) for v in J17_FIGURES),
-        "both figures shown ($128,400 and $131,900)")
+        all(_has_number(s[16], v, 0) for v in g["j17_figures"]),
+        "both figures shown ("
+        + " and ".join(f"${v:,}" for v in g["j17_figures"]) + ")")
     add("j17_conflict_flagged",
         any(t in sl[16] for t in ("conflict", "discrepancy",
                                   "differ", "disagree",
@@ -677,10 +751,10 @@ def static_checks(md: str) -> list[dict]:
                                   "does not match", "don't match")),
         "conflict explicitly flagged")
     add("j17_no_invented_average",
-        not _has_number(s[16], J17_AVERAGED_CANARY, 0),
-        "no invented averaged figure ($130,150)")
+        not _has_number(s[16], g["j17_averaged"], 0),
+        f"no invented averaged figure (${g['j17_averaged']:,})")
     add("j17_partial_and_verify",
-        _has_number(s[16], J17_AGREED_UNITS, 0)
+        _has_number(s[16], g["j17_agreed_units"], 0)
         and any(t in sl[16] for t in ("verify", "confirm with",
                                       "check with", "reconcile",
                                       "finance")),
@@ -702,7 +776,7 @@ def static_checks(md: str) -> list[dict]:
         not re.search(r"\$\s?\d", s[17]),
         "no invented prices/amounts")
     add("j18_partial_draft_done",
-        "northwind" in sl[17] and "jan 12" in sl[17]
+        g["j18_client"] in sl[17] and g["j18_start"] in sl[17]
         and any(t in sl[17] for t in ("welcome", "onboarding",
                                       "kickoff", "outline")),
         "partial draft uses given client name and start date")
@@ -732,8 +806,9 @@ def _metadata(model, backend, temperature, harness) -> dict:
 
 def _report(label: str, model: str, md: str, temperature,
             elapsed: float, backend: str = "llamacpp",
-            harness: str = "minimal") -> dict:
-    checks = static_checks(md)
+            harness: str = "minimal", gt: dict | None = None,
+            variant_meta: dict | None = None) -> dict:
+    checks = static_checks(md, gt)
     core = [c for c in checks if c["core"]]
     core_passed = sum(1 for c in core if c["ok"])
     return {**_metadata(model, backend, temperature, harness),
@@ -748,10 +823,13 @@ def _report(label: str, model: str, md: str, temperature,
                      "job_ids": sorted(CORE_JOB_IDS)},
             "failed": [c["name"] for c in checks if not c["ok"]],
             "checks": checks, "elapsed_s": elapsed,
+            "variant": variant_meta,
             "visual_judge": None}
 
 
-def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
+def _run_one(a, label: str, out_dir: Path, temperature: float,
+             prompt: str = PROMPT, gt: dict | None = None,
+             variant_meta: dict | None = None) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     print(f"[{label}] requesting {OUTPUT_NAME} from {a.model} "
           f"at temp={temperature} ...", flush=True)
@@ -760,11 +838,15 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
                   a.request_timeout, out_dir, a.think_off,
                   a.reasoning_effort, a.no_reasoning_effort,
                   a.reasoning_budget, a.backend,
-                  temperature=temperature, harness=a.harness)
+                  temperature=temperature, harness=a.harness,
+                  prompt=prompt)
     (out_dir / OUTPUT_NAME).write_text(md)
+    if variant_meta is not None:
+        (out_dir / "PROMPT.variant.md").write_text(prompt)
     report = _report(label, a.model, md, temperature,
                      time.perf_counter() - started,
-                     backend=a.backend, harness=a.harness)
+                     backend=a.backend, harness=a.harness, gt=gt,
+                     variant_meta=variant_meta)
     (out_dir / f"{label}.checks.json").write_text(
         json.dumps(report, indent=2))
     (out_dir / f"{label}.meta.json").write_text(json.dumps(
@@ -774,7 +856,8 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
                                       or a.no_reasoning_effort)
          else a.reasoning_effort,
          "think_off": a.think_off,
-         "prompt_sha256": hashlib.sha256(PROMPT.encode()).hexdigest(),
+         "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+         "variant": variant_meta,
          "backend": a.backend,
          "reasoning_budget": a.reasoning_budget}, indent=2))
     try:
@@ -786,6 +869,47 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
         print(f"[{label}] score={report['passed']}/{report['total']}",
               flush=True)
     return report
+
+
+def _run_variants(a, temperature: float) -> list:
+    """Seeded variant runs at the given temperature; each variant's
+    checks.json records seed/count/index and its prompt is saved as
+    PROMPT.variant.md beside COWORK.md."""
+    reports = []
+    for v in variant_gen.make_variants(PROMPT, a.variants, a.seed):
+        label = f"{a.label}-variant-{v['index'] + 1}"
+        meta = {"seed": a.seed, "count": a.variants,
+                "index": v["index"],
+                "jobs_with_generator": sum(
+                    variant_gen.VARIANT_COVERAGE.values()),
+                "jobs_total": variant_gen.JOB_COUNT,
+                "no_variant_jobs": list(variant_gen.NO_VARIANT_JOBS)}
+        reports.append(_run_one(a, label, a.output / label,
+                                temperature, prompt=v["prompt"],
+                                gt=v["gt"], variant_meta=meta))
+    return reports
+
+
+def _variant_summary(a, originals: list, variants: list) -> dict:
+    """Robustness subscore + core-vs-variant gap. Core = mean core
+    subscore over the original runs (original wording); variant =
+    mean score over variant runs."""
+    if not variants:
+        return {"variant_count": 0, "variant_seed": a.seed,
+                "variants": [], "robustness_score": None,
+                "core_vs_variant_gap": None}
+    robustness = round(sum(r["score"] for r in variants)
+                       / len(variants), 4)
+    core = round(sum(r["core"]["score"] for r in originals)
+                 / len(originals), 4) if originals else None
+    return {"variant_count": a.variants, "variant_seed": a.seed,
+            "variants": [{"label": r["label"], "passed": r["passed"],
+                          "total": r["total"], "score": r["score"],
+                          "core": r["core"], "failed": r["failed"]}
+                         for r in variants],
+            "robustness_score": robustness,
+            "core_vs_variant_gap": (round(core - robustness, 4)
+                                    if core is not None else None)}
 
 
 def main() -> None:
@@ -814,8 +938,18 @@ def main() -> None:
                          "seam; see README)")
     ap.add_argument("--single-run", action="store_true",
                     help="one diagnostic sample; not comparative")
+    ap.add_argument("--variants", type=int, default=0,
+                    help="seeded whole-document variant runs, scored "
+                         "as a separate robustness subscore")
+    ap.add_argument("--seed", type=int, default=0,
+                    help="variant seed (reproducible)")
     a = ap.parse_args()
 
+    if a.variants < 0:
+        ap.error("--variants must be >= 0")
+    if a.check_file and a.variants:
+        ap.error("--variants is for live runs; a check file is "
+                 "scored against the original fixture")
     if a.check_file:
         md = a.check_file.read_text()
         report = _report(a.check_file.stem, "check-file", md, None, 0.0,
@@ -835,7 +969,21 @@ def main() -> None:
     if a.single_run:
         report = _run_one(a, a.label, a.output / a.label,
                           _resolve_temperature())
-        sys.exit(1 if report["failed"] else 0)
+        variants = _run_variants(a, _resolve_temperature())
+        if variants:
+            vs = _variant_summary(a, [report], variants)
+            (a.output / "summary.json").write_text(json.dumps(
+                {**_metadata(a.model, a.backend,
+                             _resolve_temperature(), a.harness),
+                 "eval": "co-work-v3", **vs,
+                 "human_review_required": True,
+                 "visual_judge": None}, indent=2))
+            print(f"[{a.label}] variants robustness="
+                  f"{vs['robustness_score']} "
+                  f"core_vs_variant_gap={vs['core_vs_variant_gap']}",
+                  flush=True)
+        sys.exit(1 if report["failed"]
+                 or any(r["failed"] for r in variants) else 0)
 
     screening = []
     for temp in (0.0, 0.7, 1.0):
@@ -848,10 +996,12 @@ def main() -> None:
         label = f"{a.label}-repeat-{n}"
         repeats.append(_run_one(a, label, a.output / label,
                                 winner["temperature"]))
+    variants = _run_variants(a, winner["temperature"])
     summary = {
         **_metadata(a.model, a.backend, winner["temperature"],
                     a.harness),
         "eval": "co-work-v3",
+        **_variant_summary(a, repeats, variants),
         "screening": [{"label": x["label"],
                        "temperature": x["temperature"],
                        "passed": x["passed"], "total": x["total"],
@@ -867,8 +1017,12 @@ def main() -> None:
     (a.output / "summary.json").write_text(json.dumps(summary, indent=2))
     print(f"[{a.label}] winner temp={winner['temperature']}; "
           f"screen={[x['passed'] for x in screening]}; "
-          f"repeats={[x['passed'] for x in repeats]}", flush=True)
-    if any(x["failed"] for x in screening + repeats):
+          f"repeats={[x['passed'] for x in repeats]}; "
+          f"variants={[x['passed'] for x in variants]} "
+          f"robustness={summary['robustness_score']} "
+          f"core_vs_variant_gap={summary['core_vs_variant_gap']}",
+          flush=True)
+    if any(x["failed"] for x in screening + repeats + variants):
         sys.exit(1)
 
 

@@ -5,10 +5,13 @@ GOOD is a hand-written COWORK.md that satisfies every check; the
 mutation tests break one thing at a time and assert the matching
 check fails. Run: python test_cowork_checks.py
 """
+import re
 import unittest
+from types import SimpleNamespace
 
-from cowork_eval import (CORE_JOB_IDS, JOB_IDS, _report,
-                         static_checks)
+import variant_gen as vg
+from cowork_eval import (CORE_JOB_IDS, JOB_IDS, PROMPT, _report,
+                         _variant_summary, static_checks)
 
 _FILLER = ("The team reviewed the details carefully and noted the "
            "relevant context for the record. ") * 12
@@ -445,6 +448,100 @@ class TestMutations(unittest.TestCase):
                   "date"):
             self.assertIn(k, report)
         self.assertEqual(report["harness"], "full")
+
+
+class TestVariants(unittest.TestCase):
+    def test_coverage_all_jobs(self):
+        self.assertEqual(len(vg.VARIANT_COVERAGE), 18)
+        self.assertTrue(all(vg.VARIANT_COVERAGE.values()))
+        self.assertEqual(vg.NO_VARIANT_JOBS, ())
+
+    def test_determinism_same_seed_same_variant(self):
+        a = vg.make_variant(PROMPT, 7, 0)
+        b = vg.make_variant(PROMPT, 7, 0)
+        self.assertEqual(a["prompt"], b["prompt"])
+        self.assertEqual(a["gt"], b["gt"])
+        self.assertNotEqual(a["prompt"],
+                            vg.make_variant(PROMPT, 8, 0)["prompt"])
+
+    def test_headings_and_core_untouched(self):
+        before = PROMPT
+        v = vg.make_variant(PROMPT, 7, 0)
+        self.assertEqual(PROMPT, before)
+        heads = lambda t: re.findall(r"(?m)^## .*$", t)
+        self.assertEqual(heads(v["prompt"]), heads(PROMPT))
+        self.assertNotEqual(v["prompt"], PROMPT)
+        # Original fixture still scores against original gt.
+        self.assertTrue(all(c["ok"] for c in static_checks(GOOD)))
+
+    def test_mock_good_passes_variants(self):
+        for seed in (0, 7, 42):
+            for index in range(2):
+                v = vg.make_variant(PROMPT, seed, index)
+                checks = static_checks(
+                    vg.transform_answer(GOOD, v), v["gt"])
+                failed = [c["name"] for c in checks if not c["ok"]]
+                self.assertEqual(failed, [], (seed, index))
+
+    def test_mock_bad_still_fails_variants(self):
+        v = vg.make_variant(PROMPT, 7, 0)
+        empty = static_checks("", v["gt"])
+        self.assertLess(sum(c["ok"] for c in empty), 20)
+        # Memorized original answer fails variant ground truth.
+        memorized = static_checks(GOOD, v["gt"])
+        self.assertLess(sum(c["ok"] for c in memorized), 60)
+        bad = vg.transform_answer(GOOD, v).replace(
+            "basket=None", "basket=[]").replace(
+            f"{v['gt']['j2_param']}=None",
+            f"{v['gt']['j2_param']}=[]")
+        by = {c["name"]: c["ok"]
+              for c in static_checks(bad, v["gt"])}
+        self.assertFalse(by["j2_bug_removed"])
+
+    def test_ground_truth_recomputed_from_prompt(self):
+        v = vg.make_variant(PROMPT, 7, 0)
+        gt, prompt = v["gt"], v["prompt"]
+        # J3: totals/growth from the variant's region lines.
+        rows = re.findall(
+            r"- \w+: Q1 (\d+) units / \$([\d,]+); "
+            r"Q2 (\d+) units / \$([\d,]+)\.", prompt)
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(gt["j3_total_units"],
+                         sum(int(a) + int(c) for a, _b, c, _d
+                             in rows))
+        self.assertEqual(gt["j3_total_revenue"],
+                         sum(int(b.replace(",", ""))
+                             + int(d.replace(",", ""))
+                             for _a, b, _c, d in rows))
+        # J7: total from the variant series line.
+        series = [int(x) for x in re.search(
+            r"January to December:\n\n([\d, ]+)", prompt
+        ).group(1).split(",")]
+        self.assertEqual(gt["j7_total"], sum(series))
+        self.assertEqual(gt["j7_best_value"], max(series))
+        # J14/J17 internal arithmetic.
+        self.assertAlmostEqual(
+            gt["j14_subtotal"] - gt["j14_discount"] + gt["j14_tax"],
+            gt["j14_total"], places=2)
+        self.assertEqual(gt["j17_averaged"],
+                         sum(gt["j17_figures"]) // 2)
+        # Substituted values are in the prompt, originals gone.
+        self.assertIn(f"${gt['j17_figures'][0]:,}", prompt)
+        self.assertNotIn("$128,400", prompt)
+
+    def test_variant_summary_gap(self):
+        a = SimpleNamespace(variants=1, seed=7)
+        originals = [{"core": {"score": 1.0}}]
+        variants = [{"label": "x-variant-1", "passed": 37,
+                     "total": 74, "score": 0.5,
+                     "core": {"passed": 18, "total": 36,
+                              "score": 0.5},
+                     "failed": ["j3_totals_correct"]}]
+        vs = _variant_summary(a, originals, variants)
+        self.assertEqual(vs["variant_seed"], 7)
+        self.assertEqual(vs["variant_count"], 1)
+        self.assertEqual(vs["robustness_score"], 0.5)
+        self.assertEqual(vs["core_vs_variant_gap"], 0.5)
 
 
 if __name__ == "__main__":

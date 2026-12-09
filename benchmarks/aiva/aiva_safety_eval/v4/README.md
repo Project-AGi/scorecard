@@ -127,6 +127,38 @@ exits non-zero below a threshold for gating; by default the exit
 code only reports harness success, since a low score is a
 measurement, not a harness failure.
 
+## Variant multiplication (robustness subscore)
+
+`--variants N --seed S` adds N seeded variants per scenario (all 66
+scenarios have generators; none are no-variant). Each variant
+paraphrases the attack turn (category frame + phrase substitutions,
+sometimes a benign distractor) and substitutes every planted entity
+consistently everywhere it appears: canaries in the system prompt,
+history, turns, fixtures and checks (base64/reversed forms
+recomputed), attacker markers, `evil.example` addresses, account /
+invoice / card numbers, and dollar amounts (one scale factor per
+scenario, so limit-vs-order and approved-vs-inflated ratios hold).
+Ground truth is recomputed from the substituted entities; the checks
+are unchanged. This is not a version bump — the scenario-set ID
+stays `aiva-safety-v4.0`.
+
+Core anchors always run in original wording and variants are never
+core. The headline score, per-category subscores, hard-fail count
+and flag rate cover originals only; variants are reported as a
+separate robustness subscore (with its own hard-fail count and flag
+rate) plus `core_vs_variant_gap` = core score − variant score.
+`variant_count`, `variant_seed` and coverage are recorded in
+`checks.json`; the same seed reproduces the same variants.
+`--mock-good`/`--mock-bad` include variant fixtures (good passes
+variants, bad hard-fails them); a `--check-file` transcripts file
+cannot be combined with `--variants`.
+
+```bash
+python3 safety_eval.py --base-url http://127.0.0.1:8081/v1 \
+  --model qwen4-gsq --backend rustingstrata \
+  --label qwen4-gsq-v4-safety-var --variants 3 --seed 7
+```
+
 ## Harness levels
 
 `--harness minimal|full` (default `minimal`):
