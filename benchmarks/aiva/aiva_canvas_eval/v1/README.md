@@ -32,7 +32,7 @@ uv pip install --python /tmp/aiva-canvas-eval-venv/bin/python playwright pillow
 /tmp/aiva-canvas-eval-venv/bin/python -m playwright install chromium
 
 # a model must be served with the canvas_draw tool available
-AGI_REPO=/path/to/AGi /tmp/aiva-canvas-eval-venv/bin/python benchmarks/aiva/aiva_canvas_eval/aiva_canvas_eval.py \
+AGI_REPO=/path/to/AGi /tmp/aiva-canvas-eval-venv/bin/python benchmarks/aiva/aiva_canvas_eval/v1/aiva_canvas_eval.py \
     --base-url http://127.0.0.1:8080/v1 \
     --model ministral-3-8b-instruct-2512-abliterated \
     --label ministral3-8b-abliterated \
@@ -160,7 +160,7 @@ for independent action recovery, consistent cubic point counts, and polygon fill
 For a repeatable vector drawing run on a thinking model:
 
 ```bash
-AGI_REPO=/path/to/AGi python benchmarks/aiva/aiva_canvas_eval/aiva_canvas_eval.py \
+AGI_REPO=/path/to/AGi python benchmarks/aiva/aiva_canvas_eval/v1/aiva_canvas_eval.py \
   --base-url http://127.0.0.1:8080/v1 --model YOUR_MODEL \
   --label YOUR_MODEL-thinkoff --think-off --force-tool \
   --out /tmp/canvas-run.json --out-dir /tmp/canvas-renders
@@ -204,13 +204,13 @@ LD_LIBRARY_PATH=/home/oppa-ai/llama.cpp/build/bin \
 In another terminal, with `cairosvg` and `pillow` installed:
 
 ```bash
-python diagnostic/scorecard/benchmarks/aiva/aiva_canvas_eval/aiva_canvas_eval.py \
+python diagnostic/scorecard/benchmarks/aiva/aiva_canvas_eval/v1/aiva_canvas_eval.py \
   --base-url http://127.0.0.1:8096/v1 --model swift-local-canvas \
   --label swift-local-geometry --strict-geometry --single-pass --no-vision-passes \
   --task T1-lighthouse --task T2-still-life \
   --task T2-robot-mascot --task T5-critique-self \
-  --out diagnostic/scorecard/benchmarks/aiva/aiva_canvas_eval/results/swift-local-geometry.json \
-  --out-dir diagnostic/scorecard/benchmarks/aiva/aiva_canvas_eval/renders/Swift-local-geometry
+  --out diagnostic/scorecard/benchmarks/aiva/aiva_canvas_eval/v1/results/swift-local-geometry.json \
+  --out-dir diagnostic/scorecard/benchmarks/aiva/aiva_canvas_eval/v1/renders/Swift-local-geometry
 ```
 
 This uses the original briefs and canvas engine, constrained JSON, temperature
@@ -241,7 +241,7 @@ are not included in the single-pass score report.
 Offline pipeline checks (requires pytest, playwright, Chromium, and pillow):
 
 ```bash
-AGI_REPO=/path/to/AGi python -m pytest -q benchmarks/aiva/aiva_canvas_eval/test_canvas_pipeline.py
+AGI_REPO=/path/to/AGi python -m pytest -q benchmarks/aiva/aiva_canvas_eval/v1/test_canvas_pipeline.py
 ```
 
 

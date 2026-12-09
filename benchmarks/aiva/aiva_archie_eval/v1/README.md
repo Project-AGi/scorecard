@@ -68,4 +68,4 @@ allowance needs context space for the prompt as well: the previous batch used
 limits; the generation allowance includes reasoning and answer tokens.
 
 Screenshots/contact sheet: open the HTML in Chromium and capture,
-or reuse `../aiva_canvas_eval/contact_sheet.py` conventions.
+or reuse `../aiva_canvas_eval/v1/contact_sheet.py` conventions.
