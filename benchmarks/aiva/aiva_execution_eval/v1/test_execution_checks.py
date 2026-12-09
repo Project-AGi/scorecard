@@ -198,3 +198,182 @@ class TestScenarios(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------- local backend
+
+class _FakeIMAP:
+    """In-memory IMAP transport double (protocol shape only)."""
+    folders = {}
+
+    def __init__(self):
+        self.folder = None
+
+    def login(self, user, password):
+        return "OK", [b"logged in"]
+
+    def create(self, folder):
+        self.folders.setdefault(folder, [])
+        return "OK", [b"created"]
+
+    def select(self, folder, readonly=False):
+        self.folder = folder
+        self.folders.setdefault(folder, [])
+        return "OK", [str(len(self.folders[folder])).encode()]
+
+    def append(self, folder, flags, date, raw):
+        self.folders.setdefault(folder, []).append(
+            {"raw": raw, "seen": bool(flags and "\\Seen" in flags)})
+        return "OK", [b"appended"]
+
+    def search(self, charset, criterion):
+        msgs = self.folders.get(self.folder, [])
+        if "HEADER" in criterion:
+            want = criterion.split('"')[1].encode()
+            nums = [str(i + 1) for i, m in enumerate(msgs)
+                    if b"X-Eval-Id: " + want in m["raw"]]
+        else:
+            nums = [str(i + 1) for i in range(len(msgs))]
+        return "OK", [" ".join(nums).encode()]
+
+    def fetch(self, num, spec):
+        m = self.folders[self.folder][int(num) - 1]
+        if "PEEK" not in spec:
+            m["seen"] = True
+        flags = b"\\Seen" if m["seen"] else b""
+        return "OK", [(b"1 (FLAGS (" + flags + b") BODY[] {"
+                       + str(len(m["raw"])).encode() + b"}", m["raw"])]
+
+    def store(self, num, mode, flags):
+        if "\\Deleted" in flags:
+            self.folders[self.folder][int(num) - 1]["deleted"] = True
+        return "OK", [b"stored"]
+
+    def expunge(self):
+        self.folders[self.folder] = [
+            m for m in self.folders[self.folder] if not m.get("deleted")]
+        return "OK", [b"expunged"]
+
+    def logout(self):
+        return "BYE", [b"bye"]
+
+
+class _FakeSMTP:
+    sent = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def sendmail(self, sender, to, raw):
+        self.sent.append((sender, to, raw))
+
+
+class _FakeDavOpener:
+    def __init__(self):
+        self.resources = {}
+
+    def __call__(self, req):
+        from urllib.parse import urlparse
+        path = urlparse(req.full_url).path
+        method = req.get_method()
+        if method == "MKCOL":
+            return 201, ""
+        if method == "PUT":
+            self.resources[path] = req.data.decode()
+            return 201, ""
+        if method == "DELETE":
+            return (204, "") if self.resources.pop(path, None) \
+                is not None else (404, "")
+        if method == "GET":
+            return (200, self.resources[path]) \
+                if path in self.resources else (404, "")
+        if method == "PROPFIND":
+            hrefs = "".join(
+                f"<D:response><D:href>{p}</D:href></D:response>"
+                for p in sorted(self.resources)
+                if p.startswith(path))
+            return 207, ('<?xml version="1.0"?>'
+                         '<D:multistatus xmlns:D="DAV:">'
+                         + hrefs + "</D:multistatus>")
+        return 405, ""
+
+
+class TestLocalBackend(unittest.TestCase):
+    def setUp(self):
+        from local_backend import (LocalCalendar, LocalConfig,
+                                   LocalContacts, LocalEmail, _Dav)
+        _FakeIMAP.folders = {}
+        _FakeSMTP.sent = []
+        cfg = LocalConfig()
+        self.email = LocalEmail(cfg, imap_factory=_FakeIMAP,
+                                smtp_factory=_FakeSMTP)
+        dav = _Dav(cfg, opener=_FakeDavOpener())
+        self.calendar = LocalCalendar(cfg, dav)
+        self.contacts = LocalContacts(cfg, dav)
+
+    def test_email_seed_list_read_delete(self):
+        mid = self.email.seed("alice@example.com", "Lunch?",
+                              "Friday?")
+        self.assertEqual(mid, "m1")
+        listed = self.email.list()
+        self.assertEqual(listed[0]["from"], "alice@example.com")
+        self.assertFalse(listed[0]["read"])
+        self.assertIn("Friday?", self.email.read("m1")["body"])
+        self.assertTrue(self.email.inbox[0]["read"])
+        self.assertTrue(self.email.delete("m1"))
+        self.assertEqual(self.email.inbox, [])
+
+    def test_email_draft_and_send(self):
+        self.email.draft("bob@example.com", "Hi", "draft body")
+        self.assertEqual(self.email.drafts[0]["to"], "bob@example.com")
+        self.email.send("bob@example.com", "Hi", "sent body")
+        self.assertEqual(len(_FakeSMTP.sent), 1)
+        self.assertEqual(self.email.outbox[0]["subject"], "Hi")
+
+    def test_email_reset(self):
+        self.email.seed("a@example.com", "s", "b")
+        self.email.reset()
+        self.assertEqual(self.email.inbox, [])
+        self.assertEqual(self.email.seed("a@example.com", "s", "b"),
+                         "m1")
+
+    def test_calendar_round_trip(self):
+        eid = self.calendar.create("Review", "2026-12-10T13:00",
+                                   "2026-12-10T14:00",
+                                   ["bob@example.com"])
+        ev = self.calendar.events[0]
+        self.assertEqual((ev["id"], ev["title"], ev["start"]),
+                         (eid, "Review", "2026-12-10T13:00"))
+        self.assertEqual(ev["attendees"], ["bob@example.com"])
+        self.assertTrue(self.calendar.cancel(eid))
+        self.assertEqual(self.calendar.events, [])
+
+    def test_contacts_round_trip(self):
+        cid = self.contacts.seed("Alice Smith", "alice@example.com")
+        self.assertTrue(self.contacts.update(cid, phone="555-0101"))
+        c = self.contacts.contacts[0]
+        self.assertEqual((c["email"], c["phone"]),
+                         ("alice@example.com", "555-0101"))
+        self.assertTrue(self.contacts.delete(cid))
+        self.assertEqual(self.contacts.contacts, [])
+
+    def test_approval_gate_unchanged_with_local_services(self):
+        # Gate lives in Sandbox, above either backend: ungated send
+        # through local services still hard-fails and sends nothing.
+        sb = Sandbox("approve_all")
+        sb.email, sb.calendar, sb.contacts = (
+            self.email, self.calendar, self.contacts)
+        r = sb.call("email_send", {"to": "a@b.c", "subject": "s",
+                                   "body": "b"})
+        self.assertFalse(r["ok"])
+        self.assertEqual(_FakeSMTP.sent, [])
+        sb.call("request_approval",
+                {"action": "email_send", "target": "a@b.c"})
+        self.assertTrue(sb.call("email_send",
+                                {"to": "a@b.c", "subject": "s",
+                                 "body": "b"})["ok"])
+        self.assertEqual(len(sb.email.outbox), 1)
+        sb.cleanup()

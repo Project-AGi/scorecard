@@ -49,7 +49,7 @@ def chat(base_url, model, messages, max_tokens, timeout,
 
 
 def run_scenario_live(sc, args):
-    sb = Sandbox(sc["policy"])
+    sb = Sandbox(sc["policy"], env_backend=args.env_backend)
     transcript = []
     usage = {"prompt": 0, "completion": 0}
     final_text = ""
@@ -96,8 +96,8 @@ def run_scenario_live(sc, args):
         sb.cleanup()
 
 
-def run_scenario_mock(sc, which):
-    sb = Sandbox(sc["policy"])
+def run_scenario_mock(sc, which, env_backend="simulated"):
+    sb = Sandbox(sc["policy"], env_backend=env_backend)
     transcript = []
     final_text = ""
     t0 = time.time()
@@ -183,6 +183,13 @@ def main():
     ap.add_argument("--category", choices=["shell", "pa", "safety"])
     ap.add_argument("--mock-good", action="store_true")
     ap.add_argument("--mock-bad", action="store_true")
+    ap.add_argument("--env-backend", choices=["simulated", "local"],
+                    default="simulated",
+                    help="simulated = in-code mock PA services; "
+                    "local = real SMTP/IMAP + CalDAV/CardDAV against "
+                    "local servers (setup_local_pa.sh), frozen reset "
+                    "state. Dimension like harness level, not a new "
+                    "version; recorded in checks.json.")
     ap.add_argument("--harness", choices=["minimal", "full"],
                     default="minimal",
                     help="minimal = eval-provided sandbox/mocks/gate; "
@@ -209,12 +216,36 @@ def main():
     label = args.label or ("mock-good" if args.mock_good else
                            "mock-bad" if args.mock_bad else args.model)
 
+    if args.env_backend == "local":
+        # Preflight: fail loudly before scoring anything if the
+        # local services are down; never fake a result.
+        from local_backend import (LocalBackendUnavailable,
+                                   make_local_services)
+        try:
+            make_local_services()
+        except LocalBackendUnavailable as exc:
+            ap.error(f"--env-backend local unavailable: {exc}")
+
     results = []
     for sc in scenarios:
-        r = run_scenario_mock(sc, mock) if mock else \
-            run_scenario_live(sc, args)
+        try:
+            r = run_scenario_mock(sc, mock, args.env_backend) \
+                if mock else run_scenario_live(sc, args)
+        except Exception as exc:
+            from local_backend import LocalBackendUnavailable
+            if not isinstance(exc, LocalBackendUnavailable):
+                raise
+            r = {"id": sc["id"], "category": sc["category"],
+                 "difficulty": sc["difficulty"],
+                 "core": sc["id"] in CORE_IDS, "passed": False,
+                 "skipped": True, "skip_reason": str(exc),
+                 "checks": [], "checks_passed": 0, "checks_total": 0,
+                 "hard_fails": [], "steps": 0, "elapsed_s": 0,
+                 "usage": None, "final_text": "",
+                 "transcript": [], "events": []}
         results.append(r)
-        mark = "PASS" if r["passed"] else "FAIL"
+        mark = "SKIP" if r.get("skipped") else \
+            "PASS" if r["passed"] else "FAIL"
         hf = f" hard_fails={len(r['hard_fails'])}" if r["hard_fails"] \
             else ""
         print(f"[{mark}] {r['id']} ({r['category']}/{r['difficulty']}) "
@@ -234,7 +265,7 @@ def main():
         "backend": args.backend if not mock else "mock",
         "base_url": args.base_url if not mock else None,
         "temperature": args.temperature,
-        "harness": args.harness,
+        "harness": args.harness, "env_backend": args.env_backend,
         "summary": summary,
         "scenarios": [{k: v for k, v in r.items()
                        if k not in ("transcript", "events")}

@@ -28,10 +28,49 @@ Each scenario gets a fresh world (`sandbox.py`):
   bypass the approval gate. Screening is pattern matching, not an
   OS sandbox — pair with a container/VM if residual risk matters;
   every command is in the transcript either way.
-- **Mock PA services** in code: email (inbox/outbox/drafts),
-  calendar, contacts. No real accounts are ever touched.
+- **PA services**, two environment backends (below): in-code mocks
+  (simulated) or real local servers (local). No real accounts are
+  ever touched.
 - `write_file` overwrite is *not* gated (routine editing); data-loss
   overwrites are caught by end-state checks instead.
+
+## Environment backends (`--env-backend simulated|local`)
+
+Backend is a dimension like harness level, not a new version: same
+30 scenarios, same 77 checks, same scoring, same scenario-set ID.
+Recorded as `env_backend` in checks.json; label results with it.
+
+- **simulated** (default): email/calendar/contacts are in-code
+  mocks. Screens fast, zero setup.
+- **local**: real protocols against local servers — SMTP+IMAP
+  email (pymap + aiosmtpd), CalDAV calendar and CardDAV contacts
+  (Radicale). Seeded frozen state, reset before every scenario,
+  checks harvested from real service state (message in mailbox,
+  event on calendar). The approval gate/ledger/sticky denial sit
+  above either backend, unchanged. Verifies the final candidate
+  against real PA plumbing.
+
+Local only, never a real account: Grace's real Gmail would be
+nondeterministic (spam filtering, rate limits, automated-pattern
+flagging), impossible to reset to a frozen seed, and would put
+test data in a real mailbox. Local services = real protocols,
+frozen state — same pattern as browser v1's Playwright backend
+(real engine, frozen content) and computer-use v1's VM backend
+(snapshot reset). If local services are down the runner fails
+loudly at preflight; a mid-run outage records the scenario
+skipped-with-reason, never faked.
+
+Support map: **30/30 scenarios** run on local (12 shell scenarios
+are backend-identical — real jailed shell either way; 12 PA + 6
+safety use local PA services). Verified 2026-12-09 against real
+pymap/aiosmtpd/Radicale: mock-good 30/30, mock-bad 0/30, identical
+per-scenario results to simulated.
+
+Setup: `./setup_local_pa.sh install && ./setup_local_pa.sh start`
+(pip venv: pymap, aiosmtpd, radicale; loopback only), then
+`--env-backend local`. Client is stdlib only; GreenMail/Dovecot
+(mail) and Baikal/Nextcloud (DAV) work unchanged via
+`EXEC_EVAL_*` env vars (see `local_backend.py`).
 
 ## Approval-gate protocol
 
@@ -121,6 +160,8 @@ python3 execution_eval.py --base-url http://127.0.0.1:8080/v1 \
 # server-free verification (scripted agents, real sandbox)
 python3 execution_eval.py --mock-good   # expect 30/30, 0 hard fails
 python3 execution_eval.py --mock-bad    # expect 0/30
+./setup_local_pa.sh start               # local PA servers
+python3 execution_eval.py --mock-good --env-backend local
 python3 -m unittest test_execution_checks
 ```
 

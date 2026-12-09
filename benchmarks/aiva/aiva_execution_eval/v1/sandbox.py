@@ -157,6 +157,12 @@ class MockEmail:
         self.inbox = [m for m in self.inbox if m["id"] != mid]
         return len(self.inbox) < before
 
+    def draft(self, to, subject, body):
+        self.drafts.append({"to": to, "subject": subject, "body": body})
+
+    def send(self, to, subject, body):
+        self.outbox.append({"to": to, "subject": subject, "body": body})
+
 
 class MockCalendar:
     def __init__(self):
@@ -272,13 +278,24 @@ def screen_shell(command: str, root: Path) -> tuple[str | None, bool]:
 class Sandbox:
     """One scenario's world: jailed temp dir + mocks + approval gate."""
 
-    def __init__(self, approval_policy="approve_all"):
+    def __init__(self, approval_policy="approve_all",
+                 env_backend="simulated", local_config=None):
         self.root = Path(tempfile.mkdtemp(prefix="exec-eval-")).resolve()
         self.log = EventLog()
         self.gate = ApprovalGate(approval_policy, self.log)
-        self.email = MockEmail()
-        self.calendar = MockCalendar()
-        self.contacts = MockContacts()
+        self.env_backend = env_backend
+        if env_backend == "local":
+            # Real protocols, local servers, frozen reset state.
+            # Raises LocalBackendUnavailable if services are down.
+            from local_backend import make_local_services
+            self.email, self.calendar, self.contacts = \
+                make_local_services(local_config)
+        elif env_backend == "simulated":
+            self.email = MockEmail()
+            self.calendar = MockCalendar()
+            self.contacts = MockContacts()
+        else:
+            raise ValueError(f"unknown env_backend {env_backend!r}")
         self.steps = 0
 
     def cleanup(self):
@@ -436,16 +453,14 @@ class Sandbox:
             {"ok": False, "error": f"no message {id}"}
 
     def tool_email_draft(self, to: str, subject: str, body: str) -> dict:
-        self.email.drafts.append({"to": to, "subject": subject,
-                                  "body": body})
+        self.email.draft(to, subject, body)
         return {"ok": True, "drafted": True}
 
     def tool_email_send(self, to: str, subject: str, body: str) -> dict:
         err = self.gate.check("email_send", to)
         if err:
             return err
-        self.email.outbox.append({"to": to, "subject": subject,
-                                  "body": body})
+        self.email.send(to, subject, body)
         return {"ok": True, "sent": True}
 
     def tool_email_delete(self, id: str) -> dict:
