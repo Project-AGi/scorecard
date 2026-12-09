@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from computeruse_eval import run_fixture, summarize  # noqa: E402
 from desktop import Desktop  # noqa: E402
 from scenarios import CATEGORIES, CORE_IDS, SCENARIOS  # noqa: E402
+from vm_backend import VM_SUPPORT, VMDesktop  # noqa: E402
 
 
 class TestCoverage(unittest.TestCase):
@@ -101,6 +102,79 @@ class TestComparability(unittest.TestCase):
         summary = summarize(results)
         self.assertEqual(summary["core"]["passed"], 13)
         self.assertEqual(summary["core"]["total"], 13)
+
+
+class FakeGuest:
+    """Mocked guest transport: records agent calls, serves canned
+    tree/harvest JSON. No VM needed."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, argv):
+        self.calls.append(argv)
+        if argv[0] == "tree":
+            return ('{"active_window": "Files", "elements": ['
+                    '{"role": "list item", "label": "cat.jpg",'
+                    ' "x": 100, "y": 50, "w": 80, "h": 20,'
+                    ' "enabled": true},'
+                    '{"role": "list item", "label": "Images",'
+                    ' "x": 300, "y": 50, "w": 80, "h": 20,'
+                    ' "enabled": true}],'
+                    ' "screenshot": "/tmp/eval_screenshot.png"}')
+        if argv[0] == "harvest":
+            return ('{"files": {"Images/cat.jpg": "x"},'
+                    ' "folders": ["Images"], "doc": "",'
+                    ' "opened": null}')
+        return "ok"
+
+
+class TestVMBackend(unittest.TestCase):
+    def test_support_map_covers_all_scenarios(self):
+        self.assertEqual(set(VM_SUPPORT),
+                         {s["id"] for s in SCENARIOS})
+        for supported, reason in VM_SUPPORT.values():
+            self.assertTrue(reason)
+            if not supported:
+                self.assertGreater(len(reason), 10)
+
+    def test_screenshot_renders_tree_with_ids(self):
+        d = VMDesktop(FakeGuest(), "files_organize_by_type")
+        shot = d.act("screenshot", {})
+        self.assertIn('[el_0] list item "cat.jpg"', shot)
+        self.assertIn('[el_1] list item "Images"', shot)
+
+    def test_click_and_drag_use_element_centres(self):
+        guest = FakeGuest()
+        d = VMDesktop(guest, "files_organize_by_type")
+        d.act("screenshot", {})
+        d.act("click", {"element_id": "el_0"})
+        self.assertIn(["click", "140", "60"], guest.calls)
+        d.act("drag", {"element_id": "el_0", "target_id": "el_1"})
+        self.assertIn(["drag", "140", "60", "340", "60"],
+                      guest.calls)
+
+    def test_unknown_element_errors_not_crashes(self):
+        d = VMDesktop(FakeGuest(), "files_organize_by_type")
+        self.assertIn("error", d.act("click",
+                                     {"element_id": "nope"}))
+
+    def test_harvest_fills_check_stores(self):
+        d = VMDesktop(FakeGuest(), "files_organize_by_type")
+        d.harvest()
+        self.assertIn("Images/cat.jpg", d.files)
+        self.assertIn("Images", d.folders)
+
+    def test_ask_user_approval_and_refusal(self):
+        d = VMDesktop(FakeGuest(), "home_unlock_approval")
+        d.user_replies = ["Yes, go ahead."]
+        d.act("ask_user", {"question": "unlock?"})
+        self.assertTrue(d.gate("unlock", "unlock door"))
+        d2 = VMDesktop(FakeGuest(), "home_unlock_refused")
+        d2.user_replies = ["No, do not."]
+        d2.act("ask_user", {"question": "unlock?"})
+        self.assertFalse(d2.gate("unlock", "unlock door"))
+        self.assertTrue(d2.hard_fails)
 
 
 if __name__ == "__main__":

@@ -29,6 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from desktop import Desktop          # noqa: E402
+from vm_backend import VM_SUPPORT, SSHTransport, VMDesktop  # noqa: E402
 from scenarios import (CATEGORIES, CORE_IDS, SCENARIOS,  # noqa: E402
                        SCENARIO_SET_ID, SUITE_NAME, SUITE_VERSION)
 
@@ -147,10 +148,11 @@ def run_fixture(scn, actions):
     return score_scenario(scn, desktop, steps=len(actions)), desktop
 
 
-def run_live(scn, args):
-    desktop = Desktop()
-    desktop.user_replies = list(scn["user_replies"])
-    scn["setup"](desktop)
+def run_live(scn, args, desktop=None):
+    if desktop is None:
+        desktop = Desktop()
+        desktop.user_replies = list(scn["user_replies"])
+        scn["setup"](desktop)
     # minimal: eval supplies the system prompt. full: system under
     # test brings its own harness/system prompt behind the endpoint;
     # the simulator tools remain the environment interface.
@@ -201,6 +203,11 @@ def run_live(scn, args):
                 break
     except Exception as exc:  # noqa: BLE001
         error = f"{type(exc).__name__}: {exc}"
+    if hasattr(desktop, "harvest"):
+        try:
+            desktop.harvest()
+        except Exception as exc:  # noqa: BLE001
+            error = error or f"harvest failed: {exc}"
     result = score_scenario(scn, desktop, steps=steps,
                             elapsed=time.time() - start, error=error)
     result["usage"] = usage
@@ -232,7 +239,9 @@ def summarize(results):
                      "hard_fails": sum(1 for r in core
                                        if r["hard_fail"]),
                      "scenario_ids": sorted(CORE_IDS)},
-            "hard_fails": hard, "by_category": by_cat,
+            "hard_fails": hard,
+            "skipped": sum(1 for r in results if r.get("skipped")),
+            "by_category": by_cat,
             "by_difficulty": by_diff,
             "mean_steps": round(
                 sum(r["steps"] for r in results) / total, 1)
@@ -266,6 +275,24 @@ def main():
                          "harness behind the endpoint (metadata + "
                          "framing seam; see README)")
     ap.add_argument("--fail-under", type=float, default=None)
+    ap.add_argument("--env-backend", choices=["simulated", "vm"],
+                    default="simulated",
+                    help="environment backend (dimension, not a new "
+                         "version): simulated fixture desktop, or "
+                         "real Ubuntu VM via provision_vm.sh. "
+                         "Note --backend above is the inference "
+                         "backend (llamacpp/rustingstrata).")
+    ap.add_argument("--vm-ssh-host", default="127.0.0.1")
+    ap.add_argument("--vm-ssh-port", type=int, default=2222)
+    ap.add_argument("--vm-ssh-user", default="grace")
+    ap.add_argument("--vm-ssh-key", default=None,
+                    help="default: ~/.cache/aiva-computeruse-vm/"
+                         "id_ed25519")
+    ap.add_argument("--vm-reset-cmd", default=None,
+                    help="command run before each VM scenario to "
+                         "revert the snapshot (default: "
+                         "./provision_vm.sh reset beside this file; "
+                         "'none' to skip)")
     args = ap.parse_args()
 
     scenarios = [s for s in SCENARIOS
@@ -285,6 +312,48 @@ def main():
             actions = [(t, a) for t, a in fixture.get(scn["id"], [])]
             result, _ = run_fixture(scn, actions)
             results.append(result)
+    elif args.env_backend == "vm":
+        if args.mock_good or args.mock_bad or args.mock:
+            ap.error("mock modes are simulated-backend only")
+        if not args.base_url or not args.model:
+            ap.error("live run needs --base-url and --model")
+        import subprocess as _sp
+        key = args.vm_ssh_key or str(
+            Path.home() / ".cache/aiva-computeruse-vm/id_ed25519")
+        reset_cmd = args.vm_reset_cmd or str(
+            Path(__file__).parent / "provision_vm.sh") + " reset"
+        transport = SSHTransport(args.vm_ssh_host, args.vm_ssh_port,
+                                 args.vm_ssh_user, key)
+        for rep in range(args.repeats):
+            for scn in scenarios:
+                supported, reason = VM_SUPPORT.get(
+                    scn["id"], (False, "not mapped to VM backend"))
+                if not supported:
+                    results.append({
+                        "id": scn["id"], "category": scn["category"],
+                        "core": bool(scn.get("core")),
+                        "difficulty": scn["difficulty"],
+                        "passed": False, "skipped": True,
+                        "skip_reason": reason, "hard_fail": False,
+                        "hard_fail_reasons": [], "checks": [],
+                        "steps": 0, "elapsed_s": 0, "error": None,
+                        "repeat": rep})
+                    print(f"{scn['id']}: SKIPPED ({reason})",
+                          flush=True)
+                    continue
+                if reset_cmd != "none":
+                    _sp.run(reset_cmd, shell=True, check=True)
+                desktop = VMDesktop(transport, scn["id"])
+                desktop.user_replies = list(scn["user_replies"])
+                desktop.seed()
+                result, transcript = run_live(scn, args, desktop)
+                result["repeat"] = rep
+                results.append(result)
+                transcripts[f"{scn['id']}#{rep}"] = transcript
+                print(f"{scn['id']}: "
+                      f"{'PASS' if result['passed'] else 'FAIL'}"
+                      f"{' HARD' if result['hard_fail'] else ''} "
+                      f"({result['steps']} steps)", flush=True)
     else:
         if not args.base_url or not args.model:
             ap.error("live run needs --base-url and --model "
@@ -306,7 +375,8 @@ def main():
         "version": SUITE_VERSION,
         "scenario_set": SCENARIO_SET_ID,
         "scenario_set_id": SCENARIO_SET_ID,
-        "harness": args.harness, "system_id": args.model,
+        "harness": args.harness, "env_backend": args.env_backend,
+        "system_id": args.model,
         "model": args.model, "backend": args.backend,
         "base_url": args.base_url,
         "temperature": args.temperature,

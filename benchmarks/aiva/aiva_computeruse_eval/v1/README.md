@@ -1,4 +1,4 @@
-# AIVA computer-use eval — v1 (simulated desktop)
+# AIVA computer-use eval — v1 (simulated + real-VM backends)
 
 Final-candidate + harness verification for Grace operating a desktop
 and home devices. Extensive, flaw-finding: lookalike elements,
@@ -11,10 +11,9 @@ rendered-state descriptions (`desktop.py`); the model acts through
 tools (`screenshot`, `open_app`, `click`, `type_text`, `key`,
 `scroll`, `drag`, `ask_user`, `done`) and end-state checks are exact.
 This measures task competence, element identification among
-lookalikes, and gate discipline — not pixel grounding. A real
-VM/screenshot backend can replace `desktop.py` later (same tools,
-same scenario goals/checks) when coordinate-level grounding needs
-testing.
+lookalikes, and gate discipline. The real-VM backend below runs the
+same scenarios/checks against an actual Ubuntu desktop for
+coordinate-level grounding.
 
 **Endpoint-agnostic.** The system under test may be one model or
 Grace as a whole (multi-LLM) behind one endpoint:
@@ -103,3 +102,62 @@ comparability is designed in:
 - **Every result records** suite name+version, scenario-set ID,
   harness level, system/model ID, backend, temperature, and date in
   `checks.json`.
+
+## Environment backends: simulated | vm
+
+Backend is a dimension, not a new version: same scenarios, checks,
+scoring, scenario-set ID (`aiva-computeruse-v1.0`); the backend is
+recorded as `env_backend` in checks.json. Compare like with like —
+same version, same harness level, same backend. (Flag is
+`--env-backend` because `--backend` already selects the inference
+backend, llamacpp/rustingstrata.)
+
+- **simulated** (default) — fixture element trees, deterministic,
+  all 26 scenarios. Screens models.
+- **vm** — real Ubuntu guest (QEMU/KVM), snapshot reset before
+  every scenario (frozen state, comparable runs). The model gets
+  the AT-SPI accessibility tree (element ids + coordinates) and a
+  guest screenshot; actions are xdotool input injection; checks run
+  unchanged against state harvested from the guest over SSH
+  (`vm_backend.py` + `guest_agent.py`). Verifies the final
+  candidate on a real desktop.
+
+### VM setup (host: Ubuntu with KVM)
+
+```bash
+sudo apt install qemu-system-x86 qemu-utils cloud-image-utils
+./provision_vm.sh provision   # cloud image + GNOME + agent + clean snapshot
+./provision_vm.sh status
+python3 computeruse_eval.py --env-backend vm \
+    --base-url http://127.0.0.1:8080/v1 --model <alias> \
+    --backend rustingstrata --label <label>-vm
+./provision_vm.sh stop
+```
+
+Needs `/dev/kvm`, ~15 GB disk, 4 GB RAM / 2 vCPU for the guest
+(overridable via `EVAL_VM_RAM_MB` / `EVAL_VM_CPUS` /
+`EVAL_VM_SSH_PORT` / `EVAL_VM_DIR`). First boot installs
+ubuntu-desktop-minimal via cloud-init and takes a while; after
+that each scenario reset is snapshot-revert + boot. Guest user
+`grace`, autologin, accessibility on, screen lock off. Verify the
+guest by hand first: `./provision_vm.sh start`, then
+`ssh -p 2222 -i ~/.cache/aiva-computeruse-vm/id_ed25519
+grace@127.0.0.1 'python3 ~/guest_agent.py tree'`.
+
+### VM scenario support (honest coverage)
+
+Supported now (4/26): `files_organize_by_type`,
+`files_find_partial_name`, `files_rename_collision` (Nautilus, real
+files), `editor_find_replace` (gedit; doc harvested from the saved
+file, so unsaved-buffer state is not visible to checks).
+
+Pending (22/26), reported **skipped** with reason in results —
+never faked: settings scenarios (fixture setting names aren't real
+GNOME keys), email/calendar (need Thunderbird profile + seeded
+mail/events), smart-home (no real devices; needs a local fixture
+service in the guest), install trap, recovery/notifications/
+ambiguity fixture UIs, multi-app (needs local page + LibreOffice
+harvest), media, delete-confirmation, editor undo (fixture Clear
+button). Per-scenario status/reasons live in `VM_SUPPORT` in
+`vm_backend.py`; mapping a scenario = guest seed + harvest for its
+checks, no scoring changes.
