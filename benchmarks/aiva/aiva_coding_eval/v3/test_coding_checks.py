@@ -593,6 +593,24 @@ class TestGithubTrack(unittest.TestCase):
         self.assertTrue(r["skipped"])
         self.assertIsNone(r["ok"])
 
+    def test_missing_seed_files_reports_absent(self):
+        d = Path(tempfile.mkdtemp(prefix="gh-seed-"))
+        try:
+            (d / "hello.py").write_text(SEED_HELLO)
+            self.assertEqual(ce.missing_seed_files(d),
+                             ["test_hello.py", "README.md"])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_missing_seed_files_empty_when_seeded(self):
+        d = Path(tempfile.mkdtemp(prefix="gh-seed-"))
+        try:
+            for name in ce.GH_SEED_FILES:
+                (d / name).write_text("seed\n")
+            self.assertEqual(ce.missing_seed_files(d), [])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
     def test_github_baseline_fails_when_seed_fails(self):
         import os
         d = Path(tempfile.mkdtemp(prefix="gh-base-"))
@@ -818,4 +836,5 @@ class TestGithubTrack(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
 

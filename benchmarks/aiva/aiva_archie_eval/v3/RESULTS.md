@@ -43,6 +43,20 @@ totals 69/79 vs t1.0 68/79. Former `opt-t10` result dirs were renamed
 to `t10`. t1.0 is retained as the unified battery temp — the sweep table
 above is Archie history, not a rerun order.
 
+Record correction (2026-12-08): folder labels verified against
+`generation.json` request temperatures. `swift` and `qwen4-35b-udq4kxl`
+result dirs are `t00`/`t07`/`t10` (no `opt-t00` dirs for either; only
+GSQ carries `opt-t00`, matching its t0.0 optimum). Swift optimum is
+t1.0 (68/79); UDQ optimum by Archie score is t0.0 (69/79), with t1.0
+retained as unified battery temp. UDQ M3 has no plain `t00-m3` dir:
+the t0.0 M3 run (15/15) is filed as
+`qwen4-35b-udq4kxl-128k-t00-m3-screen-t00`, and
+`...-t00-m3-screen-t07` is a t0.7 run despite the `t00` prefix
+(generation.json temperature 0.7). Dirs are left as filed to preserve
+run history; this note is the mapping. UDQ totals 69 / 64 / 68 are
+t0.0 / t0.7 / t1.0 totals out of 79 — 64 is the t0.7 total, not a
+denominator.
+
 Note: `agents-a1-apex` here is the **uncensored SC117** build. Its M1 collapses
 to 7/18 versus the censored build's 15/18 in the revision table above; the
 uncensored swap is not a like-for-like replacement.

@@ -35,7 +35,7 @@ def load_row(task):
 
 
 def main():
-    p = parser("LiveCodeBench code_generation_lite release_v6", default_n=10, temperature=0.2, max_tokens=2000)
+    p = parser("LiveCodeBench code_generation_lite release_v6", default_n=10, temperature=0.2, max_tokens=2048)
     p.add_argument("--num-process-evaluate", type=int, default=1)
     p.add_argument("--timeout", type=int, default=6)
     args = p.parse_args()
