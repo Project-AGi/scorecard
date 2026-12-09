@@ -269,6 +269,14 @@ def main():
                            no_reasoning_effort=args.backend == 'rustingstrata',
                            reasoning_budget=args.reasoning_budget,backend=args.backend,
                            temperature=args.temperature)
+        # Per-scenario copy: all three scenarios share one run folder and
+        # the transport writes a single generation.json, so without this
+        # each scenario overwrites the previous one's metrics. generation_rest.json
+        # keeps this scenario's; generation.json stays as the last
+        # scenario's copy for readers that expect the plain name
+        # (e.g. repair reading a source run folder).
+        (args.output / 'generation_rest.json').write_bytes(
+            (args.output / 'generation.json').read_bytes())
         raw = json.loads((args.output / 'generation.json').read_text())
         html = raw['response']['choices'][0]['message'].get('content') or ''
     # Preserve the raw visible response, including any unwanted prose/fences.
