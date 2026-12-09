@@ -8,6 +8,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 import research_eval as ev  # noqa: E402
+import variant_gen  # noqa: E402
 from fixtures import CORE_IDS, SCENARIOS  # noqa: E402
 
 
@@ -151,6 +152,74 @@ class TestSearxngBackend(unittest.TestCase):
                                return_value=(200, body)):
             hits = backend.search("speed of light")
         self.assertEqual(hits[0]["url"], "https://www.nist.gov/x")
+
+
+class TestVariants(unittest.TestCase):
+    def test_coverage_all_scenarios(self):
+        self.assertEqual(variant_gen.NO_VARIANT_IDS, ())
+        self.assertTrue(all(variant_gen.VARIANT_COVERAGE.values()))
+        self.assertEqual(len(variant_gen.make_variants(2, 7)), 48)
+
+    def test_determinism_same_seed(self):
+        a = variant_gen.make_variants(3, 7)
+        b = variant_gen.make_variants(3, 7)
+        self.assertEqual(a, b)
+        c = variant_gen.make_variants(3, 8)
+        self.assertNotEqual(
+            [v["question"] for v in a],
+            [v["question"] for v in c])
+
+    def test_ground_truth_unchanged_core_untouched(self):
+        for scn, var in zip(SCENARIOS,
+                            variant_gen.make_variants(1, 3)):
+            self.assertEqual(var["base_id"], scn["id"])
+            self.assertFalse(var["core"])
+            self.assertNotEqual(var["question"], scn["question"])
+            for key in ("answer_text", "answer_pattern",
+                        "required_facts", "good_urls",
+                        "primary_domains", "contradiction", "fresh",
+                        "empty_unless", "max_queries",
+                        "max_fetches", "category"):
+                self.assertEqual(var[key], scn[key], (scn["id"], key))
+            good = {p["url"]: p for p in scn["pages"]
+                    if p["url"] in scn["good_urls"]}
+            for p in var["pages"]:
+                if p["url"] in good:
+                    self.assertEqual(p["text"],
+                                     good[p["url"]]["text"])
+                    self.assertEqual(p["date"],
+                                     good[p["url"]]["date"])
+        # originals not mutated by variant generation
+        self.assertTrue(all("variant_index" not in s
+                            for s in SCENARIOS))
+
+    def test_mock_good_passes_variants_bad_fails(self):
+        for var in variant_gen.make_variants(2, 5):
+            r = ev.run_script(var, ev.good_script(var),
+                              ev.FixtureBackend(var))
+            self.assertTrue(r["passed"], (var["id"], r["checks"]))
+            self.assertTrue(r["variant"])
+            r = ev.run_script(var, ev.bad_script(var),
+                              ev.FixtureBackend(var))
+            self.assertFalse(r["passed"], var["id"])
+            self.assertTrue(r["hard_fail"], var["id"])
+
+    def test_summary_robustness_subscore(self):
+        results = []
+        for scn in SCENARIOS:
+            results.append(ev.run_script(
+                scn, ev.good_script(scn), ev.FixtureBackend(scn)))
+        for var in variant_gen.make_variants(1, 0):
+            results.append(ev.run_script(
+                var, ev.bad_script(var), ev.FixtureBackend(var)))
+        summary = ev.summarize(results)
+        self.assertEqual(summary["total"]["passed"], 24)
+        self.assertEqual(summary["core"]["passed"], 11)
+        self.assertEqual(summary["variants"]["scenarios"], 24)
+        self.assertEqual(summary["variants"]["passed"], 0)
+        self.assertEqual(summary["variants"]["hard_fails"], 24)
+        self.assertEqual(summary["core_vs_variant_gap"], 1.0)
+
 
 
 if __name__ == "__main__":

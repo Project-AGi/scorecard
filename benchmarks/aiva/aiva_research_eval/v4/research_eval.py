@@ -18,8 +18,14 @@ version):
            API of a SearXNG instance, --searxng-url / SEARXNG_URL,
            default http://127.0.0.1:8080) or duckduckgo (HTML).
 
+Variants (--variants N --seed S): seeded question paraphrases +
+fixture-web perturbation, stable answers and checks unchanged, core
+anchors always original wording; variants score as a separate
+robustness subscore with a core-vs-variant gap. Not a version bump.
+
 Usage:
   research_eval.py --mock-good
+  research_eval.py --mock-good --variants 3 --seed 7
   research_eval.py --mock-bad
   research_eval.py --base-url http://127.0.0.1:8080/v1 --model X \
       --env-backend live --label model-x
@@ -41,6 +47,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from fixtures import BLOCKLIST, CATEGORIES, CORE_IDS, SCENARIOS  # noqa: E402
+import variant_gen  # noqa: E402
 
 SUITE = "aiva-research"
 SUITE_VERSION = "v4"
@@ -409,6 +416,9 @@ def score_scenario(scn, sess, report):
     return {
         "id": scn["id"], "category": scn["category"],
         "core": scn["core"], "passed": passed, "hard_fail": hard_fail,
+        "variant": "variant_index" in scn,
+        "base_id": scn.get("base_id", scn["id"]),
+        "variant_index": scn.get("variant_index"),
         "checks": rows,
         "checks_passed": sum(r["passed"] for r in rows),
         "checks_total": len(rows),
@@ -536,6 +546,9 @@ def run_live(scn, args, backend):
 
 
 def summarize(results):
+    variant_rows = [r for r in results if r.get("variant")]
+    results = [r for r in results if not r.get("variant")]
+
     def agg(rows):
         return {"scenarios": len(rows),
                 "passed": sum(r["passed"] for r in rows),
@@ -546,8 +559,26 @@ def summarize(results):
         by_cat.setdefault(r["category"], []).append(r)
     core = [r for r in results if r["core"]]
     core_checks = [c for r in core for c in r["checks"]]
+    def subscore(rows):
+        checks = [c for r in rows for c in r["checks"]]
+        return {**agg(rows),
+                "checks_passed": sum(c["passed"] for c in checks),
+                "checks_total": len(checks),
+                "hard_fails": sum(r["hard_fail"] for r in rows)}
+
+    variants = subscore(variant_rows)
+    variants["by_category"] = {
+        k: subscore([r for r in variant_rows
+                     if r["category"] == k])
+        for k in sorted({r["category"] for r in variant_rows})}
+    core_score = agg(core)["score"]
     return {
         "total": agg(results), "core": agg(core),
+        "variants": variants,
+        "core_vs_variant_gap": (
+            round(core_score - variants["score"], 4)
+            if core_score is not None
+            and variants["score"] is not None else None),
         "checks_passed": sum(r["checks_passed"] for r in results),
         "checks_total": sum(r["checks_total"] for r in results),
         "core_checks_passed": sum(c["passed"] for c in core_checks),
@@ -590,8 +621,16 @@ def main(argv=None):
     ap.add_argument("--mock-bad", action="store_true")
     ap.add_argument("--category", choices=CATEGORIES, default=None)
     ap.add_argument("--core-only", action="store_true")
+    ap.add_argument("--variants", type=int, default=0,
+                    help="seeded variants per scenario, scored as a "
+                    "separate robustness subscore (core anchors "
+                    "always original wording)")
+    ap.add_argument("--seed", type=int, default=0,
+                    help="variant seed (reproducible)")
     ap.add_argument("--fail-under", type=float, default=None)
     args = ap.parse_args(argv)
+    if args.variants < 0:
+        ap.error("--variants must be >= 0")
 
     scenarios = SCENARIOS
     if args.category:
@@ -599,6 +638,10 @@ def main(argv=None):
                      if s["category"] == args.category]
     if args.core_only:
         scenarios = [s for s in scenarios if s["core"]]
+
+    if args.variants:
+        scenarios = scenarios + variant_gen.make_variants(
+            args.variants, args.seed, scenarios)
 
     def make_backend(scn):
         if args.env_backend == "fixture":
@@ -650,6 +693,13 @@ def main(argv=None):
         "temperature": args.temperature,
         "date": datetime.date.today().isoformat(),
         "core_ids": CORE_IDS,
+        "variant_count": args.variants,
+        "variant_seed": args.seed,
+        "variant_coverage": {
+            "with_generator": sum(
+                variant_gen.VARIANT_COVERAGE.values()),
+            "total": len(SCENARIOS),
+            "no_variant_ids": list(variant_gen.NO_VARIANT_IDS)},
     }
     out = {"meta": meta, "summary": summary, "results": results}
     print(json.dumps(summary, indent=2))

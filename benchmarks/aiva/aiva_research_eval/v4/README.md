@@ -77,6 +77,20 @@ docker run -d --name searxng -p 8080:8080 \
 curl 'http://127.0.0.1:8080/search?q=test&format=json'
 ```
 
+## Variants (robustness subscore)
+
+`--variants N --seed S` adds N seeded variants per scenario:
+hand-paraphrased question wording plus fixture-web perturbation
+(page/keyword order, distractor titles, an extra distractor page,
+reordered reference query). Stable answers, required facts, good
+URLs, and every check are unchanged — ground truth never moves, so
+memorizing the original wording gains nothing. Core anchors always
+run in original wording; variants score as a separate robustness
+subscore with a `core_vs_variant_gap` in the summary, and
+`variant_count`/`variant_seed`/coverage are recorded in
+`checks.json` metadata. Scenario-set stays `aiva-research-v4.0` —
+this is not a version bump. All 24 scenarios have generators.
+
 ## Harness levels
 
 `--harness minimal|full` (default minimal). Full tells the system it
@@ -90,6 +104,7 @@ backends, with the dimension recorded.
 ```bash
 python3 research_eval.py --mock-good
 python3 research_eval.py --mock-bad
+python3 research_eval.py --mock-good --variants 3 --seed 7
 python3 research_eval.py --base-url http://127.0.0.1:8081/v1 \
     --model MODEL --label model-x --env-backend live \
     --output results/model-x-live
