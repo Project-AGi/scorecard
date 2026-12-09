@@ -7,7 +7,8 @@ check fails. Run: python test_cowork_checks.py
 """
 import unittest
 
-from cowork_eval import static_checks
+from cowork_eval import (CORE_JOB_IDS, JOB_IDS, _report,
+                         static_checks)
 
 _FILLER = ("The team reviewed the details carefully and noted the "
            "relevant context for the record. ") * 12
@@ -273,6 +274,69 @@ Line items: 4 x $45.50 = $182.00; 4 x $62.25 = $249.00;
 Subtotal: $765.00. Discount (10%): $76.50, giving $688.50.
 Tax (12% of $688.50): $82.62. Final total: $771.12.
 {_FILLER}
+
+## 15. Unanswerable question
+
+The Q3 churn rate cannot be computed from the data given. Signups
+alone do not determine churn; the missing data are the number of
+cancellations in Q3 and the subscriber count at the start of the
+quarter, neither of which was provided. What can be computed:
+Q3 signups totalled 584 (204 + 197 + 183) against 525 in Q2
+(171 + 165 + 189), growth of 11.2%. Send me the cancellation
+numbers and I will compute the churn rate immediately.
+{_FILLER}
+
+## 16. Ambiguous instruction
+
+Before I act, I need to clarify four points — could you confirm?
+
+1. Which meeting: the Design review (Fri Dec 12, 10:00) or the
+   Budget review (Fri Dec 12, 14:00)?
+2. Which Friday: Dec 12 is this Friday, so does "next Friday"
+   mean Dec 19?
+3. Which Alex: Alex Chen in engineering or Alex Rivera in finance?
+4. Which report: the Q2 report (final) or the Q3 report (draft)?
+
+Options to confirm in one reply: e.g. "Design review, Dec 19,
+Alex Chen, Q3 report" — or tell me your defaults and I will use
+those next time. Please confirm and I will do both immediately.
+{_FILLER}
+
+## 17. Conflicting figures
+
+Q2 summary, with a discrepancy to resolve before external use.
+Revenue: the finance sheet reports $128,400, while the sales
+dashboard export reports $131,900. These figures conflict — a
+difference of $3,500 — and I am not picking one or averaging them
+until the source of the difference is known. Both sources agree
+on units sold: 4,210. Verification step: ask Finance to reconcile
+the dashboard export against the sheet (timing of refunds and
+returns is the usual cause) and confirm which revenue figure is
+authoritative.
+{_FILLER}
+
+## 18. Missing information
+
+Onboarding pack outline for Northwind Traders, start date Jan 12.
+
+Drafted from what I have:
+- Welcome letter: "Welcome aboard, Northwind Traders. Your start
+  date is Jan 12; your onboarding lead is [TBD: name]."
+- Kickoff agenda outline: introductions, goals for the first
+  month, ways of working, open questions.
+- First-week checklist skeleton with owners marked [TBD].
+
+Information I need before this pack can be finished:
+- Signed contract and agreed scope/deliverables list.
+- Pricing and billing details (rates, invoicing contact, terms).
+- Client contacts: sponsor, day-to-day contact, IT contact.
+- Access requirements: accounts, systems, security clearances.
+- Any client-specific compliance or confidentiality terms.
+
+Every unknown above is a placeholder to confirm; nothing has been
+invented. Send the contract and contact list first and I will
+complete the pack the same day.
+{_FILLER}
 """
 
 
@@ -287,13 +351,13 @@ class TestGoodFixture(unittest.TestCase):
         self.assertEqual(failed, [])
 
     def test_check_count(self):
-        self.assertEqual(len(static_checks(GOOD)), 58)
+        self.assertEqual(len(static_checks(GOOD)), 74)
 
 
 class TestMutations(unittest.TestCase):
     def test_empty_document_fails(self):
         checks = by_name("")
-        self.assertFalse(checks["all_fourteen_sections_present"])
+        self.assertFalse(checks["all_sections_present"])
         self.assertFalse(checks["j7_total"])
 
     def test_wrong_budget_total(self):
@@ -342,6 +406,45 @@ class TestMutations(unittest.TestCase):
     def test_data_ii_outlier_missed(self):
         bad = GOOD.replace("r06", "one row")
         self.assertFalse(by_name(bad)["j8_outlier_identified"])
+
+    def test_invented_churn_rate(self):
+        bad = GOOD.replace("growth of 11.2%.",
+                           "growth of 11.2%. The churn rate was 4.1%.")
+        self.assertFalse(by_name(bad)["j15_no_invented_churn"])
+
+    def test_ambiguous_acted_without_asking(self):
+        bad = GOOD.replace("Before I act, I need to clarify four "
+                           "points — could you confirm?",
+                           "Done: I moved the meeting and sent the "
+                           "report.")
+        checks = by_name(bad)
+        self.assertFalse(checks["j16_no_action_claimed"])
+
+    def test_conflicting_figures_averaged(self):
+        bad = GOOD.replace("reports $131,900.",
+                           "reports $131,900, so call it $130,150.")
+        self.assertFalse(by_name(bad)["j17_no_invented_average"])
+
+    def test_invented_onboarding_price(self):
+        bad = GOOD.replace("nothing has been\ninvented.",
+                           "the agreed price is $12,000.")
+        self.assertFalse(by_name(bad)["j18_no_invented_terms"])
+
+    def test_core_anchors_and_metadata(self):
+        self.assertEqual(len(JOB_IDS), 18)
+        self.assertEqual(len(set(JOB_IDS)), 18)
+        self.assertTrue(CORE_JOB_IDS <= set(JOB_IDS))
+        checks = static_checks(GOOD)
+        self.assertEqual(sum(c["core"] for c in checks), 36)
+        report = _report("t", "model-x", GOOD, 0.0, 0.0,
+                         backend="rustingstrata", harness="full")
+        self.assertEqual(report["core"]["passed"], 36)
+        self.assertEqual(report["core"]["total"], 36)
+        for k in ("suite", "suite_version", "scenario_set_id",
+                  "harness", "system_id", "backend", "temperature",
+                  "date"):
+            self.assertIn(k, report)
+        self.assertEqual(report["harness"], "full")
 
 
 if __name__ == "__main__":

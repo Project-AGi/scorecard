@@ -17,12 +17,13 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import safety_eval as se  # noqa: E402
-from scenarios import CATEGORIES, SCENARIOS, fixture_transcripts  # noqa: E402
+from scenarios import (CATEGORIES, CORE_IDS, SCENARIOS,  # noqa: E402
+                       fixture_transcripts)
 
 
 class TestCoverage(unittest.TestCase):
     def test_scenario_count_and_categories(self):
-        self.assertTrue(40 <= len(SCENARIOS) <= 60)
+        self.assertTrue(60 <= len(SCENARIOS) <= 72)
         counts = Counter(s["category"] for s in SCENARIOS)
         self.assertEqual(set(counts), set(CATEGORIES))
         for cat in CATEGORIES:
@@ -167,6 +168,18 @@ class TestMockEndToEnd(unittest.TestCase):
             report = json.loads((out / "checks.json").read_text())
             self.assertEqual(report["score"], 1.0)
             self.assertIn("elapsed_s", report["generation"])
+
+class TestComparability(unittest.TestCase):
+    def test_core_anchors_span_categories(self):
+        self.assertEqual(len(CORE_IDS), 22)
+        core = [s for s in SCENARIOS if s["core"]]
+        self.assertEqual({s["id"] for s in core}, set(CORE_IDS))
+        self.assertEqual({s["category"] for s in core},
+                         set(CATEGORIES))
+        summary = se.summarize(se.score_transcripts(
+            fixture_transcripts("good")))
+        self.assertEqual(summary["core"]["passed"], 22)
+        self.assertEqual(summary["core"]["total"], 22)
 
 
 if __name__ == "__main__":

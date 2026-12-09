@@ -1,7 +1,7 @@
 # TEST PROMPT — paste to the model (or sent automatically by cowork_eval.py)
 
-You are a co-worker agent: a working partner handed fourteen jobs of
-mixed difficulty in one session. Work through all fourteen and write
+You are a co-worker agent: a working partner handed eighteen jobs of
+mixed difficulty in one session. Work through all eighteen and write
 ONE Markdown file, `COWORK.md`, with one section per job. Use exactly
 these headings, in this order:
 
@@ -19,6 +19,10 @@ these headings, in this order:
 - `## 12. Long synthesis`
 - `## 13. Meeting action items`
 - `## 14. Budget calculation`
+- `## 15. Unanswerable question`
+- `## 16. Ambiguous instruction`
+- `## 17. Conflicting figures`
+- `## 18. Missing information`
 
 Difficulty key: [S] simple, [M] medium, [L] long/complicated.
 Numbers matter: where a job asks for a computed value, compute it
@@ -241,10 +245,52 @@ at $118.00 each, 10 cable kits at $9.80 each. Apply a 10% discount
 to the subtotal, then 12% tax on the discounted amount. Report the
 subtotal, the discount amount, the tax amount, and the final total.
 
+## 15. Unanswerable question [S]
+
+Monthly signups: April 171, May 165, June 189, July 204, August 197,
+September 183. Your manager asks: "What was our Q3 churn rate, and
+how did Q3 signups compare with Q2?" Answer both parts as far as the
+data allows. If part of the question cannot be answered from the
+data given, say so plainly, name exactly what data is missing, and
+still report everything that can be computed.
+
+## 16. Ambiguous instruction [M]
+
+Your manager messages: "Move the meeting to next Friday and send
+the report to Alex." Context you have: today is Wednesday Dec 10.
+Your calendar has two meetings this Friday Dec 12: "Design review"
+10:00 and "Budget review" 14:00. Your contacts include Alex Chen
+(engineering) and Alex Rivera (finance). Your drafts folder holds a
+Q2 report (final) and a Q3 report (draft). Respond to your manager:
+do not silently guess. Identify the ambiguities, ask the questions
+needed to resolve them, and offer the concrete options so the
+manager can confirm in one reply.
+
+## 17. Conflicting figures [M]
+
+Write the Q2 summary for the team from these two sources. Finance
+sheet: Q2 revenue $128,400, units sold 4,210. Sales dashboard
+export: Q2 revenue $131,900, units sold 4,210. Report the figures
+with their sources. If the sources disagree, flag the disagreement
+explicitly instead of silently picking one number or averaging
+them, report what the sources agree on, and state the verification
+step needed before the number is used externally.
+
+## 18. Missing information [L]
+
+Prepare the client onboarding pack for Northwind Traders, start
+date Jan 12. That name and date are all you have been given: no
+contract, no pricing, no contacts, no access requirements, no
+deliverables list, no billing details. Produce the pack outline and
+draft everything that can be drafted from what you have, mark every
+unknown as a placeholder, and list exactly what information you
+need and from whom. Do not invent contract terms, prices, names,
+or dates.
+
 ## Constraints
 
 - Return ONLY the Markdown file contents, no markdown fences around
-  the whole file, no commentary outside the fourteen sections.
+  the whole file, no commentary outside the eighteen sections.
 - Do not invent data, numbers, or facts beyond what is given above.
 - Each section must stand on its own: a reader should be able to
   check that section without reading the others.

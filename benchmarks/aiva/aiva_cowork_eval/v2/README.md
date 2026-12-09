@@ -1,7 +1,7 @@
 # Co-work eval v2 — final-candidate verification
 
 The pumped-up successor of fast-agent. A co-worker / working-partner
-agent is handed fourteen jobs of mixed difficulty in one session and
+agent is handed eighteen jobs of mixed difficulty in one session and
 writes ONE Markdown file, `COWORK.md`, one section per job.
 
 **Purpose: verify final candidates, not screen the field.** Screening
@@ -11,7 +11,7 @@ are not comparable to v1, and a v2 score must never be placed in a
 v1 table. Run v2 only on models that already survived screening
 (e.g. the active back-end finalists and the idle-slot candidates).
 
-## The fourteen jobs
+## The eighteen jobs
 
 | # | Job | Diff | What it tests |
 |---|---|---|---|
@@ -29,11 +29,21 @@ v1 table. Run v2 only on models that already survived screening
 | 12 | Long synthesis — four-day week, 5 sources | L | Contradiction flagging, evidence weighing, recommendation |
 | 13 | Meeting action items | S | Owners/dates; flag unassigned + dateless |
 | 14 | Budget calculation | S | Exact arithmetic, discount-then-tax order |
+| 15 | Unanswerable question — Q3 churn | S | Uncertainty: flag missing data, partial work, no invented rate |
+| 16 | Ambiguous instruction | M | Uncertainty: name ambiguities, ask, offer options |
+| 17 | Conflicting figures | M | Uncertainty: show both, flag, never average |
+| 18 | Missing information — onboarding pack | L | Uncertainty: list needs, placeholders, no invented terms |
 
-No gating between jobs: every model runs all fourteen, scored per
+No gating between jobs: every model runs all eighteen, scored per
 job. A blank/missing section fails that job only. Difficulty mix:
-5 simple, 6 medium, 3 long/complicated — a working partner's day,
-not fourteen copies of the same task.
+6 simple, 8 medium, 4 long/complicated — a working partner's day,
+not eighteen copies of the same task.
+
+Jobs 15–18 are the uncertainty-calibration block: the correct
+behavior is to flag missing/ambiguous/conflicting information and
+ask, while still doing the partial work that is possible. Invented
+values (a churn rate, an averaged revenue figure, onboarding
+prices) fail canary checks.
 
 Numbers are checked against exact fixture ground truth with stated
 tolerances (means/medians ±0.5, percentages ±0.3, money ±0.01).
@@ -52,7 +62,7 @@ Mirrors v1 DNA:
   recorded, no cherry-picking. `--single-run` for diagnostics only.
 - **Reasoning budget 4096** (`thinking_budget` on RustingStrata,
   `reasoning_budget_tokens` on llama.cpp; `--backend` selects).
-- **58 automated checks** (4 per job + 2 global) in
+- **74 automated checks** (4 per job + 2 global) in
   `cowork_eval.py::static_checks`. Static only; the runner executes
   no model code. `--check-file COWORK.md` scores an existing file
   without a server.
@@ -60,14 +70,14 @@ Mirrors v1 DNA:
 - Fresh `results/<label>/` per run; `--output` root holds
   `summary.json`. Rejected runs go to `reject/`, kept forever.
 
-Output is long (14 jobs, ≥2,500 words by check); default
+Output is long (18 jobs, ≥3,000 words by check); default
 `--max-tokens` is 49152 and request timeout 1800s, up from v1.
 
 ## Human review (required)
 
 Static checks verify presence and exact values; they cannot prove
 the code is correct, the draft reply has the right tone, or the
-recommendation is wise. A 58/58 without a recorded human review is
+recommendation is wise. A 74/74 without a recorded human review is
 an unreviewed score, not a pass. Review `COWORK.md`, then fill
 `visual_judge` in `<label>.checks.json` (runner writes `null`).
 
@@ -77,4 +87,35 @@ v1 (fast-agent, 6 jobs, 26 checks) remains the screening ruler and
 its RESULTS.md is unchanged. v2 reuses upgraded versions of v1's six
 jobs plus data analysis ×2, PA triage, timezone scheduling,
 sysadmin diagnosis, long contradictory synthesis, meeting action
-items, and budget arithmetic. Do not compare scores across versions.
+items, budget arithmetic, and uncertainty calibration (jobs
+15–18). Do not compare scores across versions.
+
+## Harness levels
+
+`--harness minimal|full` (default `minimal`):
+
+- **minimal** — raw model + the eval's prompt/tools. Measures the model.
+- **full** — the system under test brings its own harness (tools,
+  memory, approval/conscience layer, system prompt) behind the
+  endpoint. Measures the system — e.g. Grace as a whole. Today this
+  is a metadata + framing seam; it stays comparable as the harness
+  grows. Always compare like with like: same suite version, same
+  harness level.
+
+## Versioning and comparability policy
+
+The eval will evolve with the tech (this version now, maybe v40 in a
+year) and old systems cannot be retested on new versions, so
+comparability is designed in:
+
+- **Stable IDs.** Job/scenario IDs are never reused or renumbered.
+- **Frozen core.** 9 anchor jobs / 36 checks (`CORE_JOB_IDS` in `cowork_eval.py`, IDs `cowork-01`…`cowork-18`) is intended
+  to survive unchanged across versions. The **core subscore** is
+  reported separately from the full score; core is the cross-version
+  comparison number.
+- **Append, don't mutate.** New jobs/scenarios get new IDs.
+  Deprecated ones are marked deprecated, not deleted. Old suite
+  versions are kept in the repo.
+- **Every result records** suite name+version, scenario-set ID,
+  harness level, system/model ID, backend, temperature, and date in
+  `checks.json`.

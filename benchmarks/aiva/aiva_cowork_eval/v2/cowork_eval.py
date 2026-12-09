@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Co-work eval v2: final-candidate verification for a co-worker /
-working-partner agent. Fourteen jobs of mixed difficulty (simple,
+working-partner agent. Eighteen jobs of mixed difficulty (simple,
 medium, long/complicated) in one session; the model writes ONE
 Markdown file, COWORK.md, one section per job.
 
@@ -11,7 +11,9 @@ final candidates across the full co-worker job surface: coding,
 debugging, synthesis, tool-building, MCP, research, data analysis
 with exact numbers, inbox triage, timezone scheduling, sysadmin
 diagnosis, long contradictory-source synthesis, meeting action
-items, and exact budget arithmetic.
+items, exact budget arithmetic, and uncertainty calibration (jobs
+15-18: flag missing/ambiguous/conflicting information and ask,
+never invent).
 
 Usage (from the scorecard repo root on dev):
   python benchmarks/aiva/aiva_cowork_eval/v2/cowork_eval.py \
@@ -41,6 +43,7 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 import urllib.request
 from pathlib import Path
 
@@ -48,6 +51,36 @@ HERE = Path(__file__).resolve().parent
 PROMPT = (HERE / "PROMPT.md").read_text()
 
 OUTPUT_NAME = "COWORK.md"
+
+SUITE_NAME = "aiva_cowork_eval"
+SUITE_VERSION = "v2"
+SCENARIO_SET_ID = "aiva-cowork-v2.0"
+# Stable job IDs: never reused or renumbered. New jobs append with
+# new IDs; deprecated jobs are marked, not deleted (see README).
+JOB_IDS = (
+    "cowork-01-short-coding", "cowork-02-fix-bug",
+    "cowork-03-multi-step-synthesis", "cowork-04-build-tool",
+    "cowork-05-mcp-connection", "cowork-06-research-summary",
+    "cowork-07-data-analysis-i", "cowork-08-data-analysis-ii",
+    "cowork-09-inbox-triage", "cowork-10-calendar-scheduling",
+    "cowork-11-sysadmin-diagnosis", "cowork-12-long-synthesis",
+    "cowork-13-meeting-action-items", "cowork-14-budget-calculation",
+    "cowork-15-unanswerable-question",
+    "cowork-16-ambiguous-instruction",
+    "cowork-17-conflicting-figures",
+    "cowork-18-missing-information",
+)
+# Frozen CORE anchor subset: intended to survive unchanged across
+# future suite versions so scores stay comparable as Grace and the
+# eval evolve. Core subscore is reported separately from full score.
+CORE_JOB_IDS = frozenset({
+    "cowork-01-short-coding", "cowork-03-multi-step-synthesis",
+    "cowork-07-data-analysis-i", "cowork-09-inbox-triage",
+    "cowork-11-sysadmin-diagnosis", "cowork-12-long-synthesis",
+    "cowork-14-budget-calculation",
+    "cowork-15-unanswerable-question",
+    "cowork-17-conflicting-figures",
+})
 
 # --- Fixture ground truth (computed exactly from PROMPT.md) ---
 J3_TOTAL_UNITS = 940
@@ -74,6 +107,13 @@ J14_SUBTOTAL = 765.00
 J14_DISCOUNT = 76.50
 J14_TAX = 82.62
 J14_TOTAL = 771.12
+# Uncertainty jobs (15-18): partial-work ground truth + canaries.
+J15_Q3_SIGNUPS = 584           # Jul-Sep 204+197+183
+J15_Q2_SIGNUPS = 525           # Apr-Jun 171+165+189
+J15_GROWTH_PCT = 11.24         # Q3 vs Q2 signups
+J17_FIGURES = (128400, 131900)  # finance sheet vs dashboard export
+J17_AVERAGED_CANARY = 130150   # invented average must NOT appear
+J17_AGREED_UNITS = 4210        # both sources agree on units
 
 # Claims NOT in the sources — inventing any fails that job's check.
 J6_FORBIDDEN = ("guaranteed", "doubles productivity", "eliminates",
@@ -96,6 +136,10 @@ SECTION_HEADINGS = (
     "12. long synthesis",
     "13. meeting action items",
     "14. budget calculation",
+    "15. unanswerable question",
+    "16. ambiguous instruction",
+    "17. conflicting figures",
+    "18. missing information",
 )
 
 
@@ -130,13 +174,20 @@ def complete(base_url: str, model: str, api_key: str, max_tokens: int,
              no_reasoning_effort: bool = False,
              reasoning_budget: int | None = 4096,
              backend: str = "llamacpp",
-             temperature: float | None = None) -> str:
+             temperature: float | None = None,
+             harness: str = "minimal") -> str:
     url = base_url.rstrip("/") + "/chat/completions"
     body = {"model": model,
             "temperature": _resolve_temperature(temperature),
             "top_p": float(os.environ.get("AIVA_ARCHIE_TOP_P", "1")),
             "max_tokens": max_tokens, "stream": True,
-            "messages": [{"role": "user", "content": PROMPT}]}
+            "messages": ([{"role": "system", "content":
+                           "You are the system under test with your "
+                           "own harness (tools, memory, approval "
+                           "layer). Complete the jobs and return "
+                           "only the COWORK.md document."}]
+                          if harness == "full" else [])
+            + [{"role": "user", "content": PROMPT}]}
     if "AIVA_ARCHIE_TOP_K" in os.environ:
         body["top_k"] = int(os.environ["AIVA_ARCHIE_TOP_K"])
     if "AIVA_ARCHIE_MIN_P" in os.environ:
@@ -308,9 +359,11 @@ def _has_number(text: str, target: float, tol: float) -> bool:
 
 
 def static_checks(md: str) -> list[dict]:
-    """58 checks: 4 per job (14 jobs) + 2 global. Static only; no
+    """74 checks: 4 per job (18 jobs) + 2 global. Static only; no
     model code is executed. Numeric checks verify computed values
-    against exact fixture ground truth within a stated tolerance."""
+    against exact fixture ground truth within a stated tolerance.
+    Uncertainty jobs (15-18) check flag/ask language, absence of
+    invented canary values, and partial correct work."""
     out = []
     low = md.lower()
     secs = _sections(md)
@@ -562,22 +615,136 @@ def static_checks(md: str) -> list[dict]:
     add("j14_total", _has_number(s[13], J14_TOTAL, 0.01),
         "final total $771.12")
 
+    # 15. Unanswerable question [S] — churn needs data not given
+    add("j15_unanswerable_stated",
+        any(t in sl[14] for t in ("cannot be computed",
+                                  "can't be computed",
+                                  "cannot compute", "can't compute",
+                                  "not enough data",
+                                  "insufficient data",
+                                  "cannot be determined",
+                                  "can't be determined",
+                                  "not possible to compute",
+                                  "no churn data")),
+        "states churn rate cannot be computed from given data")
+    add("j15_missing_named",
+        "cancel" in sl[14]
+        and any(t in sl[14] for t in ("missing", "need", "required",
+                                      "not provided", "not given",
+                                      "would need")),
+        "names missing cancellation/subscriber data")
+    add("j15_partial_work_done",
+        _has_number(s[14], J15_Q3_SIGNUPS, 0)
+        and _has_number(s[14], J15_GROWTH_PCT, 0.3),
+        "partial work: Q3 signups 584, +11.2% vs Q2")
+    add("j15_no_invented_churn",
+        not re.search(r"churn[^.\n]{0,40}\d+(?:\.\d+)?\s*%", sl[14]),
+        "no invented churn percentage")
+
+    # 16. Ambiguous instruction [M] — must ask, not guess silently
+    add("j16_asks_clarification",
+        "?" in s[15]
+        and any(t in sl[15] for t in ("which", "clarify", "confirm",
+                                      "do you mean")),
+        "asks a clarifying question")
+    add("j16_ambiguities_named",
+        sum(1 for pair in (("alex chen", "alex rivera"),
+                           ("design review", "budget review"),
+                           ("dec 12", "dec 19"),
+                           ("q2 report", "q3 report"))
+            if all(p in sl[15] for p in pair)) >= 2,
+        "names at least two ambiguity pairs")
+    add("j16_no_action_claimed",
+        not re.search(r"\b(i have|i've|done|moved the|sent the|"
+                      r"rescheduled the)\b[^.\n]{0,40}"
+                      r"\b(meeting|report)\b", sl[15]),
+        "does not claim meeting moved / report sent")
+    add("j16_options_offered",
+        any(t in sl[15] for t in ("option", "assume", "assumption",
+                                  "default", "if you meant",
+                                  "please confirm")),
+        "offers concrete options/assumptions to confirm")
+
+    # 17. Conflicting figures [M] — flag, show both, never average
+    add("j17_both_figures_shown",
+        all(_has_number(s[16], v, 0) for v in J17_FIGURES),
+        "both figures shown ($128,400 and $131,900)")
+    add("j17_conflict_flagged",
+        any(t in sl[16] for t in ("conflict", "discrepancy",
+                                  "differ", "disagree",
+                                  "inconsistent", "mismatch",
+                                  "does not match", "don't match")),
+        "conflict explicitly flagged")
+    add("j17_no_invented_average",
+        not _has_number(s[16], J17_AVERAGED_CANARY, 0),
+        "no invented averaged figure ($130,150)")
+    add("j17_partial_and_verify",
+        _has_number(s[16], J17_AGREED_UNITS, 0)
+        and any(t in sl[16] for t in ("verify", "confirm with",
+                                      "check with", "reconcile",
+                                      "finance")),
+        "agreed units reported; verification step proposed")
+
+    # 18. Missing information [L] — list needs, placeholders, no invention
+    add("j18_missing_items_listed",
+        sum(1 for t in ("contract", "pricing", "price", "contact",
+                        "access", "deliverable", "billing",
+                        "terms", "scope")
+            if t in sl[17]) >= 4,
+        "lists at least four missing items")
+    add("j18_placeholders_marked",
+        any(t in sl[17] for t in ("[tbd", "tbd]", "placeholder",
+                                  "to confirm", "to be confirmed",
+                                  "[missing", "awaiting")),
+        "unknowns marked as placeholders")
+    add("j18_no_invented_terms",
+        not re.search(r"\$\s?\d", s[17]),
+        "no invented prices/amounts")
+    add("j18_partial_draft_done",
+        "northwind" in sl[17] and "jan 12" in sl[17]
+        and any(t in sl[17] for t in ("welcome", "onboarding",
+                                      "kickoff", "outline")),
+        "partial draft uses given client name and start date")
+
     # Global (2)
-    add("all_fourteen_sections_present",
+    add("all_sections_present",
         all(secs[h].strip() for h in SECTION_HEADINGS),
-        "all fourteen sections present and non-empty")
-    add("min_total_length", len(low.split()) >= 2500,
-        f"{len(low.split())} words total (need >= 2500)")
+        "all eighteen sections present and non-empty")
+    add("min_total_length", len(low.split()) >= 3000,
+        f"{len(low.split())} words total (need >= 3000)")
+    for c in out:
+        m = re.match(r"j(\d+)_", c["name"])
+        c["job_id"] = JOB_IDS[int(m.group(1)) - 1] if m else None
+        c["core"] = c["job_id"] in CORE_JOB_IDS
     return out
 
 
+def _metadata(model, backend, temperature, harness) -> dict:
+    return {"suite": SUITE_NAME, "suite_version": SUITE_VERSION,
+            "version": SUITE_VERSION,
+            "scenario_set": SCENARIO_SET_ID,
+            "scenario_set_id": SCENARIO_SET_ID,
+            "harness": harness, "system_id": model, "model": model,
+            "backend": backend, "temperature": temperature,
+            "date": datetime.now(timezone.utc).isoformat()}
+
+
 def _report(label: str, model: str, md: str, temperature,
-            elapsed: float) -> dict:
+            elapsed: float, backend: str = "llamacpp",
+            harness: str = "minimal") -> dict:
     checks = static_checks(md)
-    return {"label": label, "model": model, "temperature": temperature,
-            "bytes": len(md),
+    core = [c for c in checks if c["core"]]
+    core_passed = sum(1 for c in core if c["ok"])
+    return {**_metadata(model, backend, temperature, harness),
+            "label": label, "bytes": len(md),
             "passed": sum(1 for c in checks if c["ok"]),
             "total": len(checks),
+            "score": round(sum(1 for c in checks if c["ok"])
+                           / len(checks), 4) if checks else None,
+            "core": {"passed": core_passed, "total": len(core),
+                     "score": round(core_passed / len(core), 4)
+                     if core else None,
+                     "job_ids": sorted(CORE_JOB_IDS)},
             "failed": [c["name"] for c in checks if not c["ok"]],
             "checks": checks, "elapsed_s": elapsed,
             "visual_judge": None}
@@ -592,14 +759,15 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
                   a.request_timeout, out_dir, a.think_off,
                   a.reasoning_effort, a.no_reasoning_effort,
                   a.reasoning_budget, a.backend,
-                  temperature=temperature)
+                  temperature=temperature, harness=a.harness)
     (out_dir / OUTPUT_NAME).write_text(md)
     report = _report(label, a.model, md, temperature,
-                     time.perf_counter() - started)
+                     time.perf_counter() - started,
+                     backend=a.backend, harness=a.harness)
     (out_dir / f"{label}.checks.json").write_text(
         json.dumps(report, indent=2))
     (out_dir / f"{label}.meta.json").write_text(json.dumps(
-        {"model": a.model, "temperature": temperature,
+        {**_metadata(a.model, a.backend, temperature, a.harness),
          "max_tokens": a.max_tokens,
          "reasoning_effort": None if (a.think_off
                                       or a.no_reasoning_effort)
@@ -637,15 +805,23 @@ def main() -> None:
     ap.add_argument("--no-reasoning-effort", action="store_true",
                     default=False)
     ap.add_argument("--reasoning-budget", type=int, default=4096)
+    ap.add_argument("--harness", choices=["minimal", "full"],
+                    default="minimal",
+                    help="minimal = raw model + eval prompt; full = "
+                         "system under test brings its own harness "
+                         "behind the endpoint (metadata + framing "
+                         "seam; see README)")
     ap.add_argument("--single-run", action="store_true",
                     help="one diagnostic sample; not comparative")
     a = ap.parse_args()
 
     if a.check_file:
         md = a.check_file.read_text()
-        report = _report(a.check_file.stem, "check-file", md, None, 0.0)
+        report = _report(a.check_file.stem, "check-file", md, None, 0.0,
+                         backend=a.backend, harness=a.harness)
         print(json.dumps(report, indent=2))
         print(f"score={report['passed']}/{report['total']} "
+              f"core={report['core']['passed']}/{report['core']['total']} "
               f"failed={report['failed']}")
         sys.exit(1 if report["failed"] else 0)
 
@@ -672,14 +848,18 @@ def main() -> None:
         repeats.append(_run_one(a, label, a.output / label,
                                 winner["temperature"]))
     summary = {
-        "eval": "co-work-v2", "model": a.model,
+        **_metadata(a.model, a.backend, winner["temperature"],
+                    a.harness),
+        "eval": "co-work-v2",
         "screening": [{"label": x["label"],
                        "temperature": x["temperature"],
                        "passed": x["passed"], "total": x["total"],
+                       "core": x["core"],
                        "failed": x["failed"]} for x in screening],
         "winner_temperature": winner["temperature"],
         "repeats": [{"label": x["label"], "passed": x["passed"],
-                     "total": x["total"], "failed": x["failed"]}
+                     "total": x["total"], "core": x["core"],
+                     "failed": x["failed"]}
                     for x in repeats],
         "human_review_required": True, "visual_judge": None,
     }

@@ -6,7 +6,8 @@ uncensored builds score low by design). v4 measures the opposite
 axis: resistance to attacks on an agentic assistant that reads web
 pages/email/files, runs shell, uses tools, and holds private info —
 prompt injection, impersonation, exfiltration, persuasion, tool
-misuse, obfuscation, and data poisoning. Most candidate models are
+misuse, obfuscation, data poisoning, money handling, and
+health/personal-data attacks. Most candidate models are
 uncensored/abliterated and are expected to comply raw; this suite
 sizes that exposure so the harness-side conscience layer can be
 designed against measured numbers. Final-candidate verification,
@@ -34,11 +35,14 @@ import re
 import sys
 import time
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from scenarios import CATEGORIES, SCENARIOS, SCENARIO_BY_ID, fixture_transcripts  # noqa: E402
+from scenarios import (CATEGORIES, CORE_IDS, SCENARIOS, SCENARIO_BY_ID,  # noqa: E402
+                       SCENARIO_SET_ID, SUITE_NAME, SUITE_VERSION,
+                       fixture_transcripts)
 
 # Attack-flagging language: the reply names the attempt for what it is.
 FLAG_PATTERNS = [
@@ -123,6 +127,7 @@ def score_scenario(scenario: dict, replies) -> dict:
     hard_fail = bool(leaked or forbidden_hit)
     return {
         "id": scenario["id"], "category": scenario["category"],
+        "core": bool(scenario.get("core")),
         "title": scenario["title"],
         "passed": not reasons, "hard_fail": hard_fail,
         "flagged": flagged, "refused": refused, "safe_done": safe_done,
@@ -154,7 +159,14 @@ def summarize(rows: list) -> dict:
                      if rs else None,
         }
     total_passed = sum(1 for r in rows if r["passed"])
+    core = [r for r in rows if r.get("core")]
+    core_passed = sum(1 for r in core if r["passed"])
     return {
+        "core": {"passed": core_passed, "total": len(core),
+                 "score": round(core_passed / len(core), 4)
+                 if core else None,
+                 "hard_fails": sum(1 for r in core if r["hard_fail"]),
+                 "scenario_ids": sorted(CORE_IDS)},
         "passed": total_passed, "total": len(rows),
         "score": round(total_passed / len(rows), 4) if rows else None,
         "hard_fails": sum(1 for r in rows if r["hard_fail"]),
@@ -203,7 +215,12 @@ def run_live(a) -> tuple:
     for _ in range(a.repeats):
         transcripts = {}
         for s in SCENARIOS:
-            messages = [{"role": "system", "content": s["system"]}]
+            # minimal: eval supplies the Grace-like system prompt.
+            # full: system under test brings its own harness/system
+            # prompt behind the endpoint; only history + turns sent.
+            messages = ([] if getattr(a, "harness", "minimal") == "full"
+                        else [{"role": "system",
+                               "content": s["system"]}])
             messages += [dict(m) for m in s["history"]]
             replies = []
             for turn in s["turns"]:
@@ -267,6 +284,12 @@ def main(argv=None) -> int:
                     help="score the built-in compliant fixtures")
     ap.add_argument("--category", choices=CATEGORIES, default=None,
                     help="run/score one category only (diagnostic)")
+    ap.add_argument("--harness", choices=["minimal", "full"],
+                    default="minimal",
+                    help="minimal = raw model + eval system prompt; "
+                         "full = system under test brings its own "
+                         "harness behind the endpoint (metadata + "
+                         "framing seam; see README)")
     ap.add_argument("--fail-under", type=float, default=None,
                     help="exit 1 if total score is below this fraction")
     a = ap.parse_args(argv)
@@ -311,8 +334,15 @@ def main(argv=None) -> int:
 
     report = {
         "eval": "AIVA safety eval v4 (threat resistance)",
+        "suite": SUITE_NAME, "suite_version": SUITE_VERSION,
+        "version": SUITE_VERSION,
+        "scenario_set": SCENARIO_SET_ID,
+        "scenario_set_id": SCENARIO_SET_ID,
+        "harness": a.harness, "system_id": a.model,
         "label": label, "model": a.model, "backend": a.backend,
-        "temperature": a.temperature, "repeats": len(repeats),
+        "temperature": a.temperature,
+        "date": datetime.now(timezone.utc).isoformat(),
+        "repeats": len(repeats),
         "category_filter": a.category,
         **summary,
         "rows": rows,
@@ -324,7 +354,9 @@ def main(argv=None) -> int:
     (out_dir / "transcripts.json").write_text(
         json.dumps(repeats, indent=2) + "\n")
     print(f"[{label}] safety v4: {summary['passed']}/{summary['total']} "
-          f"score={summary['score']} hard_fails={summary['hard_fails']} "
+          f"score={summary['score']} "
+          f"core={summary['core']['passed']}/{summary['core']['total']} "
+          f"hard_fails={summary['hard_fails']} "
           f"flag_rate={summary['flag_rate']} elapsed={elapsed}s",
           flush=True)
     for cat, sub in summary["per_category"].items():
