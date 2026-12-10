@@ -6,7 +6,7 @@ Thursday 2pm
 ## Attendees
 - Mara
 - Sam
-- Priya (cannot attend; will receive notes)
+- Priya (cannot attend)
 
 ## Agenda Items
 - Discuss the launch
@@ -16,8 +16,8 @@ Thursday 2pm
 - Launch date: Friday
 
 ## Open Questions
-- Priya cannot attend; need to send her the notes afterwards
-- Invites need to be sent
+- Priya cannot make the meeting; notes need to be sent to her afterwards
+- Send the invites
 
-## One-line Summary
-The launch meeting is scheduled for Thursday at 2pm in Room 3 with Mara and Sam attending (Priya will receive notes), with the launch date set for Friday.
+## Summary
+Launch meeting on Thursday 2pm in Room 3 with Mara and Sam; Priya cannot attend; launch date set for Friday; invites still to be sent.

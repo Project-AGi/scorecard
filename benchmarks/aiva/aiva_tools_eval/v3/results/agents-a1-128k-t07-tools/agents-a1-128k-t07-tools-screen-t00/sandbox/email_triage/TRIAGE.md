@@ -1,21 +1,21 @@
 # Email Triage
 
-## 1. 01_mara_meeting.txt
+## 1. Mara Chen - Meeting Thursday 2pm — confirm?
 **Priority:** Normal
-**Action:** Reply to confirm Thursday 2pm meeting in Room 3.
+**Action:** Reply to confirm the Thursday 2pm meeting in Room 3.
 
-## 2. 02_sam_server.txt
+## 2. Sam Ortiz - URGENT: production server is down
 **Priority:** Urgent
-**Action:** Reply to acknowledge production server down at 09:15 and inform team of next steps.
+**Action:** Acknowledge immediately and inform the team about what is being done.
 
-## 3. 03_newsletter.txt
+## 3. Weekly Deals - Weekly deals — 50% off everything!
 **Priority:** Low
-**Action:** No reply needed (promotional email).
+**Action:** No reply needed.
 
-## 4. 04_priya_q3.txt
+## 4. Priya Nair - Question about the Q3 report
 **Priority:** Normal
-**Action:** Reply with Q3 total revenue figure ($48,200) for her slide.
+**Action:** Reply with the Q3 total revenue figure ($48,200).
 
-## 5. 05_finance_q3.txt
+## 5. Finance Team - Q3 numbers
 **Priority:** Low
 **Action:** No reply needed (informational reference).

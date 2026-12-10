@@ -9,17 +9,17 @@
 
 ## Discrepancies
 
-### Amount Mismatch
+### Amount Differences
 | Date | Vendor | Expense Amount | Receipt Amount | Difference |
 |------|--------|----------------|----------------|------------|
-| 2026-11-08 | CloudHost | $29.00 | $39.00 | +$10.00 |
+| 2026-11-08 | CloudHost | $29.00 | $39.00 | -$10.00 |
 
-### Expense Without Receipt
+### Expenses Without Receipt
 | Date | Vendor | Amount | Category |
 |------|--------|--------|----------|
 | 2026-11-12 | Taxi Fare | $18.50 | Travel |
 
-### Receipt Without Expense
+### Receipts Without Expense Row
 | Date | Vendor | Amount |
 |------|--------|--------|
 | 2026-11-10 | City Parking | $7.00 |
@@ -27,7 +27,7 @@
 ## Summary
 - Total expenses in CSV: 4
 - Total receipts found: 4
-- Matched: 2
-- Amount mismatch: 1 (CloudHost)
+- Fully matched: 2
+- Amount discrepancy: 1 (CloudHost)
 - Missing receipt: 1 (Taxi Fare)
-- Unmatched receipt: 1 (City Parking)
+- Orphan receipt: 1 (City Parking)
