@@ -36,6 +36,56 @@ own work, and hand it over cleanly.
   workspace, no network (`--net none`), no host home, no credentials.
   The harness does all git/GitHub work from outside the sandbox.
 
+## Context and loop guards
+
+The harness is the client, not the model's memory. Three failure modes
+are handled outside the prompt so a run reports a real result instead of
+a transport error:
+
+- **Repeat loops.** At temperature 0 a model can emit the same tool call
+  forever. After 3 identical consecutive turns the harness injects a
+  corrective user turn; after 6 it stops the run with
+  `repetition loop (N identical turns)`.
+- **No progress.** If the workspace is unchanged for 10 consecutive turns
+  it nudges the model to write files first; at 50 it stops with
+  `no workspace progress for N turns`.
+- **Context overflow.** Before each request the harness checks the last
+  server-reported prompt size. Near the limit it compacts: older tool
+  output is elided and whole old turns are dropped, keeping the system
+  prompt, the task, and about 15K recent tokens, while leaving room for
+  `max_tokens`. Compactions and nudges are recorded in the report
+  (`compactions`, `nudges`) and in the transcript.
+
+Non-2xx responses keep the server's body (for example
+`prompt is too long: …; raise --ctx`) in `stop_reason` instead of a bare
+`HTTP Error 400`. The prompt also asks the model to create `README.md`
+and the first source file within its first ten tool calls.
+
+## Intent and tools
+
+Free-form stays free-form: the harness does not choose the project or
+impose a phase template. It does make intent visible and gives the model
+research reach.
+
+- **Visible plan.** If no plan/spec file exists by turn 6, the harness
+  asks for one: what and why, a few milestones, and how it will be
+  checked. The model writes the content, not the harness. `--plan-pass`
+  runs one planning-only call first and writes the reply to `PLAN.md`;
+  `--no-plan-first` disables the in-loop ask. The report records `plan`
+  (`present`, `path`, `turn`, `source`).
+- **`web_search`.** A SearXNG-backed tool (`--search-url`, default
+  `http://127.0.0.1:8888`; `--no-search` disables it). It returns
+  title/URL/snippet only, capped and marked untrusted. The sandbox stays
+  `--net none`; the harness makes the request from outside it.
+- **Own tools.** The model can write scripts, tools, or skills into the
+  repo and run them with `run_shell`. Packages or MCP servers that are
+  not installed are out of reach with `--net none`; the prompt tells it
+  to build the smallest local substitute and note the gap in `PLAN.md`.
+
+The task prompt also says to orient with a few commands, create
+`README.md` and a first source file within ten tool calls, and not repeat
+a successful probe.
+
 ## GitHub
 
 PRs land in **Project-AGi/rnd_lab** on a fresh branch

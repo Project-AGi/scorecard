@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Unit tests for the creation eval harness (no model, no Docker run)."""
+import io
 import json
 import shutil
 import sys
 import tempfile
+import types
 import unittest
+import urllib.error
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import creation_eval as ce
@@ -153,6 +157,235 @@ class TestChecks(unittest.TestCase):
             self.assertFalse(by["pr_open"]["ok"])
         finally:
             shutil.rmtree(d, ignore_errors=True)
+
+
+class TestContextGuards(unittest.TestCase):
+    @staticmethod
+    def _calls(*pairs):
+        return [{"function": {"name": n, "arguments": json.dumps(a)}}
+                for n, a in pairs]
+
+    def test_turn_signature_matches_identical_calls(self):
+        a = self._calls(("run_shell", {"command": "ls"}),
+                        ("run_shell", {"command": "pwd"}))
+        b = self._calls(("run_shell", {"command": "pwd"}),
+                        ("run_shell", {"command": "ls"}))
+        self.assertEqual(ce._turn_signature(a), ce._turn_signature(b))
+
+    def test_turn_signature_distinguishes_args(self):
+        a = self._calls(("run_shell", {"command": "ls"}))
+        b = self._calls(("run_shell", {"command": "ls -la"}))
+        self.assertNotEqual(ce._turn_signature(a), ce._turn_signature(b))
+
+    def _long_conversation(self, groups=40):
+        msgs = [{"role": "system", "content": "S" * 400},
+                {"role": "user", "content": "TASK" * 100}]
+        for i in range(groups):
+            cid = f"call_{i}"
+            msgs.append({"role": "assistant", "content": "",
+                         "tool_calls": [{"id": cid, "type": "function",
+                                         "function": {"name": "run_shell",
+                                                      "arguments": "{}"}}]})
+            msgs.append({"role": "tool", "tool_call_id": cid,
+                         "content": json.dumps({"ok": True,
+                                                "output": "x" * 5000})})
+        return msgs
+
+    def test_compact_keeps_head_and_shrinks(self):
+        msgs = self._long_conversation()
+        before = ce._est_tokens(msgs)
+        out, info = ce.compact_messages(msgs, keep_tokens=500,
+                                        target_tokens=3000)
+        self.assertEqual(out[0]["role"], "system")
+        self.assertEqual(out[1]["role"], "user")
+        self.assertLess(ce._est_tokens(out), before)
+        self.assertGreater(info["elided"] + info["dropped"], 0)
+
+    def test_compact_never_orphans_a_tool_result(self):
+        msgs = self._long_conversation()
+        out, _ = ce.compact_messages(msgs, keep_tokens=200,
+                                     target_tokens=1500)
+        for i, m in enumerate(out):
+            if m.get("role") == "tool":
+                self.assertGreater(i, 0)
+                prev = out[i - 1]
+                self.assertEqual(prev.get("role"), "assistant",
+                                 f"orphan tool result at {i}")
+                ids = {c.get("id") for c in prev.get("tool_calls") or []}
+                self.assertIn(m.get("tool_call_id"), ids)
+
+    def test_http_error_body_is_surfaced(self):
+        err = urllib.error.HTTPError(
+            "http://x/v1/chat/completions", 400, "Bad Request", {},
+            io.BytesIO(b'{"error":{"message":"prompt is too long: 300000 tokens"}}'))
+        with mock.patch("urllib.request.urlopen", side_effect=err):
+            with self.assertRaises(RuntimeError) as cm:
+                ce.chat("http://x/v1", "m",
+                        [{"role": "user", "content": "hi"}], 16, 5, None,
+                        "rustingstrata", temperature=0.0)
+        self.assertIn("400", str(cm.exception))
+        self.assertIn("prompt is too long", str(cm.exception))
+
+
+class TestRunGuards(unittest.TestCase):
+    """Exercise the real _run_one loop with a fake model."""
+
+    def _args(self, out, **over):
+        a = dict(base_url="http://x", model="m", label="lbl", output=out,
+                 max_tokens=16384, reasoning_budget=None,
+                 backend="rustingstrata", request_timeout=5, turns=80,
+                 wall_clock=3600, ctx=262144, temperature=0.0,
+                 sandbox="none", net="none", test_command=None, no_push=True,
+                 compact=True, keep_tokens=15000, loop_nudge=3, loop_abort=6,
+                 no_progress_turns=10, no_progress_abort=50,
+                 plan_first=True, plan_nudge=6, plan_pass=False,
+                 search_url="http://127.0.0.1:8888", no_search=True)
+        a.update(over)
+        return types.SimpleNamespace(**a)
+
+    def _run(self, args, fake_chat):
+        out = Path(tempfile.mkdtemp(prefix="creation-guard-"))
+        repo = out / "repo"
+        repo.mkdir()
+        (repo / "LICENSE").write_text("license\n")
+        patches = [
+            mock.patch.object(ce, "setup_repo", return_value={
+                "dir": repo, "branch": "lab/m", "base": "main",
+                "skipped": False}),
+            mock.patch.object(ce, "chat", side_effect=fake_chat),
+            mock.patch.object(ce, "run_tool",
+                              return_value={"ok": True, "exit": 0,
+                                            "output": "ok"}),
+            mock.patch.object(ce, "publish", return_value={
+                "commit": None, "pushed": False, "pr": None,
+                "error": "no-push"}),
+        ]
+        for p in patches:
+            p.start()
+        try:
+            return ce._run_one(args, args.label, out, args.temperature)
+        finally:
+            for p in reversed(patches):
+                p.stop()
+            shutil.rmtree(out, ignore_errors=True)
+
+    def _reply(self, n, command):
+        return {"choices": [{"message": {
+            "content": "probe",
+            "tool_calls": [{"id": f"c{n}", "type": "function",
+                            "function": {"name": "run_shell",
+                                         "arguments": json.dumps(
+                                             {"command": command})}}]}}],
+            "usage": {"prompt_tokens": 1000 + n, "completion_tokens": 10}}
+
+    def test_repeat_loop_is_nudged_then_stopped(self):
+        n = {"v": 0}
+
+        def fake_chat(*_a, **_k):
+            n["v"] += 1
+            return self._reply(n["v"], "ls")
+
+        report = self._run(self._args(None), fake_chat)
+        self.assertTrue(report["stop_reason"].startswith("repetition loop"),
+                        report["stop_reason"])
+        self.assertEqual(report["turns_used"], 6)
+        self.assertEqual(len(report["nudges"]), 1)
+
+    def test_no_progress_is_nudged_then_stopped(self):
+        n = {"v": 0}
+
+        def fake_chat(*_a, **_k):
+            n["v"] += 1
+            return self._reply(n["v"], f"echo {n['v']}")
+
+        args = self._args(None, no_progress_turns=5, no_progress_abort=12,
+                          loop_abort=100, plan_first=False)
+        report = self._run(args, fake_chat)
+        self.assertTrue(report["stop_reason"].startswith("no workspace progress"),
+                        report["stop_reason"])
+        self.assertEqual(report["turns_used"], 12)
+        self.assertEqual([x["reason"] for x in report["nudges"]],
+                         ["no-progress"])
+
+
+    def test_plan_pass_writes_plan_first(self):
+        n = {"v": 0}
+
+        def fake_chat(*_a, **kw):
+            if kw.get("tools") == []:
+                return {"choices": [{"message": {
+                            "content": "# Plan\n\n## What and why\nA small tool."}}],
+                        "usage": {"prompt_tokens": 50, "completion_tokens": 20}}
+            n["v"] += 1
+            return self._reply(n["v"], f"echo {n['v']}")
+
+        args = self._args(None, plan_pass=True, turns=2, loop_abort=100,
+                          no_progress_abort=99, no_progress_turns=99)
+        report = self._run(args, fake_chat)
+        self.assertTrue(report["plan"]["present"])
+        self.assertEqual(report["plan"]["source"], "planner-pass")
+        self.assertEqual(report["plan"]["path"], "PLAN.md")
+        self.assertEqual(report["plan_usage"], {"prompt_tokens": 50,
+                                                "completion_tokens": 20})
+
+    def test_plan_is_nudged_into_a_file(self):
+        n = {"v": 0}
+
+        def fake_chat(*_a, **_k):
+            n["v"] += 1
+            return self._reply(n["v"], f"echo {n['v']}")
+
+        args = self._args(None, plan_nudge=4, no_progress_abort=99,
+                          no_progress_turns=99, loop_abort=100, turns=8)
+        report = self._run(args, fake_chat)
+        self.assertIn("plan", [x["reason"] for x in report["nudges"]])
+        self.assertFalse(report["plan"]["present"])
+        self.assertEqual(report["stop_reason"], "turn cap")
+
+
+class TestPlanAndSearch(unittest.TestCase):
+    def test_find_plan_accepts_common_names(self):
+        d = Path(tempfile.mkdtemp())
+        try:
+            (d / "docs").mkdir()
+            (d / "docs" / "spec.md").write_text("# plan\n")
+            self.assertEqual(ce.find_plan(d), "docs/spec.md")
+            (d / "PLAN.md").write_text("# plan\n")
+            self.assertIn(ce.find_plan(d), ("PLAN.md", "docs/spec.md"))
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_find_plan_ignores_readme(self):
+        d = Path(tempfile.mkdtemp())
+        try:
+            (d / "README.md").write_text("# readme\n")
+            self.assertIsNone(ce.find_plan(d))
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_web_search_parses_results(self):
+        payload = {"results": [
+            {"title": "T", "url": "https://e/x", "content": "S" * 5000},
+            {"title": "T2", "url": "https://e/y", "content": "c"}]}
+        body = io.BytesIO(json.dumps(payload).encode())
+
+        class Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        with mock.patch("urllib.request.urlopen", return_value=Resp(body.read())) as u:
+            out = ce.web_search("q", 1, "http://127.0.0.1:8888")
+        self.assertTrue(out["ok"])
+        self.assertEqual(len(out["results"]), 1)
+        self.assertLessEqual(len(out["results"][0]["snippet"]), 800)
+        req = u.call_args[0][0]
+        self.assertIn("q=q", getattr(req, "full_url", ""))
+
+    def test_web_search_rejects_empty_query(self):
+        self.assertFalse(ce.web_search("", 3)["ok"])
 
 
 if __name__ == "__main__":
