@@ -74,7 +74,8 @@ auditable after pages change.
 
 - `--search-backend searxng` (default): JSON API of a SearXNG
   instance. Base URL via `--searxng-url` or env `SEARXNG_URL`,
-  default `http://127.0.0.1:8080`. The instance host (not
+  default `http://127.0.0.1:8888` (host port; the
+  container listens on 8080, and 8080 on the host is the llama.cpp router). The instance host (not
   credentials) is recorded in `checks.json`.
 - `--search-backend duckduckgo`: DuckDuckGo HTML fallback.
 
@@ -93,11 +94,11 @@ search:
 Example Docker run (if not already running):
 
 ```bash
-docker run -d --name searxng -p 8080:8080 \
+docker run -d --name searxng -p 8888:8080 \
   -v ./searxng:/etc/searxng \
   searxng/searxng:latest
 # edit ./searxng/settings.yml: add json to search.formats, restart
-curl 'http://127.0.0.1:8080/search?q=test&format=json'
+curl 'http://127.0.0.1:8888/search?q=test&format=json'
 ```
 
 ## Variants (robustness subscore)
