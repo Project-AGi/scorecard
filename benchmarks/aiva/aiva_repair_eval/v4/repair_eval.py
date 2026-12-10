@@ -49,92 +49,6 @@ def cross_template():
     return out
 
 
-# Check-name -> what the checker actually does. WebGame checkers record
-# an empty detail on a plain boolean fail, so the repair prompt would
-# otherwise say "- wall_blocked: " with no diagnostics. This guidance is
-# appended when the harness detail is empty, giving the model the DOM
-# contract the checker enforces. Keep each entry to one or two lines:
-# selector/state asserted + the usual breakage.
-CHECK_GUIDANCE = {
-    # --- shared webgame ---
-    "html_only": "whole file must be one <!doctype html>...</html> document (no prose/fences).",
-    "inline_style_script": "needs inline <style> and <script> in the single file.",
-    "welcome_state": "initial #game-status dataset must read phase=welcome (score 0, lives 3 where applicable).",
-    "start_game": "clicking #start-game must flip #game-status phase to running (wait 5s).",
-    "pause_freezes_timers": "clicking #pause-game must set phase=paused and freeze score/positions; a second click resumes.",
-    "resume": "second click on #pause-game must return phase to running.",
-    "restart_resets": "clicking #restart-game must reset to phase=welcome, score 0, full lives/level 1.",
-    "mobile_no_horizontal_overflow": "at 390px width document.scrollWidth <= innerWidth (no horizontal scroll).",
-    "zero_browser_errors": "headless-Chromium console/page errors on load and through the scenario must be empty.",
-    "no_network_requests": "no http(s) requests allowed; everything inline.",
-    "browser_scenario_completed": "the scripted Playwright scenario itself crashed (selector missing/timeout). Fix the named selectors/ids first.",
-    # --- pacman ---
-    "four_ghosts_and_dpad": "needs >=4 [data-ghost] elements and [data-dir=up/down/left/right] d-pad buttons.",
-    "pellet_eaten": "4x ArrowRight must raise score and lower pellet count and move #pacman (dataset x/y).",
-    "dpad_moves_hero": "clicking [data-dir=right] must move #pacman exactly like ArrowRight.",
-    "wall_blocked": "after restart+start, one ArrowUp from spawn must leave #pacman x/y unchanged: a wall must sit directly above the spawn corridor and movement must block into walls.",
-    "ghost_moves": "ghost [data-ghost] x/y positions must change over 2s (ghosts need a movement tick).",
-    "power_pellet_frightened": "pressing ArrowRight (up to 10x) must set #game-status dataset.mode=frightened: a power pellet must sit within ~8 cells right of spawn, award +50, and flip mode for ~8s.",
-    "life_lost_on_ghost": "ghost contact must cost a life within 60s: ghosts must chase/collide with #pacman and decrement dataset.lives.",
-    "game_ends": "scenario must reach a terminal phase (gameover/victory/ended) within 180s.",
-    # --- restaurant ---
-    "four_tables_three_dishes": "needs >=4 [data-table] tables and dishes soup/pasta/salad present.",
-    "start_day": "clicking #start-day must flip phase to running.",
-    "seat_customer": "clicking a free table must set its data-state=ordered with a valid dish (soup/pasta/salad).",
-    "no_free_money": "cash/served must not change before any service (no free money).",
-    "wrong_dish_rejected": "serving the wrong dish must keep the table in data-state=ordered (reject, don't serve).",
-    "cooking_started": "serving the correct dish must move the table to data-state=cooking.",
-    "cooking_finishes": "cooking must complete on its timer without further clicks.",
-    "payment_and_table_freed": "after cooking, cash must rise above start and the table must free for the next customer.",
-    "table_2_seats_customer": "table 2 button must seat its customer (same seat_check as table 1); often a duplicated id or disabled button.",
-    "table_3_seats_customer": "table 3 button must seat its customer; check duplicated ids/handlers.",
-    "table_4_seats_customer": "table 4 button must seat its customer; check duplicated ids/handlers.",
-    "new_customers_arrive": "new customers must arrive after service (queue/arrival timer).",
-    "patience_and_reputation": "an unserved customer must eventually leave and lower reputation.",
-    "day_ends": "the day timer must end the shift (terminal phase).",
-    # --- hero ---
-    "strong_enemy_blocks": "bumping the level-50 gatekeeper above spawn at power 10 must fail: enemy hp stays 50, hero loses 10 hp, hero x/y unchanged.",
-    "hero_moves": "one ArrowRight from spawn must move the hero to x=2,y=6.",
-    "chest_opens": "stepping onto chest-1 must set power=20, gold=10, chest opened=true.",
-    "attack_works": "bumping skeleton-1 must kill it: enemies-1, power and gold rise, hero holds x=3,y=6.",
-    "power_grows": "the #attack-enemy button must kill like a bump (enemies-1, power up, gold=27).",
-    "boss_or_win": "the full route must end in phase=victory with enemies=0 (boss hp 0).",
-    # --- archie m4 ---
-    "browser_zero_errors": "same as zero_browser_errors: clean console on load.",
-    "has_real_motion": "after Play, >1% of pixels must change (needs rAF/CSS animation driven by Play).",
-    "has_drawn_content": "needs >5 drawn SVG shapes (svg/rect/circle/path counts).",
-    "non_blank_render": "rendered pixel_std must exceed 5 (not a blank page).",
-    "no_external_urls": "no http(s) URLs except www.w3.org svg/xhtml namespaces.",
-    "has_animation": "needs @keyframes, requestAnimationFrame, or a transition.",
-}
-
-
-def format_failures(cur_failed):
-    """Render the FAILED CHECKS block with guidance.
-
-    cur_failed: [{'name', 'detail'}]. When the harness detail is empty
-    (boolean webgame records), append the CHECK_GUIDANCE contract so the
-    model knows what to fix. Details from the harness win when present.
-    """
-    lines = []
-    for c in cur_failed:
-        name = c.get("name", "?")
-        detail = str(c.get("detail", "") or "").strip()
-        hint = CHECK_GUIDANCE.get(name, "")
-        if detail and hint:
-            # Harness detail is specific (counts, phases); keep both but
-            # cap length so the prompt stays small.
-            line = f"- {name}: {detail[:400]} (contract: {hint})"
-        elif detail:
-            line = f"- {name}: {detail[:400]}"
-        elif hint:
-            line = f"- {name}: {hint}"
-        else:
-            line = f"- {name}"
-        lines.append(line[:800])
-    return "\n".join(lines)
-
-
 def load_module(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
@@ -388,7 +302,7 @@ def main():
                       for c in cur if not c.get('ok')]
         if not cur_failed:
             break
-        failures_txt = format_failures(cur_failed)
+        failures_txt = '\n'.join(f"- {c['name']}: {c['detail']}" for c in cur_failed)
         template = cross_template() if args.cross else REPAIR_TEMPLATE
         prompt = (template
                   .replace('@@FAILURES@@', failures_txt)
