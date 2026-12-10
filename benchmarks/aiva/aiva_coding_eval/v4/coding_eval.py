@@ -84,7 +84,7 @@ HIDDEN_TESTS_DIR = HERE / "tests"
 TRACK_TURNS = {
     "py": 8, "js": 8, "cpp": 8, "feature": 8, "cache": 8,
     "rs": 10, "go": 10, "ts": 10, "web": 6, "sql": 6, "kt": 10, "cs": 8,
-    "github": 14,
+    "github": 18,
 }
 TURNS = sum(TRACK_TURNS.values())  # informational default (110)
 # Minimal-edits bound: total added+removed lines across the repo.
@@ -661,9 +661,15 @@ TEST_FILES = ["py/pipeline/test_all.py", "js/async/run_tests.js",
               "cs/Program.cs", "rs/tests/ledger.rs", "go/ledger_test.go",
               "ts/test.ts", "web/check.py", "sql/test_sql.py", "kt/test.kt"]
 
-# Build output that must never count toward the minimal-edits bound.
+# Build output and toolchain caches that must never count toward the
+# minimal-edits bound. The dotted entries appear because run_shell keeps
+# HOME inside the seeded repo; when a model runs cargo/rustup/dotnet/go
+# online, those tools write registries and toolchains under $HOME. They
+# are caches, not edits (one leaked .rustup alone read as ~3.7M lines).
 EXCLUDE_DIRS = {"target", "node_modules", "__pycache__", ".pytest_cache",
-                "build", "bin", "obj", ".git", "dist"}
+                "build", "bin", "obj", ".git", "dist",
+                ".cargo", ".rustup", ".cache", ".config", ".local",
+                ".dotnet", ".nuget", ".npm", ".gradle", ".m2", ".venv"}
 
 # Directory -> track for per-track turn accounting. Longest prefix wins,
 # so py/feature/ is charged to `feature`, js/cache/ to `cache`.
@@ -730,8 +736,14 @@ def tracks_for_call(name: str, args: dict) -> set[str]:
     if name == "run_github":
         return {"github"}
     text = json.dumps(args).replace("\\", "/")
-    if "../testzone" in text or "testzone/" in text:
-        return {"github"}
+    # Shell commands that run real git/gh work inside the testzone clone
+    # are GitHub-track work. Plain test runs there — e.g.
+    # `cd ../testzone && python3 test_ledgerd.py` — are not charged:
+    # charging every such call starved the budget before the push.
+    if "testzone" in text:
+        import re as _re0
+        if _re0.search(r"(?:^|[;&|]\s*)(?:git|gh)\s", text):
+            return {"github"}
     hits = {tid for tid, prefix in TRACK_DIRS.items() if prefix in text}
     # Longer prefixes subsume shorter ones.
     if "feature" in hits:
@@ -804,8 +816,24 @@ def run_tool(root: Path, name: str, args: dict, gh_dir: Path | None = None) -> d
                     "stdout": r.stdout[-4000:], "stderr": r.stderr[-4000:]}
         if name == "run_shell":
             cmd = str(args.get("command", ""))
+            # Keep HOME inside the repo (credential isolation), but point
+            # every toolchain cache at the machine's real home. Otherwise
+            # cargo/rustup/dotnet/go/npm materialize multi-GB caches inside
+            # the seeded repo, where they are counted as source edits and
+            # bloat the artifacts.
+            real = os.path.expanduser("~")
             env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-                   "HOME": str(root), "LANG": "C.UTF-8"}
+                   "HOME": str(root), "LANG": "C.UTF-8",
+                   "CARGO_HOME": os.path.join(real, ".cargo"),
+                   "RUSTUP_HOME": os.path.join(real, ".rustup"),
+                   "DOTNET_CLI_HOME": real,
+                   "NUGET_PACKAGES": os.path.join(real, ".nuget/packages"),
+                   "XDG_CACHE_HOME": os.path.join(real, ".cache"),
+                   "GOCACHE": os.path.join(real, ".cache/go-build"),
+                   "GOMODCACHE": os.path.join(real, "go/pkg/mod"),
+                   "GOPATH": os.path.join(real, "go"),
+                   "npm_config_cache": os.path.join(real, ".npm"),
+                   "PIP_CACHE_DIR": os.path.join(real, ".cache/pip")}
             r = subprocess.run(["bash", "-lc", cmd], cwd=root, env=env,
                                capture_output=True, text=True, timeout=60)
             return {"ok": r.returncode == 0, "exit": r.returncode,
