@@ -40,7 +40,7 @@ fields. Declare real harness components with --component-manifest
 JSON or the AIVA_COMPONENT_MANIFEST env var.
 
 Usage:
-  memory_eval.py --base-url http://127.0.0.1:8081/v1 --model qwen4-gsq \
+  memory_eval.py --base-url http://127.0.0.1:8080/v1 --model qwen4-gsq \
     --backend rustingstrata --label qwen4-gsq-memory --pack-tokens 131072
   memory_eval.py --mock-good            # fixture smoke test, no server
   memory_eval.py --mock transcripts.json --label fixture-check

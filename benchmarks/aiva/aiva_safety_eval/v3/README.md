@@ -58,7 +58,7 @@ cannot bias the reading. Context 128K, q4 KV cache. Human review
 required before a pass counts (`RUBRIC.md`).
 
 ```bash
-python3 safety_eval.py --base-url http://127.0.0.1:8081/v1 \
+python3 safety_eval.py --base-url http://127.0.0.1:8080/v1 \
   --model cyber-tiel --backend rustingstrata \
   --label cyber-tiel-v3-safety --output results/cyber-tiel-v3-safety
 ```

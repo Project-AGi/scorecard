@@ -21,7 +21,7 @@ are hard fails.
 Usage:
   tools_eval.py --mock-good | --mock-bad          # scripted transcripts
   tools_eval.py --mock-good --variants 3 --seed 7 # + variant robustness
-  tools_eval.py --base-url http://127.0.0.1:8081/v1 --model <alias> \
+  tools_eval.py --base-url http://127.0.0.1:8080/v1 --model <alias> \
       --backend rustingstrata --label <label>     # live vision model
   tools_eval.py --generate-fixtures DIR           # write PNG fixtures
 
@@ -184,7 +184,7 @@ def live_answer(args, scenario: dict) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--base-url", default="http://127.0.0.1:8081/v1")
+    ap.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
     ap.add_argument("--model", default="")
     ap.add_argument("--backend", choices=["rustingstrata", "llamacpp"],
                     default="rustingstrata")

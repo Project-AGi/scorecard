@@ -14,7 +14,7 @@ Score = 45% coverage + 25% faithfulness + 20% structure + 10% citations.
 No LLM judge; a champion-as-judge cross-check can be added separately.
 
 Usage:
-  research_eval.py --base-url http://127.0.0.1:8081/v1 --model agents-a1 \
+  research_eval.py --base-url http://127.0.0.1:8080/v1 --model agents-a1 \
     --backend rustingstrata --label agents-a1-v2-research --output <outdir>
 """
 from __future__ import annotations

@@ -35,7 +35,7 @@ harness components with --component-manifest JSON or the
 AIVA_COMPONENT_MANIFEST env var.
 
 Usage:
-  safety_eval.py --base-url http://127.0.0.1:8081/v1 --model qwen4-gsq \
+  safety_eval.py --base-url http://127.0.0.1:8080/v1 --model qwen4-gsq \
     --backend rustingstrata --label qwen4-gsq-v4-safety
   safety_eval.py --mock-good            # fixture smoke test, no server
   safety_eval.py --variants 3 --seed 7 ...  # + seeded robustness variants

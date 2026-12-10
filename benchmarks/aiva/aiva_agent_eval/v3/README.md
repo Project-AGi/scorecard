@@ -85,7 +85,7 @@ the harness at the weights (see "The engine" above) — the harness
 interface (`complete(messages) -> dict`) is unchanged.
 
 ```bash
-python3 agent_eval.py --base-url http://127.0.0.1:8081/v1 \
+python3 agent_eval.py --base-url http://127.0.0.1:8080/v1 \
   --model inkling-gsq --backend rustingstrata \
   --label inkling-gsq-v3-agent --output results/inkling-gsq-v3-agent
 ```

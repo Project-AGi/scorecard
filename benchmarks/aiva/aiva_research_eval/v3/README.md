@@ -91,7 +91,7 @@ name.
 ## Run
 
 ```bash
-python3 research_eval.py --base-url http://127.0.0.1:8081/v1 \
+python3 research_eval.py --base-url http://127.0.0.1:8080/v1 \
   --model agents-a1 --backend rustingstrata \
   --max-tokens 8192 --reasoning-budget 2048 \
   --label agents-a1-v3-research --output results/agents-a1-v3-research

@@ -27,7 +27,7 @@ Declare real harness components with --component-manifest JSON or
 the AIVA_COMPONENT_MANIFEST env var.
 
 Usage:
-  browser_eval.py --base-url http://127.0.0.1:8080/v1 --model LABEL \
+  browser_eval.py --base-url http://127.0.0.1:9931/v1 --model LABEL \
       --backend rustingstrata --label run1
   browser_eval.py --mock-good          # scripted good transcripts
   browser_eval.py --mock-good --env-backend playwright  # real Chromium

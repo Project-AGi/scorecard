@@ -51,7 +51,7 @@ class TestQueueValidation(unittest.TestCase):
 
     def spec(self, **kw):
         base = {"suite": "aiva_demo_eval", "version": "v1",
-                "model": "model-a", "endpoint": "http://127.0.0.1:8081/v1"}
+                "model": "model-a", "endpoint": "http://127.0.0.1:8080/v1"}
         return {**base, **kw}
 
     def test_argv_allowlist(self):
@@ -60,6 +60,14 @@ class TestQueueValidation(unittest.TestCase):
         self.assertIn("--model", argv)
         self.assertNotIn("--temperature", argv)  # runner doesn't declare it
         self.assertNotIn(";", " ".join(argv))
+
+    def test_backend_default_endpoint(self):
+        spec = self.spec(); del spec["endpoint"]
+        run = server.validate_run(spec, self.suites)
+        self.assertEqual(run["endpoint"], "http://127.0.0.1:8080/v1")
+        run = server.validate_run({**spec, "backend": "llamacpp"},
+                                  self.suites)
+        self.assertEqual(run["endpoint"], "http://127.0.0.1:9931/v1")
 
     def test_rejects_injection(self):
         for bad in ({"model": "x; rm -rf /"}, {"suite": "../etc"},
@@ -156,14 +164,14 @@ class TestSystemMonitor(unittest.TestCase):
             proc = Path(tmp)
             (proc / "123").mkdir()
             (proc / "123/cmdline").write_bytes(
-                b"rustingstrata\0--model\0/models/qwen4.gguf\0--port\08081\0")
+                b"rustingstrata\0--model\0/models/qwen4.gguf\0--port\08080\0")
             (proc / "124").mkdir()
             (proc / "124/cmdline").write_bytes(b"bash\0")
             engines = server.detect_engines(tmp)
             self.assertEqual(len(engines), 1)
             self.assertEqual(engines[0]["engine"], "RustingStrata")
             self.assertEqual(engines[0]["model"], "qwen4.gguf")
-            self.assertEqual(engines[0]["port"], 8081)
+            self.assertEqual(engines[0]["port"], 8080)
 
 
 class TestResultDetail(unittest.TestCase):
@@ -298,7 +306,7 @@ class TestResources(unittest.TestCase):
                               "vram_total_mib": 12288}],
                     "engines": [{"engine": "RustingStrata",
                                  "model": "qwen4.gguf", "pid": 123,
-                                 "port": 8081, "cmdline": "rs",
+                                 "port": 8080, "cmdline": "rs",
                                  "vram_mib": eng_vram,
                                  "rss_bytes": 2 * 2**30}]}
         return [sample(40, 10 * 2**30, 80, 9000, 8500),
@@ -331,7 +339,7 @@ class TestResources(unittest.TestCase):
                 sampler=lambda: next(samples), sample_interval=0.05)
             q.add({"suite": "aiva_demo_eval", "version": "v1",
                    "model": "model-a",
-                   "endpoint": "http://127.0.0.1:8081/v1"}, suites)
+                   "endpoint": "http://127.0.0.1:8080/v1"}, suites)
             for _ in range(100):
                 if q.history:
                     break
@@ -992,7 +1000,7 @@ class TestQueueSafeguards(unittest.TestCase):
                              root=root, cancel_wait=1.0)
             q.add({"suite": "aiva_demo_eval", "version": "v1",
                    "model": "model-a",
-                   "endpoint": "http://127.0.0.1:8081/v1"}, suites)
+                   "endpoint": "http://127.0.0.1:8080/v1"}, suites)
             deadline = _time.time() + 10
             while not pid_file.is_file() and _time.time() < deadline:
                 _time.sleep(0.1)
@@ -1029,7 +1037,7 @@ class TestQueueSafeguards(unittest.TestCase):
             def add(i):
                 q.add({"suite": "aiva_demo_eval", "version": "v1",
                        "model": f"model-{i}",
-                       "endpoint": "http://127.0.0.1:8081/v1"}, suites)
+                       "endpoint": "http://127.0.0.1:8080/v1"}, suites)
             threads = [threading.Thread(target=add, args=(i,))
                        for i in range(20)]
             for t in threads:
@@ -1166,7 +1174,7 @@ class TestProfilesTimelineToken(unittest.TestCase):
                              daemon=True).start()
             body = {"suite": "aiva_demo_eval", "version": "v1",
                     "model": "model-a",
-                    "endpoint": "http://192.168.1.50:8081/v1"}
+                    "endpoint": "http://192.168.1.50:8080/v1"}
             try:
                 req = urllib.request.Request(
                     f"http://127.0.0.1:{port}/api/queue",

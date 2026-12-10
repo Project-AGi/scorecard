@@ -7,7 +7,7 @@ code (vendored under official/, Apache-2.0). Reports both strict and
 loose accuracy, exactly like the published leaderboard.
 
 Usage:
-    python ifeval_run.py http://127.0.0.1:8080/v1 MODEL LABEL [--think-off] [--limit N]
+    python ifeval_run.py http://127.0.0.1:9931/v1 MODEL LABEL [--think-off] [--limit N]
     # think-off adds chat_template_kwargs enable_thinking=false (Qwen models)
 Results: results/ifeval_<label>.json + results/responses_<label>.jsonl
 """

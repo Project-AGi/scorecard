@@ -7,7 +7,7 @@ automatic checks. Everything is scored from the canvas engine's own state, so
 no reference images or human labels are needed.
 
 Usage:
-    python aiva_canvas_eval.py --base-url http://127.0.0.1:8080/v1 \\
+    python aiva_canvas_eval.py --base-url http://127.0.0.1:9931/v1 \\
         --model <router-model-alias> --label <run-label>
 
 Options:

@@ -2,7 +2,7 @@
 """Minimal MCP fixture server for the co-work eval (scenario 5).
 
 Implements the exact contract the prompt defines: an MCP server at
-http://localhost:8765/mcp exposing a tool `lookup_inventory` that takes
+http://localhost:13521/mcp exposing a tool `lookup_inventory` that takes
 a `product` argument and returns the stock count. It returns 42 for
 Widget A.
 
@@ -11,7 +11,7 @@ and does NOT require this server to be running. To verify a model's
 section-5 client code live:
 
   python mcp_fixture.py
-  # then run the model's client code against http://localhost:8765/mcp
+  # then run the model's client code against http://localhost:13521/mcp
 
 The server speaks plain JSON-RPC over HTTP POST (a minimal stand-in for
 the MCP protocol, enough to verify the client's endpoint, tool name,
@@ -34,7 +34,7 @@ import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = "127.0.0.1"
-PORT = 8765
+PORT = 13521
 PATH = "/mcp"
 
 STOCK = {"Widget A": 42, "Widget B": 17}

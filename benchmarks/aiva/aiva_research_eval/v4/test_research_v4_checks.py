@@ -124,7 +124,7 @@ class TestFixtureBackend(unittest.TestCase):
 class TestSearxngBackend(unittest.TestCase):
     def test_searxng_json_parsing(self):
         backend = ev.LiveBackend(search_backend="searxng",
-                                 searxng_url="http://127.0.0.1:8080")
+                                 searxng_url="http://127.0.0.1:8888")
         payload = json.dumps({"results": [
             {"url": "https://www.nist.gov/x", "title": "NIST",
              "publishedDate": "2025-01-02T00:00:00"},
@@ -136,7 +136,7 @@ class TestSearxngBackend(unittest.TestCase):
         self.assertEqual(hits[0]["url"], "https://www.nist.gov/x")
         self.assertEqual(hits[0]["date"], "2025-01-02")
         called_url = get.call_args[0][0]
-        self.assertIn("127.0.0.1:8080/search?", called_url)
+        self.assertIn("127.0.0.1:8888/search?", called_url)
         self.assertIn("format=json", called_url)
 
     def test_searxng_failure_empty(self):

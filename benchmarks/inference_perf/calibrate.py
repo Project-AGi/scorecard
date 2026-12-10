@@ -105,7 +105,7 @@ def detect_backend_version() -> str | None:
 _detected_version = detect_backend_version()
 if _detected_version:
     BACKEND = f"RustingStrata-{_detected_version}"
-PORT = 8081
+PORT = 8080
 BASE = f"http://127.0.0.1:{PORT}/v1"
 LOAD_TIMEOUT = 480
 SMOKE_TIMEOUT = 420

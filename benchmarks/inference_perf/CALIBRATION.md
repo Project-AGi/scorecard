@@ -70,7 +70,7 @@ first):
 
 ```bash
 ./AIVA/scorecard.sh perf \
-  --base-url http://127.0.0.1:8081/v1 \
+  --base-url http://127.0.0.1:8080/v1 \
   --model <alias from /v1/models> \
   --backend RustingStrata-1.5.2 \
   --model-file /opt/agi/models/<model>.gguf \
@@ -99,7 +99,7 @@ The recorded server command for that sweep (`manifest.json` →
 rustingstrata serve \
   --model /opt/agi/models/inkling-2-mini/Inkling-2-Mini-Uncensored-AD-Q4_K.gguf \
   --mmproj /opt/agi/models/inkling-2-mini/mmproj-Inkling-2-Mini-Uncensored-BF16.gguf \
-  --gpu --addr 127.0.0.1:8081 --ctx 16384 --thinking-budget 2048 \
+  --gpu --addr 127.0.0.1:8080 --ctx 16384 --thinking-budget 2048 \
   --vram-margin 128 --alias inkling-spec --spec-type ngram-simple
 ```
 
@@ -150,7 +150,7 @@ reference):
 cp models/rustingstrata/inkling-2-mini.toml models/rustingstrata/<model>.toml
 ```
 
-Then set `model`, `mmproj`, `alias`, `addr = "127.0.0.1:8081"`, and keep
+Then set `model`, `mmproj`, `alias`, `addr = "127.0.0.1:8080"`, and keep
 `device = 0` until step 7 tests a split. Start from `chunk 256 / short 32 /
 mtp 0 / spec_type "ngram-simple" / vram_margin 128`.
 
@@ -161,9 +161,9 @@ any flag given here overrides it:
 
 ```bash
 /home/oppa-ai/RustingStrata/target/release/rustingstrata serve \
-  --preset models/rustingstrata/<model>.toml --addr 127.0.0.1:8081 &
+  --preset models/rustingstrata/<model>.toml --addr 127.0.0.1:8080 &
 
-curl -s http://127.0.0.1:8081/v1/models | grep '"id"'   # alias must appear
+curl -s http://127.0.0.1:8080/v1/models | grep '"id"'   # alias must appear
 nvidia-smi --query-gpu=index,memory.used --format=csv    # confirm placement
 ```
 
@@ -174,7 +174,7 @@ usually a bad `model`/`mmproj` path or an OOM at the chosen `ctx`.
 
 ```bash
 ./AIVA/scorecard.sh perf \
-  --base-url http://127.0.0.1:8081/v1 \
+  --base-url http://127.0.0.1:8080/v1 \
   --model <alias> \
   --backend RustingStrata-1.5.2 \
   --model-file /opt/agi/models/<model>/<model>.gguf \
@@ -196,9 +196,9 @@ the next knob only after the winner is known. Follow the order in the
 pkill -f 'rustingstrata serve --preset models/rustingstrata/<model>.toml'
 /home/oppa-ai/RustingStrata/target/release/rustingstrata serve \
   --preset models/rustingstrata/<model>.toml --chunk 2048 \
-  --addr 127.0.0.1:8081 &
+  --addr 127.0.0.1:8080 &
 
-./AIVA/scorecard.sh perf --base-url http://127.0.0.1:8081/v1 \
+./AIVA/scorecard.sh perf --base-url http://127.0.0.1:8080/v1 \
   --model <alias> --backend RustingStrata-1.5.6 \
   --model-file /opt/agi/models/<model>/<model>.gguf \
   --repeats 3 --warmup 1 --label <model>-chunk2048
@@ -237,14 +237,14 @@ Restart RS at the eval protocol first: **Archie x3** = `ctx 16384`,
 cd diagnostic/scorecard
 for i in 1 2 3; do
   ../../AIVA/.venv/bin/python benchmarks/aiva/aiva_archie_eval/archie_eval.py \
-    --base-url http://127.0.0.1:8081/v1 --model <alias> \
+    --base-url http://127.0.0.1:8080/v1 --model <alias> \
     --backend rustingstrata --no-reasoning-effort \
     --output benchmarks/aiva/aiva_archie_eval/results/<model>-archie-run$i \
     --label <model>-archie-run$i
 done
 
 ../../AIVA/.venv/bin/python benchmarks/aiva/aiva_webgame_eval/restaurant_eval.py \
-  --base-url http://127.0.0.1:8081/v1 --model <alias> \
+  --base-url http://127.0.0.1:8080/v1 --model <alias> \
   --backend rustingstrata --max-tokens 32768 --reasoning-budget 4096 \
   --label <model>-restaurant-32k \
   --output benchmarks/aiva/aiva_webgame_eval/results/<model>-restaurant-32k

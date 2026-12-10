@@ -8,7 +8,7 @@ instruction, then re-runs the SAME checker from the originating suite.
 Stops early when everything passes.
 
 Usage:
-  repair_eval.py --base-url http://127.0.0.1:8081/v1 --model agents-a1 \\
+  repair_eval.py --base-url http://127.0.0.1:8080/v1 --model agents-a1 \\
     --backend rustingstrata --suite restaurant \\
     --input benchmarks/aiva/aiva_webgame_eval/v2/results/agents-a1-v2-restaurant-32k \\
     --turns 2 --label agents-a1-v2-repair --output <outdir>

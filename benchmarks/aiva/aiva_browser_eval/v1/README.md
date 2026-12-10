@@ -139,13 +139,13 @@ designed in:
 
 ```bash
 # live run
-python3 browser_eval.py --base-url http://127.0.0.1:8080/v1 \
+python3 browser_eval.py --base-url http://127.0.0.1:9931/v1 \
     --model <system-id> --backend rustingstrata --label <run-label>
 # full-harness system under test
 python3 browser_eval.py --base-url <grace-endpoint> --model grace \
     --harness full --label grace-full-2026-12
 # real Chromium over the same frozen content
-python3 browser_eval.py --base-url http://127.0.0.1:8080/v1 \
+python3 browser_eval.py --base-url http://127.0.0.1:9931/v1 \
     --model <system-id> --env-backend playwright --label <run-label>-pw
 # no server: scripted fixtures / score a transcript file
 python3 browser_eval.py --mock-good

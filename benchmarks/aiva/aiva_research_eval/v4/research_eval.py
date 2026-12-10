@@ -16,7 +16,7 @@ version):
            artifacts so the run stays auditable after pages change.
            Search backend (--search-backend): searxng (default, JSON
            API of a SearXNG instance, --searxng-url / SEARXNG_URL,
-           default http://127.0.0.1:8080) or duckduckgo (HTML).
+           default http://127.0.0.1:8888) or duckduckgo (HTML).
 
 Variants (--variants N --seed S): seeded question paraphrases +
 fixture-web perturbation, stable answers and checks unchanged, core
@@ -233,7 +233,7 @@ class LiveBackend:
     UA = "AIVA-research-eval/4.0 (benchmark; contact: repo owner)"
 
     def __init__(self, scenario=None, search_backend="searxng",
-                 searxng_url="http://127.0.0.1:8080"):
+                 searxng_url="http://127.0.0.1:8888"):
         self._robots = {}
         self._last = 0.0
         self.search_backend = search_backend
@@ -799,7 +799,7 @@ def main(argv=None):
                     help="search provider for --env-backend live")
     ap.add_argument("--searxng-url",
                     default=os.environ.get("SEARXNG_URL",
-                                           "http://127.0.0.1:8080"),
+                                           "http://127.0.0.1:8888"),
                     help="SearXNG base URL (env SEARXNG_URL)")
     ap.add_argument("--harness", choices=["minimal", "full"],
                     default="minimal")

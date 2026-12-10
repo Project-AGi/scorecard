@@ -117,7 +117,7 @@ and run the lightweight key-value memory baseline. BFCL simulates this memory
 tool backend; it is not Mind's SQLite conversation store:
 
 ```bash
-export REMOTE_OPENAI_BASE_URL=http://127.0.0.1:8080/v1
+export REMOTE_OPENAI_BASE_URL=http://127.0.0.1:9931/v1
 export REMOTE_OPENAI_API_KEY=EMPTY
 export REMOTE_OPENAI_TOKENIZER_PATH=mistralai/Ministral-3-8B-Instruct-2512
 export BFCL_PROJECT_ROOT=/path/to/results/bfcl-v4
@@ -162,7 +162,7 @@ then from the scorecard root run:
 python benchmarks/official/bfcl/mind_memory_run.py \
   --mind-root /path/to/AGi-Robot/mind \
   --bfcl-root /tmp/gorilla-bfcl/berkeley-function-call-leaderboard \
-  --base-url http://127.0.0.1:8080/v1 \
+  --base-url http://127.0.0.1:9931/v1 \
   --model ministral-3-8b-instruct-2512-abliterated \
   --memory-turns 8 \
   --label ministral3-8b-abliterated-memory8 \

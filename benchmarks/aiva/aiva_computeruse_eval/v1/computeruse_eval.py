@@ -20,7 +20,7 @@ the AIVA_COMPONENT_MANIFEST env var. (Manifest/reliability only:
 no new scenarios, scenario-set stays aiva-computeruse-v1.0.)
 
 Live run:
-  computeruse_eval.py --base-url http://127.0.0.1:8080/v1 \
+  computeruse_eval.py --base-url http://127.0.0.1:9931/v1 \
       --model <alias> --backend rustingstrata --label <label>
 """
 from __future__ import annotations

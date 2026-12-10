@@ -517,7 +517,7 @@ def compare_results(argv):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
+    parser.add_argument("--base-url", default="http://127.0.0.1:9931/v1")
     parser.add_argument("--model", required=True, help="Exact /v1/models ID")
     parser.add_argument("--label", required=True, help="New result label; existing results are never overwritten")
     parser.add_argument("--backend", default="unspecified", help="Recorded backend/version, e.g. llama.cpp-b12766")

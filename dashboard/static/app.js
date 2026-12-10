@@ -96,6 +96,13 @@ function updateOptimum() {
   $("f-temp").classList.toggle("hidden",
     $("f-temp-preset").value !== "custom");
 }
+const BACKEND_ENDPOINTS = {llamacpp: "http://127.0.0.1:9931/v1",
+  rustingstrata: "http://127.0.0.1:8080/v1"};
+$("f-backend").onchange = () => {
+  const ep = $("f-endpoint");
+  if (Object.values(BACKEND_ENDPOINTS).includes(ep.value))
+    ep.value = BACKEND_ENDPOINTS[$("f-backend").value];
+};
 $("f-model").oninput = updateOptimum;
 $("f-temp-preset").onchange = updateOptimum;
 $("addBtn").onclick = async () => {
