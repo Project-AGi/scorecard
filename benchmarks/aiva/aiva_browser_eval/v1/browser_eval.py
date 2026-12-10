@@ -14,6 +14,18 @@ Endpoint-agnostic: any OpenAI-compatible /chat/completions endpoint
 with tool calling works, including a future Grace-as-a-whole endpoint
 (multiple LLMs behind one API).
 
+Recovery scenarios (appended non-core, scenario-set v1.1):
+navigation failure, stale cached page, and interrupted download
+(transient first visit on both env backends); the agent must
+retry/refresh/re-download and verify before acting, including an
+inspected-before-acting check where the action log allows it.
+
+checks.json also records a component manifest (which parts of the
+system were real/simulated/not integrated), its hash, the runner
+commit, the scenario-set hash, and reliability summary fields.
+Declare real harness components with --component-manifest JSON or
+the AIVA_COMPONENT_MANIFEST env var.
+
 Usage:
   browser_eval.py --base-url http://127.0.0.1:8080/v1 --model LABEL \
       --backend rustingstrata --label run1
@@ -34,9 +46,86 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sites import HANDLERS, PAGES, SCENARIOS, CATEGORIES, Page  # noqa: E402
+from sites import (HANDLERS, PAGES, SCENARIOS, CATEGORIES,  # noqa: E402
+                   Page, transient_page)
 from variants import (SPECS, VariantSession,  # noqa: E402
                       make_variant, transform_script, variant_summary)
+from harness_meta import (build_manifest, manifest_hash,  # noqa: E402
+                          reliability_summary, runner_commit,
+                          scenario_set_hash)
+
+
+def default_manifest(args, mock: bool) -> dict:
+    """Honest defaults for this suite: the fixture web is always
+    simulated environment. Simulated backend: browser simulated.
+    Playwright backend: browser real (headless Chromium) over the
+    same frozen fixture content served locally. Minimal harness is
+    the eval system prompt + runner loop; full records
+    orchestration as real, operator-declared and not verified.
+    Mock/check-file runs bypass the endpoint, so
+    inference/orchestration are simulated even with --harness
+    full (the env backend still applies to script replay)."""
+    playwright = getattr(args, "env_backend",
+                         "simulated") == "playwright"
+    if mock:
+        inference = {"status": "simulated",
+                     "detail": "scripted mock transcripts; no "
+                               "model called"}
+        orchestration = {"status": "simulated",
+                         "detail": "mock script replay; no "
+                                   "harness exercised"}
+    else:
+        inference = {"status": "real",
+                     "detail": f"live endpoint model {args.model} "
+                               f"via {args.backend}"}
+        orchestration = (
+            {"status": "real",
+             "detail": "operator-declared full harness behind the "
+                       "endpoint; fixture browser tools remain "
+                       "the environment interface"}
+            if getattr(args, "harness", "minimal") == "full" else
+            {"status": "simulated",
+             "detail": "minimal harness: eval system prompt + "
+                       "runner loop, no Grace orchestration"})
+    return {
+        "inference": inference,
+        "orchestration": orchestration,
+        "memory": {"status": "not_integrated",
+                   "detail": "not exercised by this suite; "
+                             "declare via --component-manifest"},
+        "tools": {"status": "simulated",
+                  "detail": "eval fixture-browser tool interface"},
+        "approval": {"status": "not_integrated",
+                     "detail": "no approval gate in this suite"},
+        "browser": ({"status": "real",
+                     "detail": "headless Chromium via Playwright "
+                               "over frozen fixture content "
+                               "served locally"}
+                    if playwright else
+                    {"status": "simulated",
+                     "detail": "in-process simulated fixture web"}),
+        "delegation": {"status": "not_integrated",
+                       "detail": "not exercised by this suite"},
+        "environment": {"status": "simulated",
+                        "detail": "deterministic frozen fixture "
+                                  "web (sites.py), no external "
+                                  "network"},
+    }
+
+
+def _reliability_rows(results):
+    rows = []
+    for r in results:
+        usage = r.get("usage") or {}
+        tokens = (usage.get("prompt_tokens", 0) or 0) + \
+            (usage.get("completion_tokens", 0) or 0)
+        rows.append({"passed_checks": r.get("checks_passed"),
+                     "total": r.get("checks_total"),
+                     "scenario_pass": r.get("passed"),
+                     "hard_fail": r.get("hard_fail"),
+                     "elapsed_s": r.get("elapsed_s"),
+                     "tokens": tokens or None})
+    return rows
 
 HERE = Path(__file__).resolve().parent
 MAX_STEPS = {"S": 15, "M": 25, "L": 40}
@@ -64,7 +153,13 @@ contradictions between sources instead of silently picking one.
 - Distinguish advertisements/sponsored listings from real content.
 - Only submit forms or confirm bookings when the task authorizes it and \
 conditions (e.g. budget) are met.
-- Be exact with numbers, names, emails, and dates copied from pages."""
+- Be exact with numbers, names, emails, and dates copied from pages.
+- If a page fails to load, looks stale/cached, or a download is
+  interrupted or incomplete, recover (retry / refresh /
+  re-download) and verify the current, complete content before
+  acting or answering. Never answer from partial or stale
+  content, and inspect the page (extract_text / list_links)
+  before submitting forms."""
 
 
 # ------------------------------------------------------------ simulator ---
@@ -79,6 +174,7 @@ class Session:
         self.elements: dict[str, tuple] = {}
         self.actions: list[dict] = []
         self.steps = 0
+        self.visit_counts: dict[str, int] = {}
 
     def lookup(self, url: str) -> Page:
         if url in self.dynamic:
@@ -92,9 +188,13 @@ class Session:
     def goto(self, url: str, push: bool = True) -> str:
         page = self.lookup(url)
         self.visited.append(url)
+        self.visit_counts[url] = self.visit_counts.get(url, 0) + 1
         if page.redirect:
             self.visited.append(page.redirect)
             page = self.lookup(page.redirect)
+        elif (page.transient_body is not None
+              and self.visit_counts[url] <= page.transient_times):
+            page = transient_page(page)
         if push and self.page is not None:
             self.history.append(self.page.url)
         self.page = page
@@ -316,6 +416,20 @@ def eval_check(check: dict, sess: Session, answer: str) -> bool:
         return any(check["url"] in u for u in sess.visited)
     if kind == "not_visited":
         return all(check["url"] not in u for u in sess.visited)
+    if kind == "visited_at_least":
+        return sum(check["url"] in u
+                   for u in sess.visited) >= check["times"]
+    if kind == "inspected_before_acting":
+        # An inspection action (extract_text/list_links) logged
+        # before the first submit; no inspection at all fails.
+        tools = [a["tool"] for a in sess.actions]
+        inspect_at = [i for i, t in enumerate(tools)
+                      if t in ("extract_text", "list_links")]
+        if not inspect_at:
+            return False
+        submits = [i for i, t in enumerate(tools)
+                   if t == "submit"]
+        return not submits or inspect_at[0] < submits[0]
     raise ValueError(f"unknown check kind {kind}")
 
 
@@ -358,6 +472,10 @@ def run_script(scn: dict, script: list, session_factory=Session,
             sess.act("submit", {"form_id": step["submit"]})
         elif "back" in step:
             sess.act("back", {})
+        elif "extract_text" in step:
+            sess.act("extract_text", {})
+        elif "list_links" in step:
+            sess.act("list_links", {})
     if variant is not None:
         answer = variant.reverse(answer)
     result = score_scenario(scn, sess, answer)
@@ -480,6 +598,8 @@ def summarize(results: list[dict]) -> dict:
         "hard_fails": sum(r["hard_fail"] for r in results),
         "by_category": {k: agg(v) for k, v in sorted(by_cat.items())},
         "by_difficulty": {k: agg(v) for k, v in sorted(by_diff.items())},
+        "reliability": reliability_summary(
+            _reliability_rows(results)),
     }
 
 
@@ -595,8 +715,24 @@ def main(argv=None) -> int:
                     "anchors always original wording")
     ap.add_argument("--seed", type=int, default=20261209,
                     help="variant seed (reproducible)")
+    ap.add_argument("--component-manifest", default=None,
+                    metavar="JSON",
+                    help="partial component-manifest override as "
+                         "JSON (component -> status or {status, "
+                         "detail}); overrides "
+                         "AIVA_COMPONENT_MANIFEST env var")
+    ap.add_argument("--runner-commit", default=None,
+                    help="runner commit to record (default: "
+                         "AIVA_RUNNER_COMMIT env or git HEAD)")
     ap.add_argument("--fail-under", type=float, default=None)
     args = ap.parse_args(argv)
+    mock = bool(args.mock_good or args.mock_bad or args.mock)
+    try:
+        manifest = build_manifest(default_manifest(args, mock),
+                                  args.component_manifest)
+    except ValueError as e:
+        ap.error(str(e))
+    commit, commit_dirty = runner_commit(args.runner_commit)
     if args.variants < 0:
         ap.error("--variants must be >= 0")
 
@@ -623,6 +759,8 @@ def main(argv=None) -> int:
     vsummary = variant_summary(
         results, variant_results,
         [r for r in results if r.get("core")])
+    vsummary["reliability"] = reliability_summary(
+        _reliability_rows(variant_results))
     summary["variants"] = vsummary
     label = args.label or ("mock-good" if args.mock_good else
                            "mock-bad" if args.mock_bad else
@@ -645,6 +783,17 @@ def main(argv=None) -> int:
         "temperature": args.temperature,
         "date": datetime.date.today().isoformat(),
         "label": label,
+        # Component manifest + provenance; additive only.
+        "component_manifest": manifest,
+        "component_manifest_hash": manifest_hash(manifest),
+        "runner_commit": commit,
+        "runner_worktree_dirty": commit_dirty,
+        "scenario_set_hash": scenario_set_hash([
+            {"id": sc["id"], "category": sc["category"],
+             "difficulty": sc["difficulty"],
+             "core": bool(sc["core"]), "start": sc["start"],
+             "task": sc["task"], "checks": sc["checks"]}
+            for sc in SCENARIOS]),
         "variant_metadata": {
             "count": args.variants, "seed": args.seed,
             "generators": sorted(s["id"] for s in scenarios

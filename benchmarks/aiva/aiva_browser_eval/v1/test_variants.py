@@ -28,7 +28,7 @@ class TestVariantGenerators(unittest.TestCase):
         self.assertEqual({s["id"] for s in SCENARIOS}, set(SPECS))
         self.assertEqual(NO_VARIANT, [])
         # Not a version bump.
-        self.assertEqual(SCENARIO_SET_ID, "aiva-browser-v1.0")
+        self.assertEqual(SCENARIO_SET_ID, "aiva-browser-v1.1")
 
     def test_spec_tokens_present(self):
         sites_src = (Path(__file__).parent / "sites.py").read_text()

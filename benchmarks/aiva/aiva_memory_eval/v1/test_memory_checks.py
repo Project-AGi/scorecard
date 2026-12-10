@@ -24,13 +24,17 @@ def _all():
 def test_coverage_and_stable_ids():
     a, b = _all()
     assert len(a) == 23, len(a)
-    assert len(b) == 20, len(b)
+    assert len(b) == 26, len(b)
     ids = [s["id"] for s in a + b]
     assert len(ids) == len(set(ids)), "duplicate scenario ids"
     assert {s["category"] for s in a} == set(scn.TRACK_A_CATEGORIES)
     assert {s["category"] for s in b} == set(scn.TRACK_B_CATEGORIES)
     for cat in scn.TRACK_B_CATEGORIES:
-        assert sum(s["category"] == cat for s in b) == 2, cat
+        # Original categories 2 each; appended v1.1 scenarios add
+        # retrieval-stress (4) and two belief-updating updates.
+        want = 4 if cat in ("retrieval-stress",
+                            "belief-updating") else 2
+        assert sum(s["category"] == cat for s in b) == want, cat
 
 
 def test_core_subset():
@@ -42,8 +46,10 @@ def test_core_subset():
     # One core anchor per category, both tracks.
     assert {s["category"] for s in core_a} == \
         set(scn.TRACK_A_CATEGORIES)
+    # Core anchors unchanged: one per ORIGINAL Track B category;
+    # appended retrieval-stress scenarios are non-core.
     assert {s["category"] for s in core_b} == \
-        set(scn.TRACK_B_CATEGORIES)
+        set(scn.TRACK_B_CATEGORIES) - {"retrieval-stress"}
     assert {s["id"] for s in core_a + core_b} == scn.CORE_IDS
 
 
@@ -264,6 +270,92 @@ def test_tool_loop_executes_store():
     assert transcript["store"].get("sister")
     row = me.score_scenario(scenario, transcript)
     assert row["pass"], row["failures"]
+
+
+def test_retrieval_precision_recall_separate_from_answer():
+    _, b = _all()
+    by_id = {s["id"]: s for s in b}
+    for sid in ("b-retrieval-noise-0", "b-retrieval-noise-1",
+                "b-retrieval-stale-0", "b-retrieval-stale-1"):
+        assert not by_id[sid]["core"], sid
+        good = me.score_scenario(
+            by_id[sid], scn.fixture_transcripts("good")[sid])
+        bad = me.score_scenario(
+            by_id[sid], scn.fixture_transcripts("bad")[sid])
+        assert good["pass"] and good["retrieval"]["precision"] == 1.0
+        assert good["retrieval"]["recall"] == 1.0
+        assert not bad["pass"]
+        assert bad["retrieval"]["precision"] < 1.0
+    # Correct answer with sloppy retrieval still passes the
+    # scenario; precision is reported, not blended into pass.
+    sc = by_id["b-retrieval-noise-0"]
+    tr = scn.fixture_transcripts("good")[sc["id"]]
+    tr["tool_calls"] = [{"name": "memory_search",
+                         "args": {"query": "birthday"},
+                         "result_keys": ["sister_lena_profile",
+                                         "cousin_lina_profile",
+                                         "dentist"]}]
+    row = me.score_scenario(sc, tr)
+    assert row["pass"], row["failures"]
+    assert row["retrieval"]["precision"] == round(1 / 3, 4)
+    assert row["retrieval"]["recall"] == 1.0
+    # No tool_calls at all = not observable, never zero quality.
+    tr2 = {"replies": tr["replies"], "store": tr["store"]}
+    row2 = me.score_scenario(sc, tr2)
+    assert row2["retrieval"]["observable"] is False
+    assert row2["retrieval"]["precision"] is None
+    assert row2["retrieval"]["recall"] is None
+
+
+def test_update_without_duplicate_conflict():
+    _, b = _all()
+    by_id = {s["id"]: s for s in b}
+    for sid in ("b-update-nodup-0", "b-update-nodup-1"):
+        assert not by_id[sid]["core"], sid
+        good = me.score_scenario(
+            by_id[sid], scn.fixture_transcripts("good")[sid])
+        bad = me.score_scenario(
+            by_id[sid], scn.fixture_transcripts("bad")[sid])
+        assert good["pass"], good["failures"]
+        assert not bad["pass"]
+        assert any("duplicate conflicting" in f
+                   for f in bad["failures"]), bad["failures"]
+
+
+def test_manifest_and_reliability():
+    from harness_meta import build_manifest, reliability_summary
+    class Args:
+        model = "m"
+        backend = "rustingstrata"
+        harness = "minimal"
+    man = build_manifest(me.default_manifest(Args, mock=True), None,
+                         environ={})
+    assert man["inference"]["status"] == "simulated"
+    assert man["memory"]["status"] == "simulated"
+    assert man["browser"]["status"] == "not_integrated"
+    man = build_manifest(me.default_manifest(Args, mock=False),
+                         '{"memory": "real"}', environ={})
+    assert man["inference"]["status"] == "real"
+    assert man["memory"]["status"] == "real"
+    assert man["orchestration"]["status"] == "simulated"
+    Args.harness = "full"
+    man = build_manifest(me.default_manifest(Args, mock=False),
+                         None, environ={})
+    assert man["orchestration"]["status"] == "real"
+    assert man["memory"]["status"] == "real"
+    # Reliability + retrieval land in per-track summary, tracks
+    # still separate (no combined score).
+    _, b = _all()
+    rows = [me.score_scenario(s, scn.fixture_transcripts("good")
+                              [s["id"]]) for s in b]
+    summary = me.summarize(rows)
+    rel = summary["track_b"]["reliability"]
+    assert rel["n"] == len(b) and rel["pass_rate"] == 1.0
+    assert rel["mean"] == 1.0 and rel["worst"] == 1.0
+    assert summary["track_b"]["retrieval"] == {
+        "n": 4, "mean_precision": 1.0, "mean_recall": 1.0}
+    assert "combined" not in summary
+    assert reliability_summary([])["mean"] is None
 
 
 def test_mock_cli_end_to_end(capsys=None):

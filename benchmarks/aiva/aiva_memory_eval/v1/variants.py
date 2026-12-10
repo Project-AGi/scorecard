@@ -584,6 +584,40 @@ SPECS = {
     "b-temporal-0": ["place:Bergen", "place:Oslo",
                      "year:2019", "year:2022", "year:2020"],
     "b-temporal-1": ["Phase>Stage|Step|Period", "year:2026"],
+    # Appended non-core (scenario-set v1.1). Relation words
+    # (sister/cousin/neighbour) and stale/current markers are
+    # NOT substituted: the distinctions are the test.
+    "b-retrieval-noise-0": ["Lena>Clara|Marta|Elena",
+                            "Lina>Rosa|Nina|Tina",
+                            "Len>Ben|Ken|Sam",
+                            "place:Bergen", "place:Oslo",
+                            "March 14", "March 4", "May 14"],
+    "b-retrieval-noise-1": ["Orchid>Tulip|Iris|Lotus",
+                            "Orchard>Vineyard|Meadow|Garden",
+                            "Priya>Clara|Marta|Elena",
+                            "7319", "7139"],
+    "b-retrieval-stale-0": ["Willow Lane>Birch Lane|Cedar Lane"
+                            "|Alder Lane",
+                            "Harbour Road>Marina Road|Quay Road"
+                            "|Anchor Road",
+                            "Springfield>Rivertown|Milltown"
+                            "|Fairview",
+                            "year:2024", "2026-11-02"],
+    "b-retrieval-stale-1": ["oat latte>almond latte|soy latte"
+                            "|rice latte",
+                            "black filter>black drip|black pour-over"
+                            "|black press",
+                            "green tea>mint tea|herbal tea"
+                            "|lemon tea",
+                            "year:2024", "2026-10-05"],
+    "b-update-nodup-0": ["dentist>physio|optician|doctor",
+                         "June 3", "June 17", "10:00", "14:30"],
+    "b-update-nodup-1": ["Northwind Studio>Cobalt Studio"
+                         "|Juniper Studio|Halcyon Studio",
+                         "Helix Labs>Vertex Labs|Amberline Labs"
+                         "|Northpeak Labs",
+                         "designer>illustrator|architect"
+                         "|engineer"],
 }
 
 NO_VARIANT = []          # every scenario has a generator
@@ -610,7 +644,9 @@ def transform_transcript(transcript, variant):
     return {"replies": [variant.apply(r)
                         for r in transcript.get("replies") or []],
             "store": variant.apply_obj(transcript.get("store") or {},
-                                       map_keys=True)}
+                                       map_keys=True),
+            "tool_calls": variant.apply_obj(
+                transcript.get("tool_calls") or [], map_keys=True)}
 
 
 def reverse_transcript(transcript, variant):
@@ -621,4 +657,6 @@ def reverse_transcript(transcript, variant):
                       for r in transcript.get("replies") or []]
     out["store"] = variant.reverse_obj(transcript.get("store") or {},
                                        map_keys=True)
+    out["tool_calls"] = variant.reverse_obj(
+        transcript.get("tool_calls") or [], map_keys=True)
     return out

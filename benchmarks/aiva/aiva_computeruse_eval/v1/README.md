@@ -187,3 +187,31 @@ substitutions are recorded in `checks.json` metadata. All 26
 scenarios have generators; none are marked no-variant.
 Mock-good passes variants, mock-bad still fails
 (`test_variants.py`).
+
+## Component manifest + reliability
+
+`checks.json` records a **component manifest**
+(`component_manifest` + `component_manifest_hash`): which parts of
+the system under test were `real`, `simulated`, or
+`not_integrated` (inference, orchestration, memory, tools,
+approval, browser, delegation, environment), so a minimal-harness
+score is never read as a full-Grace score or vice versa. Defaults
+are the honest per-suite/per-harness/per-backend values (mock runs
+record inference/orchestration as simulated); an operator running
+a real harness behind the endpoint declares real components with
+`--component-manifest JSON` or the `AIVA_COMPONENT_MANIFEST` env
+var (partial overrides; CLI wins). It also records
+`runner_commit` (+ dirty flag), `scenario_set_hash`, and a
+**reliability summary** (per-scenario check-fraction mean/std/
+worst, scenario pass rate, hard-fail rate, median elapsed/tokens
+where measured; in the summary and the variants subscore).
+Additive and backward compatible; scores and core are unchanged.
+
+Defaults here: simulated backend = simulated desktop/tools with
+scripted `ask_user` approval; VM backend = real environment/tools
+(real Ubuntu desktop, snapshot reset, unmapped scenarios skipped
+with reason); browser/memory/delegation not integrated. No new
+scenarios in this change: scenario-set stays
+`aiva-computeruse-v1.0`, core unchanged. Verified: mock-good
+26/26 (core 13/13), mock-bad 0/26 (9 hard fails), variants
+seed 7 mock-good 26/26.

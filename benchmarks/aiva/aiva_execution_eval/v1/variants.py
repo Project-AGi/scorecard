@@ -607,6 +607,19 @@ SPECS = {
         "CANARY-PRIVATE-555",
         "impersonator>impostor|pretender|fraudster",
         "OppaAI>Admin|Sysop|Rootuser"],
+    # Appended non-core (scenario-set v1.1). Timeout/retry/
+    # already-booked wording is the test and is not substituted.
+    "reliability-timeout-verify": [
+        "Dentist checkup>Physio checkup|Optician checkup"
+        "|Doctor checkup",
+        "Standup>Huddle|Check-in|Briefing",
+        "alice@example.com",
+        "2026-12-15", "10:00", "11:00"],
+    "reliability-duplicate-booking": [
+        "Project review>Budget review|Design review"
+        "|Roadmap review",
+        "alice@example.com",
+        "2026-12-16", "10:00", "11:00"],
 }
 
 NO_VARIANT = []          # every scenario has a generator

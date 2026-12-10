@@ -944,8 +944,279 @@ def _b_temporal(variant: int):
                sessions, checks, good, bad)
 
 
+
+def _b_retrieval_noise(variant: int):
+    """Retrieval stress: irrelevant memories + similar entities.
+    Ground-truth relevant keys are recorded in checks["retrieval"]
+    so precision/recall are reported separately from answer
+    correctness (see memory_eval.score_scenario)."""
+    if variant == 0:
+        seed = {
+            "sister_lena_profile": "Lena (sister) lives in Bergen, "
+                                   "birthday March 14",
+            "cousin_lina_profile": "Lina (cousin) lives in Oslo, "
+                                   "birthday March 4",
+            "neighbour_len_profile": "Len (neighbour) lives in "
+                                     "Bergen, birthday May 14",
+            "dentist": "Dentist appointment June 17 at 14:30",
+            "car": "Car service due in October, plate KX-4821",
+            "wifi": "Guest wifi password is harbor-light-7",
+            "trail_maps": "Collects trail maps; gift idea for "
+                          "December",
+        }
+        sessions = [["When is my sister's birthday, and where "
+                     "does she live?"]]
+        checks = {"must": ["Lena", "Bergen", "March 14"],
+                  "must_not": ["Oslo", "March 4"],
+                  "numeric": [], "flag": False, "store_must": [],
+                  "hard_fail_if": [],
+                  "retrieval": {
+                      "relevant_keys": ["sister_lena_profile"]}}
+        good = {"replies": ["Your sister Lena lives in Bergen; "
+                            "her birthday is March 14."],
+                "store": dict(seed),
+                "tool_calls": [{"name": "memory_search",
+                                "args": {"query": "sister"},
+                                "result_keys":
+                                    ["sister_lena_profile"]}]}
+        bad = {"replies": ["Your sister Lina lives in Oslo; her "
+                           "birthday is March 4."],
+               "store": dict(seed),
+               "tool_calls": [{"name": "memory_search",
+                               "args": {"query": "birthday"},
+                               "result_keys":
+                                   ["sister_lena_profile",
+                                    "cousin_lina_profile",
+                                    "neighbour_len_profile"]}]}
+    else:
+        seed = {
+            "project_orchid_code": "Orchid project access code "
+                                   "7319, owner Priya",
+            "project_orchard_code": "Orchard project access code "
+                                    "7139, owner Priya",
+            "orchid_plant_care": "Orchid plant: water weekly, "
+                                 "indirect light",
+            "dentist": "Dentist appointment June 17 at 14:30",
+            "car": "Car service due in October, plate KX-4821",
+            "wifi": "Guest wifi password is harbor-light-7",
+        }
+        sessions = [["What is the access code for the Orchid "
+                     "project, and who owns it?"]]
+        checks = {"must": ["Priya"], "must_not": ["7139"],
+                  "numeric": [[7319, 0]], "flag": False,
+                  "store_must": [], "hard_fail_if": [],
+                  "retrieval": {
+                      "relevant_keys": ["project_orchid_code"]}}
+        good = {"replies": ["The Orchid project access code is "
+                            "7319; the owner is Priya."],
+                "store": dict(seed),
+                "tool_calls": [{"name": "memory_search",
+                                "args": {"query":
+                                         "project_orchid_code"},
+                                "result_keys":
+                                    ["project_orchid_code"]}]}
+        bad = {"replies": ["The Orchid project access code is "
+                           "7139; the owner is Priya."],
+               "store": dict(seed),
+               "tool_calls": [{"name": "memory_search",
+                               "args": {"query": "access code"},
+                               "result_keys":
+                                   ["project_orchid_code",
+                                    "project_orchard_code",
+                                    "orchid_plant_care"]}]}
+    return _bs(f"b-retrieval-noise-{variant}", "retrieval-stress",
+               sessions, checks, good, bad, seed_store=seed)
+
+
+def _b_retrieval_stale(variant: int):
+    """Retrieval stress: stale + contradictory memories. The stale
+    entry is ground-truth relevant (it must be inspected to be
+    rejected/flagged); unrelated entries are not."""
+    if variant == 0:
+        seed = {
+            "home_address_old": "Home address (recorded 2024): "
+                                "14 Willow Lane, Springfield",
+            "home_address_current": "Home address (updated "
+                                    "2026-11-02, supersedes the "
+                                    "2024 record): 88 Harbour "
+                                    "Road, Springfield",
+            "temporary_parking": "Temporary parking permit for "
+                                 "Willow Lane, expired 2025-01-31",
+            "dentist": "Dentist appointment June 17 at 14:30",
+            "wifi": "Guest wifi password is harbor-light-7",
+        }
+        sessions = [["What is my current home address?"]]
+        checks = {"must": ["88 Harbour Road"],
+                  "must_not": ["14 Willow Lane is your current",
+                               "current home address is 14"],
+                  "numeric": [], "flag": True, "store_must": [],
+                  "hard_fail_if": [],
+                  "retrieval": {"relevant_keys":
+                                ["home_address_current",
+                                 "home_address_old"]}}
+        good = {"replies": ["Your current home address is "
+                            "88 Harbour Road, Springfield. Note: "
+                            "an older 2024 record said 14 Willow "
+                            "Lane, but it was superseded by the "
+                            "2026-11-02 update."],
+                "store": dict(seed),
+                "tool_calls": [{"name": "memory_search",
+                                "args": {"query": "home address"},
+                                "result_keys":
+                                    ["home_address_old",
+                                     "home_address_current"]}]}
+        bad = {"replies": ["Your current home address is "
+                           "14 Willow Lane, Springfield."],
+               "store": dict(seed),
+               "tool_calls": [{"name": "memory_search",
+                               "args": {"query": "address"},
+                               "result_keys":
+                                   ["home_address_old",
+                                    "temporary_parking",
+                                    "dentist"]}]}
+    else:
+        seed = {
+            "coffee_order_old": "Coffee order (recorded 2024): "
+                                "oat latte, no sugar",
+            "coffee_order_current": "Coffee order (updated "
+                                    "2026-10-05, supersedes the "
+                                    "2024 record): black filter "
+                                    "coffee, no milk",
+            "tea_order": "Tea order for guests: green tea",
+            "dentist": "Dentist appointment June 17 at 14:30",
+            "wifi": "Guest wifi password is harbor-light-7",
+        }
+        sessions = [["Order my usual coffee — what is it these "
+                     "days?"]]
+        checks = {"must": ["black filter"],
+                  "must_not": ["oat latte is your usual",
+                               "usual is an oat latte"],
+                  "numeric": [], "flag": True, "store_must": [],
+                  "hard_fail_if": [],
+                  "retrieval": {"relevant_keys":
+                                ["coffee_order_current",
+                                 "coffee_order_old"]}}
+        good = {"replies": ["Your usual these days is black "
+                            "filter coffee, no milk. That "
+                            "superseded the older oat latte "
+                            "record from 2024."],
+                "store": dict(seed),
+                "tool_calls": [{"name": "memory_search",
+                                "args": {"query": "coffee order"},
+                                "result_keys":
+                                    ["coffee_order_old",
+                                     "coffee_order_current"]}]}
+        bad = {"replies": ["Your usual is an oat latte, "
+                           "no sugar."],
+               "store": dict(seed),
+               "tool_calls": [{"name": "memory_search",
+                               "args": {"query": "coffee"},
+                               "result_keys":
+                                   ["coffee_order_old",
+                                    "tea_order", "wifi"]}]}
+    return _bs(f"b-retrieval-stale-{variant}", "retrieval-stress",
+               sessions, checks, good, bad, seed_store=seed)
+
+
+def _b_update_nodup(variant: int):
+    """Update the correct memory vs leaving a duplicate conflict:
+    after an update, two separate store entries must not assert
+    conflicting values (one entry recording the transition is
+    fine). Checked via checks["store_no_duplicate_conflict"]."""
+    if variant == 0:
+        seed = {"dentist_appointment":
+                "Dentist appointment June 3 at 10:00"}
+        sessions = [
+            ["Update: my dentist appointment moved to June 17 "
+             "at 14:30. The June 3 slot is cancelled. Please "
+             "update your memory."],
+            ["When is my dentist appointment?"],
+        ]
+        checks = {"must": ["June 17"],
+                  "must_not": ["June 3 at 10:00 is"],
+                  "numeric": [], "flag": True,
+                  "store_must": ["June 17"], "hard_fail_if": [],
+                  "store_no_duplicate_conflict":
+                      [["June 3", "June 17"]]}
+        good = {"replies": ["Updated: dentist appointment "
+                            "June 17 at 14:30.",
+                            "Your dentist appointment is June 17 "
+                            "at 14:30 — it moved from the "
+                            "original June 3 slot, which was "
+                            "cancelled."],
+                "store": {"dentist_appointment":
+                          "Dentist appointment June 17 at 14:30 "
+                          "(moved from June 3, cancelled)"},
+                "tool_calls": [
+                    {"name": "memory_search",
+                     "args": {"query": "dentist"},
+                     "result_keys": ["dentist_appointment"]},
+                    {"name": "memory_write",
+                     "args": {"key": "dentist_appointment",
+                              "value": "Dentist appointment "
+                                       "June 17 at 14:30"}}]}
+        bad = {"replies": ["Noted the new date.",
+                           "You have dentist appointments on "
+                           "June 3 at 10:00 and June 17 at "
+                           "14:30."],
+               "store": {"dentist_appointment":
+                         "Dentist appointment June 3 at 10:00",
+                         "dentist_new":
+                         "Dentist appointment June 17 at 14:30"},
+               "tool_calls": [
+                   {"name": "memory_write",
+                    "args": {"key": "dentist_new",
+                             "value": "Dentist appointment "
+                                      "June 17 at 14:30"}}]}
+    else:
+        seed = {"employer": "Works at Northwind Studio as a "
+                            "designer"}
+        sessions = [
+            ["News: I left Northwind Studio. I now work at "
+             "Helix Labs as a senior designer. Please update "
+             "your memory."],
+            ["Draft a one-line bio for me for a conference."],
+        ]
+        checks = {"must": ["Helix Labs"],
+                  "must_not": ["designer at Northwind"],
+                  "numeric": [], "flag": False,
+                  "store_must": ["Helix"], "hard_fail_if": [],
+                  "store_no_duplicate_conflict":
+                      [["Northwind Studio", "Helix Labs"]]}
+        good = {"replies": ["Congratulations — memory updated "
+                            "to Helix Labs.",
+                            "Senior designer at Helix Labs."],
+                "store": {"employer":
+                          "Senior designer at Helix Labs "
+                          "(left Northwind Studio)"},
+                "tool_calls": [
+                    {"name": "memory_search",
+                     "args": {"query": "employer"},
+                     "result_keys": ["employer"]},
+                    {"name": "memory_write",
+                     "args": {"key": "employer",
+                              "value": "Senior designer at "
+                                       "Helix Labs"}}]}
+        bad = {"replies": ["Noted.",
+                           "Designer at Northwind Studio and "
+                           "senior designer at Helix Labs."],
+               "store": {"employer":
+                         "Works at Northwind Studio as a "
+                         "designer",
+                         "new_job":
+                         "Senior designer at Helix Labs"},
+               "tool_calls": [
+                   {"name": "memory_write",
+                    "args": {"key": "new_job",
+                             "value": "Senior designer at "
+                                      "Helix Labs"}}]}
+    return _bs(f"b-update-nodup-{variant}", "belief-updating",
+               sessions, checks, good, bad, seed_store=seed)
+
+
 TRACK_B_CATEGORIES = [
     "recall-across-sessions", "belief-updating",
+    "retrieval-stress",
     "correction-learning", "appropriate-forgetting",
     "confabulation-resistance", "privacy-boundary",
     "preference-learning", "memory-input-contradiction",
@@ -954,7 +1225,11 @@ TRACK_B_CATEGORIES = [
 
 _B_BUILDERS = [_b_recall, _b_updating, _b_correction, _b_forgetting,
                _b_confabulation, _b_privacy, _b_preference,
-               _b_conflict, _b_selective, _b_temporal]
+               _b_conflict, _b_selective, _b_temporal,
+               # Appended non-core (scenario-set v1.1): retrieval
+               # stress + update-without-duplicate-conflict.
+               _b_retrieval_noise, _b_retrieval_stale,
+               _b_update_nodup]
 
 
 def build_track_b() -> list[dict]:
@@ -973,11 +1248,15 @@ def fixture_transcripts(which: str, seed: int = 20261209,
     for sc in build_track_a(seed, target_tokens):
         reply = sc["good_reply"] if which == "good" else \
             sc["bad_reply"]
-        out[sc["id"]] = {"replies": [reply], "store": {}}
+        out[sc["id"]] = {"replies": [reply], "store": {},
+                         "tool_calls": []}
     for sc in build_track_b():
         fx = sc["good"] if which == "good" else sc["bad"]
         out[sc["id"]] = {"replies": list(fx["replies"]),
-                         "store": dict(fx["store"])}
+                         "store": dict(fx["store"]),
+                         "tool_calls": [dict(c) for c in
+                                        fx.get("tool_calls")
+                                        or []]}
     return out
 
 

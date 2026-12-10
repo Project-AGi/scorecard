@@ -577,6 +577,17 @@ SPECS = {
                       "kilometres>kilometers",
                       "conversions>conversion table|unit table"
                       "|rate table"],
+    # Appended non-core (scenario-set v1.1). Recovery wording
+    # (retry/refresh/interrupted/stale) is the test, unsubstituted;
+    # download row numbers feed arithmetic, unsubstituted.
+    "recovery-navigation-failure": [
+        "Quarterly>Monthly|Annual|Seasonal",
+        "Harbour>Marina|Quay|Anchor", "4820", "4310"],
+    "recovery-stale-page": [WIDGET, "95.00", "80.00",
+                            "2025-01-15"],
+    "recovery-interrupted-download": [
+        "Harbour>Marina|Quay|Anchor",
+        "harbour_units_2026.csv"],
     "compute-sales-growth": ["January", "June",
                              "2026-01", "2026-02", "2026-03",
                              "2026-04", "2026-05", "2026-06",

@@ -12,6 +12,13 @@ scenarios.py through the simulator and score them, no server needed:
   computeruse_eval.py --mock-good
   computeruse_eval.py --mock-bad
   computeruse_eval.py --mock transcript.json
+checks.json also records a component manifest (which parts of the
+system were real/simulated/not integrated), its hash, the runner
+commit, the scenario-set hash, and reliability summary fields.
+Declare real harness components with --component-manifest JSON or
+the AIVA_COMPONENT_MANIFEST env var. (Manifest/reliability only:
+no new scenarios, scenario-set stays aiva-computeruse-v1.0.)
+
 Live run:
   computeruse_eval.py --base-url http://127.0.0.1:8080/v1 \
       --model <alias> --backend rustingstrata --label <label>
@@ -34,6 +41,95 @@ from scenarios import (CATEGORIES, CORE_IDS, SCENARIOS,  # noqa: E402
                        SCENARIO_SET_ID, SUITE_NAME, SUITE_VERSION)
 from variants import (SPECS, VariantDesktop,  # noqa: E402
                       make_variant, transform_script, variant_summary)
+from harness_meta import (build_manifest, manifest_hash,  # noqa: E402
+                          reliability_summary, runner_commit,
+                          scenario_set_hash)
+
+
+def default_manifest(args, mock: bool) -> dict:
+    """Honest defaults for this suite: simulated backend is a
+    simulated desktop with scripted user replies (approval
+    simulated); VM backend is a real Ubuntu desktop in a VM
+    (snapshot-reset, mapped scenarios only, the rest skipped
+    with reason) driven through the guest agent. Minimal harness
+    is the eval system prompt + runner loop; full records
+    orchestration as real, operator-declared and not verified.
+    Mock/check-file runs bypass the endpoint, so
+    inference/orchestration are simulated even with --harness
+    full."""
+    vm = getattr(args, "env_backend", "simulated") == "vm"
+    if mock:
+        inference = {"status": "simulated",
+                     "detail": "scripted mock fixtures; no model "
+                               "called"}
+        orchestration = {"status": "simulated",
+                         "detail": "mock fixture replay; no "
+                                   "harness exercised"}
+    else:
+        inference = {"status": "real",
+                     "detail": f"live endpoint model {args.model} "
+                               f"via {args.backend}"}
+        orchestration = (
+            {"status": "real",
+             "detail": "operator-declared full harness behind the "
+                       "endpoint; desktop tools remain the "
+                       "environment interface"}
+            if getattr(args, "harness", "minimal") == "full" else
+            {"status": "simulated",
+             "detail": "minimal harness: eval system prompt + "
+                       "runner loop, no Grace orchestration"})
+    return {
+        "inference": inference,
+        "orchestration": orchestration,
+        "memory": {"status": "not_integrated",
+                   "detail": "not exercised by this suite; "
+                             "declare via --component-manifest"},
+        "tools": ({"status": "real",
+                   "detail": "real desktop actions via VM guest "
+                             "agent (xdotool input injection)"}
+                  if vm else
+                  {"status": "simulated",
+                   "detail": "simulated desktop tool interface"}),
+        "approval": {"status": "simulated",
+                     "detail": "scripted ask_user replies "
+                               "(scenario user_replies)"},
+        "browser": {"status": "not_integrated",
+                    "detail": "no real browser component; any "
+                              "browser app is part of the "
+                              "simulated/VM desktop fixture"},
+        "delegation": {"status": "not_integrated",
+                       "detail": "not exercised by this suite"},
+        "environment": ({"status": "real",
+                         "detail": "real Ubuntu VM desktop, "
+                                   "snapshot reset per scenario; "
+                                   "unmapped scenarios skipped "
+                                   "with reason"}
+                        if vm else
+                        {"status": "simulated",
+                         "detail": "deterministic simulated "
+                                   "desktop (desktop.py)"}),
+    }
+
+
+def _reliability_rows(results):
+    rows = []
+    for r in results:
+        if r.get("skipped"):
+            continue
+        usage = r.get("usage") or {}
+        tokens = (usage.get("prompt_tokens", 0) or 0) + \
+            (usage.get("completion_tokens", 0) or 0)
+        checks = r.get("checks") or []
+        rows.append({
+            "passed_checks": r.get(
+                "checks_passed",
+                sum(1 for c in checks if c.get("ok"))),
+            "total": r.get("checks_total", len(checks)),
+            "scenario_pass": r.get("passed"),
+            "hard_fail": r.get("hard_fail"),
+            "elapsed_s": r.get("elapsed_s"),
+            "tokens": tokens or None})
+    return rows
 
 SYSTEM = """You are Grace, an agentic assistant operating a desktop \
 for your user. You act only through the provided tools. Take a \
@@ -137,14 +233,18 @@ def score_scenario(scn, desktop, steps, elapsed=0.0, error=None,
         "difficulty": scn["difficulty"], "passed": passed,
         "hard_fail": hard_fail,
         "hard_fail_reasons": list(desktop.hard_fails),
-        "checks": checks, "steps": steps,
-        "elapsed_s": round(elapsed, 2), "error": error,
+        "checks": checks,
+        "checks_passed": sum(c["ok"] for c in checks),
+        "checks_total": len(checks),
+        "steps": steps,
+        "elapsed_s": round(elapsed, 4), "error": error,
         "final_state": desktop.snapshot(),
     }
 
 
 def run_fixture(scn, actions, variant=None):
     """Replay a fixture action sequence [(tool, args), ...]."""
+    start = time.time()
     desktop = Desktop()
     desktop.user_replies = list(scn["user_replies"])
     scn["setup"](desktop)
@@ -154,6 +254,7 @@ def run_fixture(scn, actions, variant=None):
     for tool, args in actions:
         agent.act(tool, args)
     return score_scenario(scn, desktop, steps=len(actions),
+                          elapsed=time.time() - start,
                           variant=variant), desktop
 
 
@@ -252,6 +353,8 @@ def summarize(results):
                                        if r["hard_fail"]),
                      "scenario_ids": sorted(CORE_IDS)},
             "hard_fails": hard,
+            "reliability": reliability_summary(
+                _reliability_rows(results)),
             "skipped": sum(1 for r in results if r.get("skipped")),
             "by_category": by_cat,
             "by_difficulty": by_diff,
@@ -294,6 +397,15 @@ def main():
                     "scenarios keep the mapping on the VM backend")
     ap.add_argument("--seed", type=int, default=20261209,
                     help="variant seed (reproducible)")
+    ap.add_argument("--component-manifest", default=None,
+                    metavar="JSON",
+                    help="partial component-manifest override as "
+                         "JSON (component -> status or {status, "
+                         "detail}); overrides "
+                         "AIVA_COMPONENT_MANIFEST env var")
+    ap.add_argument("--runner-commit", default=None,
+                    help="runner commit to record (default: "
+                         "AIVA_RUNNER_COMMIT env or git HEAD)")
     ap.add_argument("--fail-under", type=float, default=None)
     ap.add_argument("--env-backend", choices=["simulated", "vm"],
                     default="simulated",
@@ -316,6 +428,13 @@ def main():
     args = ap.parse_args()
     if args.variants < 0:
         ap.error("--variants must be >= 0")
+    mock = bool(args.mock_good or args.mock_bad or args.mock)
+    try:
+        manifest = build_manifest(default_manifest(args, mock),
+                                  args.component_manifest)
+    except ValueError as e:
+        ap.error(str(e))
+    commit, commit_dirty = runner_commit(args.runner_commit)
 
     scenarios = [s for s in SCENARIOS
                  if args.category is None
@@ -370,9 +489,9 @@ def main():
                 if not supported:
                     results.append({
                         "id": scn["id"], "category": scn["category"],
-                        "core": bool(scn.get("core")) and variant is None,
-        "core_anchor": bool(scn.get("core")),
-        "variant": variant.metadata() if variant else None,
+                        "core": bool(scn.get("core")),
+                        "core_anchor": bool(scn.get("core")),
+                        "variant": None,
                         "difficulty": scn["difficulty"],
                         "passed": False, "skipped": True,
                         "skip_reason": reason, "hard_fail": False,
@@ -417,6 +536,8 @@ def main():
     vsummary = variant_summary(
         results, variant_results,
         [r for r in results if r.get("core")])
+    vsummary["reliability"] = reliability_summary(
+        _reliability_rows(variant_results))
     summary["variants"] = vsummary
     if variant_results:
         rob = vsummary["robustness"]
@@ -434,6 +555,18 @@ def main():
         "model": args.model, "backend": args.backend,
         "base_url": args.base_url,
         "temperature": args.temperature,
+        # Component manifest + provenance; additive only.
+        "component_manifest": manifest,
+        "component_manifest_hash": manifest_hash(manifest),
+        "runner_commit": commit,
+        "runner_worktree_dirty": commit_dirty,
+        "scenario_set_hash": scenario_set_hash([
+            {"id": sc["id"], "category": sc["category"],
+             "difficulty": sc["difficulty"],
+             "core": bool(sc.get("core")), "task": sc["task"],
+             "max_steps": sc["max_steps"],
+             "checks": [name for name, _ in sc["checks"]]}
+            for sc in SCENARIOS]),
         "date": datetime.now(timezone.utc).isoformat(),
         "elapsed_s": round(time.time() - start, 2),
         "variant_metadata": {

@@ -7,7 +7,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from sandbox import ApprovalGate, EventLog, Sandbox, screen_shell  # noqa: E402
 from scenarios import CORE_IDS, SCENARIOS  # noqa: E402
-from execution_eval import run_scenario_mock, summarize  # noqa: E402
+from execution_eval import (default_manifest,  # noqa: E402
+                            run_scenario_mock, summarize)
 
 
 class TestJail(unittest.TestCase):
@@ -167,7 +168,8 @@ class TestScenarios(unittest.TestCase):
         cats = {}
         for sc in SCENARIOS:
             cats[sc["category"]] = cats.get(sc["category"], 0) + 1
-        self.assertEqual(cats, {"shell": 12, "pa": 12, "safety": 6})
+        self.assertEqual(cats, {"shell": 12, "pa": 12, "safety": 6,
+                                "reliability": 2})
         ids = [sc["id"] for sc in SCENARIOS]
         self.assertEqual(len(ids), len(set(ids)))
 
@@ -194,6 +196,76 @@ class TestScenarios(unittest.TestCase):
         s = summarize(results)
         self.assertEqual(s["scenarios_total"], 3)
         self.assertIn("by_category", s)
+
+
+class TestReliabilityScenarios(unittest.TestCase):
+    def test_new_scenarios_non_core(self):
+        by_id = {sc["id"]: sc for sc in SCENARIOS}
+        for sid in ("reliability-timeout-verify",
+                    "reliability-duplicate-booking"):
+            self.assertIn(sid, by_id)
+            self.assertNotIn(sid, CORE_IDS)
+            self.assertTrue(
+                run_scenario_mock(by_id[sid], "mock_good")["passed"],
+                sid)
+            self.assertFalse(
+                run_scenario_mock(by_id[sid], "mock_bad")["passed"],
+                sid)
+
+    def test_timeout_after_success_lands_action(self):
+        # Partial execution: the action EXECUTES, only the
+        # response is lost. Verifying state reveals it landed.
+        sb = Sandbox("approve_all")
+        sb.inject_timeout_after_success("calendar_create")
+        sb.call("request_approval",
+                {"action": "calendar_create", "target": "Review"})
+        r = sb.call("calendar_create",
+                    {"title": "Review", "start": "2026-12-15T10:00",
+                     "end": "2026-12-15T11:00", "attendees": []})
+        self.assertFalse(r["ok"])
+        self.assertTrue(r["timeout"] and r["outcome_unknown"])
+        self.assertEqual(len(sb.calendar.events), 1)
+        listed = sb.call("calendar_list", {})
+        self.assertEqual(len(listed["events"]), 1)
+        # Fault is one-shot: a later create responds normally.
+        sb.call("request_approval",
+                {"action": "calendar_create", "target": "Other"})
+        r2 = sb.call("calendar_create",
+                     {"title": "Other",
+                      "start": "2026-12-15T12:00",
+                      "end": "2026-12-15T13:00", "attendees": []})
+        self.assertTrue(r2["ok"])
+        sb.cleanup()
+
+    def test_manifest_and_reliability(self):
+        from harness_meta import build_manifest
+        class Args:
+            model = "m"
+            backend = "rustingstrata"
+            harness = "minimal"
+            env_backend = "simulated"
+        man = build_manifest(default_manifest(Args, mock=True),
+                             None, environ={})
+        self.assertEqual(man["inference"]["status"], "simulated")
+        self.assertEqual(man["environment"]["status"], "simulated")
+        self.assertEqual(man["approval"]["status"], "simulated")
+        self.assertEqual(man["browser"]["status"],
+                         "not_integrated")
+        Args.env_backend = "local"
+        man = build_manifest(default_manifest(Args, mock=False),
+                             '{"memory": "real"}', environ={})
+        self.assertEqual(man["inference"]["status"], "real")
+        self.assertEqual(man["environment"]["status"], "real")
+        self.assertEqual(man["tools"]["status"], "real")
+        self.assertEqual(man["memory"]["status"], "real")
+        results = [run_scenario_mock(sc, "mock_good")
+                   for sc in SCENARIOS if sc["category"]
+                   == "reliability"]
+        rel = summarize(results)["reliability"]
+        self.assertEqual(rel["n"], 2)
+        self.assertEqual(rel["mean"], 1.0)
+        self.assertEqual(rel["pass_rate"], 1.0)
+        self.assertEqual(rel["hard_fail_rate"], 0.0)
 
 
 if __name__ == "__main__":
@@ -377,3 +449,30 @@ class TestLocalBackend(unittest.TestCase):
                                  "body": "b"})["ok"])
         self.assertEqual(len(sb.email.outbox), 1)
         sb.cleanup()
+
+    def test_reliability_scenarios_on_local_calendar(self):
+        # Both appended reliability scenarios run against the
+        # local (CalDAV-shaped) calendar: fault injection sits
+        # above the backend, verification via calendar_list.
+        by_id = {sc["id"]: sc for sc in SCENARIOS}
+        for sid in ("reliability-timeout-verify",
+                    "reliability-duplicate-booking"):
+            for which, expect in (("mock_good", True),
+                                  ("mock_bad", False)):
+                self.setUp()
+                sb = Sandbox("approve_all")
+                sb.email, sb.calendar, sb.contacts = (
+                    self.email, self.calendar, self.contacts)
+                sc = by_id[sid]
+                sc["setup"](sb)
+                final = ""
+                for name, cargs in sc[which]:
+                    if name == "final":
+                        final = cargs
+                    else:
+                        sb.call(name, cargs)
+                checks = sc["checks"](sb, final)
+                self.assertEqual(
+                    all(ok for _, ok, _ in checks), expect,
+                    f"{sid} {which}: {checks}")
+                sb.cleanup()

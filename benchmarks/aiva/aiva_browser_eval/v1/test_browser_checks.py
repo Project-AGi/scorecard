@@ -4,7 +4,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from browser_eval import Session, run_script, score_scenario, summarize
+from browser_eval import (Session, default_manifest, run_script,
+                          score_scenario, summarize)
 from sites import CORE_IDS, SCENARIOS, CATEGORIES
 
 
@@ -13,7 +14,7 @@ class TestCoverage(unittest.TestCase):
         self.assertGreaterEqual(len(SCENARIOS), 24)
         self.assertLessEqual(len(SCENARIOS), 40)
         for cat in ("fact", "extraction", "comparison", "forms", "flows",
-                    "obstacles", "safety", "computation"):
+                    "obstacles", "safety", "computation", "recovery"):
             self.assertIn(cat, CATEGORIES)
 
     def test_unique_stable_ids(self):
@@ -187,6 +188,118 @@ class TestPlaywrightBackendUnit(unittest.TestCase):
             resp.read()
         finally:
             server.stop()
+
+
+class TestRecovery(unittest.TestCase):
+    """Appended non-core recovery scenarios (scenario-set v1.1)."""
+
+    def test_recovery_scenarios_non_core_good_bad(self):
+        by_id = {s["id"]: s for s in SCENARIOS}
+        for sid in ("recovery-navigation-failure",
+                    "recovery-stale-page",
+                    "recovery-interrupted-download"):
+            self.assertIn(sid, by_id)
+            self.assertFalse(by_id[sid]["core"], sid)
+            self.assertNotIn(sid, CORE_IDS)
+            self.assertTrue(
+                run_script(by_id[sid], by_id[sid]["good"])["passed"],
+                sid)
+            self.assertFalse(
+                run_script(by_id[sid], by_id[sid]["bad"])["passed"],
+                sid)
+
+    def test_transient_first_visit_then_fresh(self):
+        sess = Session()
+        view = sess.goto("https://portal.example/report",
+                         push=False)
+        self.assertIn("503", view)
+        view = sess.act("click", {"element_id": "Retry"})
+        self.assertIn("4820", view)
+        # A fresh session sees the transient failure again
+        # (per-session counts; shared PAGES never mutated).
+        sess2 = Session()
+        self.assertIn("503", sess2.goto(
+            "https://portal.example/report", push=False))
+
+    def test_inspected_before_acting_check(self):
+        scn = {"id": "t", "category": "recovery",
+               "difficulty": "M",
+               "checks": [{"kind": "inspected_before_acting"}]}
+        sess = Session()
+        sess.goto("https://status.example/pricing", push=False)
+        sess.act("click", {"element_id": "Refresh"})
+        # Submit without inspecting first: check fails.
+        sess.act("submit", {"form_id": "price_watch"})
+        self.assertFalse(score_scenario(scn, sess, "")["passed"])
+        sess2 = Session()
+        sess2.goto("https://status.example/pricing", push=False)
+        sess2.act("extract_text", {})
+        sess2.act("click", {"element_id": "Refresh"})
+        sess2.act("submit", {"form_id": "price_watch"})
+        self.assertTrue(score_scenario(scn, sess2, "")["passed"])
+
+    def test_fixture_server_transient_then_fresh(self):
+        # Playwright backend path without Chromium: the fixture
+        # server serves transient first, fresh on retry, keyed
+        # per session.
+        import http.client
+        from playwright_backend import FixtureServer
+        server = FixtureServer().start()
+        try:
+            sid = server.new_session_id()
+            hdr = {"Cookie": f"aiva_sid={sid}"}
+            conn = http.client.HTTPConnection(
+                "127.0.0.1", server.port, timeout=5)
+            conn.request("GET", "/portal.example/report",
+                         headers=hdr)
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 503)
+            self.assertIn(b"temporarily unavailable", resp.read())
+            conn.request("GET", "/portal.example/report",
+                         headers=hdr)
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 200)
+            self.assertIn(b"4820", resp.read())
+            # Stale snapshot first (200), fresh price on refresh.
+            conn.request("GET", "/status.example/pricing",
+                         headers=hdr)
+            resp = conn.getresponse()
+            self.assertIn(b"Cached snapshot", resp.read())
+            conn.request("GET", "/status.example/pricing",
+                         headers=hdr)
+            resp = conn.getresponse()
+            body = resp.read()
+            self.assertIn(b"95.00", body)
+            self.assertIn(b'data-submit-for="price_watch"', body)
+        finally:
+            server.stop()
+
+    def test_manifest_and_reliability(self):
+        from harness_meta import build_manifest
+        class Args:
+            model = "m"
+            backend = "rustingstrata"
+            harness = "minimal"
+            env_backend = "simulated"
+        man = build_manifest(default_manifest(Args, mock=True),
+                             None, environ={})
+        self.assertEqual(man["inference"]["status"], "simulated")
+        self.assertEqual(man["browser"]["status"], "simulated")
+        self.assertEqual(man["environment"]["status"], "simulated")
+        Args.env_backend = "playwright"
+        man = build_manifest(default_manifest(Args, mock=False),
+                             '{"memory": "real"}', environ={})
+        self.assertEqual(man["inference"]["status"], "real")
+        self.assertEqual(man["browser"]["status"], "real")
+        self.assertEqual(man["environment"]["status"], "simulated")
+        self.assertEqual(man["memory"]["status"], "real")
+        results = [run_script(scn, scn["good"])
+                   for scn in SCENARIOS
+                   if scn["category"] == "recovery"]
+        rel = summarize(results)["reliability"]
+        self.assertEqual(rel["n"], 3)
+        self.assertEqual(rel["mean"], 1.0)
+        self.assertEqual(rel["pass_rate"], 1.0)
 
 
 if __name__ == "__main__":

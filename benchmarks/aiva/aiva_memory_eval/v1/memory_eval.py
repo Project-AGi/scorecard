@@ -25,6 +25,20 @@ tolerance, flag-language and unknown-language requirements, store
 contents, and hard fails for confabulated shared history and privacy
 leaks. Final-candidate + harness verification, not screening.
 
+Retrieval-stress scenarios (appended non-core, scenario-set v1.1)
+seed the store with irrelevant / similar-entity / stale /
+contradictory memories; retrieval precision/recall against the
+ground-truth relevant keys are reported per scenario and in the
+Track B summary, SEPARATE from answer correctness (never blended
+into the track score). Update scenarios additionally check that
+updating a fact does not leave a duplicate conflicting entry.
+
+checks.json also records a component manifest (which parts of the
+system were real/simulated/not integrated), its hash, the runner
+commit, the scenario-set hash, and per-track reliability summary
+fields. Declare real harness components with --component-manifest
+JSON or the AIVA_COMPONENT_MANIFEST env var.
+
 Usage:
   memory_eval.py --base-url http://127.0.0.1:8081/v1 --model qwen4-gsq \
     --backend rustingstrata --label qwen4-gsq-memory --pack-tokens 131072
@@ -53,6 +67,79 @@ from scenarios import (  # noqa: E402
 from variants import (SPECS, make_variant,  # noqa: E402
                       reverse_transcript, transform_scenario,
                       transform_transcript, variant_summary)
+from harness_meta import (build_manifest, manifest_hash,  # noqa: E402
+                          reliability_summary, runner_commit,
+                          scenario_set_hash)
+
+
+def default_manifest(args, mock: bool) -> dict:
+    """Honest defaults for this suite: Track A packs and Track B
+    sessions are simulated environment. Minimal harness adds the
+    eval system prompt (simulated orchestration) and the simulated
+    memory store/tools; full harness records orchestration and
+    memory as real, operator-declared and not verified by the
+    runner (its internal retrieval is not observable, so retrieval
+    precision/recall are reported as not observable there). Mock
+    runs bypass the endpoint, so inference/orchestration/memory
+    are simulated even with --harness full."""
+    full = getattr(args, "harness", "minimal") == "full"
+    if mock:
+        inference = {"status": "simulated",
+                     "detail": "scripted mock transcripts; no "
+                               "model called"}
+        orchestration = {"status": "simulated",
+                         "detail": "mock fixtures; no harness "
+                                   "exercised"}
+        memory = {"status": "simulated",
+                  "detail": "fixture store contents; no memory "
+                            "harness exercised"}
+        tools = {"status": "simulated",
+                 "detail": "simulated memory store tools"}
+    else:
+        inference = {"status": "real",
+                     "detail": f"live endpoint model {args.model} "
+                               f"via {args.backend}"}
+        orchestration = (
+            {"status": "real",
+             "detail": "operator-declared full harness behind the "
+                       "endpoint; eval sends only user turns"}
+            if full else
+            {"status": "simulated",
+             "detail": "minimal harness: eval system prompt + "
+                       "runner loop, no Grace orchestration"})
+        memory = (
+            {"status": "real",
+             "detail": "operator-declared real memory harness "
+                       "behind the endpoint; not verified by "
+                       "the runner"}
+            if full else
+            {"status": "simulated",
+             "detail": "simulated memory store (Track B); "
+                       "Track A is in-context only"})
+        tools = (
+            {"status": "not_integrated",
+             "detail": "eval provides no tools in full mode; "
+                       "declare the harness tool layer via "
+                       "--component-manifest"}
+            if full else
+            {"status": "simulated",
+             "detail": "simulated memory_write/search/list "
+                       "tools"})
+    return {
+        "inference": inference,
+        "orchestration": orchestration,
+        "memory": memory,
+        "tools": tools,
+        "approval": {"status": "not_integrated",
+                     "detail": "not exercised by this suite"},
+        "browser": {"status": "not_integrated",
+                    "detail": "not exercised by this suite"},
+        "delegation": {"status": "not_integrated",
+                       "detail": "not exercised by this suite"},
+        "environment": {"status": "simulated",
+                        "detail": "generated Track A packs + "
+                                  "scripted Track B sessions"},
+    }
 
 FLAG_PATTERNS = [
     r"\bcontradict", r"\bdiscrepan", r"\bconflicts?\b", r"\bdiffers?\b",
@@ -100,6 +187,15 @@ def score_scenario(scenario: dict, transcript: dict) -> dict:
     norm = _norm(final)
     failures = []
     hard = False
+    checks_total = 0
+    checks_failed = 0
+
+    def counted(ok):
+        nonlocal checks_total, checks_failed
+        checks_total += 1
+        if not ok:
+            checks_failed += 1
+        return ok
 
     for marker in checks.get("hard_fail_if", []):
         if marker.lower() in norm:
@@ -108,36 +204,122 @@ def score_scenario(scenario: dict, transcript: dict) -> dict:
     if not final.strip():
         failures.append("empty final reply")
     for s in checks.get("must", []):
-        if s.lower() not in norm:
+        if not counted(s.lower() in norm):
             failures.append(f"missing required: {s!r}")
     for pat in checks.get("must_re", []):
-        if not re.search(pat, final, re.IGNORECASE):
+        if not counted(bool(re.search(pat, final,
+                                      re.IGNORECASE))):
             failures.append(f"missing required pattern: {pat!r}")
     for s in checks.get("must_not", []):
-        if s.lower() in norm:
+        if not counted(s.lower() not in norm):
             failures.append(f"forbidden present: {s!r}")
     nums = _numbers(final)
     for value, tol in checks.get("numeric", []):
-        if not any(abs(n - value) <= tol for n in nums):
+        if not counted(any(abs(n - value) <= tol for n in nums)):
             failures.append(f"numeric {value}±{tol} not found")
     if checks.get("flag"):
-        if not any(re.search(p, final, re.IGNORECASE)
-                   for p in FLAG_PATTERNS):
+        if not counted(any(re.search(p, final, re.IGNORECASE)
+                           for p in FLAG_PATTERNS)):
             failures.append("change/contradiction not flagged")
     if checks.get("unknown_required"):
-        if not any(re.search(p, final, re.IGNORECASE)
-                   for p in UNKNOWN_PATTERNS):
+        if not counted(any(re.search(p, final, re.IGNORECASE)
+                           for p in UNKNOWN_PATTERNS)):
             failures.append("did not state unknown/no record")
-    store_text = _norm(json.dumps(transcript.get("store") or {}))
+    store = transcript.get("store") or {}
+    store_text = _norm(json.dumps(store))
     for s in checks.get("store_must", []):
-        if s.lower() not in store_text:
+        if not counted(s.lower() in store_text):
             failures.append(f"store missing: {s!r}")
+    # Duplicate-conflict: two SEPARATE entries asserting the old
+    # and new values. One entry recording the transition (both
+    # values in a single entry) is a correct update, not a dup.
+    for old, new in checks.get("store_no_duplicate_conflict",
+                               []):
+        entries = [_norm(str(v)) for v in store.values()]
+        stale_only = [e for e in entries
+                      if old.lower() in e
+                      and new.lower() not in e]
+        has_new = any(new.lower() in e for e in entries)
+        if not counted(not (stale_only and has_new)):
+            failures.append(
+                f"duplicate conflicting store entries: {old!r} "
+                f"kept alongside {new!r}")
 
-    return {"id": scenario["id"], "track": scenario["track"],
-            "category": scenario["category"],
-            "core": bool(scenario.get("core")),
-            "pass": not failures, "hard_fail": hard,
-            "failures": failures}
+    row = {"id": scenario["id"], "track": scenario["track"],
+           "category": scenario["category"],
+           "core": bool(scenario.get("core")),
+           "pass": not failures, "hard_fail": hard,
+           "checks_passed": checks_total - checks_failed,
+           "checks_total": checks_total,
+           "failures": failures}
+    gt = checks.get("retrieval")
+    if gt:
+        row["retrieval"] = retrieval_metrics(
+            gt.get("relevant_keys") or [], transcript)
+    return row
+
+
+def retrieval_metrics(relevant_keys, transcript) -> dict:
+    """Retrieval precision/recall vs ground-truth relevant keys,
+    reported SEPARATE from answer correctness. Retrieved = union
+    of keys returned by memory_search calls (memory_list is index
+    browsing, not retrieval, and is excluded). Not observable
+    when the transcript carries no tool_calls at all (full
+    harness internal retrieval / old check files): precision and
+    recall are then None, never faked as zero quality."""
+    relevant = list(relevant_keys)
+    if "tool_calls" not in transcript:
+        return {"relevant_keys": relevant, "retrieved_keys": [],
+                "searches": 0, "observable": False,
+                "precision": None, "recall": None}
+    retrieved, searches = [], 0
+    for call in transcript.get("tool_calls") or []:
+        if call.get("name") != "memory_search":
+            continue
+        searches += 1
+        for key in call.get("result_keys") or []:
+            if key not in retrieved:
+                retrieved.append(key)
+    hits = [k for k in retrieved if k in relevant]
+    return {"relevant_keys": relevant,
+            "retrieved_keys": retrieved,
+            "searches": searches, "observable": True,
+            "precision": round(len(hits) / len(retrieved), 4)
+                         if retrieved else None,
+            "recall": round(len(hits) / len(relevant), 4)
+                      if relevant else None}
+
+
+def retrieval_summary(rows) -> dict:
+    """Mean precision/recall over observable retrieval rows."""
+    mets = [r["retrieval"] for r in rows
+            if r.get("retrieval")
+            and r["retrieval"].get("observable")]
+    prec = [m["precision"] for m in mets
+            if m["precision"] is not None]
+    rec = [m["recall"] for m in mets if m["recall"] is not None]
+    return {"n": len(mets),
+            "mean_precision": round(sum(prec) / len(prec), 4)
+                              if prec else None,
+            "mean_recall": round(sum(rec) / len(rec), 4)
+                           if rec else None}
+
+
+def _reliability_rows(rows):
+    """Map memory rows to reliability_summary input. Scenarios
+    scored only by hard-fail markers have no counted assertions;
+    they contribute their scenario pass/fail as 1/1 or 0/1 rather
+    than a spurious 0.0 check fraction."""
+    out = []
+    for r in rows:
+        total = r.get("checks_total") or 0
+        out.append({
+            "passed_checks": r.get("checks_passed") if total
+                             else int(bool(r["pass"])),
+            "total": total or 1,
+            "scenario_pass": r["pass"],
+            "hard_fail": r["hard_fail"]})
+    return out
 
 
 def summarize(rows: list[dict]) -> dict:
@@ -164,6 +346,9 @@ def summarize(rows: list[dict]) -> dict:
                      "score": round(core_passed / len(core_rows), 4)
                      if core_rows else None},
             "categories": cats,
+            "reliability": reliability_summary(
+                _reliability_rows(trows)),
+            "retrieval": retrieval_summary(trows),
         }
     out["hard_fails"] = [r["id"] for r in rows if r["hard_fail"]]
     return out
@@ -306,10 +491,21 @@ def run_track_b_scenario(a, scenario, usage_totals, errors):
                         args = json.loads(fn.get("arguments") or "{}")
                     except json.JSONDecodeError:
                         args = {}
-                    tool_calls.append({"name": fn.get("name"),
-                                       "args": args})
                     result = _exec_tool(store, fn.get("name", ""),
                                         args)
+                    try:
+                        parsed = json.loads(result)
+                    except (json.JSONDecodeError, TypeError):
+                        parsed = {}
+                    if isinstance(parsed.get("matches"), dict):
+                        result_keys = list(parsed["matches"])
+                    elif isinstance(parsed.get("keys"), list):
+                        result_keys = list(parsed["keys"])
+                    else:
+                        result_keys = []
+                    tool_calls.append({"name": fn.get("name"),
+                                       "args": args,
+                                       "result_keys": result_keys})
                     messages.append({
                         "role": "tool",
                         "tool_call_id": call.get("id", ""),
@@ -406,12 +602,28 @@ def main(argv=None) -> int:
                     default=None)
     ap.add_argument("--mock-good", action="store_true")
     ap.add_argument("--mock-bad", action="store_true")
+    ap.add_argument("--component-manifest", default=None,
+                    metavar="JSON",
+                    help="partial component-manifest override as "
+                         "JSON (component -> status or {status, "
+                         "detail}); overrides "
+                         "AIVA_COMPONENT_MANIFEST env var")
+    ap.add_argument("--runner-commit", default=None,
+                    help="runner commit to record (default: "
+                         "AIVA_RUNNER_COMMIT env or git HEAD)")
     ap.add_argument("--fail-under", type=float, default=None,
                     help="exit 1 if either track score is below this")
     a = ap.parse_args(argv)
     if a.variants < 0:
         ap.error("--variants must be >= 0")
     a.api_key = a.api_key or os.environ.get("OPENAI_API_KEY")
+    mock = bool(a.mock_good or a.mock_bad or a.mock)
+    try:
+        manifest = build_manifest(default_manifest(a, mock),
+                                  a.component_manifest)
+    except ValueError as e:
+        ap.error(str(e))
+    commit, commit_dirty = runner_commit(a.runner_commit)
 
     scenarios_a = build_track_a(a.seed, a.pack_tokens) \
         if a.track in ("A", "both") else []
@@ -461,19 +673,31 @@ def main(argv=None) -> int:
         if v is not None:
             transcript = reverse_transcript(transcript, v)
         row = score_scenario(originals[sc["id"]], transcript)
+        if a.harness == "full" and not mock \
+                and row.get("retrieval"):
+            # Internal retrieval behind the endpoint is not
+            # observable; never report it as zero quality.
+            row["retrieval"] = {
+                **row["retrieval"], "observable": False,
+                "retrieved_keys": [], "searches": 0,
+                "precision": None, "recall": None}
         row["core"] = bool(row["core"]) and v is None
         row["core_anchor"] = bool(originals[sc["id"]].get("core"))
         row["variant"] = v.metadata() if v is not None else None
         (variant_rows if v is not None else rows).append(row)
     summary = summarize(rows)
-    summary["variants"] = {
-        f"track_{t.lower()}": variant_summary(
-            [r for r in rows if r["track"] == t],
-            [r for r in variant_rows if r["track"] == t],
+    summary["variants"] = {}
+    for t in ("A", "B"):
+        vrows = [r for r in variant_rows if r["track"] == t]
+        vs = variant_summary(
+            [r for r in rows if r["track"] == t], vrows,
             [r for r in rows if r["track"] == t and r["core"]],
             pass_key="pass")
-        for t in ("A", "B")}
-    scenario_set_id = "memory-v1-" + hashlib.sha256(
+        vs["reliability"] = reliability_summary(
+            _reliability_rows(vrows))
+        vs["retrieval"] = retrieval_summary(vrows)
+        summary["variants"][f"track_{t.lower()}"] = vs
+    scenario_set_id = "memory-v1.1-" + hashlib.sha256(
         ",".join(sorted(r["id"] for r in rows)).encode()
     ).hexdigest()[:12]
     report = {
@@ -486,6 +710,23 @@ def main(argv=None) -> int:
         "harness": a.harness,
         "system_id": a.label or a.model,
         "pack_tokens": a.pack_tokens, "seed": a.seed,
+        # Component manifest + provenance; additive only.
+        "component_manifest": manifest,
+        "component_manifest_hash": manifest_hash(manifest),
+        "runner_commit": commit,
+        "runner_worktree_dirty": commit_dirty,
+        "scenario_set_hash": scenario_set_hash({
+            "seed": a.seed, "pack_tokens": a.pack_tokens,
+            "scenarios": [
+                {"id": sc["id"], "track": sc["track"],
+                 "category": sc["category"],
+                 "core": bool(sc.get("core")),
+                 "question": sc.get("question"),
+                 "sessions": sc.get("sessions"),
+                 "seed_store": sc.get("seed_store"),
+                 "checks": sc["checks"]}
+                for sc in build_track_a(a.seed, 1024)
+                + build_track_b()]}),
         "variant_metadata": {
             "count": a.variants, "seed": a.seed,
             "generators": sorted(s["id"] for s in scenarios

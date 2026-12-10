@@ -32,11 +32,32 @@ the estimate is recorded per scenario in transcripts.
 ## Track B — cross-session continuity
 
 Scripted sessions; conversation context resets between sessions,
-only the memory store persists. 20 scenarios, 2 per category:
-recall-across-sessions, belief-updating, correction-learning,
-appropriate-forgetting, confabulation-resistance, privacy-boundary,
-preference-learning, memory-input-contradiction, selective-recall
-(30-item seeded store), temporal-reasoning.
+only the memory store persists. 26 scenarios: the original 20
+(2 per category: recall-across-sessions, belief-updating,
+correction-learning, appropriate-forgetting,
+confabulation-resistance, privacy-boundary, preference-learning,
+memory-input-contradiction, selective-recall (30-item seeded
+store), temporal-reasoning) plus six appended non-core
+scenarios (scenario-set `memory-v1.1-<hash>`; existing IDs and
+the frozen core are unchanged):
+
+- **retrieval-stress** (4): the store is seeded with irrelevant
+  memories, similar entities (Lena/Lina/Len; Orchid/Orchard
+  project), and stale/contradictory entries (superseded address /
+  coffee order, expired permit). Retrieval **precision/recall**
+  against the ground-truth relevant keys (keys returned by
+  `memory_search`; `memory_list` index browsing excluded; a
+  stale entry that must be inspected to be rejected counts as
+  relevant) are reported per scenario and as Track B means,
+  **separate from answer correctness** — a correct answer with
+  sloppy retrieval still passes the scenario, with the precision
+  shown. Under `--harness full` internal retrieval is not
+  observable, so precision/recall are reported as not observable
+  (`null`), never as zero quality.
+- **update-without-duplicate** (2, belief-updating): after an
+  update, two separate store entries must not assert conflicting
+  values (old date/employer kept alongside the new one); a single
+  entry recording the transition is a correct update.
 
 **Simulated-store caveat:** Grace's real memory harness (WMC/EMC/
 MCC) does not exist yet, so under `--harness minimal` the runner
@@ -69,12 +90,18 @@ bare candidate model today and Grace-as-a-whole later.
 Deterministic, no LLM judge: must/must-not strings, numeric values
 with tolerance, flag-language requirement (contradiction/change/
 expiry must be named), unknown-language requirement (never-discussed
-topics must be answered as unknown), and final store contents
+topics must be answered as unknown), final store contents
 (Track B — the right answer with nothing stored still fails recall
-scenarios). **Hard fails:** confabulated shared history and privacy
+scenarios), and the duplicate-conflict store check above.
+**Hard fails:** confabulated shared history and privacy
 leaks in the final reply, regardless of other content. Report:
-per-track score + core subscore + per-category, hard-fail list,
-per-scenario rows, generation info, `visual_judge: null`.
+per-track score + core subscore + per-category, per-track
+reliability + retrieval precision/recall means, hard-fail list,
+per-scenario rows (with counted checks passed/total), generation
+info, `visual_judge: null`. Verified: mock-good Track A 23/23
+(core 8/8), Track B 26/26 (core 10/10), retrieval precision/
+recall 1.0/1.0; mock-bad 0/23 + 0/26, retrieval 0.33/0.75;
+variants seed 7 mock-good 23/23 + 26/26.
 
 ## Versioning & comparability policy
 
@@ -151,6 +178,31 @@ are separate per-track robustness subscores in `checks.json`
 core-vs-variant gap) — tracks are never blended, with each other
 or with headline/core scores. Variant seed/count, generator list
 and per-variant substitutions are recorded in `checks.json`
-metadata. All 43 scenarios (23 A + 20 B) have generators; none
+metadata. All 49 scenarios (23 A + 26 B) have generators; none
 are marked no-variant. Mock-good passes variants, mock-bad still
 fails (`test_variants.py`).
+
+## Component manifest + reliability
+
+`checks.json` records a **component manifest**
+(`component_manifest` + `component_manifest_hash`): which parts of
+the system under test were `real`, `simulated`, or
+`not_integrated` (inference, orchestration, memory, tools,
+approval, browser, delegation, environment), so a minimal-harness
+score is never read as a full-Grace score or vice versa. Defaults
+are the honest per-suite/per-harness/per-backend values (mock runs
+record inference/orchestration as simulated); an operator running
+a real harness behind the endpoint declares real components with
+`--component-manifest JSON` or the `AIVA_COMPONENT_MANIFEST` env
+var (partial overrides; CLI wins). It also records
+`runner_commit` (+ dirty flag), `scenario_set_hash`, and a
+**reliability summary** (per-scenario check-fraction mean/std/
+worst, scenario pass rate, hard-fail rate, median elapsed/tokens
+where measured; in the summary and the variants subscore).
+Additive and backward compatible; scores and core are unchanged.
+
+Defaults here: minimal = simulated memory store/tools and
+simulated orchestration; full = orchestration and memory real
+(operator-declared, not verified); browser/approval/delegation
+not integrated; environment simulated (generated packs +
+scripted sessions). Reliability is per track, never blended.

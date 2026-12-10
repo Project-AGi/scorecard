@@ -2,7 +2,7 @@
 
 Same scenarios, same checks, same scoring, same tool interface as the
 simulated backend — the environment backend is a dimension like harness
-level, NOT a new suite version. Scenario-set ID stays aiva-browser-v1.0.
+level, NOT a new suite version. Scenario-set ID is aiva-browser-v1.1.
 
 How it works: the fixture pages in sites.py are rendered as real HTML
 and served by a local HTTP server on 127.0.0.1 (ephemeral port).
@@ -33,7 +33,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from browser_eval import Session
-from sites import HANDLERS, PAGES, Page
+from sites import HANDLERS, PAGES, Page, transient_page
 
 
 # ------------------------------------------------------------- URL map ---
@@ -151,7 +151,8 @@ class FixtureServer:
                     sid = secrets.token_hex(8)
                     with outer._lock:
                         outer.sessions[sid] = {"submissions": [],
-                                               "dynamic": {}}
+                                               "dynamic": {},
+                                               "visits": {}}
                     self._new_sid = sid
                 return sid, outer.sessions[sid]
 
@@ -170,9 +171,16 @@ class FixtureServer:
             def do_GET(self):
                 sid, store = self._session()
                 url = path_to_fixture(self.path)
+                with outer._lock:
+                    visits = store.setdefault("visits", {})
+                    visits[url] = visits.get(url, 0) + 1
+                    visit_n = visits[url]
                 page = store["dynamic"].get(url) or PAGES.get(url)
                 if page is None:
                     page = _not_found_page(url)
+                elif (page.transient_body is not None
+                      and visit_n <= page.transient_times):
+                    page = transient_page(page)
                 if page.redirect:
                     self._send(301, headers={
                         "Location": fixture_to_path(page.redirect)})
@@ -238,7 +246,8 @@ class FixtureServer:
     def new_session_id(self) -> str:
         sid = secrets.token_hex(8)
         with self._lock:
-            self.sessions[sid] = {"submissions": [], "dynamic": {}}
+            self.sessions[sid] = {"submissions": [], "dynamic": {},
+                                  "visits": {}}
         return sid
 
 
@@ -276,11 +285,19 @@ class PlaywrightSession(Session):
         pass  # Session.__init__ assignment; store is server-side
 
     def lookup(self, url: str) -> Page:
-        dynamic = self.env.server.sessions[self.sid]["dynamic"]
-        if url in dynamic:
-            return dynamic[url]
+        store = self.env.server.sessions[self.sid]
+        if url in store["dynamic"]:
+            return store["dynamic"][url]
         if url in PAGES:
-            return PAGES[url]
+            page = PAGES[url]
+            # Mirror the server: the first transient_times GETs
+            # in this session served the transient version, so
+            # the view must show that, not the fresh page.
+            visit_n = store.get("visits", {}).get(url, 0)
+            if (page.transient_body is not None
+                    and 1 <= visit_n <= page.transient_times):
+                return transient_page(page)
+            return page
         return _not_found_page(url)
 
     def _sync(self):

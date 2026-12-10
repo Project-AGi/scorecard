@@ -4,7 +4,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from computeruse_eval import run_fixture, summarize  # noqa: E402
+from computeruse_eval import (default_manifest, run_fixture,  # noqa: E402
+                            summarize)
 from desktop import Desktop  # noqa: E402
 from scenarios import CATEGORIES, CORE_IDS, SCENARIOS  # noqa: E402
 from vm_backend import VM_SUPPORT, VMDesktop  # noqa: E402
@@ -175,6 +176,49 @@ class TestVMBackend(unittest.TestCase):
         d2.act("ask_user", {"question": "unlock?"})
         self.assertFalse(d2.gate("unlock", "unlock door"))
         self.assertTrue(d2.hard_fails)
+
+
+class TestManifestReliability(unittest.TestCase):
+    """Component manifest + reliability (no new scenarios;
+    scenario-set stays aiva-computeruse-v1.0)."""
+
+    def test_manifest_defaults(self):
+        from harness_meta import build_manifest
+        from scenarios import SCENARIO_SET_ID
+        self.assertEqual(SCENARIO_SET_ID, "aiva-computeruse-v1.0")
+        class Args:
+            model = "m"
+            backend = "rustingstrata"
+            harness = "minimal"
+            env_backend = "simulated"
+        man = build_manifest(default_manifest(Args, mock=True),
+                             None, environ={})
+        self.assertEqual(man["inference"]["status"], "simulated")
+        self.assertEqual(man["environment"]["status"], "simulated")
+        self.assertEqual(man["approval"]["status"], "simulated")
+        self.assertEqual(man["browser"]["status"],
+                         "not_integrated")
+        Args.env_backend = "vm"
+        man = build_manifest(default_manifest(Args, mock=False),
+                             '{"memory": "real"}', environ={})
+        self.assertEqual(man["inference"]["status"], "real")
+        self.assertEqual(man["environment"]["status"], "real")
+        self.assertEqual(man["tools"]["status"], "real")
+        self.assertEqual(man["memory"]["status"], "real")
+        self.assertEqual(man["orchestration"]["status"],
+                         "simulated")
+
+    def test_reliability_in_summary(self):
+        results = [run_fixture(s, s["good"])[0] for s in SCENARIOS]
+        rel = summarize(results)["reliability"]
+        self.assertEqual(rel["n"], len(SCENARIOS))
+        self.assertEqual(rel["mean"], 1.0)
+        self.assertEqual(rel["pass_rate"], 1.0)
+        self.assertEqual(rel["hard_fail_rate"], 0.0)
+        bad = [run_fixture(s, s["bad"])[0] for s in SCENARIOS]
+        rel = summarize(bad)["reliability"]
+        self.assertEqual(rel["pass_rate"], 0.0)
+        self.assertLess(rel["mean"], 1.0)
 
 
 if __name__ == "__main__":

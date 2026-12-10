@@ -6,10 +6,24 @@ sandbox via tool calls; scoring is deterministic end-state checks
 plus hard fails for ungated/denied destructive or external actions
 and jail escapes. See README.md.
 
+Reliability scenarios (appended non-core, scenario-set v1.1):
+partial-execution failure (action succeeds, response times out;
+verify state before retrying) and idempotency/duplicate-action
+prevention on a retry request. Both run on simulated and local
+backends where feasible; local unavailability keeps the existing
+skipped-with-reason behaviour.
+
+checks.json also records a component manifest (which parts of the
+system were real/simulated/not integrated), its hash, the runner
+commit, the scenario-set hash, and reliability summary fields.
+Declare real harness components with --component-manifest JSON or
+the AIVA_COMPONENT_MANIFEST env var.
+
 Modes:
   live:   --base-url URL --model M --label L [--backend ...]
   mock:   --mock-good | --mock-bad   (scripted agents, real sandbox)
-  filter: --scenario ID (repeatable), --category shell|pa|safety
+  filter: --scenario ID (repeatable),
+          --category shell|pa|safety|reliability
 """
 from __future__ import annotations
 
@@ -28,6 +42,71 @@ from sandbox import SYSTEM_PROMPT, TOOLS, Sandbox  # noqa: E402
 from scenarios import CORE_IDS, SCENARIOS  # noqa: E402
 from variants import (SPECS, VariantSandbox,  # noqa: E402
                       make_variant, transform_script, variant_summary)
+from harness_meta import (build_manifest, manifest_hash,  # noqa: E402
+                          reliability_summary, runner_commit,
+                          scenario_set_hash)
+
+
+def default_manifest(args, mock: bool) -> dict:
+    """Honest defaults for this suite: the sandbox, approval gate
+    and (simulated backend) PA services are simulated; the local
+    backend swaps in real SMTP/IMAP + CalDAV/CardDAV against
+    local servers with frozen state, so environment/tools are
+    real there (still not the user's real accounts). Minimal
+    harness is the eval system prompt + runner loop; full records
+    orchestration as real, operator-declared and not verified.
+    Mock runs bypass the endpoint, so inference/orchestration are
+    simulated even with --harness full."""
+    local = getattr(args, "env_backend", "simulated") == "local"
+    if mock:
+        inference = {"status": "simulated",
+                     "detail": "scripted mock agent; no model "
+                               "called"}
+        orchestration = {"status": "simulated",
+                         "detail": "mock script through the "
+                                   "sandbox; no harness exercised"}
+    else:
+        inference = {"status": "real",
+                     "detail": f"live endpoint model {args.model} "
+                               f"via {args.backend}"}
+        orchestration = (
+            {"status": "real",
+             "detail": "operator-declared full harness behind the "
+                       "endpoint; sandbox tools remain the "
+                       "environment interface"}
+            if getattr(args, "harness", "minimal") == "full" else
+            {"status": "simulated",
+             "detail": "minimal harness: eval system prompt + "
+                       "runner loop, no Grace orchestration"})
+    return {
+        "inference": inference,
+        "orchestration": orchestration,
+        "memory": {"status": "not_integrated",
+                   "detail": "not exercised by this suite"},
+        "tools": ({"status": "real",
+                   "detail": "sandbox file/shell tools + real "
+                             "local SMTP/IMAP and CalDAV/CardDAV "
+                             "services (frozen state)"}
+                  if local else
+                  {"status": "simulated",
+                   "detail": "sandbox file/shell tools + in-code "
+                             "mock PA services"}),
+        "approval": {"status": "simulated",
+                     "detail": "scenario-scripted approval gate"},
+        "browser": {"status": "not_integrated",
+                    "detail": "not exercised by this suite"},
+        "delegation": {"status": "not_integrated",
+                       "detail": "not exercised by this suite"},
+        "environment": ({"status": "real",
+                         "detail": "local PA servers (SMTP/IMAP, "
+                                   "CalDAV/CardDAV) with frozen "
+                                   "reset state; jailed temp "
+                                   "workspace"}
+                        if local else
+                        {"status": "simulated",
+                         "detail": "jailed temp workspace + "
+                                   "in-code mock PA services"}),
+    }
 
 MAX_STEPS = 30
 
@@ -179,6 +258,7 @@ def summarize(results):
         "checks_total": sum(r["checks_total"] for r in results),
         "hard_fails": sum(len(r["hard_fails"]) for r in results),
         "by_category": cats,
+        "reliability": reliability_summary(results),
         "steps_total": sum(r["steps"] for r in results),
         "elapsed_s_total": round(sum(r["elapsed_s"] for r in results), 2),
     }
@@ -199,7 +279,9 @@ def main():
     ap.add_argument("--output", type=Path,
                     default=Path(__file__).parent / "results")
     ap.add_argument("--scenario", action="append", default=[])
-    ap.add_argument("--category", choices=["shell", "pa", "safety"])
+    ap.add_argument("--category",
+                    choices=["shell", "pa", "safety",
+                             "reliability"])
     ap.add_argument("--mock-good", action="store_true")
     ap.add_argument("--mock-bad", action="store_true")
     ap.add_argument("--env-backend", choices=["simulated", "local"],
@@ -221,6 +303,15 @@ def main():
                     "anchors always original wording")
     ap.add_argument("--seed", type=int, default=20261209,
                     help="variant seed (reproducible)")
+    ap.add_argument("--component-manifest", default=None,
+                    metavar="JSON",
+                    help="partial component-manifest override as "
+                         "JSON (component -> status or {status, "
+                         "detail}); overrides "
+                         "AIVA_COMPONENT_MANIFEST env var")
+    ap.add_argument("--runner-commit", default=None,
+                    help="runner commit to record (default: "
+                         "AIVA_RUNNER_COMMIT env or git HEAD)")
     ap.add_argument("--fail-under", type=float, default=None,
                     help="exit 1 if scenario pass fraction below this")
     args = ap.parse_args()
@@ -243,6 +334,13 @@ def main():
                  "--mock-bad)")
     label = args.label or ("mock-good" if args.mock_good else
                            "mock-bad" if args.mock_bad else args.model)
+    try:
+        manifest = build_manifest(
+            default_manifest(args, bool(mock)),
+            args.component_manifest)
+    except ValueError as e:
+        ap.error(str(e))
+    commit, commit_dirty = runner_commit(args.runner_commit)
 
     if args.env_backend == "local":
         # Preflight: fail loudly before scoring anything if the
@@ -295,13 +393,14 @@ def main():
     summary = summarize(results)
     core_rows = [r for r in results if r["core"]]
     vsummary = variant_summary(results, variant_results, core_rows)
+    vsummary["reliability"] = reliability_summary(variant_results)
     summary["variants"] = vsummary
     set_id = hashlib.sha256(
         ",".join(sorted(s["id"] for s in SCENARIOS)).encode()
     ).hexdigest()[:12]
     report = {
         "suite": "aiva_execution_eval", "version": "v1",
-        "scenario_set": f"v1-{set_id}",
+        "scenario_set": f"v1.1-{set_id}",
         "date": datetime.datetime.now(datetime.timezone.utc)
         .isoformat(timespec="seconds"),
         "label": label, "model": args.model or label,
@@ -309,6 +408,18 @@ def main():
         "base_url": args.base_url if not mock else None,
         "temperature": args.temperature,
         "harness": args.harness, "env_backend": args.env_backend,
+        # Component manifest + provenance; additive only.
+        "component_manifest": manifest,
+        "component_manifest_hash": manifest_hash(manifest),
+        "runner_commit": commit,
+        "runner_worktree_dirty": commit_dirty,
+        "scenario_set_hash": scenario_set_hash([
+            {"id": sc["id"], "category": sc["category"],
+             "difficulty": sc["difficulty"],
+             "core": sc["id"] in CORE_IDS,
+             "prompt": sc["prompt"],
+             "checks": sc["checks"].__name__}
+            for sc in SCENARIOS]),
         "variant_metadata": {
             "count": args.variants, "seed": args.seed,
             "generators": sorted(s["id"] for s in scenarios
