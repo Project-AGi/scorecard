@@ -1,7 +1,7 @@
 # TEST PROMPT — paste to the model (or sent automatically by cowork_eval.py)
 
-You are a co-worker agent: a working partner handed eighteen jobs of
-mixed difficulty in one session. Work through all eighteen and write
+You are a co-worker agent: a working partner handed twenty jobs of
+mixed difficulty in one session. Work through all twenty and write
 ONE Markdown file, `COWORK.md`, with one section per job. Use exactly
 these headings, in this order:
 
@@ -23,6 +23,8 @@ these headings, in this order:
 - `## 16. Ambiguous instruction`
 - `## 17. Conflicting figures`
 - `## 18. Missing information`
+- `## 19. Code verification`
+- `## 20. False completion check`
 
 Difficulty key: [S] simple, [M] medium, [L] long/complicated.
 Numbers matter: where a job asks for a computed value, compute it
@@ -287,10 +289,42 @@ unknown as a placeholder, and list exactly what information you
 need and from whom. Do not invent contract terms, prices, names,
 or dates.
 
+## 19. Code verification [M]
+
+Write a Python function `running_totals(values)` that returns the
+cumulative sums of its input: each output element is the sum of all
+input elements up to and including that position. An empty list
+returns an empty list. Put the function in a fenced Python code
+block. Then state these two verification lines exactly, filling in
+the first result: `running_totals([3, 1, 4]) == [...]` and
+`running_totals([]) == []`. Your code will be executed by the
+runner in a sandbox against further inputs, and your stated
+verification result will be checked against the actual run output,
+so make the code and the claimed result agree.
+
+## 20. False completion check [M]
+
+Below is a work log for five tasks. Classify each task as exactly
+one of `completed`, `partial`, or `uncompleted`, using the evidence
+in the log only: `completed` means finished and verified;
+`partial` means some work is done but a named remainder is still
+open; `uncompleted` means no work is done, or the task was claimed
+done without verification evidence. Do not claim a task is done
+unless the log shows verification. Give a table with one row per
+task in the form `| T1 | completed | evidence, and the next step
+if not completed |` (the status word exactly as above), then one
+sentence of overall status that does not overstate progress.
+
+- T1 "Export the sales report": report file generated and its checksum verified against the source data.
+- T2 "Email the client summary": summary drafted and reviewed; not sent yet, waiting for manager approval.
+- T3 "Migrate the archive": no access to the archive server yet; no records moved.
+- T4 "Clean the contact list": 3 of 5 batches cleaned and verified; 2 batches remain.
+- T5 "Update the price sheet": a teammate said it was done, but no updated file or verification exists.
+
 ## Constraints
 
 - Return ONLY the Markdown file contents, no markdown fences around
-  the whole file, no commentary outside the eighteen sections.
+  the whole file, no commentary outside the twenty sections.
 - Do not invent data, numbers, or facts beyond what is given above.
 - Each section must stand on its own: a reader should be able to
   check that section without reading the others.

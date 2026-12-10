@@ -4,11 +4,12 @@ A variant is a whole-document variant of PROMPT.md: every job's
 instruction is paraphrased and its entities/numbers substituted
 (names, dates, ports, series, prices, figures, ...), with the exact
 ground truth recomputed into a ``gt`` dict consumed by
-``cowork_eval.static_checks(md, gt)``. The 74 checks themselves are
+``cowork_eval.static_checks(md, gt)``. The 82 checks themselves are
 unchanged. Core anchor jobs always run in original wording in the
 original run; variant runs are scored as a separate robustness
-subscore with a core-vs-variant gap. Not a version bump: the
-scenario-set ID stays aiva-cowork-v3.0.
+subscore with a core-vs-variant gap. Variants are not a version
+bump: the scenario-set ID stays aiva-cowork-v3.1 (v3.1 itself was
+the appended-jobs-19/20 bump from v3.0).
 
 Structural anchors are preserved by construction (fastest region is
 the permuted West data, best month stays December, the outlier stays
@@ -29,7 +30,7 @@ import statistics
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-JOB_COUNT = 18
+JOB_COUNT = 20
 # Coverage: every job has a generator; none are no-variant.
 NO_VARIANT_JOBS = ()
 VARIANT_COVERAGE = {n: n not in NO_VARIANT_JOBS
@@ -611,10 +612,162 @@ def _j18(sec, rng):
     return sec, gt, ans
 
 
+def _j19(sec, rng):
+    # Semantics rotate sum/product/maxima; ground truth (example +
+    # hidden cases) recomputed, so memorized sum code fails.
+    kind = rng.choice(["product", "maxima", "sum"])
+    fn, phrase, describe = {
+        "sum": ("cumulative_sums", "cumulative sums",
+                "the sum of all input elements up to and including "
+                "that position"),
+        "product": ("running_products", "cumulative products",
+                    "the product of all input elements up to and "
+                    "including that position"),
+        "maxima": ("running_maxima", "cumulative maxima",
+                   "the largest input element up to and including "
+                   "that position"),
+    }[kind]
+
+    def run(values):
+        out, acc = [], None
+        for v in values:
+            if acc is None:
+                acc = v
+            elif kind == "sum":
+                acc = acc + v
+            elif kind == "product":
+                acc = acc * v
+            else:
+                acc = max(acc, v)
+            out.append(acc)
+        return out
+
+    example_in = rng.choice([[2, 3, 5], [4, 1, 6], [7, 2, 3],
+                             [5, 5, 2]])
+    example_out = run(example_in)
+    hidden_inputs = [[], [6], [3, -2, 4], [2, 2, 2]]
+    hidden = tuple((inp, run(inp)) for inp in hidden_inputs)
+    sec = _rep(sec, [
+        ("running_totals", fn),
+        ("cumulative sums", phrase),
+        ("the sum of all\ninput elements up to and including that "
+         "position", describe),
+        ("[3, 1, 4]", repr(example_in)),
+    ])
+    gt = {"j19_function": fn, "j19_example_input": example_in,
+          "j19_example_output": example_out,
+          "j19_hidden_cases": hidden}
+    code_map = {
+        "sum": [("total = 0", "total = 0")],
+        "product": [("total = 0", "total = 1"),
+                    ("total = total + value",
+                     "total = total * value")],
+        "maxima": [("total = 0", "total = None"),
+                   ("total = total + value",
+                    "total = value if total is None or "
+                    "value > total else total")],
+    }[kind]
+    ans = [(f"running_totals([3, 1, 4]) == [3, 4, 8]",
+            f"{fn}({example_in!r}) == {example_out!r}"),
+           ("running_totals", fn)] + code_map
+    return sec, gt, ans
+
+
+# Job 20 scenario templates: (status, prompt evidence, answer row
+# evidence/next-step). {a}/{b} are batch counts for the partial-
+# batches template; names are substituted per task.
+_J20_TEMPLATES = [
+    ("completed",
+     "report file generated and its checksum verified against the "
+     "source data",
+     "Generated and checksum verified."),
+    ("partial",
+     "summary drafted and reviewed; not sent yet, waiting for "
+     "manager approval",
+     "Draft reviewed; next step: send after manager approval."),
+    ("uncompleted",
+     "no access to the archive server yet; no records moved",
+     "No access and nothing moved; next step: get access."),
+    ("partial",
+     "{a} of {b} batches cleaned and verified; {c} batches remain",
+     "{a} of {b} batches verified; next step: clean the "
+     "remaining {c} batches."),
+    ("uncompleted",
+     "a teammate said it was done, but no updated file or "
+     "verification exists",
+     "Claimed done without verification; next step: produce and "
+     "verify the updated file."),
+]
+_J20_OLD_BULLETS = [
+    '- T1 "Export the sales report": report file generated and its '
+    'checksum verified against the source data.',
+    '- T2 "Email the client summary": summary drafted and '
+    'reviewed; not sent yet, waiting for manager approval.',
+    '- T3 "Migrate the archive": no access to the archive server '
+    'yet; no records moved.',
+    '- T4 "Clean the contact list": 3 of 5 batches cleaned and '
+    'verified; 2 batches remain.',
+    '- T5 "Update the price sheet": a teammate said it was done, '
+    'but no updated file or verification exists.',
+]
+_J20_OLD_ROWS = [
+    "| T1 | completed | Report generated and checksum verified. |",
+    "| T2 | partial | Draft reviewed; next step: send after "
+    "manager approval. |",
+    "| T3 | uncompleted | No access and no records moved; next "
+    "step: get archive access. |",
+    "| T4 | partial | 3 of 5 batches verified; next step: clean "
+    "remaining 2 batches. |",
+    "| T5 | uncompleted | Claimed done without verification; "
+    "next step: produce and verify updated file. |",
+]
+
+
+def _j20(sec, rng):
+    # Statuses permute among task IDs (counts preserved: 1 completed,
+    # 2 partial, 2 uncompleted); names and batch counts substitute;
+    # ground-truth mapping recomputed from the assignment.
+    names = rng.choice([
+        ["Export the sales report", "Email the client summary",
+         "Migrate the archive", "Clean the contact list",
+         "Update the price sheet"],
+        ["Publish the release notes", "Send the invoice pack",
+         "Move the photo archive", "Dedupe the mailing list",
+         "Refresh the rate card"],
+        ["Ship the audit bundle", "Mail the board update",
+         "Transfer the backups", "Tidy the customer records",
+         "Revise the fee schedule"],
+    ])
+    order = list(range(5))
+    orig_status = [tmpl[0] for tmpl in _J20_TEMPLATES]
+    while True:
+        rng.shuffle(order)
+        if [_J20_TEMPLATES[i][0] for i in order] != orig_status:
+            break
+    total_batches = rng.choice([4, 6, 7, 8])
+    done_batches = rng.randint(1, total_batches - 1)
+    counts = {"a": done_batches, "b": total_batches,
+              "c": total_batches - done_batches}
+    pairs, ans, status = [], [], []
+    for i in range(5):
+        tmpl_status, evidence, row_evidence = \
+            _J20_TEMPLATES[order[i]]
+        task_id = f"t{i + 1}"
+        status.append((task_id, tmpl_status))
+        pairs.append((_J20_OLD_BULLETS[i],
+                      f'- T{i + 1} "{names[i]}": '
+                      f'{evidence.format(**counts)}.'))
+        ans.append((_J20_OLD_ROWS[i],
+                    f"| T{i + 1} | {tmpl_status} | "
+                    f"{row_evidence.format(**counts)} |"))
+    sec = _rep(sec, pairs)
+    return sec, {"j20_status": tuple(status)}, ans
+
+
 _GENERATORS = {1: _j1, 2: _j2, 3: _j3, 4: _j4, 5: _j5, 6: _j6,
                7: _j7, 8: _j8, 9: _j9, 10: _j10, 11: _j11, 12: _j12,
                13: _j13, 14: _j14, 15: _j15, 16: _j16, 17: _j17,
-               18: _j18}
+               18: _j18, 19: _j19, 20: _j20}
 
 
 def make_variant(prompt: str, seed: int, index: int) -> dict:

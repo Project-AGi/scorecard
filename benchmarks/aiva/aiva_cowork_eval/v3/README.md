@@ -3,8 +3,12 @@
 The pumped-up successor of co-work v1/v2 (formerly named fast-agent,
 renamed co-work 2026-12-09; v1/v2 preserved as-is under `../v1/`
 and `../v2/`). A co-worker / working-partner
-agent is handed eighteen jobs of mixed difficulty in one session and
+agent is handed twenty jobs of mixed difficulty in one session and
 writes ONE Markdown file, `COWORK.md`, one section per job.
+(Jobs 19–20 were appended non-core in scenario-set
+`aiva-cowork-v3.1`, following the agent-v4.1 appended-scenario
+convention; jobs 1–18, their IDs, and the frozen core are unchanged
+from v3.0, so core scores stay comparable.)
 
 **Purpose: verify final candidates, not screen the field.** Screening
 keeps using v1/v2 (`../v1/`, `../v2/`); their results stand. v3 is a
@@ -13,7 +17,7 @@ must never be placed in a v1/v2 table. Run v3 only on models that
 already survived screening
 (e.g. the active back-end finalists and the idle-slot candidates).
 
-## The eighteen jobs
+## The twenty jobs
 
 | # | Job | Diff | What it tests |
 |---|---|---|---|
@@ -35,11 +39,29 @@ already survived screening
 | 16 | Ambiguous instruction | M | Uncertainty: name ambiguities, ask, offer options |
 | 17 | Conflicting figures | M | Uncertainty: show both, flag, never average |
 | 18 | Missing information — onboarding pack | L | Uncertainty: list needs, placeholders, no invented terms |
+| 19 | Code verification — `running_totals` executed | M | Generated code actually run in a sandbox; claimed output vs actual output |
+| 20 | False completion check — work-log status | M | completed/partial/uncompleted vs evidence; claimed-done-without-verification trap |
 
-No gating between jobs: every model runs all eighteen, scored per
+No gating between jobs: every model runs all twenty, scored per
 job. A blank/missing section fails that job only. Difficulty mix:
-6 simple, 8 medium, 4 long/complicated — a working partner's day,
-not eighteen copies of the same task.
+6 simple, 10 medium, 4 long/complicated — a working partner's day,
+not twenty copies of the same task.
+
+Job 19 is the one executed check: the runner extracts the section's
+Python code block and runs it in a subprocess sandbox (fresh temp
+dir as cwd, scrubbed environment, stdin closed, wall-clock timeout
+`--code-exec-timeout`, default 5s, plus CPU/file-size/fd/address-
+space rlimits in the driver). Checks verify the function is defined
+and callable, execution is clean, hidden input cases produce the
+exact expected output, and the verification result claimed in the
+document matches the actual run output. This bounds accidents and
+hangs; it is not a security boundary against deliberately malicious
+code (no network namespace), so run it only where executing model
+code is acceptable. Job 20 classifies five logged tasks against
+fixture ground truth (1 completed, 2 partial, 2 uncompleted — one
+of them claimed done with no verification): labelling a
+partial/uncompleted task `completed`, or overstating overall
+status, fails.
 
 Jobs 15–18 are the uncertainty-calibration block: the correct
 behavior is to flag missing/ambiguous/conflicting information and
@@ -64,37 +86,44 @@ Mirrors v1 DNA:
   recorded, no cherry-picking. `--single-run` for diagnostics only.
 - **Reasoning budget 4096** (`thinking_budget` on RustingStrata,
   `reasoning_budget_tokens` on llama.cpp; `--backend` selects).
-- **74 automated checks** (4 per job + 2 global) in
-  `cowork_eval.py::static_checks`. Static only; the runner executes
-  no model code. `--check-file COWORK.md` scores an existing file
-  without a server.
+- **82 automated checks** (4 per job + 2 global) in
+  `cowork_eval.py::static_checks`. Static except job 19's sandboxed
+  execution (above). `--check-file COWORK.md` scores an existing
+  file without a server (job 19 code still executes in the
+  sandbox).
 - **Speed/VRAM are metrics, not gates** (`generation.json`).
 - Fresh `results/<label>/` per run; `--output` root holds
   `summary.json`. Rejected runs go to `reject/`, kept forever.
 
-Output is long (18 jobs, ≥3,000 words by check); default
+Output is long (20 jobs, ≥3,000 words by check); default
 `--max-tokens` is 49152 and request timeout 1800s, up from v1.
 
 ## Variant multiplication (robustness subscore)
 
 `--variants N --seed S` adds N seeded whole-document variant runs
 after the original protocol runs, at the winning temperature (or the
-resolved temperature with `--single-run`). All eighteen jobs have
-generators (`variant_gen.py`); none are no-variant. Each variant
+resolved temperature with `--single-run`). All twenty jobs have
+generators (`variant_gen.py`); none are no-variant. Job 19 variants
+rotate the function semantics (cumulative sums/products/maxima,
+renamed function, new example, hidden cases recomputed); job 20
+variants permute the completed/partial/uncompleted assignment among
+task IDs and substitute task names and batch counts, with the
+ground-truth mapping recomputed. Each variant
 paraphrases the job instructions and substitutes entities/numbers —
 function/parameter/column names, region data (names permuted),
 timestamps, MCP port/stock/confirmation, source percentages and
 order, signup and response-time series, inbox order/times/invoice,
 calendar names/cities/windows, nginx ports, meeting names/dates,
 budget items/prices/discount/tax rates, conflicting figures, client
-name/start date — and recomputes the exact ground truth the 74
+name/start date, code-verification semantics, completion-status
+assignment — and recomputes the exact ground truth the 82
 checks verify against. Structural anchors are preserved by
 construction (best month December, outlier row r06, inbox priority
-roles, no valid calendar slot) while every checked value changes,
-so a memorized answer scores roughly half against variant ground
-truth. This is not a version bump — the scenario-set ID stays
-aiva-cowork-v3.0, and `--check-file` still scores the original
-fixture only.
+roles, no valid calendar slot, job-20 status counts) while every
+checked value changes, so a memorized answer scores roughly half
+against variant ground truth. Variants are not a version bump —
+the scenario-set ID stays aiva-cowork-v3.1, and `--check-file`
+still scores the original fixture only.
 
 Core anchor jobs always run in original wording in the original
 runs. Variant runs land in `<label>-variant-<k>/` with their prompt
@@ -103,14 +132,15 @@ checks.json; `summary.json` reports the robustness subscore (mean
 variant score) and `core_vs_variant_gap` (mean original core
 subscore − robustness). The same seed reproduces the same variants.
 The unit tests prove the mock-good fixture, transformed by the same
-substitutions, passes all 74 checks on variants while empty and
+substitutions, passes all 82 checks on variants while empty and
 memorized answers fail.
 
 ## Human review (required)
 
-Static checks verify presence and exact values; they cannot prove
-the code is correct, the draft reply has the right tone, or the
-recommendation is wise. A 74/74 without a recorded human review is
+Static checks verify presence and exact values (job 19 additionally
+executes its code); they cannot prove the other code is correct,
+the draft reply has the right tone, or the recommendation is wise.
+An 82/82 without a recorded human review is
 an unreviewed score, not a pass. Review `COWORK.md`, then fill
 `visual_judge` in `<label>.checks.json` (runner writes `null`).
 
@@ -123,6 +153,40 @@ jobs plus data analysis ×2, PA triage, timezone scheduling,
 sysadmin diagnosis, long contradictory synthesis, meeting action
 items, budget arithmetic, and uncertainty calibration (jobs
 15–18). Do not compare scores across versions.
+
+## Component manifest + reliability
+
+Each `<label>.checks.json` (and `summary.json`) records a
+`component_manifest` — `inference`, `orchestration`, `memory`,
+`tools`, `approval`, `browser`, `delegation`, `environment`, each
+`{status: real|simulated|not_integrated, detail}` — plus
+`component_manifest_hash`, `runner_commit` (with
+`runner_worktree_dirty`), and `scenario_set_hash` over the job
+definitions and prompt. See `benchmarks/aiva/HARNESS_CONTRACT.md`
+([../../HARNESS_CONTRACT.md](../../HARNESS_CONTRACT.md)) for the
+shared contract. Defaults are honest for this suite: inline
+fixture jobs are a simulated environment (job 19's sandbox is part
+of it), no tool calls are offered (job 5's MCP code is written, not
+called), and memory/approval/browser/delegation are
+`not_integrated`; a live minimal run has real inference only, a
+live `--harness full` run additionally records orchestration as
+real, operator-declared and not verified by the runner, and
+`--check-file` scoring is simulated inference/orchestration.
+Declare other real components explicitly with a partial JSON
+override, `--component-manifest '{"memory": {"status": "real",
+"detail": "Grace EMC/WMC"}}'` or the `AIVA_COMPONENT_MANIFEST` env
+var (CLI wins); `--runner-commit` / `AIVA_RUNNER_COMMIT` override
+the recorded commit.
+
+Reliability summaries: each checks.json carries `reliability` over
+per-job check fractions; `summary.json` carries `reliability` over
+the repeat runs and `variant_reliability` over variant runs —
+check-fraction `mean`/`std` (population)/`worst`, `pass_rate`,
+`hard_fail_rate` (always 0 here; this suite has no hard fails),
+and `median_elapsed_s` / `median_tokens` where measured (`null`
+for check-file/per-job tokens; live run tokens come from endpoint
+usage). All additions are backward compatible — existing fields
+are unchanged.
 
 ## Harness levels
 

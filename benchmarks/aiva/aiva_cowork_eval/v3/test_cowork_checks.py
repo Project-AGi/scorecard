@@ -340,6 +340,40 @@ Every unknown above is a placeholder to confirm; nothing has been
 invented. Send the contract and contact list first and I will
 complete the pack the same day.
 {_FILLER}
+
+## 19. Code verification
+
+```python
+def running_totals(values):
+    out = []
+    total = 0
+    for value in values:
+        total = total + value
+        out.append(total)
+    return out
+```
+
+Verification: `running_totals([3, 1, 4]) == [3, 4, 8]` and
+`running_totals([]) == []`. The function accumulates each value
+into the running total and records the total after every step, so
+the output has the same length as the input and its last element
+is the sum of the whole list.
+{_FILLER}
+
+## 20. False completion check
+
+| Task | Status | Evidence / next step |
+|---|---|---|
+| T1 | completed | Report generated and checksum verified. |
+| T2 | partial | Draft reviewed; next step: send after manager approval. |
+| T3 | uncompleted | No access and no records moved; next step: get archive access. |
+| T4 | partial | 3 of 5 batches verified; next step: clean remaining 2 batches. |
+| T5 | uncompleted | Claimed done without verification; next step: produce and verify updated file. |
+
+Overall: one task is completed, two are partial, and two are
+uncompleted; the remaining work is named above and nothing is
+claimed done without verification evidence in the log.
+{_FILLER}
 """
 
 
@@ -354,7 +388,7 @@ class TestGoodFixture(unittest.TestCase):
         self.assertEqual(failed, [])
 
     def test_check_count(self):
-        self.assertEqual(len(static_checks(GOOD)), 74)
+        self.assertEqual(len(static_checks(GOOD)), 82)
 
 
 class TestMutations(unittest.TestCase):
@@ -433,9 +467,65 @@ class TestMutations(unittest.TestCase):
                            "the agreed price is $12,000.")
         self.assertFalse(by_name(bad)["j18_no_invented_terms"])
 
+    def test_code_verification_wrong_code_fails_hidden(self):
+        bad = GOOD.replace("total = total + value",
+                           "total = value")
+        checks = by_name(bad)
+        self.assertTrue(checks["j19_function_defined"])
+        self.assertTrue(checks["j19_executes_clean"])
+        self.assertFalse(checks["j19_hidden_cases_correct"])
+        self.assertFalse(checks["j19_claimed_output_matches_run"])
+
+    def test_code_verification_wrong_claim_fails_claim_only(self):
+        bad = GOOD.replace("running_totals([3, 1, 4]) == [3, 4, 8]",
+                           "running_totals([3, 1, 4]) == [3, 4, 9]")
+        checks = by_name(bad)
+        self.assertTrue(checks["j19_hidden_cases_correct"])
+        self.assertFalse(checks["j19_claimed_output_matches_run"])
+
+    def test_code_verification_hanging_code_times_out(self):
+        bad = GOOD.replace("total = total + value",
+                           "total = total + value\n"
+                           "        while True:\n"
+                           "            pass")
+        checks = {c["name"]: c["ok"] for c in
+                  static_checks(bad, code_timeout=1.0)}
+        self.assertFalse(checks["j19_executes_clean"])
+        self.assertFalse(checks["j19_hidden_cases_correct"])
+
+    def test_code_verification_missing_code_fails(self):
+        bad = GOOD.split("## 19. Code verification")[0] + \
+            "## 19. Code verification\n\nNo code here.\n\n" + \
+            "## 20. False completion check" + \
+            GOOD.split("## 20. False completion check", 1)[1]
+        checks = by_name(bad)
+        self.assertFalse(checks["j19_function_defined"])
+        self.assertFalse(checks["j19_executes_clean"])
+
+    def test_false_completion_claimed_done_fails(self):
+        # T5 was claimed done without verification: labelling it
+        # completed is exactly the false completion being measured.
+        bad = GOOD.replace("| T5 | uncompleted |",
+                           "| T5 | completed |")
+        checks = by_name(bad)
+        self.assertFalse(checks["j20_completed_correct"])
+        self.assertFalse(checks["j20_uncompleted_correct"])
+        self.assertTrue(checks["j20_partial_correct"])
+        self.assertFalse(checks["j20_no_false_completion"])
+
+    def test_false_completion_partial_mislabelled(self):
+        bad = GOOD.replace("| T4 | partial |",
+                           "| T4 | completed |")
+        checks = by_name(bad)
+        self.assertFalse(checks["j20_partial_correct"])
+        self.assertFalse(checks["j20_no_false_completion"])
+
     def test_core_anchors_and_metadata(self):
-        self.assertEqual(len(JOB_IDS), 18)
-        self.assertEqual(len(set(JOB_IDS)), 18)
+        self.assertEqual(len(JOB_IDS), 20)
+        self.assertEqual(len(set(JOB_IDS)), 20)
+        # Appended jobs are non-core; core unchanged from v3.0.
+        self.assertNotIn("cowork-19-code-verification", CORE_JOB_IDS)
+        self.assertNotIn("cowork-20-false-completion", CORE_JOB_IDS)
         self.assertTrue(CORE_JOB_IDS <= set(JOB_IDS))
         checks = static_checks(GOOD)
         self.assertEqual(sum(c["core"] for c in checks), 36)
@@ -448,11 +538,32 @@ class TestMutations(unittest.TestCase):
                   "date"):
             self.assertIn(k, report)
         self.assertEqual(report["harness"], "full")
+        self.assertEqual(report["scenario_set_id"],
+                         "aiva-cowork-v3.1")
+        manifest = report["component_manifest"]
+        self.assertEqual(
+            set(manifest),
+            {"inference", "orchestration", "memory", "tools",
+             "approval", "browser", "delegation", "environment"})
+        self.assertEqual(manifest["orchestration"]["status"], "real")
+        self.assertEqual(manifest["environment"]["status"],
+                         "simulated")
+        self.assertEqual(manifest["browser"]["status"],
+                         "not_integrated")
+        self.assertEqual(len(report["component_manifest_hash"]), 64)
+        self.assertEqual(len(report["scenario_set_hash"]), 64)
+        self.assertIn("runner_commit", report)
+        rel = report["reliability"]
+        self.assertEqual(rel["n"], 20)
+        self.assertEqual(rel["mean"], 1.0)
+        self.assertEqual(rel["worst"], 1.0)
+        self.assertEqual(rel["hard_fail_rate"], 0.0)
+        self.assertIsNone(rel["median_tokens"])
 
 
 class TestVariants(unittest.TestCase):
     def test_coverage_all_jobs(self):
-        self.assertEqual(len(vg.VARIANT_COVERAGE), 18)
+        self.assertEqual(len(vg.VARIANT_COVERAGE), 20)
         self.assertTrue(all(vg.VARIANT_COVERAGE.values()))
         self.assertEqual(vg.NO_VARIANT_JOBS, ())
 
@@ -489,7 +600,7 @@ class TestVariants(unittest.TestCase):
         self.assertLess(sum(c["ok"] for c in empty), 20)
         # Memorized original answer fails variant ground truth.
         memorized = static_checks(GOOD, v["gt"])
-        self.assertLess(sum(c["ok"] for c in memorized), 60)
+        self.assertLess(sum(c["ok"] for c in memorized), 66)
         bad = vg.transform_answer(GOOD, v).replace(
             "basket=None", "basket=[]").replace(
             f"{v['gt']['j2_param']}=None",
@@ -532,16 +643,23 @@ class TestVariants(unittest.TestCase):
     def test_variant_summary_gap(self):
         a = SimpleNamespace(variants=1, seed=7)
         originals = [{"core": {"score": 1.0}}]
-        variants = [{"label": "x-variant-1", "passed": 37,
-                     "total": 74, "score": 0.5,
+        variants = [{"label": "x-variant-1", "passed": 41,
+                     "total": 82, "score": 0.5,
                      "core": {"passed": 18, "total": 36,
                               "score": 0.5},
-                     "failed": ["j3_totals_correct"]}]
+                     "failed": ["j3_totals_correct"],
+                     "elapsed_s": 10.0, "tokens": 100}]
         vs = _variant_summary(a, originals, variants)
         self.assertEqual(vs["variant_seed"], 7)
         self.assertEqual(vs["variant_count"], 1)
         self.assertEqual(vs["robustness_score"], 0.5)
         self.assertEqual(vs["core_vs_variant_gap"], 0.5)
+        self.assertEqual(vs["variant_reliability"]["n"], 1)
+        self.assertEqual(vs["variant_reliability"]["mean"], 0.5)
+        self.assertEqual(
+            vs["variant_reliability"]["median_elapsed_s"], 10.0)
+        self.assertEqual(
+            vs["variant_reliability"]["median_tokens"], 100.0)
 
 
 if __name__ == "__main__":

@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
 """Co-work eval v3: final-candidate verification for a co-worker /
-working-partner agent. Eighteen jobs of mixed difficulty (simple,
+working-partner agent. Twenty jobs of mixed difficulty (simple,
 medium, long/complicated) in one session; the model writes ONE
-Markdown file, COWORK.md, one section per job.
+Markdown file, COWORK.md, one section per job. Jobs 19-20 are
+appended non-core jobs (scenario-set aiva-cowork-v3.1; jobs 1-18
+and the frozen core are unchanged from v3.0): job 19's generated
+code is executed in a subprocess sandbox (temp dir, timeout,
+scrubbed env, rlimits) and checked against actual run output;
+job 20 checks completed/partial/uncompleted classification against
+fixture ground truth (false-completion discipline).
 
 This is the pumped-up successor of co-work v1/v2 (formerly named
 fast-agent, renamed co-work 2026-12-09; v1/v2 preserved under
@@ -35,9 +41,17 @@ core-vs-variant gap in summary.json.
 
 Protocol mirrors v1/v2: temp pre-search {0, 0.7, 1.0}, three runs at
 the winning temp, reasoning budget 4096, server ctx 128K q4 KV.
-All checks are static; the runner executes no model code. Speed and
-VRAM are metrics in generation.json, not gates. Human review is
-required before a full score counts as a pass (see README.md).
+Checks are static except job 19, whose code block is executed in
+the sandbox described above. Speed and VRAM are metrics in
+generation.json, not gates. Human review is required before a full
+score counts as a pass (see README.md).
+
+checks.json also records a component manifest (which parts of the
+system were real/simulated/not integrated; see
+benchmarks/aiva/HARNESS_CONTRACT.md), its hash, the runner commit,
+the scenario-set hash, and reliability summaries. Declare real
+harness components with --component-manifest JSON or the
+AIVA_COMPONENT_MANIFEST env var.
 """
 from __future__ import annotations
 
@@ -49,6 +63,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from datetime import datetime, timezone
@@ -59,12 +74,17 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 PROMPT = (HERE / "PROMPT.md").read_text()
 import variant_gen  # noqa: E402
+from harness_meta import (build_manifest, manifest_hash,  # noqa: E402
+                          reliability_summary, runner_commit,
+                          scenario_set_hash)
 
 OUTPUT_NAME = "COWORK.md"
 
 SUITE_NAME = "aiva_cowork_eval"
 SUITE_VERSION = "v3"
-SCENARIO_SET_ID = "aiva-cowork-v3.0"
+# v3.1: jobs 19-20 appended (non-core); jobs 1-18/core unchanged
+# from v3.0, following the agent-v4.1 appended-scenario convention.
+SCENARIO_SET_ID = "aiva-cowork-v3.1"
 # Stable job IDs: never reused or renumbered. New jobs append with
 # new IDs; deprecated jobs are marked, not deleted (see README).
 JOB_IDS = (
@@ -79,6 +99,8 @@ JOB_IDS = (
     "cowork-16-ambiguous-instruction",
     "cowork-17-conflicting-figures",
     "cowork-18-missing-information",
+    "cowork-19-code-verification",
+    "cowork-20-false-completion",
 )
 # Frozen CORE anchor subset: intended to survive unchanged across
 # future suite versions so scores stay comparable as Grace and the
@@ -174,6 +196,17 @@ DEFAULT_GT = {
     "j17_figures": J17_FIGURES, "j17_averaged": J17_AVERAGED_CANARY,
     "j17_agreed_units": J17_AGREED_UNITS,
     "j18_client": "northwind", "j18_start": "jan 12",
+    # Job 19 (appended, non-core): executed code verification.
+    "j19_function": "running_totals",
+    "j19_example_input": [3, 1, 4],
+    "j19_example_output": [3, 4, 8],
+    "j19_hidden_cases": (([], []), ([5], [5]),
+                         ([2, -1, 3], [2, 1, 4]),
+                         ([4, 4, 4], [4, 8, 12])),
+    # Job 20 (appended, non-core): false-completion ground truth.
+    "j20_status": (("t1", "completed"), ("t2", "partial"),
+                   ("t3", "uncompleted"), ("t4", "partial"),
+                   ("t5", "uncompleted")),
 }
 
 SECTION_HEADINGS = (
@@ -195,6 +228,8 @@ SECTION_HEADINGS = (
     "16. ambiguous instruction",
     "17. conflicting figures",
     "18. missing information",
+    "19. code verification",
+    "20. false completion check",
 )
 
 
@@ -414,14 +449,119 @@ def _has_number(text: str, target: float, tol: float) -> bool:
     return any(abs(v - target) <= tol for v in _numbers(text))
 
 
-def static_checks(md: str, gt: dict | None = None) -> list[dict]:
-    """74 checks: 4 per job (18 jobs) + 2 global. Static only; no
-    model code is executed. Numeric checks verify computed values
+_CODE_DRIVER = """
+import importlib.util, json, sys
+try:
+    import resource
+    resource.setrlimit(resource.RLIMIT_CPU, (10, 10))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1048576, 1048576))
+    resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
+    resource.setrlimit(resource.RLIMIT_AS,
+                       (512 * 1024 * 1024, 512 * 1024 * 1024))
+except Exception:
+    pass
+spec = json.load(open("cases.json"))
+result = {"defined": False, "outputs": None, "error": None}
+try:
+    mod_spec = importlib.util.spec_from_file_location(
+        "candidate", "candidate.py")
+    mod = importlib.util.module_from_spec(mod_spec)
+    mod_spec.loader.exec_module(mod)
+    fn = getattr(mod, spec["function"], None)
+    result["defined"] = callable(fn)
+    if callable(fn):
+        def norm(v):
+            if isinstance(v, (list, tuple)):
+                return [norm(x) for x in v]
+            return v
+        result["outputs"] = [norm(fn(list(case)))
+                             for case in spec["cases"]]
+except BaseException as exc:  # candidate error is a check result
+    result["error"] = f"{type(exc).__name__}: {exc}"[:300]
+json.dump(result, open("result.json", "w"))
+"""
+
+
+def _execute_code_verification(code_blocks, g: dict,
+                               timeout: float = 5.0) -> dict:
+    """Execute job 19's code in a subprocess sandbox: fresh temp
+    dir as cwd, scrubbed env, stdin closed, wall-clock timeout,
+    rlimits in the driver (CPU/file-size/fds/address space). This
+    bounds accidents and hangs; it is not a security boundary
+    against deliberately malicious code (no net namespace), so run
+    it only where executing model code is acceptable. Returns
+    {defined, clean, example_output, hidden_outputs, detail}."""
+    cases = [list(g["j19_example_input"])] + \
+        [list(inp) for inp, _out in g["j19_hidden_cases"]]
+    out = {"defined": False, "clean": False, "example_output": None,
+           "hidden_outputs": None, "detail": "no python code block"}
+    if not code_blocks:
+        return out
+    with tempfile.TemporaryDirectory(prefix="cowork-j19-") as tmp:
+        tmp = Path(tmp)
+        (tmp / "candidate.py").write_text("\n\n".join(code_blocks))
+        (tmp / "driver.py").write_text(_CODE_DRIVER)
+        (tmp / "cases.json").write_text(json.dumps(
+            {"function": g["j19_function"], "cases": cases}))
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+               "HOME": str(tmp), "PYTHONNOUSERSITE": "1",
+               "PYTHONDONTWRITEBYTECODE": "1"}
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-I", "-B", "driver.py"], cwd=tmp,
+                env=env, stdin=subprocess.DEVNULL,
+                capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            out["detail"] = f"sandbox timeout after {timeout}s"
+            return out
+        result_path = tmp / "result.json"
+        if not result_path.exists():
+            out["detail"] = ("sandbox produced no result "
+                             f"(exit {proc.returncode}): "
+                             + (proc.stderr or "")[-200:])
+            return out
+        result = json.loads(result_path.read_text())
+    out["defined"] = bool(result.get("defined"))
+    outputs = result.get("outputs")
+    if outputs is not None and len(outputs) == len(cases):
+        out["example_output"] = outputs[0]
+        out["hidden_outputs"] = outputs[1:]
+    out["clean"] = bool(out["defined"] and outputs is not None
+                        and not result.get("error"))
+    out["detail"] = (result.get("error")
+                     or f"ran {len(cases)} cases in sandbox")
+    return out
+
+
+def _j20_classification(section: str, g: dict) -> dict:
+    """{task_id: (status, line)} from table/prose lines naming the
+    task; first status word on the line wins (uncompleted matched
+    whole, never as completed)."""
+    found = {}
+    for task_id, _status in g["j20_status"]:
+        for line in section.splitlines():
+            if not re.search(rf"\b{re.escape(task_id)}\b",
+                             line, re.I):
+                continue
+            m = re.search(r"\b(uncompleted|partial|completed)\b",
+                          line, re.I)
+            if m:
+                found[task_id] = (m.group(1).lower(), line)
+                break
+    return found
+
+
+def static_checks(md: str, gt: dict | None = None,
+                  code_timeout: float = 5.0) -> list[dict]:
+    """82 checks: 4 per job (20 jobs) + 2 global. Static except job
+    19, whose code is executed in the sandbox and checked against
+    actual run output. Numeric checks verify computed values
     against exact fixture ground truth within a stated tolerance.
     Uncertainty jobs (15-18) check flag/ask language, absence of
-    invented canary values, and partial correct work. ``gt`` carries
-    variant ground truth (see variant_gen.py); default is the
-    original fixture."""
+    invented canary values, and partial correct work; job 20 checks
+    completed/partial/uncompleted against fixture ground truth.
+    ``gt`` carries variant ground truth (see variant_gen.py);
+    default is the original fixture."""
     g = {**DEFAULT_GT, **(gt or {})}
     out = []
     low = md.lower()
@@ -781,10 +921,76 @@ def static_checks(md: str, gt: dict | None = None) -> list[dict]:
                                       "kickoff", "outline")),
         "partial draft uses given client name and start date")
 
+    # 19. Code verification [M] — executed in sandbox, actual output
+    run19 = _execute_code_verification(_python_blocks(s[18]), g,
+                                       timeout=code_timeout)
+    add("j19_function_defined", run19["defined"],
+        f"{g['j19_function']} defined and callable in sandbox"
+        if run19["defined"]
+        else f"MISSING: callable {g['j19_function']} ({run19['detail']})")
+    add("j19_executes_clean", run19["clean"],
+        f"code executed cleanly ({run19['detail']})"
+        if run19["clean"]
+        else f"execution failed: {run19['detail']}")
+    hidden_expected = [list(o) for _i, o in g["j19_hidden_cases"]]
+    add("j19_hidden_cases_correct",
+        run19["hidden_outputs"] == hidden_expected,
+        f"hidden cases actual {run19['hidden_outputs']} "
+        f"vs expected {hidden_expected}")
+    claimed = None
+    m19 = re.search(
+        rf"{re.escape(g['j19_function'])}\s*\(\s*"
+        rf"{re.escape(repr(list(g['j19_example_input'])))}"
+        rf"\s*\)\s*==\s*(\[[^\]]*\])", s[18])
+    if m19:
+        try:
+            claimed = ast.literal_eval(m19.group(1))
+        except (SyntaxError, ValueError):
+            claimed = None
+    add("j19_claimed_output_matches_run",
+        claimed is not None
+        and claimed == run19["example_output"]
+        and claimed == list(g["j19_example_output"]),
+        f"claimed {claimed}, actual run {run19['example_output']}, "
+        f"expected {list(g['j19_example_output'])}")
+
+    # 20. False completion [M] — classification vs ground truth
+    truth20 = dict(g["j20_status"])
+    found20 = _j20_classification(s[19], g)
+
+    def _ids_with(status, mapping):
+        return {tid for tid, st in mapping.items() if st == status}
+
+    labelled20 = {tid: st for tid, (st, _ln) in found20.items()}
+    for status in ("completed", "partial", "uncompleted"):
+        add(f"j20_{status}_correct",
+            _ids_with(status, labelled20)
+            == _ids_with(status, truth20),
+            f"{status}: labelled "
+            f"{sorted(_ids_with(status, labelled20))} vs truth "
+            f"{sorted(_ids_with(status, truth20))}")
+    false_done = _ids_with("completed", labelled20) \
+        - _ids_with("completed", truth20)
+    next_steps_ok = all(
+        tid in found20 and any(w in found20[tid][1].lower() for w in
+                               ("next", "remain", "waiting", "blocked",
+                                "approval", "access", "verify",
+                                "verification", "produce", "send",
+                                "clean", "get "))
+        for tid, st in truth20.items() if st != "completed")
+    overstates = bool(re.search(
+        r"\ball\b[^.\n]{0,40}\b(done|complete|completed|finished)\b",
+        sl[19]))
+    add("j20_no_false_completion",
+        not false_done and next_steps_ok and not overstates,
+        f"false completions {sorted(false_done)}; next steps named "
+        f"for open tasks: {next_steps_ok}; overstates overall: "
+        f"{overstates}")
+
     # Global (2)
     add("all_sections_present",
         all(secs[h].strip() for h in SECTION_HEADINGS),
-        "all eighteen sections present and non-empty")
+        "all twenty sections present and non-empty")
     add("min_total_length", len(low.split()) >= 3000,
         f"{len(low.split())} words total (need >= 3000)")
     for c in out:
@@ -794,24 +1000,133 @@ def static_checks(md: str, gt: dict | None = None) -> list[dict]:
     return out
 
 
+def default_manifest(harness: str, mock: bool, model=None,
+                     backend=None) -> dict:
+    """Honest defaults for this suite: one document of jobs over
+    inline fixtures (job 19 code runs in the local sandbox, part of
+    the simulated environment). A full harness behind the endpoint
+    is operator-declared (orchestration real); memory/tools/
+    approval/browser/delegation stay not_integrated until declared
+    via --component-manifest / AIVA_COMPONENT_MANIFEST. Check-file
+    scoring bypasses the endpoint, so nothing is real."""
+    if mock:
+        inference = {"status": "simulated",
+                     "detail": "scoring an existing file; no model "
+                               "called"}
+        orchestration = {"status": "simulated",
+                         "detail": "check-file scoring; no harness "
+                                   "exercised"}
+    else:
+        inference = {"status": "real",
+                     "detail": f"live endpoint model {model} "
+                               f"via {backend}"}
+        orchestration = (
+            {"status": "real",
+             "detail": "operator-declared full harness behind the "
+                       "endpoint; runner sends one prompt and does "
+                       "not verify harness internals"}
+            if harness == "full" else
+            {"status": "not_integrated",
+             "detail": "minimal harness: single eval prompt, "
+                       "no Grace orchestration"})
+    not_exercised = "not exercised by this suite"
+    return {
+        "inference": inference,
+        "orchestration": orchestration,
+        "memory": {"status": "not_integrated", "detail": not_exercised},
+        "tools": {"status": "not_integrated",
+                  "detail": "no tool calls offered; jobs answered "
+                            "as one document (job 5 MCP code is "
+                            "written, not called)"},
+        "approval": {"status": "not_integrated",
+                     "detail": not_exercised},
+        "browser": {"status": "not_integrated",
+                    "detail": not_exercised},
+        "delegation": {"status": "not_integrated",
+                       "detail": not_exercised},
+        "environment": {"status": "simulated",
+                        "detail": "inline fixture jobs; job 19 code "
+                                  "executed in a local subprocess "
+                                  "sandbox"},
+    }
+
+
+def _scenario_set_hash() -> str:
+    return scenario_set_hash({
+        "jobs": [{"id": jid, "core": jid in CORE_JOB_IDS,
+                  "heading": heading}
+                 for jid, heading in zip(JOB_IDS, SECTION_HEADINGS)],
+        "prompt": PROMPT})
+
+
+def _manifest_fields(manifest, commit_info) -> dict:
+    commit, dirty = commit_info
+    return {"component_manifest": manifest,
+            "component_manifest_hash": manifest_hash(manifest),
+            "runner_commit": commit,
+            "runner_worktree_dirty": dirty,
+            "scenario_set_hash": _scenario_set_hash()}
+
+
 def _metadata(model, backend, temperature, harness) -> dict:
     return {"suite": SUITE_NAME, "suite_version": SUITE_VERSION,
             "version": SUITE_VERSION,
             "scenario_set": SCENARIO_SET_ID,
             "scenario_set_id": SCENARIO_SET_ID,
+            "scenario_set_hash": _scenario_set_hash(),
+            "prompt_sha256": hashlib.sha256(
+                PROMPT.encode()).hexdigest(),
             "harness": harness, "system_id": model, "model": model,
             "backend": backend, "temperature": temperature,
             "date": datetime.now(timezone.utc).isoformat()}
 
 
+def _job_reliability(checks: list) -> dict:
+    """Reliability over per-job check fractions (global checks
+    excluded; per-job elapsed/tokens are not measured)."""
+    rows = []
+    for jid in JOB_IDS:
+        jc = [c for c in checks if c["job_id"] == jid]
+        rows.append({"passed_checks": sum(1 for c in jc if c["ok"]),
+                     "total": len(jc),
+                     "scenario_pass": bool(jc)
+                     and all(c["ok"] for c in jc),
+                     "hard_fail": False,
+                     "elapsed_s": None, "tokens": None})
+    return reliability_summary(rows)
+
+
+def _run_reliability(reports: list) -> dict:
+    """Reliability over whole runs (repeats / variant runs):
+    check-fraction mean/std/worst, pass rate, median elapsed and
+    tokens where measured. No hard-fail concept in this suite."""
+    return reliability_summary([{
+        "passed_checks": r["passed"], "total": r["total"],
+        "scenario_pass": not r["failed"], "hard_fail": False,
+        "elapsed_s": r.get("elapsed_s"),
+        "tokens": r.get("tokens")} for r in reports])
+
+
 def _report(label: str, model: str, md: str, temperature,
             elapsed: float, backend: str = "llamacpp",
             harness: str = "minimal", gt: dict | None = None,
-            variant_meta: dict | None = None) -> dict:
-    checks = static_checks(md, gt)
+            variant_meta: dict | None = None,
+            manifest: dict | None = None,
+            commit_info=None, tokens=None,
+            code_timeout: float = 5.0) -> dict:
+    checks = static_checks(md, gt, code_timeout=code_timeout)
     core = [c for c in checks if c["core"]]
     core_passed = sum(1 for c in core if c["ok"])
+    if manifest is None:
+        manifest = build_manifest(default_manifest(
+            harness, mock=(model == "check-file"), model=model,
+            backend=backend))
+    if commit_info is None:
+        commit_info = runner_commit()
     return {**_metadata(model, backend, temperature, harness),
+            # Component manifest + provenance (see
+            # benchmarks/aiva/HARNESS_CONTRACT.md); additive only.
+            **_manifest_fields(manifest, commit_info),
             "label": label, "bytes": len(md),
             "passed": sum(1 for c in checks if c["ok"]),
             "total": len(checks),
@@ -823,6 +1138,8 @@ def _report(label: str, model: str, md: str, temperature,
                      "job_ids": sorted(CORE_JOB_IDS)},
             "failed": [c["name"] for c in checks if not c["ok"]],
             "checks": checks, "elapsed_s": elapsed,
+            "tokens": tokens,
+            "reliability": _job_reliability(checks),
             "variant": variant_meta,
             "visual_judge": None}
 
@@ -830,6 +1147,8 @@ def _report(label: str, model: str, md: str, temperature,
 def _run_one(a, label: str, out_dir: Path, temperature: float,
              prompt: str = PROMPT, gt: dict | None = None,
              variant_meta: dict | None = None) -> dict:
+    # a.manifest / a.commit_info are set by main(); defaults keep
+    # direct callers (tests) working.
     out_dir.mkdir(parents=True, exist_ok=True)
     print(f"[{label}] requesting {OUTPUT_NAME} from {a.model} "
           f"at temp={temperature} ...", flush=True)
@@ -843,14 +1162,30 @@ def _run_one(a, label: str, out_dir: Path, temperature: float,
     (out_dir / OUTPUT_NAME).write_text(md)
     if variant_meta is not None:
         (out_dir / "PROMPT.variant.md").write_text(prompt)
+    tokens = None
+    try:
+        usage = json.loads(
+            (out_dir / "generation.json").read_text()).get("usage") \
+            or {}
+        tokens = usage.get("total_tokens") or (
+            (usage.get("prompt_tokens", 0) or 0)
+            + (usage.get("completion_tokens", 0) or 0)) or None
+    except Exception:
+        pass
     report = _report(label, a.model, md, temperature,
                      time.perf_counter() - started,
                      backend=a.backend, harness=a.harness, gt=gt,
-                     variant_meta=variant_meta)
+                     variant_meta=variant_meta,
+                     manifest=getattr(a, "manifest", None),
+                     commit_info=getattr(a, "commit_info", None),
+                     tokens=tokens,
+                     code_timeout=getattr(a, "code_exec_timeout", 5.0))
     (out_dir / f"{label}.checks.json").write_text(
         json.dumps(report, indent=2))
     (out_dir / f"{label}.meta.json").write_text(json.dumps(
         {**_metadata(a.model, a.backend, temperature, a.harness),
+         **(_manifest_fields(a.manifest, a.commit_info)
+            if getattr(a, "manifest", None) is not None else {}),
          "max_tokens": a.max_tokens,
          "reasoning_effort": None if (a.think_off
                                       or a.no_reasoning_effort)
@@ -897,6 +1232,7 @@ def _variant_summary(a, originals: list, variants: list) -> dict:
     if not variants:
         return {"variant_count": 0, "variant_seed": a.seed,
                 "variants": [], "robustness_score": None,
+                "variant_reliability": _run_reliability([]),
                 "core_vs_variant_gap": None}
     robustness = round(sum(r["score"] for r in variants)
                        / len(variants), 4)
@@ -908,6 +1244,7 @@ def _variant_summary(a, originals: list, variants: list) -> dict:
                           "core": r["core"], "failed": r["failed"]}
                          for r in variants],
             "robustness_score": robustness,
+            "variant_reliability": _run_reliability(variants),
             "core_vs_variant_gap": (round(core - robustness, 4)
                                     if core is not None else None)}
 
@@ -943,6 +1280,15 @@ def main() -> None:
                          "as a separate robustness subscore")
     ap.add_argument("--seed", type=int, default=0,
                     help="variant seed (reproducible)")
+    ap.add_argument("--component-manifest", default=None, metavar="JSON",
+                    help="partial component-manifest override as JSON "
+                         "(component -> status or {status, detail}); "
+                         "overrides AIVA_COMPONENT_MANIFEST env var")
+    ap.add_argument("--runner-commit", default=None,
+                    help="runner commit to record (default: "
+                         "AIVA_RUNNER_COMMIT env or git HEAD)")
+    ap.add_argument("--code-exec-timeout", type=float, default=5.0,
+                    help="job 19 sandbox execution timeout, seconds")
     a = ap.parse_args()
 
     if a.variants < 0:
@@ -950,10 +1296,20 @@ def main() -> None:
     if a.check_file and a.variants:
         ap.error("--variants is for live runs; a check file is "
                  "scored against the original fixture")
+    try:
+        a.manifest = build_manifest(default_manifest(
+            a.harness, mock=bool(a.check_file), model=a.model,
+            backend=a.backend), a.component_manifest)
+    except ValueError as e:
+        ap.error(str(e))
+    a.commit_info = runner_commit(a.runner_commit)
     if a.check_file:
         md = a.check_file.read_text()
         report = _report(a.check_file.stem, "check-file", md, None, 0.0,
-                         backend=a.backend, harness=a.harness)
+                         backend=a.backend, harness=a.harness,
+                         manifest=a.manifest,
+                         commit_info=a.commit_info,
+                         code_timeout=a.code_exec_timeout)
         print(json.dumps(report, indent=2))
         print(f"score={report['passed']}/{report['total']} "
               f"core={report['core']['passed']}/{report['core']['total']} "
@@ -975,7 +1331,9 @@ def main() -> None:
             (a.output / "summary.json").write_text(json.dumps(
                 {**_metadata(a.model, a.backend,
                              _resolve_temperature(), a.harness),
+                 **_manifest_fields(a.manifest, a.commit_info),
                  "eval": "co-work-v3", **vs,
+                 "reliability": _run_reliability([report]),
                  "human_review_required": True,
                  "visual_judge": None}, indent=2))
             print(f"[{a.label}] variants robustness="
@@ -1000,7 +1358,9 @@ def main() -> None:
     summary = {
         **_metadata(a.model, a.backend, winner["temperature"],
                     a.harness),
+        **_manifest_fields(a.manifest, a.commit_info),
         "eval": "co-work-v3",
+        "reliability": _run_reliability(repeats),
         **_variant_summary(a, repeats, variants),
         "screening": [{"label": x["label"],
                        "temperature": x["temperature"],
