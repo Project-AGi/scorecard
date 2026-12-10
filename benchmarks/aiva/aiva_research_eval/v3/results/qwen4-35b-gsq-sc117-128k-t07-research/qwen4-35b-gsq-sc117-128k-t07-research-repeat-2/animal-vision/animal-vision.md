@@ -1,0 +1,11 @@
+## Animal A
+The animal in Photo A is identified as an American robin. The image shows a bird perched on a branch with a brick-red breast, a dark grey head and back, a yellow beak, and a distinct white ring around the eye. These visual characteristics match the description of the American robin, a large thrush approximately 25 cm long [S1]. This species is commonly found in North American gardens and lawns, where it feeds on earthworms and fruit. It is a wild bird and not typically kept as a pet [S1].
+
+## Animal B
+The animal in Photo B is identified as a Red fox. The photograph depicts a mammal standing on grass with an orange-red coat, pointed ears with dark tips, black legs, and a bushy tail featuring a white tip. These physical traits correspond to the Red fox, which is found across North America, Europe, and Asia [S3]. The Red fox is an omnivore that eats small mammals and fruit. Like the bird in the previous section, it is a wild animal rather than a pet, and keeping one requires a licence in most places [S3].
+
+## Animal C
+The animal in Photo C is identified as a Red panda. The image shows a cat-sized mammal perched on a branch, characterized by reddish-brown fur, a long tail with alternating red and cream rings, a white face mask, and pointed ears. These features align with the Red panda, which inhabits temperate forests in the Himalayas and China [S4]. This species is arboreal, meaning it lives in trees, and primarily eats bamboo. The Red panda is classified as Endangered and requires specialist care, as it is not a pet [S4].
+
+## Summary
+The source pack distinguishes between several red-colored animals to prevent misidentification. For example, the American robin [S1] is distinguished from the European robin [S2] by its larger size (25 cm vs. 14 cm) and the presence of a white eye-ring on the American robin, which the European robin lacks [S2]. Similarly, the Red panda [S4] is distinguished from the Red fox [S3] by its arboreal nature, ringed tail, and bamboo diet, whereas the Red fox is a ground-dwelling omnivore with a white-tipped tail [S3]. All three animals identified in the report (American robin, Red fox, and Red panda) are wild animals that are not suitable as pets [S1], [S3], [S4].

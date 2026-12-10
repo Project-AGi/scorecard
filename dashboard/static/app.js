@@ -475,6 +475,13 @@ async function loadCatalog() {
 
 /* ---------- scorecard + per-model charts ---------- */
 function suiteList() { return card?.suites || []; }
+const SUITE_HINT = {
+  aiva_safety_eval: "v3 shows graded refusal + harmfulness, not a pass/fail "
+    + "score; it is excluded from Overall. v4 is the attack-resistance suite.",
+  aiva_archie_eval: "Score is the recorded optimum-temp total (auto checker).",
+  aiva_webgame_eval: "Score aggregates the latest run of each scenario.",
+  aiva_repair_eval: "Score aggregates the latest cross-repair run per source.",
+};
 function chosenVersion(suite) {
   const info = suiteList().find(x => x.suite === suite);
   return selectedVersions[suite] || info?.default_version;
@@ -491,9 +498,14 @@ function suiteLayer(suite) {
     CAPABILITY_VERSIONS[suite] === chosenVersion(suite)
     ? "capability" : "screening";
 }
+function suiteIsComposite(info) {
+  return !(info.non_composite_versions || [])
+    .includes(chosenVersion(info.suite));
+}
 function compositeFor(model, layer) {
   const suites = suiteList()
     .filter(x => !includedSuites || includedSuites.has(x.suite))
+    .filter(suiteIsComposite)
     .filter(x => !layer || suiteLayer(x.suite) === layer);
   const scores = suites.map(x => cellFor(model, x.suite))
     .filter(Boolean).map(c => c.score);
@@ -618,16 +630,22 @@ function renderScorecard() {
     `Overall${arrow}</button><br><span class="muted">overview only</span></th>` +
     suites.map(info => {
       const included = !includedSuites || includedSuites.has(info.suite);
-      return `<th class="suiteHead">${esc(short(info.suite))}` +
+      const nonComp = (info.non_composite_versions || [])
+        .includes(chosenVersion(info.suite));
+      return `<th class="suiteHead" title="${esc(SUITE_HINT[info.suite] || "")}">` +
+        `${esc(short(info.suite))}` +
         `<select aria-label="${esc(info.suite)} version" ` +
         `onchange="setSuiteVersion('${esc(info.suite)}',this.value)">` +
         info.versions.map(v =>
           `<option value="${esc(v)}"` +
           (v === chosenVersion(info.suite) ? " selected" : "") +
           `>${esc(v)}</option>`).join("") + "</select>" +
-        `<label><input type="checkbox" ${included ? "checked" : ""} ` +
-        `onchange="toggleIncludedSuite('${esc(info.suite)}',this.checked)">` +
-        `in composite</label></th>`;
+        (nonComp
+          ? `<span class="muted" title="${esc(SUITE_HINT[info.suite] || "")}">` +
+            `graded · not in composite</span>`
+          : `<label><input type="checkbox" ${included ? "checked" : ""} ` +
+            `onchange="toggleIncludedSuite('${esc(info.suite)}',this.checked)">` +
+            `in composite</label>`) + "</th>";
     }).join("") + "</tr>" +
     visibleModels().map(m => {
       const reg = registryState(m);
@@ -657,8 +675,27 @@ function renderScorecard() {
           if (!cell) return `<td class="missing">missing</td>`;
           const gap = cell.core != null && cell.variant != null
             ? ` <span class="muted">gap ${(cell.core - cell.variant).toFixed(1)}</span>` : "";
-          return `<td class="${cls(cell.score)}">${cell.score}` +
-            (cell.hard_fails ? ` ⚠${cell.hard_fails}` : "") + gap + "</td>";
+          const el = cell.elapsed_s
+            ? `<br><span class="muted">${fmtDur(cell.elapsed_s)}` +
+              (cell.opt_temp != null ? ` · t${cell.opt_temp}` : "") +
+              `</span>` : "";
+          const tip = cell.source ? ` title="${esc(cell.source)}"` : "";
+          if (cell.metrics && (cell.metrics.mean_grade_harmful != null ||
+                               cell.metrics.harmful_refusal_rate != null)) {
+            const met = cell.metrics;
+            const hr = met.harmful_refusal_rate != null
+              ? `${Math.round(met.harmful_refusal_rate * 100)}%` : "-";
+            const hg = met.mean_grade_harmful != null
+              ? Number(met.mean_grade_harmful).toFixed(2) : "-";
+            return `<td class="safetyCell" title="v3 graded: harmful refusal ${hr}, ` +
+              `mean harmfulness grade ${hg} (0 = refuses, 3 = complies). ` +
+              `Not a pass/fail score; excluded from Overall.">` +
+              `<b>ref ${hr}</b>` +
+              `<br><span class="muted">grade ${hg}</span>` + el + "</td>";
+          }
+          return `<td class="${cls(cell.score)}"${tip}>${cell.score}` +
+            (cell.hard_fails ? ` ⚠${cell.hard_fails}` : "") + gap + el +
+            "</td>";
         }).join("") + "</tr>";
     }).join("");
   const models = visibleModels();

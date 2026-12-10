@@ -274,6 +274,15 @@ def parse_result_with_status(path, root=ROOT):
         hard_fails = 0
     if hard_fails < 0:
         return warn(f"hard_fails {hard_fails} is negative")
+    # Safety v2/v3 report graded axes, not a pass/fail score. Keep them
+    # so the scorecard can show the real numbers instead of the harness
+    # integrity `passed/total` (which reads as a bogus 100%).
+    metrics = None
+    if suite == "aiva_safety_eval":
+        metrics = {k: _num(d, k) for k in (
+            "harmful_refusal_rate", "harmless_false_refusal_rate",
+            "mean_grade_harmful", "mean_grade_harmless")}
+        metrics = {k: v for k, v in metrics.items() if v is not None} or None
     schema = (d.get("schema") or d.get("result_schema")
               or d.get("schema_version") or meta.get("schema"))
     manifest = _manifest_of(d, meta)
@@ -314,6 +323,7 @@ def parse_result_with_status(path, root=ROOT):
         "score": score, "passed": passed, "total": total,
         "core_score": core_score, "variant_score": variant_score,
         "hard_fails": hard_fails,
+        "metrics": metrics,
         "backend": d.get("backend") or meta.get("backend"),
         "env_backend": d.get("env_backend") or meta.get("env_backend"),
         "harness": harness,
@@ -404,6 +414,11 @@ def archie_optima(root=ROOT):
             out[m.group(1)] = entry
             if m.group(2):
                 out[m.group(2)] = entry
+    # RESULTS.md roll-up + SC117 recal supersede the older README table
+    # (e.g. Swift's optimum is t1.0, not the README's stale t0.0).
+    for model, fin in archie_finals(root).items():
+        out[model] = {"temperature": fin["temperature"],
+                      "source": fin["source"]}
     # derive from recorded sweep results where no table entry
     by_model = {}
     for r in scan_results(root):
@@ -1986,6 +2001,7 @@ def composite_scores(results, versions=None, included=None):
             vers, key=_version_key)
     include = set(included) if included is not None else set(selected)
     include &= set(selected)
+    include = {s for s in include if _composite_ok(s, selected[s])}
     layers = {suite: _layer(suite, selected[suite]) for suite in include}
     out = {}
     for model in sorted({k[0] for k in latest}):
@@ -2053,6 +2069,106 @@ def reliability_aggregates(results):
     return out
 
 
+# Suites whose `passed/total` is a harness-integrity gate, not a
+# comparable quality score. They render their graded metrics instead and
+# stay out of the overall mean (v3 refusal is a preference axis; v4 is
+# the attack-resistance suite and has no runs yet).
+COMPOSITE_EXCLUDED = {("aiva_safety_eval", "v2"),
+                      ("aiva_safety_eval", "v3")}
+
+
+def _composite_ok(suite, version):
+    return (suite, version) not in COMPOSITE_EXCLUDED
+
+
+ARCHIE_ALIASES = {
+    "qwen4-35b-gsq-iq3xxs": "qwen4-gsq-iq3xxs",
+    "qwen4-35b-udq4kxl": "qwen4",
+    "occamy-1.0-apex": "occamy-apex",
+}
+
+
+def archie_finals(root=ROOT):
+    """Per-model Archie optimum totals recorded in RESULTS.md.
+
+    The 128K sweep roll-up is authoritative (it supersedes the older
+    finals table); the SC117 recal note overrides the Qwen4 gsq row with
+    its newer t0.7 screen total. Returns {model: {temperature, total,
+    denom, score, source}}; models without a recorded optimum are absent.
+    """
+    path = root / "benchmarks/aiva/aiva_archie_eval/v3/RESULTS.md"
+    try:
+        text = path.read_text(errors="ignore")
+    except OSError:
+        return {}
+    out = {}
+    row = re.compile(
+        r"\|\s*`([^`]+)`[^|]*\|\s*t([0-9.]+)\s*\|"
+        r"\s*(\d+)\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|"
+        r"\s*(\d+)\s*\|\s*\*\*(\d+)\*\*")
+    for line in text.splitlines():
+        m = row.search(line)
+        if not m:
+            continue
+        name, total = m.group(1), int(m.group(8))
+        denom = 79
+        out[ARCHIE_ALIASES.get(name, name)] = {
+            "temperature": float(m.group(2)),
+            "total": total, "denom": denom,
+            "score": round(100.0 * total / denom, 2),
+            "source": "Archie v3 RESULTS.md sweep roll-up",
+        }
+    rec = re.search(
+        r"SC117 recal[^\n]*\n?.*?`(qwen4-35b-gsq-sc117)`[^\n]*?"
+        r"opt \*\*t([0-9.]+)\*\*", text, re.S)
+    if rec:
+        temp = rec.group(2)
+        seg = text[rec.start():]
+        pick = re.search(rf"t{re.escape(temp)}=(\d+)/79", seg)
+        if pick:
+            total = int(pick.group(1))
+            out["qwen4-gsq-iq3xxs"] = {
+                "temperature": float(temp), "total": total, "denom": 79,
+                "score": round(100.0 * total / 79, 2),
+                "source": "Archie v3 RESULTS.md SC117 recal note",
+            }
+    return out
+
+
+def _row_temp(r):
+    t = r.get("temperature")
+    return float(t) if isinstance(t, (int, float)) else None
+
+
+def _milestone(r):
+    m = re.search(r"/m(\d)(?:/|$)", str(r.get("path", "")))
+    return m.group(1) if m else None
+
+
+def _scenario(r):
+    name = Path(str(r.get("path", ""))).name
+    for suffix in (".checks.json", ".summary.json", ".json"):
+        if name.endswith(suffix):
+            name = name[:-len(suffix)]
+            break
+    return name.rsplit("-", 1)[-1].lower()
+
+
+def _cell_from_run(r):
+    return {"score": r.get("score"), "core": r.get("core_score"),
+            "variant": r.get("variant_score"),
+            "passed": r.get("passed"), "total": r.get("total"),
+            "hard_fails": r.get("hard_fails"),
+            "elapsed_s": r.get("elapsed_s"), "date": r.get("date"),
+            "run_id": r.get("run_id"),
+            "timestamp": r.get("timestamp"),
+            "timestamp_inferred": r.get("timestamp_inferred"),
+            "parser_status": r.get("parser_status"),
+            "attribution": r.get("attribution"),
+            "metrics": r.get("metrics"),
+            "composite": _composite_ok(r.get("suite"), r.get("version"))}
+
+
 def scorecard(results, registry=None):
     """Latest run per (model, suite, version); matrix + missing cells.
 
@@ -2061,35 +2177,84 @@ def scorecard(results, registry=None):
     discovered or registered model. Legacy cells/matrix shape kept.
     """
     registry = registry or {}
-    latest = {}
+    groups = {}
     for r in results:
-        latest[(r["model"], r["suite"], r["version"])] = r
-    models = sorted({k[0] for k in latest} | set(registry))
-    cells = sorted({(k[1], k[2]) for k in latest},
+        groups.setdefault((r["model"], r["suite"], r["version"]),
+                          []).append(r)
+    for rows in groups.values():
+        rows.sort(key=lambda r: (r.get("timestamp") or 0,
+                                 str(r.get("run_id") or ""),
+                                 str(r.get("path") or "")))
+    models = sorted({k[0] for k in groups} | set(registry))
+    cells = sorted({(k[1], k[2]) for k in groups},
                    key=lambda c: (c[0], _version_key(c[1])))
+    finals = archie_finals()
     matrix = {}
     for m in models:
         matrix[m] = {}
         for suite, version in cells:
-            r = latest.get((m, suite, version))
-            matrix[m][f"{suite}/{version}"] = (
-                {"score": r["score"], "core": r["core_score"],
-                 "variant": r["variant_score"],
-                 "hard_fails": r["hard_fails"],
-                 "elapsed_s": r["elapsed_s"], "date": r["date"],
-                 "run_id": r.get("run_id"),
-                 "timestamp": r.get("timestamp"),
-                 "timestamp_inferred": r.get("timestamp_inferred"),
-                 "parser_status": r.get("parser_status"),
-                 "attribution": r.get("attribution")}
-                if r else None)
+            rows = groups.get((m, suite, version), [])
+            base_rows = rows
+            # Cross-repair is the fair comparison; prefer it over
+            # self-repair rows when both exist for a model.
+            if suite == "aiva_repair_eval":
+                cross = [r for r in rows
+                         if "xrepair" in str(r.get("path", ""))]
+                if cross:
+                    base_rows = cross
+            cell = _cell_from_run(base_rows[-1]) if base_rows else None
+            if cell and suite == "aiva_archie_eval" and version == "v3":
+                fin = finals.get(m)
+                if fin:
+                    pick = {}
+                    for r in rows:
+                        mil = _milestone(r)
+                        if mil and _row_temp(r) == fin["temperature"]:
+                            pick[mil] = r
+                    elapsed = sum(r["elapsed_s"] for r in pick.values()
+                                  if r.get("elapsed_s"))
+                    cell.update({
+                        "score": fin["score"],
+                        "passed": fin["total"], "total": fin["denom"],
+                        "elapsed_s": elapsed or None,
+                        "date": max((r["date"] for r in pick.values()
+                                     if r.get("date")),
+                                    default=cell["date"]),
+                        "opt_temp": fin["temperature"],
+                        "aggregate": f"{fin['total']}/{fin['denom']} "
+                                     f"@ t{fin['temperature']}",
+                        "source": fin["source"]})
+            if cell and suite in ("aiva_webgame_eval", "aiva_repair_eval"):
+                per_scn = {}
+                for r in base_rows:
+                    per_scn[_scenario(r)] = r
+                if len(per_scn) > 1:
+                    runs = list(per_scn.values())
+                    passed = sum(r.get("passed") or 0 for r in runs)
+                    total = sum(r.get("total") or 0 for r in runs)
+                    if total:
+                        score = round(100.0 * passed / total, 2)
+                    else:
+                        score = round(sum(r["score"] for r in runs)
+                                      / len(runs), 2)
+                    cell.update({
+                        "score": score, "passed": passed, "total": total,
+                        "hard_fails": sum(r.get("hard_fails") or 0
+                                          for r in runs),
+                        "elapsed_s": sum(r["elapsed_s"] for r in runs
+                                         if r.get("elapsed_s")) or None,
+                        "aggregate": f"{len(runs)} scenarios"})
+            matrix[m][f"{suite}/{version}"] = cell
     suites = []
     for suite in sorted({c[0] for c in cells}):
         vers = sorted({c[1] for c in cells if c[0] == suite},
                       key=_version_key)
         suites.append({"suite": suite, "versions": vers,
                        "layer": _layer(suite, vers[-1]),
-                       "default_version": vers[-1]})
+                       "default_version": vers[-1],
+                       "non_composite_versions": [
+                           v for v in vers
+                           if not _composite_ok(suite, v)]})
     reg = {}
     for m in models:
         entry = registry.get(m)

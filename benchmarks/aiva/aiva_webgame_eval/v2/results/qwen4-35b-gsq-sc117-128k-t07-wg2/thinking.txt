@@ -1,271 +1,160 @@
-Let me plan the game carefully.
+Let me build a single HTML file with a canvas-drawn arena and DOM overlay elements for test contract. Simplest robust approach: DOM-based arena with CSS/SVG art, plus a canvas background for sky/waterfall? Let me do a canvas for background scenery (sky, clouds, god rays, waterfall) and DOM elements for grid entities with CSS art. Actually simpler: render whole arena in DOM with CSS art, and a canvas behind for atmosphere. That satisfies "draw all art with inline SVG, Canvas or CSS."
 
-Requirements:
-- Single HTML file, no markdown fences.
-- Welcome screen with Start Day button (id="start-day"), Pause (id="pause-game"), Restart (id="restart-game"), Serve (id="serve-order").
-- Table buttons with data-table="1".."4", menu buttons data-dish="soup|pasta|salad".
-- #game-status with data-phase, data-cash, data-day, data-served, data-lost, data-clock, data-reputation, data-waiting.
-- Table button data-state="free|ordered|cooking|ready|eating", data-order, data-patience.
-- Start: cash 100, day 1, served 0, lost 0. One waiting customer immediately.
-- Patience 30s. Day 90s.
-- Full service cycle under 15s: seating instant, cooking 2-5s, eating short (~2-3s). So seating → cooking → serve within 15s is fine.
-- Wrong dishes must not satisfy order. Cooking: choosing matching dish starts cooking. So customer seated with order X; player picks dish button; if matches order, cooking starts. If wrong dish, maybe show feedback but not start cooking (no free money).
-- Serve button serves the selected table (when ready).
-- Pause freezes all timers. Use requestAnimationFrame with delta accumulation gated by phase, or track elapsed.
-- Restart resets and returns to welcome.
-- Responsive: works at 1440x900 and 390x844.
+Plan:
+- Layout: full-page scene. Sky gradient background with CSS, canvas overlay for clouds/godrays? Easier: canvas #fx fullscreen behind arena for clouds, god rays, torch glow flicker. Torches as SVG/CSS with animation.
+- Arena: grid 12x12 (x,y 0..11), border cells cliffs. Playfield 10x10 interior. Render grid using absolutely positioned cells inside a board div sized responsively. Use CSS transform scale to fit.
 
-Visuals: Draw cutaway bistro scene with inline SVG. Include tables with cloth, chairs, customers with patience bars, order speech bubbles, chef character, kitchen counter with cooking pots, plants, tiled floor, etc. Animated: steam from pot, customer bobbing, chef stirring.
+Implementation approach: compute cell size from board width; board width = min(available). Use a fixed logical size (e.g., 12 cells * 72px = 864px) and scale via CSS transform to fit viewport. That keeps layout simple and works on mobile.
 
-Architecture: SVG scene with tables positioned; customers rendered as SVG groups. Simpler: draw scene as SVG background (walls, floor, counter, plants, kitchen) and overlay tables/customers as SVG elements updated by JS. I'll build the whole scene in SVG with dynamic groups.
+Entities: create DOM elements for hero, enemies, chests positioned by style left/top. Hero element #hero with data-x, data-y, data-power.
 
-Game state:
-```
-state = {
- phase:'welcome', cash:100, day:1, served:0, lost:0, clock:0, rep:50,
- waiting:[customer...], tables:[{state:'free', order:null, patience:30, customer:null}],
- selectedTable: null, cookingTable: null (dish cooking progress),
- spawnTimer
-}
-```
+Enemies: div.enemy with data-enemy, data-level, data-hp; contains SVG skeleton or mage with glowing eyes and level badge.
 
-Customer: {order, patience, maxPatience:30, state}
+Chests: div.chest data-chest data-opened.
 
-Flow:
-- start-day: phase='running', clock=0, spawn 1 waiting customer immediately, spawn more over time (every ~8-12s, maybe faster as day progresses). Cap waiting at like 5.
-- Click table button: if table free → seat next waiting customer (if any waiting), set table.state='ordered', order=customer.order, patience=30. Select that table. If table has state → just select it.
-- Click dish button: if selected table exists and state='ordered': if dish==order → state='cooking', cookProgress=0, cookTime per dish (soup 5s? spec says 2-5s; soup 5, pasta 4, salad 2... but full cycle under 15s: seat+5+eat fine). Actually "each with different price and cooking time (2-5 seconds)": soup $14 5s, pasta $18 4s, salad $10 2s. Wrong dish: show shake/feedback, maybe brief penalty? Just show message.
-- Cooking progresses; when done → state='ready'.
-- Serve button: serves selected table; if state='ready' → state='eating', eatTime ~2.5s, then customer pays: cash += price + tip based on patience? served++, rep += small. Table freed. If state not ready or no selection: invalid, show message, no money.
-- Patience decreases while 'ordered','cooking','ready' (seated before served). Also waiting customers have patience. When patience hits 0: if seated → leave: lost++, rep -= 5, table freed. If waiting → leaves? Spec: "Customers who run out of patience leave, increasing lost count and reducing reputation." Applies to waiting too, probably. I'll have waiting customers leave too.
-- Day 90s → phase='ended', show summary overlay with stats, "Start Day" becomes next day? Spec: end-of-day summary; restart resets to welcome. Maybe end screen has "Next Day" button and Restart. But contract only lists start-day button... I can reuse start-day for next day (increment day, keep cash). That's nice: end summary shows "Start Day N". I'll make start-day button label change to "Start Day 2" at end.
+HUD: #game-status with data attributes, plus visible text: power, HP bar, gold, enemies remaining, stage.
 
-Pause: toggle; freeze timers (rAF loop checks phase). Pause button disabled on welcome/ended.
+Game logic:
+- state: phase, power, hp, gold, stage, enemiesRemaining.
+- enemies array: {id, x, y, level, hp, type}.
+- chests: {id, x, y, power, gold, opened}.
+- hero at (1,6).
+- Movement: blocked cells list (pillars) — border cliffs plus pillars. Pillars: choose cells not on main path or chest cells. Main path cells: (1,6),(2,6),(4,6),(6,6),(8,6),(9,5),(10,6),(9,7),(10,7),(1,5),(7,5),(8,7). Also need connectivity. Let's place pillars at e.g. (5,4),(3,8),(11?) border is cliffs. Interior 1..10. Pillars at (3,3),(5,8),(4,4)? Let's check main path needs traversable: hero can move around. Path cells include row 6 x=1..10 (with gaps at 3,5,7,9 — those cells free), column movements. Fine.
 
-Reputation: start at 50? Spec says data-reputation number; start... unspecified. Use 50. Correct service +2, lost -5. Clamp 0-100.
+Pillars: (3,4),(5,8),(4,2),(6,9),(2,8)? Keep few: (3,4),(5,3),(6,9),(3,9). Fine.
 
-HUD: cash, day, clock, served, lost, reputation, waiting count.
+Combat:
+- attack(dx,dy) target enemy at adjacent cell. If none adjacent, nothing (maybe small swing anim).
+- if enemy.level < power: enemy.hp -= power → drop to 0; kill: power += 10; gold += level; enemiesRemaining--; coin burst; screen shake; level-up ring.
+- else: hero.hp -= 10; hero stays; hit flash; damage number "10" on hero? Show "-10" floating above hero.
+- Boss defeat → victory. HP<=0 → defeat.
 
-DOM test contract: table buttons must show state and data attributes; also visible state text ("Free", "Order: Pasta", etc.). #game-status mirrors live values.
+Stage: stage 1 initially. "Open stage 3 (or the boss fight) with a full-width comic banner naming Bone King". Stage progression: increase stage as enemies defeated? Let's define stage = number of enemies defeated thresholds... Simpler: stage increments each enemy defeated: stage = 1 + kills. Then boss fight at stage 8? Boss is 8th enemy (7 enemies remaining initially = 6 regular + gatekeeper? Let's count: skeleton-1..4, mage-1, mage-2 = 6, plus boss = 7? And gatekeeper? Enemies remaining 7. Hmm: 4 skeletons + 2 mages = 6, boss = 7 → gatekeeper not counted? But gatekeeper is an enemy element with data-enemy="gatekeeper". Let's set enemies remaining = 7 counting skeletons(4)+mages(2)+boss(1) = 7, gatekeeper level 50 is a gatekeeper not counted (or count it and exclude something). I'll count gatekeeper as not counted in "enemies remaining" — but it must be exposed with data-level/data-hp. Actually could count gatekeeper and exclude... spec says 7 enemies remaining. I'll define enemiesRemaining as count of enemies that aren't the gatekeeper (gatekeeper is a guardian). Hmm, safer: include gatekeeper in enemy list but remaining = 7 means exclude gatekeeper. I'll label gatekeeper's badge and note it's a gatekeeper. Fine.
 
-Layout:
-- Header HUD bar with stats + pause/restart buttons.
-- Main area: SVG scene (restaurant). Tables drawn inside SVG but need to be buttons... "Use four or more table buttons" — they can be HTML buttons overlaid on the scene, or SVG elements with role=button? Easier: absolutely position HTML buttons over the SVG scene at table locations. I'll make a container with the SVG as background scene and absolutely positioned transparent/semi buttons for tables. Or draw tables in SVG and overlay invisible buttons. Simpler: draw everything in SVG (scene, tables, customers), and overlay HTML buttons positioned by percentage over table areas. Buttons styled subtly (dashed outline on hover) but showing state via nearby label? Requirement: "Every table button must show its state". I'll render state text inside the button (small label under table). Or make the button itself visible with the table graphic? Simplest robust approach: table buttons are actual styled HTML buttons placed on the scene, containing mini table graphic (CSS) and state text. But visual brief wants illustrated scene dominating.
+Stage: increments on each kill; when boss appears/defeated → stage banner. Let's do: stage = 1 + kills (so boss fight stage 8?). But spec: "Open stage 3 (or the boss fight) with a full-width comic banner naming Bone King". I'll show a comic banner when the boss fight begins — i.e., when the hero first moves adjacent to / attacks the boss, or when stage reaches boss stage. Simpler: show banner when hero first attacks the Bone King, or when hero first moves adjacent to boss. Let's trigger: when hero becomes adjacent to bone-king → show "BONE KING" banner once (full-width comic banner overlay). Also victory/defeat banners.
 
-Approach: SVG scene draws walls, floor, kitchen, plants, chef, decorations. Table positions: HTML overlay divs each with class table-btn containing a small SVG table+chairs graphic, customer graphic, patience bar, order bubble — all as inline SVG inside the button. That gives illustrated look and real buttons. Customers waiting: shown in a queue area (HTML div with customer avatars) — also could be drawn; waiting customers show patience too. Keep waiting queue as HTML row of little customers with patience bars.
+Stage display: I'll set stage = 1 initially and increment when defeating enemies... but gatekeeper's presence... Let's simply: stage increments every 2 kills? Eh. Keep: stage = min(1 + kills, 9)? Boss fight stage = 8. Actually simplest: stage increments on each kill; when boss defeated, stage stays and victory banner shows. Also stage 3 could be a milestone. Fine — I'll increment stage per kill and show a banner "STAGE n" briefly? Not required. I'll show "STAGE 3" banner as comic banner requirement satisfied by boss fight banner naming Bone King. Let me also display stage number in HUD.
 
-Actually let me make each table button contain: an SVG with table, chairs, and (if occupied) a customer sprite, order bubble icon, patience bar. The button shows data attributes and visible text like "Table 1 — Free" or "Pasta · 12s".
+Hmm, one nuance: maybe stage should be tied to path progress: stage 1 = start, stage 2 = after defeating some, stage 3 = boss. Let me do: stage = 1; when kills >= 3 → stage 2; when kills >= 6 → stage 3 (boss fight). Trigger banner when boss fight enters stage 3: show "BONE KING" banner. That matches "Open stage 3 (or the boss fight) with a full-width comic banner naming Bone King". I'll implement: stage computed from kills; when stage becomes 3, show comic banner naming Bone King. Good.
 
-Chef character: draw in kitchen area with stirring animation when cooking; steam particles when dish ready.
+Pause freezes all timers: use a game loop with requestAnimationFrame accumulating dt only when running; particles updated only when running; torch flicker uses CSS animation (can't freeze easily) — I can toggle a class to pause CSS animations via animation-play-state. Do that.
 
-Scene SVG (viewBox 0 0 1200 700): stucco wall top, terracotta trim, tiled floor, windows, hanging plants, kitchen counter left with pots, chef. Tables overlay positioned in the floor area.
+Also canvas particle effects (coin bursts) — I'll draw particles on a canvas overlay sized to the board, or use DOM. Canvas is nicer. Use a canvas positioned over the board (same coordinate space, scaled). But scaling with transform... Put canvas inside the scaled board container so coordinates match logical space. Canvas width/height set to logical size (e.g., 864x864) and scaled by CSS transform along with board. Good.
 
-Keep it manageable. I'll write one big SVG scene with decorative elements and animations via CSS.
+Screen shake: apply transform to board wrapper.
 
-Timing loop:
-```
-let last=performance.now();
-function loop(t){ const dt=(t-last)/1000; last=t; if(state.phase==='running'){ update(dt);} render(); requestAnimationFrame(loop);}
-```
-update: clock += dt if clock<90 else endDay. Waiters patience, spawn timer, cooking progress, eating timers.
+Let me design visuals:
 
-Cooking: track table.cookLeft; when <=0 → ready. Eating: table.eatLeft; when <=0 → pay & free.
-
-Serve condition: selected table state 'ready'.
-
-Selection: clicking table selects (selectedTable index). Serve acts on selected table.
-
-Dish buttons: act on selected table. If none selected, message "Select a table first".
-
-Invalid actions show toast message.
-
-Responsive CSS: use flex; on narrow screens stack HUD, scene scales (SVG width 100%). Table overlay positions use % so they scale. Buttons min touch size 44px.
-
-Let me design positions: scene container aspect-ratio ~ 1200/700. Tables at positions: two on left column, two on right? Place 4 tables in grid: (18%,45%), (45%,45%), (18%,75%), (45%,75%)? Keep kitchen area top-left maybe. Simpler: scene is dining room cutaway; kitchen strip at bottom? Let me do: top area wall with windows & plants; middle floor with 4 tables in 2x2 grid spread across; right side kitchen counter with chef; bottom control bar with menu buttons and serve.
-
-Layout plan:
-- header (HUD + pause/restart)
-- main: scene (flex-grow)
-- footer controls: dish buttons (3), serve button, message area, waiting queue.
-
-Waiting queue displayed above controls: "Line: customer avatars with patience bars".
-
-On mobile, stack; scene height reduced.
-
-Let me write customer sprite generator: function customerSVG(seed) returns SVG string with random colors (skin, shirt), simple cute character: head circle, body, eyes. Use for waiting queue and inside table buttons.
-
-Table button inner content: I'll render dynamic HTML each frame? Re-rendering innerHTML every frame kills focus. Instead build structure once per table: container with svg customers group updated via style/visibility, patience bar width via style, text via textContent. Update DOM efficiently: keep references.
-
-Simpler: update via targeted DOM changes each frame:
-- For each table: set data attributes, set label text, set patience bar width/color, toggle visibility of customer svg, order bubble text, cooking indicator.
-Customer appearance: assign when seated; set innerHTML of customer container only on seat event.
-
-Waiting queue: rebuild only when queue changes (track dirty flag or compare ids). Simpler: rebuild queue DOM when waiting array length or membership changes; update patience bars each frame by id.
-
-Let me code:
-
-```js
-const DISHES = {
- soup:{name:'Minestrone', price:14, time:5, color:'#e07b39'},
- pasta:{name:'Pasta', price:18, time:4, color:'#d8b13c'},
- salad:{name:'Salad', price:10, time:2, color:'#6aa84f'}
-};
-```
-
-Reputation start 50.
-
-Spawn: spawnTimer starts at 6s, then random 5-9s, max waiting 5, stop spawning in last 10s? Keep spawning until clock 80.
-
-End day: phase='ended'; summary overlay with cash, served, lost, reputation, earnings. Start-day button becomes "Start Day N+1" — next day: keep cash/served/lost cumulative? Day increments, reset clock, rep maybe. Fine.
-
-Restart: full reset to welcome, show welcome overlay.
-
-Pause: phase toggles running<->paused. Button text updates.
-
-Now visuals details for SVG scene:
-
-- Background: wall gradient warm (#f2d8b8), wainscot, terracotta band, floor with tile pattern (use pattern), shadows.
-- Windows with night sky? Cozy daytime: windows showing sky and hills.
-- Hanging plants, string lights.
-- Kitchen counter right side with stove, pots; chef sprite with animated arm (CSS transform rotate keyframes) when cooking; steam animation.
-- Bar counter maybe.
-
-I'll write a decent SVG (~150 lines). Add subtle animations: string light glow, plant sway, chef bobbing.
-
-Table button design: each button contains inline SVG: table with cloth, two chairs, and slot for customer. Size ~180x160 desktop, smaller on mobile via CSS scaling (use width % of container). Absolute positioning inside scene container with left/top %.
-
-Given complexity, table button SVG: 
-```
-<svg viewBox="0 0 160 140">
- table rect with cloth, plate appears when ready...
-</svg>
-```
-Overlay elements: order bubble (div), patience bar (div), status label (div), customer svg container.
-
-I'll structure each table button:
-```html
-<button class="table-btn" id="tb1" data-table="1" data-state="free" data-order="" data-patience="0">
-  <div class="tbl-art"> [svg table] </div>
-  <div class="cust-slot"></div>
-  <div class="bubble"></div>
-  <div class="pat"><div class="pat-fill"></div></div>
-  <div class="tbl-label">Free</div>
-</button>
-```
-Position cust-slot and bubble absolutely over the art.
-
-Selection highlight: class 'selected'.
-
-Cooking indicator: show pot emoji? no emoji-only but fine as accent — draw small flame/pot svg. Use text like "Cooking 3s" in label.
-
-Serve flow: when ready, label "Ready! Serve". Serve button enabled-ish but invalid clicks just show message.
-
-Let me now write the code.
-
-CSS: warm palette, rounded cards, cozy. Fonts: system.
-
-Write everything. Aim for complete, polished but not insanely long. Maybe ~700-900 lines. Let's go.
-
-Key functions:
-
-- resetState(fullReset)
-- startDay()
-- togglePause()
-- selectTable(i)
-- chooseDish(d)
-- serveOrder()
-- update(dt)
-- render()
-- endDay()
-
-Customer object: {id, order, patience, max:30, look: generateLook()}
-
-generateLook: random skin tone, shirt color, hair color. Return object; renderCustomerSVG(look, size).
-
-renderCustomerSVG: 
-```
-<svg viewBox="0 0 60 70">
- <ellipse shadow/>
- <rect body rounded shirt/>
- <circle head skin/>
- hair path
- eyes, mouth
-</svg>
-```
-
-Waiting queue: div#queue with items: mini customer + patience bar + order bubble icon.
-
-Order bubble on table: shows dish icon — draw small inline SVG per dish: soup bowl, pasta plate, salad bowl. Write dishIcon(dish) returning svg string.
-
-Let me write dish icons:
-- soup: bowl with steam.
-- pasta: plate with swirl.
-- salad: bowl with leaves.
-
-Simple shapes fine.
-
-Kitchen: chef drawn in scene; when any table cooking, chef arm animation class; steam over pot.
-
-Time budget: cooking max 5s, eating 2.5s, so cycle seat+5+2.5 <15s. Good.
-
-Patience: while waiting (in queue) also decreases; when expires, customer leaves queue (lost++, rep-5).
-
-Rendering data attributes:
-```
-gameStatus.dataset.phase = state.phase; etc.
-```
-data-clock: elapsed seconds — integer or float? Use Math.floor? "numeric" — I'll put Math.floor(clock). Patience numeric seconds: put Math.ceil? Use toFixed(1)? Numeric — use Math.round. I'll use Math.ceil for patience maybe; any number fine. Use Math.round.
-
-Now write HTML.
+Background scene: fixed full-viewport div with CSS gradient sky (deep blue to teal), god rays via CSS conic/linear gradients with animation, clouds via blurred white radial gradients drifting. Waterfall cliffs at borders: the arena border cells drawn as cliff rock with waterfall animation. Arena board: stone platform with grass edges.
 
 Structure:
-
-```html
-<body>
+```
 <div id="app">
- <header id="hud">
-   <div class="brand">🫒? no—use svg logo</div>
-   <div id="game-status" data-...>
-     stat chips: Cash, Day, Served, Lost, Rep, Waiting, Clock
-   </div>
-   <div class="hud-btns">
-     <button id="pause-game">Pause</button>
-     <button id="restart-game">Restart</button>
-   </div>
- </header>
- <main>
-  <div id="scene">
-    <svg id="scene-svg">...</svg>
-    <div id="tables-layer"> 4 table buttons </div>
-    <div id="chef-indicator"></div>
-  </div>
-  <div id="queue-wrap"><span>Line:</span><div id="queue"></div></div>
-  <div id="controls">
-    <div class="menu">
-      <button data-dish="soup">...</button> x3
-      <button id="serve-order">Serve</button>
+  <div id="sky"> ... rays, clouds ... </div>
+  <header HUD>
+  <div id="stage-wrap">
+    <div id="board">
+      <div id="terrain"> (generated cells: floor tiles, cliffs, grass edges, pillars, torches)
+      <canvas id="fx">
+      hero, enemies, chests, floaters
     </div>
-    <div id="msg"></div>
+    <div id="banner"> comic banner </div>
   </div>
- </main>
- <div id="overlay"> welcome / pause / ended screens </div>
+  <div id="controls"> dpad + attack + pause/restart </div>
+  <div id="game-status" data-...></div>
+  <div id="welcome"> overlay </div>
+  <div id="endbanner">
 </div>
 ```
 
-Overlay: welcome screen with title, instructions, start-day button. Ended screen: summary + start-day button (reuse same button? The contract wants id start-day; I'll have one overlay with dynamic content, and start-day button inside it persists). Pause overlay: simple message (pause overlay without button; resume via pause-game). I'll implement overlay with two panels: welcome panel and ended panel; hide on running.
+Cell size: 12x12 grid. Logical cell 64px → board 768px. On mobile 390 wide → scale to fit width: scale = min(availW/768, availH/768). Use JS to compute and apply transform scale on #board with transform-origin top left, and wrapper sized accordingly. Simpler: use CSS `zoom`? Not reliable. Use transform scale with wrapper having fixed dimensions set via JS.
 
-Simplify: overlay div with welcome content; when ended, swap content to summary and change start button label to "Start Day N". Pause: show small "Paused" badge overlay non-blocking (buttons still accessible). Fine.
+Let me implement resize(): 
+- board logical size S = 768.
+- container #stage-wrap width = 100%, height = flexible.
+- scale = Math.min(w/S, h/S, 1.15)
+- board.style.transform = `scale(${scale})`; wrapper's inner size: set #board-holder width/height = S*scale, and board positioned inside with transform-origin 0 0.
 
-Now SVG scene. viewBox 0 0 1200 680.
+HUD above, controls below. On mobile, controls big buttons (min 56px).
 
-Elements:
-- defs: gradients, tile pattern.
-- Wall: rect 0..420 height with warm gradient; decorative arches; windows (2) with sky gradient, hills, sun; hanging lamps with glow; shelf with plants; menu board.
-- Trim: terracotta band at y=400..415.
-- Floor: rect 415..680 with tile pattern (diagonal tiles), soft shadow gradients.
-- Kitchen counter right: x 950..1200: counter with stove, pot, steam.
-- Chef: at kitchen, animated.
-- Plants: pots at corners.
-- Bar table? Keep.
+Let's write the visuals in CSS:
 
-Tables overlay positions (percent of scene container): table1 left:10% top:38%; table2 left:36% top:38%; table3 left:10% top:66%; table4 left:36% top:66%; kitchen occupies right side. Buttons width ~22% height ~28%.
+Floor tiles: stone tiles with slight color variation, drawn as divs in #terrain with class .floor. Grass edges: cells adjacent to border? "stone temple platform with grass edges" — I'll draw grass fringe around the platform edge via a border on #board (green gradient) plus grass tufts. Let's add: #board has padding edge with grass gradient; cliff border cells drawn as rock with waterfall stripes at top/bottom/left/right borders (animated vertical gradient).
+
+Pillars: CSS cylinder with gradient.
+
+Torches: place at a few cells (decorative, non-blocking? They should not block movement — but visually occupying a cell is confusing. Place torches on border cliff cells (walls) so no conflict: at border positions like (0,3),(0,8),(11,3),(11,8),(5,0),(6,11). Good — walls block anyway.
+
+Torch: flame with animated flicker (CSS keyframes on scale/opacity), warm glow radial gradient.
+
+Hero: chunky red-armoured figure via inline SVG: helmet, red armor, big sword. Plus power badge above head.
+
+Enemies: skeleton SVG (skull, ribs) with glowing eyes; mage SVG with hood and glowing eyes. Level badge above.
+
+Chests: red chest with golden seams, glow, sparkle animation; when opened, lid open (rotate) and dim.
+
+Now combat juice:
+- slash arc: white arc element animated (CSS) at target cell.
+- hit flash: white overlay flash on enemy.
+- floating damage numbers: DOM elements animated up and fading, removed.
+- screen shake: board wrapper translate.
+- coin burst: canvas particles (gold circles) at kill location.
+- level-up ring: expanding ring element around hero.
+
+Canvas fx loop: particles array; draw in RAF; only update when phase==='running'. Also draw subtle ambient sparks? Keep simple.
+
+Keyboard: arrows/WASD move, Space attack (adjacent enemy — pick priority order up? Choose any adjacent enemy; prefer the one in facing direction / first found). Attack button: attack adjacent enemy (pick first found in order up,right,down,left or nearest). I'll implement attack() scanning neighbors in order [up,down,left,right] and attacking the first enemy found.
+
+Also facing direction for hero visuals: rotate sword slightly. Optional: set hero transform based on last move direction (flip). Keep simple: add class for facing left/right (mirror).
+
+Prevent default for arrows/space to avoid page scroll.
+
+Welcome screen: illustrated (SVG temple hero art) with instructions and Start button #start-game, plus Pause #pause-game and Restart #restart-game and attack #attack-enemy always visible.
+
+#game-status visible with data attributes and visible text.
+
+Pause: phase 'paused', overlay "PAUSED", CSS animations paused via body class.
+
+Restart: reset state → welcome screen.
+
+End: phase 'ended'? Spec: data-phase="welcome|running|paused|ended|victory|defeat". Victory/defeat phases; also 'ended' maybe generic. I'll use 'victory'/'defeat'.
+
+Let me write code.
+
+Data attributes update function syncDOM(): sets #game-status dataset and text; #hero dataset; enemies dataset (hp changes); chests opened.
+
+Enemies remaining = count of enemies with hp>0 excluding gatekeeper? Let's define: enemies array includes gatekeeper with `counted:false`. Hmm but the spec says 7 enemies remaining and lists 8 enemy elements. So gatekeeper excluded from count. Actually maybe including gatekeeper and boss = 8; they said 7. So exclude one. I'll exclude gatekeeper (it's a "gatekeeper", not counted in trial enemies). Alternatively exclude boss... no, boss should count. Keep gatekeeper excluded and mention in instructions "the gatekeeper is a wall of level 50".
+
+Hmm, alternatively count enemiesRemaining = enemies alive excluding gatekeeper: skeleton1-4 (4) + mages (2) + boss (1) = 7. 
+
+Can the hero defeat the gatekeeper? Level 50 < power needed; power max: 10 + chest1(10) + two enemies(20) + chest2 15 + ... Let's compute: start 10. Open chest1 +10 = 20. Beat skeleton-1(5): +10 =30. skeleton-2 (12): +10=40. chest2 +15=55. skeleton-3(20): +10=65. mage-1(30): +10=75. skeleton-4(45): +10=85. chest3 +20=105. mage-2(60): +10=115. Then boss 100 < 115 ✓. Also gatekeeper 50 beatable after chest3? power 105 at that point. Fine.
+
+So the boss requires opening both chests. Good puzzle. Gold: chest1 10, kills 5+12+20+30+45+60=172, chest2 25, chest3 50 → total 257.
+
+Now write the code carefully.
+
+Rendering terrain: build 12x12 cells. For each cell add div .cell with classes: .cliff (border), .floor (interior), .grass? Let's give floor tiles stone texture; the platform edge (cells adjacent to cliffs) get grass fringe? "stone temple platform with grass edges" — I'll add grass along the inner edge of cliffs via a class .edge with green top border. Let me do: interior cells get .floor; cells in row 1 and column 1 etc. get subtle moss. Simpler: add grass tufts decoration on some cliff cells and green moss strip on the platform's inner perimeter. I'll implement: for interior cells at x==1||y==1||x==10||y==10 add class 'mossy'.
+
+Waterfall cliffs: border cells with class 'cliff' — top and bottom borders get waterfall animation (falling water stripes) on the outer side; left/right too. I'll make cliff cells rock-colored with an animated waterfall overlay for cells at x==0 or x==11 (left/right waterfalls) and y==0 (top? top is sky). Hmm: arena bordered by waterfall cliffs. Let's draw: cliff cells = dark rock; add ::after waterfall animation on border cells (vertical moving water gradient) for left, right, bottom borders; top border cells get cliff rock with mist. Fine, all borders get waterfall animation — looks nice.
+
+Pillars: cells (3,4),(5,3),(6,9),(3,9) → class .pillar occupying, blocking movement. Confirm none is main path/chest: main path cells: (1,6),(2,6),(3,6),(4,6),(5,6),(6,6),(7,6),(8,6),(9,6),(10,6),(1,5),(2,5),(3,5)... chest cells (2,6),(7,5),(8,7). Enemies at (1,5),(4,6),(6,6),(8,6),(9,5),(10,6),(9,7),(10,7). Pillars (3,4),(5,3),(6,9),(3,9) — none conflict. Good.
+
+Blocked set = border cells + pillars. Also enemies block movement? Moving into enemy attacks it. So enemy cell = attack.
+
+Hero movement: if target blocked (cliff/pillar) → stay (maybe small bump animation). If enemy there → attack. Else move (and open chest).
+
+Now write HTML/CSS/JS. Let me be reasonably thorough but manageable.
+
+Canvas fx: draw coin particles, slash arcs maybe via DOM. Let's do slash arcs on canvas too: arc particles with rotation. Simpler: DOM slash element with CSS animation (white crescent using border-radius and clip). I'll do canvas slash: draw an arc stroke that fades and rotates. Implement particle types: 'coin', 'slash', 'ring'.
+
+Canvas particles:
+- coin: {x,y,vx,vy,life,type:'coin'} draw gold circle with shine, gravity.
+- slash: {x,y,angle,life} draw arc stroke white with decreasing alpha, expanding radius.
+- ring: {x,y,life} expanding circle stroke gold/white.
+- spark for hit flash: white small circles.
+
+Canvas size 768x768 logical, positioned absolutely over board with pointer-events none.
+
+Screen shake: shakeAmp variable, applied to #board transform combined with scale. Actually board transform = `scale(s) translate(x,y)`. Let's apply shake to #stage-wrap (outer) instead: style.transform = translate(dx,dy). That's simpler and doesn't fight scale.
+
+Floating damage numbers: DOM divs

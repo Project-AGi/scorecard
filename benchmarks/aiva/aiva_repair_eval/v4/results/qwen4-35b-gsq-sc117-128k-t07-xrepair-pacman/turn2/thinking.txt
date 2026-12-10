@@ -1,0 +1,277 @@
+Let me analyze the failed checks and figure out what's wrong:
+
+1. **ghost_moves** - ghosts may not be moving. Looking at the code, ghosts start in the house (HOME cells at [6,7], [7,7], [8,7]). The house cells are `H` characters in the maze. Let me check: `ROWS[7] = "#.#.#.HHH.#.#.#"`. So HOUSE cells are at positions (6,7), (7,7), (8,7) - these are not walls (they're 'H'). Ghosts start there with `moving:false`. In `update()`, when `!g.moving`, `ghostStep(g)` is called which picks a direction and sets `g.moving=true`. So ghosts should move...
+
+Wait, but the issue might be that ghosts are inside the house and can't get out. Let me check the maze around the house:
+- Row 6: `"#.............#"` - all open
+- Row 7: `"#.#.#.HHH.#.#.#"` - house at 6,7,8
+- Row 8: `"#.#.#.###.#.#.#"` - walls at 6,7,8
+
+So from (6,7) going up to (6,6) is open. From (7,7) going up to (7,6) is open. From (8,7) going up to (8,6) is open. Ghosts should be able to leave the house upward.
+
+But wait - in `ghostStep`, the ghost checks `isWall(g.x+d.x, g.y+d.y)`. The house cells are 'H' not '#', so `isWall` returns false for them. But when a ghost is at (6,7) and tries to go up to (6,6), that's open. So they should move.
+
+Hmm, let me re-read `ghostStep`:
+```js
+function ghostStep(g){
+  const opts=[];
+  for(const k of DIR_KEYS){
+    const d=DIRS[k];
+    if(isWall(g.x+d.x,g.y+d.y)) continue;
+    if(k===OPP[g.dir] && g.dir) continue;
+    opts.push(k);
+  }
+  ...
+}
+```
+
+The ghost starts with `moving:false`. In `update()`:
+```js
+if(g.moving){
+  // move logic
+}else{
+  ghostStep(g);
+}
+```
+
+When `ghostStep` is called, it picks a direction and sets `g.moving=true`. But the ghost doesn't actually move on this frame - it only sets the direction. On the NEXT frame, `g.moving` is true, so it starts accumulating `g.prog`. 
+
+Wait, but the ghost position `g.x, g.y` doesn't change when `ghostStep` is called. The movement happens in the `if(g.moving)` branch. So on the first frame, the ghost picks a direction. On subsequent frames, it moves. That should work.
+
+Let me think about what might prevent ghost movement... Maybe the issue is that ghosts are at HOME positions which overlap with each other? Ghost 0 at (6,7), ghost 1 at (7,7), ghost 2 at (8,7), ghost 3 at (7,7). Ghosts 1 and 3 are at the same position!
+
+Actually, that shouldn't prevent movement. Let me think more...
+
+Wait, I think the issue might be more subtle. Let me look at the update loop again:
+
+```js
+for(const g of S.ghosts){
+  if(g.moving){
+    g.prog += dt/speed;
+    // ...
+  }else{
+    ghostStep(g);
+  }
+  // ...
+}
+```
+
+When `ghostStep(g)` is called and sets `g.moving=true`, the code after it (`const gd=DIRS[g.dir]; g.fx=...`) runs. But the ghost doesn't actually move in position during this frame. On the next frame, `g.moving` is true, so `g.prog += dt/speed` starts accumulating. After enough time, `g.prog >= 1` and the ghost moves.
+
+This seems like it should work. Let me look more carefully...
+
+Actually wait - I think I see a potential issue. When the game starts with `newGame()`, all ghosts have `moving:false`. Then in `update()`, `ghostStep(g)` is called for each ghost. This sets `g.moving=true` and picks a direction. But the ghost's position doesn't change. On the next frame, `g.moving` is true, so `g.prog` starts increasing. After `speed` ms, `g.prog >= 1` and the ghost moves one cell.
+
+With `GHOST_MS = 300`, it takes 300ms per cell. In 60 seconds, ghosts should move about 200 cells. That should be enough to collide with the player...
+
+Hmm, but the check says "no life lost in 60s: ghosts may not chase". So maybe the ghosts aren't actually chasing? Let me look at the chase logic:
+
+```js
+if(fright){
+  sc = -Math.abs(nx-SPAWN.x)-Math.abs(ny-SPAWN.y) + Math.random()*4;
+  if(HOUSE_SET.has(nx+","+ny)) sc -= 6;
+}else{
+  const dist=Math.abs(nx-S.pac.x)+Math.abs(ny-S.pac.y);
+  sc = -dist + Math.random()*1.6;
+  ...
+}
+```
+
+The ghosts chase by minimizing distance to `S.pac.x, S.pac.y`. This should work...
+
+Wait, maybe the issue is that the ghosts can't reach the player? The player starts at (2,6) and the ghosts are at (6,7), (7,7), (8,7). Let me trace if a ghost can get from (6,7) to (2,6):
+
+From (6,7), going up to (6,6) is open. From (6,6), going left to (5,6) is open. From (5,6), going left to (4,6) is open. From (4,6), going left to (3,6) is open. From (3,6), going left to (2,6) is open. So yes, a ghost can reach the player.
+
+But wait - the player also moves. If the player doesn't move, the ghosts should eventually reach them. The check says "no life lost in 60s" which implies the player might be stationary.
+
+Actually, I think the real issue might be that ghosts get stuck. Let me look more carefully at the ghost movement...
+
+When `ghostStep` is called, it excludes the opposite direction. But what if a ghost is in a dead end? The code handles that:
+
+```js
+if(!opts.length){
+  const d=DIRS[g.dir];
+  if(!isWall(g.x+d.x,g.y+d.y)) g.moving=true;
+  else g.moving=false;
+  return;
+}
+```
+
+If there are no options (all directions are walls or opposite), it tries to go in the current direction. If that's also a wall, it sets `moving=false`. Then on the next frame, `ghostStep` is called again. This could cause the ghost to get stuck in a loop.
+
+Actually, I think I found the issue! Look at the ghost initialization:
+
+```js
+function makeGhosts(){
+  S.ghosts = GHOST_DEFS.map((d,i)=>({
+    ...
+    dir:["left","right","up","down"][i], prog:0, moving:false,
+    ...
+  }));
+}
+```
+
+Ghost 0 (blinky) starts at (6,7) with dir "left". Ghost 1 (pinky) at (7,7) with dir "right". Ghost 2 (inky) at (8,7) with dir "up". Ghost 3 (clyde) at (7,7) with dir "down".
+
+In `ghostStep`, the opposite direction is excluded. For ghost 0 at (6,7) with dir "left", the opposite is "right". So options are up, down, left (not right). 
+- Up: (6,6) - is it a wall? ROWS[6] = "#.............#", so (6,6) is '.', not a wall. ✓
+- Down: (6,8) - ROWS[8] = "#.#.#.###.#.#.#", so (6,8) is '#'. ✗
+- Left: (5,7) - ROWS[7] = "#.#.#.HHH.#.#.#", so (5,7) is '#'. ✗
+
+So only "up" is available for ghost 0. It goes up to (6,6). Good.
+
+For ghost 1 at (7,7) with dir "right", opposite is "left". Options: up, down, right.
+- Up: (7,6) - open. ✓
+- Down: (7,8) - '#'. ✗
+- Right: (8,7) - 'H', not a wall. ✓
+
+So ghost 1 can go up or right. The chase logic will pick the one closer to the player. Player is at (2,6). Up to (7,6): dist = |7-2|+|6-6| = 5. Right to (8,7): dist = |8-2|+|7-6| = 7. So it picks up. Good.
+
+For ghost 2 at (8,7) with dir "up", opposite is "down". Options: up, left, right.
+- Up: (8,6) - open. ✓
+- Left: (7,7) - 'H', open. ✓
+- Right: (9,7) - ROWS[7][9] = '.', open. ✓
+
+Ghost 2 can go multiple directions. Good.
+
+For ghost 3 at (7,7) with dir "down", opposite is "up". Options: left, down, right.
+- Left: (6,7) - 'H', open. ✓
+- Down: (7,8) - '#'. ✗
+- Right: (8,7) - 'H', open. ✓
+
+Ghost 3 can go left or right. Good.
+
+So ghosts should be able to move and chase. But maybe there's a bug in the collision detection or life loss?
+
+Let me look at `collide()`:
+```js
+function collide(){
+  for(const g of S.ghosts){
+    if(g.x===S.pac.x && g.y===S.pac.y){
+      if(S.frightLeft>0){
+        S.score+=200;
+        g.x=g.home[0]; g.y=g.home[1]; g.fx=g.home[0]; g.fy=g.home[1];
+        g.prog=0; g.moving=false;
+      }else{
+        loseLife();
+        return;
+      }
+    }
+  }
+}
+```
+
+This checks if ghost and player are at the same cell. If not frightened, `loseLife()` is called. `loseLife()` decrements lives and calls `resetPositions()`.
+
+`resetPositions()` resets player to (2,6) and ghosts to their homes. This should work.
+
+Hmm, let me think about what might be wrong...
+
+Oh wait! I think I see the issue. In `update()`, after moving the player, `collide()` is called at the end. But also, during ghost movement, `collide()` is called after each ghost cell move. But the issue is: `collide()` checks `g.x===S.pac.x && g.y===S.pac.y`. If the ghost is moving (interpolating between cells), the actual position `g.x, g.y` might not match the player's position even if they're visually close.
+
+Actually, I think the collision check is correct - it checks integer positions. The ghost moves from cell to cell, and if it lands on the player's cell, collision happens.
+
+But wait - what if the player is also moving? The player moves every 150ms, ghosts every 300ms. They could pass through each other. If the player is at (3,6) moving to (4,6), and the ghost is at (4,6) moving to (3,6), they swap positions without colliding because the collision check only happens after position updates.
+
+Actually, let me re-read the code. In `update()`:
+1. Player movement is processed
+2. Fright timer is updated
+3. Ghost movement is processed (each ghost moves, and `collide()` is called after each cell move)
+4. Final `collide()` is called
+
+So collisions are checked. But the issue might be that ghosts and player can pass through each other.
+
+Hmm, but the check says "no life lost in 60s". So maybe ghosts aren't reaching the player at all?
+
+Let me think about this differently. Maybe the issue is that ghosts get stuck in a loop and never reach the player. Or maybe the ghost AI has a bug.
+
+Actually, I just realized something. Let me look at the maze more carefully:
+
+```
+Row 0:  ###############
+Row 1:  #....#...#....#
+Row 2:  #.##.#.#.#.##.#
+Row 3:  #..#.#.#.#.#..#
+Row 4:  #.#.#.#.#.#.#.#
+Row 5:  #.#.#.....#.#.#
+Row 6:  #.............#
+Row 7:  #.#.#.HHH.#.#.#
+Row 8:  #.#.#.###.#.#.#
+Row 9:  #...#.....#...#
+Row 10: #.###.#.#.###.#
+Row 11: #.....#.#.....#
+Row 12: ###############
+```
+
+The house is at (6,7), (7,7), (8,7). The player starts at (2,6).
+
+From the house, ghosts can go up to row 6 which is a long horizontal corridor: `#.............#`. This connects to the rest of the maze.
+
+But wait - can ghosts get from row 6 to where the player is? The player starts at (2,6). Row 6 is all open from x=1 to x=13. So ghosts in row 6 can reach x=2.
+
+Let me trace a path from (6,6) to (2,6): just go left along row 6. That's 4 cells. At 300ms per cell, that's 1.2 seconds. So ghosts should reach the player quickly.
+
+Unless... the ghosts aren't actually moving? Let me check the `update()` function again.
+
+```js
+for(const g of S.ghosts){
+  if(g.moving){
+    g.prog += dt/speed;
+    let guard=0;
+    while(g.prog>=1 && guard++<8){
+      g.prog-=1;
+      const dd=DIRS[g.dir];
+      g.x+=dd.x; g.y+=dd.y;
+      collide();
+      if(S.phase!=="running") return;
+      ghostStep(g);
+      if(!g.moving){ g.prog=0; break; }
+    }
+  }else{
+    ghostStep(g);
+  }
+  const gd=DIRS[g.dir];
+  g.fx = g.x + (g.moving? gd.x*g.prog : 0);
+  g.fy = g.y + (g.moving? gd.y*g.prog : 0);
+}
+```
+
+When `g.moving` is false, `ghostStep(g)` is called. This sets `g.moving=true` and picks a direction. But the ghost doesn't move on this frame. On the next frame, `g.moving` is true, so `g.prog` starts accumulating. After `speed` ms (300ms), `g.prog >= 1` and the ghost moves.
+
+Wait, but there's a subtle issue. When `ghostStep(g)` is called and sets `g.moving=true`, the code immediately after does:
+```js
+const gd=DIRS[g.dir];
+g.fx = g.x + (g.moving? gd.x*g.prog : 0);
+g.fy = g.y + (g.moving? gd.y*g.prog : 0);
+```
+
+Since `g.prog` is still 0 (it was reset), `g.fx = g.x` and `g.fy = g.y`. So the ghost stays at its position. On the next frame, `g.moving` is true, so `g.prog += dt/speed`. After enough time, the ghost moves.
+
+This seems correct. The ghost should move after one frame delay.
+
+Hmm, let me think about what else could be wrong...
+
+Oh! I think I see it now. Look at `resetPositions()`:
+```js
+function resetPositions(){
+  S.pac.x=SPAWN.x; S.pac.y=SPAWN.y; S.pac.fx=SPAWN.x; S.pac.fy=SPAWN.y;
+  S.pac.dir="right"; S.pac.next=null; S.pac.moving=false; S.pac.prog=0;
+  S.ghosts.forEach(g=>{
+    g.x=g.home[0]; g.y=g.home[1]; g.fx=g.home[0]; g.fy=g.home[1];
+    g.prog=0; g.moving=false;
+  });
+  S.ghosts[0].dir="left"; S.ghosts[1].dir="right"; S.ghosts[2].dir="up"; S.ghosts[3].dir="down";
+  S.frightUntil=0; S.frightLeft=0;
+}
+```
+
+After `resetPositions()`, all ghosts have `moving=false`. In the next `update()`, `ghostStep(g)` is called for each ghost, which sets `g.moving=true`. But then the ghost doesn't move until the next frame.
+
+Wait, I think the issue might be more fundamental. Let me check if `update()` is actually being called. The game loop:
+
+```js
+let last=performance.now();
+function frame(now){
+  const dt=Math.min(60, Math.max(0, now-last)); last=now;
+  if(S
