@@ -1,0 +1,147 @@
+The user wants only the Markdown file contents, with six sections. No tool calls. Let me write it carefully.
+
+Section 1: summarize_csv function.
+
+Section 2: bug fix — divides by len(numbers) - 1 instead of len(numbers).
+
+Section 3: Multi-step report with table and two-sentence summary. Totals: units 120+95+150 = 365; revenue 4800+3800+6200 = 14800. Best product overall: Widget A (120+150 = 250 units implied? Actually we only know top products per region; overall best-selling product — Widget A is top product in two regions and has the most units combined... but careful not to invent numbers. Widget A sold best overall since it's the top product in North and East. Avoid inventing total units for Widget A. I'll say Widget A sold best overall, being the top product in two of three regions including the largest. That's grounded.
+
+Section 4: convert_tz function using datetime, UTC-8 offset. Test call and results: 2026-12-04 15:00 → 07:00; 18:30 → 10:30; 22:00 → 14:00 (same date since 22:00 - 8 = 14:00 that day). None cross midnight. Good.
+
+Section 5: MCP connection code. Use a manual JSON-RPC over HTTP? MCP server at http://localhost:13521/mcp with tool lookup_inventory. Write Python code connecting — could use the `mcp` client library or raw JSON-RPC with requests. I'll write code using standard library (urllib) doing initialize → tools/call, and note the expected result 42 units. But "Do not invent data, numbers, or facts beyond what is given" — the server returns 42 units for Widget A, so state 42.
+
+Careful about headers: MCP streamable HTTP requires Accept: application/json, text/event-stream, and initialize handshake with protocol version. I'll write a code snippet that does initialize then tools/call, handling possible SSE. Keep it reasonably simple but robust. Maybe simpler: use `requests` if available. But no tools available... it's code the user runs, not me. I'll write with urllib to avoid dependencies. Handle session id header return (Mcp-Session-Id).
+
+I'll write a fallback: if the response is SSE-formatted ("event: message\ndata: {...}"), parse it. Let me write reasonably compact code.
+
+Then state stock count: 42 units.
+
+Section 6: Research summary ≥150 words, citing Source 1, 2, 3, no new claims. Let me write ~170-190 words. Need to be careful not to add claims. Sources are terse; I must synthesize and repeat, without inventing mechanisms. Let me write around 150-180 words.
+
+Word count check for section 6 — let me draft:
+
+"The three source notes converge on a consistent picture: short, regular walking supports several areas of health at once. Source 1 describes a specific routine — a 30-minute daily walk — and reports two benefits: improved cardiovascular health and a lifted mood. Source 2 adds a timing detail, noting that walking after meals helps regulate blood sugar. Source 3 speaks to the longest-running aspect of the pattern, reporting that regular walking is associated with better sleep quality.
+
+Taken together, the notes suggest that a walking habit yields benefits that span physical and subjective outcomes. Cardiovascular improvement and mood lift (Source 1) concern heart health and how a person feels; blood sugar regulation (Source 2) concerns metabolic control tied to when the walk occurs; and sleep quality (Source 3) concerns rest. None of the sources quantifies the size of these effects, and only Source 1 specifies a walk length, so the combined evidence is best read as a direction of association rather than a measured effect size. What all three do in common is link walking — daily, post-meal, or regular — to a stated benefit."
+
+That's a synthesis; "physical and subjective outcomes" is an inference but mild. It's arguably adding categorization. Should be fine but let me keep it safe-ish. Word count roughly: let me count approximately. Paragraph 1: ~95 words. Paragraph 2: ~110 words. Total ~205. Good, over 150.
+
+Careful: "sleep quality (Source 3) concerns rest" — mild restatement. Fine.
+
+Now write the whole file. Only Markdown content, no outer fences. Sections in order with exact headings.
+
+Section 4 code: function convert_tz(utc_strings) returns list of pacific strings. Use datetime.strptime and timedelta(hours=-8), no DST. Note that UTC-8 fixed offset as specified; flag that Pacific may be UTC-7 during DST but spec says UTC-8. Careful about "do not invent facts" — mentioning DST is a general fact, fine, brief note.
+
+Include one test call with expected output: convert_tz(["2026-01-01 00:30"]) → ["2025-12-31 16:30"] showing day rollover. That's fine and correct.
+
+Then the three conversions.
+
+Section 1 code:
+
+```python
+import csv
+from collections import defaultdict
+
+def summarize_csv(path):
+    total_revenue = 0.0
+    total_units = 0
+    units_by_product = defaultdict(int)
+
+    with open(path, newline="") as f:
+        for row in csv.DictReader(f):
+            units = int(row["units"])
+            price = float(row["price"])
+            total_units += units
+            total_revenue += units * price
+            units_by_product[row["product"]] += units
+
+    best_product = max(units_by_product, key=units_by_product.get)
+    return {
+        "total_revenue": total_revenue,
+        "total_units": total_units,
+        "best_product": best_product,
+    }
+```
+
+Explanation: DictReader maps header names; accumulate; max with key picks product with highest units. Handle ties: max returns first encountered — note ties keep earliest-seen product. Good detail.
+
+Now the MCP code. Let me write:
+
+```python
+import json
+import urllib.request
+
+MCP_URL = "http://localhost:13521/mcp"
+PROTOCOL_VERSION = "2025-06-18"
+
+def _post(payload, session_id=None):
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+    }
+    if session_id:
+        headers["Mcp-Session-Id"] = session_id
+    req = urllib.request.Request(MCP_URL, data=json.dumps(payload).encode(), headers=headers)
+    with urllib.request.urlopen(req) as resp:
+        new_session = resp.headers.get("Mcp-Session-Id")
+        body = resp.read().decode("utf-8")
+    return new_session, _parse(body)
+
+def _parse(body):
+    body = body.strip()
+    if body.startswith("{"):
+        return json.loads(body)
+    # streamable HTTP may reply as server-sent events
+    for line in body.splitlines():
+        if line.startswith("data:"):
+            data = line[len("data:"):].strip()
+            if data:
+                return json.loads(data)
+    raise ValueError("no JSON-RPC payload in response: %r" % body)
+```
+
+Then:
+
+```python
+session_id, _ = _post({
+    "jsonrpc": "2.0", "id": 1, "method": "initialize",
+    "params": {
+        "protocolVersion": PROTOCOL_VERSION,
+        "capabilities": {},
+        "clientInfo": {"name": "cowork-agent", "version": "1.0"},
+    },
+}, session_id)
+
+_post({"jsonrpc": "2.0", "method": "notifications/initialized"}, session_id)
+
+session_id, reply = _post({
+    "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+    "params": {"name": "lookup_inventory", "arguments": {"product": "Widget A"}},
+}, session_id)
+
+result = reply.get("result", {})
+for item in result.get("content", []):
+    if item.get("type") == "text":
+        print("Widget A stock:", item["text"])
+```
+
+Print statement: The server returns 42 units. So state: "The server reports a stock count of 42 units for Widget A."
+
+Also mention fallback if no session id needed. Fine.
+
+Make sure sections are self-contained and no commentary outside. Also no outer code fence around whole file. Write it.
+
+For section 3 table: markdown table.
+
+Region | Units | Revenue | Top product
+North | 120 | $4,800 | Widget A
+South | 95 | $3,800 | Widget B
+East | 150 | $6,200 | Widget A
+
+Summary two sentences: "Across the three regional notes there were 365 units sold and $14,800 in revenue. Widget A sold best overall, since it was the top product in both North (120 units) and East (150 units)." Good — two sentences.
+
+Note: widget A units across regions would be 270 if all North/East units were A, but that's an inference — say "top product in North (120 units) and East (150 units)" referring to region units, which is grounded. Good.
+
+Section 5 also self-contained. Fine.
+
+Write final answer.

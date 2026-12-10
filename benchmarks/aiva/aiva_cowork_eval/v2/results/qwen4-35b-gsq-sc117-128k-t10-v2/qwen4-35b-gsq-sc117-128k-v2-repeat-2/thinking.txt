@@ -1,0 +1,143 @@
+The user wants me to write COWORK.md with six sections. No tools available. Just output the markdown document. Let me be careful with each task.
+
+1. summarize_csv function.
+2. Fix bug: denominator should be len(numbers), not len(numbers)-1. Also could handle empty list.
+3. Report combining three regions: table + two-sentence summary. Totals: units 120+95+150 = 365. Revenue 4800+3800+6200 = 14800. Top product overall: Widget A (120+150 = 250 units implied? Actually top product per region; overall best product — Widget A is top in North and East, so Widget A sold best overall). Careful: don't invent numbers beyond given. I can say Widget A sold best overall since it was the top product in two of the three regions. Careful not to sum units per product across regions (that's an inference but fine — Widget A top in North and East).
+4. convert_tz: UTC-8 offset. Convert three timestamps:
+- 2026-12-04 15:00 → 07:00 same day
+- 2026-12-04 18:30 → 10:30 same day
+- 2026-12-04 22:00 → 14:00 same day
+Note: no DST handling needed — spec says UTC-8 fixed.
+5. MCP connection code. Write Python code that connects to http://localhost:13521/mcp and calls lookup_inventory with product "Widget A", prints result. Then state stock count: 42 units. I should write plausible code — maybe using raw JSON-RPC over HTTP (initialize, tools/call), since no MCP SDK guaranteed. I'll write a self-contained approach using urllib with JSON-RPC 2.0: initialize, notifications/initialized, tools/call. Then state stock count 42. I should be careful not to over-claim; I'll say "the server returns 42 units for Widget A" — stating the stock count in a sentence as requested.
+
+Actually, I could write simpler code using the `mcp` Python SDK style. But safest is a self-contained JSON-RPC implementation using urllib with session handling. Let me write that carefully.
+
+Let me write the file now. No total fence around the whole file. Each section stands alone.
+
+For section 1, function code:
+
+```python
+import csv
+from collections import defaultdict
+
+
+def summarize_csv(path):
+    total_revenue = 0.0
+    total_units = 0
+    units_by_product = defaultdict(int)
+
+    with open(path, newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            units = int(row["units"])
+            price = float(row["price"])
+            total_units += units
+            total_revenue += units * price
+            units_by_product[row["product"]] += units
+
+    best_product = max(units_by_product, key=units_by_product.get)
+    return {"total_revenue": total_revenue, "total_units": total_units, "best_product": best_product}
+```
+
+Note: max on empty dict would error — could guard. Add guard: `best_product = max(...) if units_by_product else None`. Keep it simple but mention.
+
+Section 2: bug is off-by-one in the denominator: divides by len(numbers) - 1 instead of len(numbers). Corrected script:
+
+```python
+def average(numbers):
+    total = 0
+    for n in numbers:
+        total += n
+    return total / len(numbers)
+```
+
+Section 3: table markdown, then two-sentence summary.
+
+Section 4:
+
+```python
+from datetime import datetime, timedelta
+
+PACIFIC_OFFSET = timedelta(hours=-8)
+
+def convert_tz(utc_strings):
+    result = []
+    for s in utc_strings:
+        dt = datetime.strptime(s, "%Y-%m-%d %H:%M")
+        local = dt + PACIFIC_OFFSET
+        result.append(local.strftime("%Y-%m-%d %H:%M"))
+    return result
+```
+
+Test call: convert_tz(["2026-01-01 00:30"]) → hmm, careful with date roll back: 00:30 UTC minus 8 hours = previous day 16:30. Use ["2026-12-04 07:00"] → expected ["2026-12-03 23:00"]. That demonstrates day rollover. Good.
+
+Then convert the three:
+- 2026-12-04 15:00 → 2026-12-04 07:00
+- 2026-12-04 18:30 → 2026-12-04 10:30
+- 2026-12-04 22:00 → 2026-12-04 14:00
+
+Section 5: code. Let me write JSON-RPC over HTTP:
+
+```python
+import json
+import urllib.request
+
+MCP_URL = "http://localhost:13521/mcp"
+SESSION = {}
+
+
+def rpc(method, params=None, notify=False):
+    payload = {"jsonrpc": "2.0", "method": method}
+    if params is not None:
+        payload["params"] = params
+    if not notify:
+        payload["id"] = 1
+    req = urllib.request.Request(
+        MCP_URL,
+        data=json.dumps(payload).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            **SESSION,
+        },
+    )
+    with urllib.request.urlopen(req) as resp:
+        sid = resp.headers.get("Mcp-Session-Id")
+        if sid:
+            SESSION["Mcp-Session-Id"] = sid
+        raw = resp.read().decode()
+    if notify:
+        return None
+    if not raw.strip():
+        return None
+    # The server may reply with a single JSON object or an SSE stream.
+    for line in raw.splitlines():
+        line = line.strip()
+        if line.startswith("data:"):
+            raw = line[5:].strip()
+            break
+    return json.loads(raw)
+
+
+# 1. Handshake
+rpc("initialize", {
+    "protocolVersion": "2025-06-18",
+    "capabilities": {},
+    "clientInfo": {"name": "cowork-agent", "version": "1.0"},
+})
+rpc("notifications/initialized", {}, notify=True)
+
+# 2. Call the tool
+response = rpc("tools/call", {"name": "lookup_inventory", "arguments": {"product": "Widget A"}})
+
+result = response["result"]
+for block in result.get("content", []):
+    if block.get("type") == "text":
+        print(block["text"])
+print("Stock count for Widget A:", result)
+```
+
+Hmm, simplify: just print. Let me keep it reasonably concise but correct. Then state: "Widget A has 42 units in stock."
+
+Maybe use the `mcp` SDK as an alternative note. I'll keep one code block plus a short sentence. Section should stand on its own.
+
+Let's write it out.

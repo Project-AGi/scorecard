@@ -1,0 +1,129 @@
+Let me analyze the failed checks and figure out what's wrong.
+
+The game is a Pac-Man-like game. Checks:
+1. wall_blocked - probably means when pac moves into a wall, position shouldn't change. Let me look: `stepPac` sets p.dir if next not wall, then checks if wall ahead: if wall, p.moving=false. But it doesn't reset dir... Actually the issue: if p.next is a wall, p.dir stays, then d=DIRS[p.dir], check wall... Hmm.
+
+Consider pac at (2,6) moving right along row 6 "#.............#" — col 2..12 open. Walls at x=1 and x=13 on row 6? Row 6: index 0 '#', 1 '.', ... 13 '.', 14 '#'. So row 6 is "#.............#": chars: 0='#',1..13='.',14='#'. So moving right from x=2 to x=13 fine, then x=14 is wall. p.moving=false. That seems fine.
+
+But wait: the bug — when p.moving is false and user presses a direction... Actually the real problem: after collide/die, etc.
+
+Hmm, let me think about wall_blocked more carefully. Potential issue: the movement loop `while(p.prog>=1)` — in update, if p.moving, prog accumulates. When p reaches a cell, it calls stepPac which sets moving true if not wall. Fine.
+
+But there's a subtle bug: `p.next` is set on a key press even mid-move. If the player holds... no.
+
+Actually, an important bug: In `stepPac`, if p.next is a wall, p.dir stays the same and then checks data in p.dir. But if pac was moving and hits a wall, p.moving=false, but p.prog may be nonzero. Then in update `else{p.prog=0; stepPac();}` — stepPac gets called repeatedly, fine.
+
+Hmm, but consider: pac at x, player presses direction that's blocked; p.next=dir, stepPac: isWall? yes → p.dir unchanged, then check p.dir — if p.dir leads to open corridor, p.moving = true, so pac continues in old direction. That's actually desired-ish, but the check "wall_blocked" might test: pac at some position, press direction into wall, expect position unchanged (data-x unchanged after time). If p.moving was false and pac stays, that's fine. But if pac is moving and hits wall it stops. So where does it break?
+
+Maybe the issue: ghosts pass through walls or pac gets stuck in a wall. Let's check the maze rows vs. wall indices. Let me write out ROWS:
+
+```
+row0:  "###############"
+row1:  "#....#...#....#"
+row2:  "#.##.#.#.#.##.#"
+row3:  "#..#.#.#.#.#..#"
+row4:  "#.#.#.#.#.#.#.#"
+row5:  "#.#.#.....#.#.#"
+row6:  "#.............#"
+row7:  "#.#.#.HHH.#.#.#"
+row8:  "#.#.#.###.#.#.#"
+row9:  "#...#.....#...#"
+row10: "#.###.#.#.###.#"
+row11: "#.....#.#.....#"
+row12: "###############"
+```
+
+Note the HOUSE cells 'HHH' at (6,7),(7,7),(8,7) — isWall checks ROWS[y][x]==='#', so 'H' is not a wall → ghosts and pac can walk into house. That's fine-ish.
+
+POWER_CELLS: [1,1] row1 x=1 = '.', ok. [13,1] row1: index 13 = '.', ok. [1,11] row11 "#.....#.#.....#": index1='.', ok. [13,11] index 13='.', ok.
+
+Ghost house at row7 x=6,7,8 = 'H'. Ghosts spawn there and roam. Fine.
+
+Now, PAC start at (2,6) which is '.', fine.
+
+Hmm, so what fails? The checks that failed: wall_blocked, power_pellet_frightened, pause_freezes_timers, resume, life_lost_on_ghost ("no life lost in 60s: ghosts may not chase"), restart_resets.
+
+Six of them failed. Which pass? Probably basics like initial render, start, dots eaten, victory maybe...
+
+Big suspicion: the automated check may not be able to start the game or drive it. Wait, "power_pellet_frightened": eating a power pellet should set mode to "frightened". The code sets S.frightLeft and mode. But note in `sync()`, mode is "frightened" if S.frightLeft>0. And S.frightLeft is recomputed each frame as `Math.max(0, S.frightUntil - S.elapsed)`. Fine.
+
+But: the harness may detect the mode via `#mode-val` text or `data-mode`. Hmm.
+
+Maybe the real issue is that ghosts never move into pac's location within 60s because... Actually the crucial bug: ghosts get stuck. Let's check `ghostStep` when g.moving is false: opts computed; excludes reverse direction. But at the start g.moving=false and g.dir set. Behaviour: it picks a random-ish best direction and sets moving = true. Then in update, `if(g.moving){ g.prog += dt/speed; while(g.prog>=1){...} }`. Initially g.prog=0, so it will move. When g.prog>=1, subtract, move to next cell, call ghostStep which sets moving true, then loop condition: `while(g.prog>=1)` false, exit. Fine.
+
+But there's a big bug: the colliding check `collide()` uses grid positions g.x===S.pac.x && g.y===S.pac.y. If ghosts are moving and pac moving, they might swap positions without colliding. Still, within 60s a life should be lost... unless ghosts never approach pac because they're stuck or the game isn't running.
+
+Hmm — wait. Key insight: maybe the harness checks "no life lost in 60s: ghosts may not chase". If the game requires interaction (e.g., pressing keys) and pac sits still at spawn, ghosts chase pac... unless ghosts cannot reach pac. Pac at (2,6), row 6 is a full corridor x=1..13. Ghosts in house at row 7 x=6..8. To reach row 6, they need to move up from row 7 to row6 at some x. Row 7: "#.#.#.HHH.#.#.#": index 0 '#',1 '.',2 '#',3 '.',4 '#',5 '.',6 'H',7 'H',8 'H',9 '.',10 '#',11 '.',12 '#',13 '.',14 '#'. Row 6 all open from 1 to 13. So ghost at (6,7) can go up to (6,6). Then chase pac at (2,6). But wait, ghostStep excludes reverse direction only. From (6,6) going up... they'd head left along row 6 to x=4, then at (4,6)? Row 6 is open at 4. Then (3,6), (2,6). So they can reach.
+
+Unless ghosts can't leave the house: from (6,7), options: left (5,7) is '.', up (6,6) '.', right (7,7) house, down (6,8): row8 index 6 = '.', "#.#.#.###.#.#.#": index 0'#',1'.',2'#',3'.',4'#',5'.',6'#'... wait let me index: "#.#.#.###.#.#.#" characters: 0 '#', 1 '.', 2 '#', 3 '.', 4 '#', 5 '.', 6 '#', 7 '#', 8 '#', 9 '.', 10 '#', 11 '.', 12 '#', 13 '.', 14 '#'. So (6,8)='#'. From (7,7): down (7,8)='#'. From (8,7): down (8,8)='#'. So house cells only exit horizontally to (5,7) or (9,7) or vertically up to row 6 (x=6,7,8 in row 6 are open '.'? row6 = "#.............#": 0'#', then 13 dots indexes 1-13, 14 '#'. So x=6,7,8 are dots). Yes they can exit.
+
+OK, this is a standard maze. So why does the check fail?
+
+Maybe the harness drives the game via keyboard and expects certain data attributes. Perhaps the harness uses `#game-status` dataset. Hmm, for "wall_blocked" — maybe the check moves pac toward a wall and asserts the position doesn't change. Let me re-examine `stepPac`:
+
+```
+function stepPac(){
+  const p=S.pac;
+  if(p.next){
+    const d=DIRS[p.next];
+    if(!isWall(p.x+d.x,p.y+d.y)) p.dir=p.next;
+    p.next=null;
+  }
+  const d=DIRS[p.dir];
+  if(!isWall(p.x+d.x,p.y+d.y)){ p.moving=true; }
+  else p.moving=false;
+}
+```
+
+Bug: if pac is stopped at a wall and the player presses "up" (a wall), p.next stays set... no, it's cleared. But p.dir remains "right", and if right is open, p.moving=true → pac keeps moving right even though the player pressed up. Hmm — that's the classic bug: pac should stop at wall? Actually in Pac-Man, pac keeps moving in current direction. But for a grid-step game, "one press = one cell" as the hint says. So the harness might: press a direction, wait, expect pac moved exactly 1 cell, then press again expect 1 more. With continuous movement (moving stays true after the destination is free), pac keeps moving until blocked. Then when testing wall_blocked, pac might keep sliding past the wall... no, it stops at wall.
+
+Hmm, wait: critical bug! When pac is at a wall-blocking position and prog... Let's trace: pac at (2,6), moving right, keeps moving to (13,6)? Actually at x=12 moving to 13 then next dir right → (14,6) = '#' so moving=false, prog=0. But the position data-x updates via sync: `pacEl.dataset.x=S.pac.x`. Good.
+
+So wall_blocked should pass... unless the harness expects that pressing a direction into a wall while stopped results in no movement, but since pac continues in old direction (auto-continues forever), the position continues changing due to previous momentum. E.g., harness: press left when pac is at (1,6) chasing... Hmm.
+
+Actually think about "one press = one cell". The current implementation holds direction and continues continuously. That would break wall_blocked if the harness:
+1. Start game.
+2. Press "up" (toward wall from row 6? At (2,6) up is (2,5): row5 = "#.#.#.....#.#.#": index2='#'. So blocked).
+3. Wait ~1s, check data-x/data-y unchanged.
+
+With the current code: p.next = "up", isWall(2,5)=true → dir stays "right"; then (3,6) open → moving=true. So pac moves right! Position changes → wall_blocked FAILS. That matches!
+
+So the fix: pac should only move one cell per press? Or at least if the requested direction is blocked, pac should stop.
+
+Given the hint "One press = one cell", the intended design: each press moves one cell; pac stops at cell boundaries.
+
+But maybe simpler minimal fix: if the requested direction is a wall, and pac isn't moving, pac stops (moving=false). But the harness may press right and expect exactly 1 cell then stop. Hmm. Let's think about which fix satisfies "wall_blocked" and also "life_lost_on_ghost" (pac must be chaseable) and others.
+
+Let me consider making movement step-based: on each press, pac moves one cell if not blocked; if blocked, stays. Then pac movement only happens on input. Then for "life lost in 60s": ghosts chase a stationary pac — they should collide eventually. That check failed with "no life lost in 60s: ghosts may not chase". Hmm, if pac is stationary and ghosts chase, they should reach. So why no life lost?
+
+Maybe because collide() is checking g.x===p.x && g.y===p.y but ghosts move in sub-cell increments with `while(g.prog>=1)` and ghostStep is called at each cell boundary, but collide happens once per frame — could miss? At speed ~300ms per cell and 60fps, collisions should be detected. Unless... hmm.
+
+Wait, actually a critical bug: `S.elapsed += dt` and `S.frightLeft = Math.max(0, S.frightUntil - S.elapsed)`. Fine.
+
+Another possible bug: in update, ghost loop: `g.prog += dt/speed;` where speed is ~300. dt max 60. So it takes 5 frames per cell. Fine.
+
+Then `collide()`. Then `sync()`.
+
+Hmm, so why no life lost in 60s? Maybe the ghosts never chase because... `ghostStep` best score: with fright false, `sc = -dist + Math.random()*1.6`. So greedy chase. Should work.
+
+Unless the game never actually runs because the harness can't click "Start"? No, other checks presumably pass (start works, e.g., "dots eaten" maybe passed).
+
+Hold on — maybe the issue is the ghosts are effectively stuck: `ghostStep` when g.moving is false. But more importantly, maybe an exception is thrown somewhere in the frame loop, stopping updates! Let's look: `el.querySelectorAll(".pupil").forEach(p=>{ p.setAttribute("cx",(14.5+(p.getAttribute("cx")>20?11:0)+ox).toFixed(2)); ...})`. Initially both pupils have cx 14.5 and 25.5. getAttribute("cx") returns string "14.5" > 20 → numeric coercion: "14.5">20 false; "25.5">20 true → 11. So second pupil cx becomes 14.5+11+ox. Then next frame that pupil's cx is 25.5+ox which is >20 → adds 11 → drifts right each frame! That's a bug but not fatal (visual only). It drifts pupils off. Not fatal.
+
+Hmm, what else... Let's check `draw` and `placeSprites` — fine.
+
+Consider that the frame loop throws an error only sometimes.
+
+Actually! Big one: `const r = stage.getBoundingClientRect();` inside draw, and `iso` uses globals. Fine.
+
+Let me reconsider: maybe several checks fail because the harness performs actions in a specific way and the game doesn't respond. E.g., "pause_freezes_timers" and "resume" — togglePause works... unless the harness clicks the Pause button and expects data-phase="paused" AND that elapsed/timers freeze. That works: `if(S.phase==="running") update(dt)`.
+
+Hmm, but "resume" failing suggests togglePause isn't reached. Wait — `$("pause-game").addEventListener("click",togglePause);` — after pause, the button text changes to "Resume", and clicking again toggles back. That should work.
+
+Unless... the game never enters "running" state in the harness's flow! Consider: the harness may check "wall_blocked" first, then "power_pellet_frightened", etc. Maybe the harness reloads the page for each check. Each test: load page, click Start, drive. Hmm.
+
+Let me think about "power_pellet_frightened": The harness would need to guide pac to a power pellet at (1,1) etc. With step-based movement using keys... With auto-continue movement, pac goes from (2,6) right to (13,6)... To reach a power pellet the harness must press keys. If harness presses e.g. ArrowLeft when at (2,6) → (1,6). Then ArrowUp: (1,5) = row5 index1='.'? Row5 "#.#.#.....#.#.#": 0'#',1'.',2'#',3'.',4'#',5'.',6'.',7'.',8'.',9'.',10'#',11'.',12'#',13'.',14'#'. So (1,5) is open, (1,4): row4 "#.#.#.#.#.#.#.#": indices 1,3,5,7,9,11,13 open. So (1,4) open, (1,3): row3 "#..#.#.#.#.#..#": 0'#',1'.',2'.',3'#',4'.',5'#',6'.',7'#',8'.',9'#',10'.',11'#',12'.',13'.',14'#'. So (1,3) open, (1,2): row2 "#.##.#.#.#.##.#": 0'#',1'.',2'#',3'#',4'.',5'#',6'.',7'#',8'.',9'#',10'.',11'#',12'#',13'.',14'#'. So (1,2) open, (1,1) = '.' power! So going up column 1 from row 6 to row 1 reaches power pellet at (1,1). So a harness could do: press Left then Up×5.
+
+Given the current auto-continue, pressing Left moves pac left continuously: pac moves from x=2 to x=1 (blocked at (0,6)) — that's fine, stops at x=1. Then press Up: p.next="up", not wall → dir=up, moving=true, so pac moves up to (1,1) eating the power pellet. Then mode = frightened. So that should work...
+
+Unless the harness presses keys via `page.keyboard.press` and the events dispatched... The keydown handler is on window, works.

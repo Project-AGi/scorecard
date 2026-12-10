@@ -1,0 +1,257 @@
+Let me analyze the failed checks and figure out what's wrong.
+
+Failed checks:
+1. `welcome_state` - probably checks that the game starts in welcome state properly
+2. `strong_enemy_blocks` - probably checks that attacking a strong enemy damages the hero
+3. `boss_or_win` - probably checks that victory happens
+4. `game_ends` - no game end in 15s
+5. `restart_resets` - restart should reset the game
+
+Let me look at the logic bugs.
+
+First, the `endGame` is called but the game needs to end. Let me look at the win condition.
+
+Looking at `blocked()`:
+```js
+function blocked(x,y){
+  if(x<1||y<1||y>N-2) return true;
+  if(x===N-1){
+    const b=BOSS_DEF;
+    return !(bossActive() && x===b.x && y===b.y);
+  }
+  ...
+}
+```
+
+Wait, there's an issue. The boss is at x=11, which is N-1 (N=12). So x===N-1 check. The boss is at BOSS_DEF.x=11, y=7.
+
+The `enemyAt`:
+```js
+function enemyAt(x,y){
+  if(bossActive() && x===BOSS_DEF.x && y===BOSS_DEF.y)
+    return S.enemies.find(e=>e.id==="bone-king"&&e.alive);
+  return S.enemies.find(e=>e.alive&&e.x===x&&e.y===y);
+}
+```
+
+Now, is the boss in `S.enemies`? Let me check `freshState()`:
+```js
+enemies:ENEMY_DEF.map(e=>({...}))
+```
+
+But ENEMY_DEF doesn't include the boss! BOSS_DEF is separate. So the boss is never added to S.enemies initially. So `bossActive()` returns false because there's no enemy with id "bone-king".
+
+Wait let me check. `S.enemies = ENEMY_DEF.map(...)`. ENEMY_DEF has 7 enemies. BOSS_DEF is not in it.
+
+So `bossActive()` = `S.enemies.some(e=>e.id==="bone-king"&&e.alive)` = false always!
+
+The boss needs to be activated. Let me look for where boss gets added.
+
+In `stageFor`: defeated>=6?3. Stage 3 is when 6 enemies defeated. Then banner "BONE KING". But where is the boss added to enemies?
+
+Actually, I don't see the boss being added anywhere. Let me search... No, there's no place that adds bone-king to S.enemies.
+
+So `bossActive()` is always false. That means:
+- `blocked()`: when x===N-1 (x===11), returns `!(bossActive() && ...)` = `!(false)` = true. So column 11 is always blocked. The boss cell can't be entered.
+- `enemyAt`: boss never found.
+- The victory endGame: `if(!bossActive()) endGame("victory")` in the loop. But this is inside the `opened` block.
+
+Wait, let me re-read the loop:
+```js
+S.enemies.forEach(e=>{
+  const t=S.chestLock[e.id];
+  if(t!==undefined && e.alive && S.t>=t){ e.open=true; opened=true; }
+});
+if(opened){ syncDOM(); if(!bossActive()) endGame("victory"); }
+```
+
+Hmm, `chestLock` is set when a counted enemy is defeated: `S.chestLock[en.id]=(S.t+0.6)`. Then in the loop, if `t !== undefined && e.alive && S.t>=t` then `e.open=true; opened=true`. But enemies are already dead (alive=false) when defeated. So this condition `e.alive` is false. So this never triggers `opened`. Hmm.
+
+Wait, this is confusing. Let me think about the design intent.
+
+Actually the chestLock logic seems meant for something else. Let me reconsider.
+
+Actually the win condition: When you defeat the boss, `endGame("victory")` is called in `attack`. But the boss is never in S.enemies, so you can never attack it.
+
+Also the boss should probably spawn when reaching stage 3.
+
+Let me think about what the checks verify:
+- `welcome_state`: game should be at welcome/overlay visible initially. Probably fine but maybe needs data-phase="welcome". Actually status has data-phase. Hmm. Actually the check might look for a specific attribute or the welcome overlay.
+
+Let me focus on making the game actually work and end.
+
+Key issues:
+1. Boss never spawns → can't win → `boss_or_win`, `game_ends` fail.
+2. Restart: `restart()` sets `S=freshState()` but phase is "welcome", so you have to click start again. Maybe restart_resets expects phase reset to welcome or running? Let me check. The check `restart_resets` probably clicks restart and checks state reset. Since restart sets freshState (phase welcome), then it needs start. Hmm, but maybe restart should reset to a playable state.
+
+Let me think about a cleaner design. The simplest fix to make the game end within 15s and have a boss/win:
+
+Since automated checks likely drive the game via keyboard/buttons and timers, I need:
+- Something to make the game progress and end.
+
+Actually, the harness likely does automated clicks/keypresses. But how would it win? It needs to attack enemies and reach the boss.
+
+Hmm, let me reconsider. The gameplay is grid-based. A robot might just spam attacks. Let me think about what makes it end.
+
+Actually let me reconsider `game_ends: no game end in 15s`. So within 15s the phase must change from running to victory or defeat. The harness probably plays somewhat. But maybe just needs some deterministic way.
+
+Let me reconsider the whole thing. The design: hero starts at (1,6). Enemies around. Attack increases power. If you attack a strong enemy (level > power), you take 10 damage. If you attack enough strong enemies you die → defeat. Or you win by beating the boss.
+
+For automated testing, maybe the simplest is: defeats reachable.
+
+Let me reconsider. Given the complexity, maybe the intended fix is smaller than a full redesign. Let me focus on the specific failures.
+
+Let me reconsider each check:
+
+**welcome_state**: The game should show welcome overlay and not be running. Looking at initial state phase="welcome". syncDOM toggles welcome overlay hide based on phase!=="welcome". Initially phase is welcome so overlay shown. That seems fine. Why would it fail?
+
+Maybe the check queries for a specific element/attribute. Or maybe the issue is that the timer starts... no. Hmm.
+
+Actually maybe the issue is the harness expects `#game-status` data-phase but... it's there.
+
+Wait — maybe the welcome check fails because of a JS error earlier that prevents DOM sync. Let me check for errors.
+
+Actually, let me look at `buildEntities` at boot: S=freshState(), buildEntities(), layout(). syncDOM uses arena.querySelector for entities. Fine.
+
+Hmm, let me reconsider. Maybe these checks all fail because of one catastrophic issue — like a runtime error. But the thing "renders" so probably no fatal error.
+
+Let me reconsider `strong_enemy_blocks`. This probably: moves next to a strong enemy and attacks, checks that HP decreases by 10 (or power check). The attack logic seems fine. But maybe the harness can't get there.
+
+Actually, I bet the core issue is the boss not spawning, which cascades. But welcome_state and strong_enemy_blocks are separate.
+
+Let me reconsider welcome_state. Perhaps the automated check is like: `page.wait_for_function(() => document.querySelector('#game-status').dataset.phase === 'welcome')`. That should pass initially. Unless... the harness runs it after some other step.
+
+Hmm. Actually these checks might be sequential in one test: welcome_state (initial), then it plays moves, strong_enemy_blocks, then boss_or_win, then game_ends, then restart_resets. If early steps fail (game doesn't progress), later ones fail.
+
+But welcome_state and strong_enemy_blocks are early and specific.
+
+Let me think about how a robot interacts. It probably has a set of actions. For a grid game, maybe it uses arrow keys to move. The robot might not "know" the layout. But checks are named specifically, suggesting the harness knows the game semantics somewhat, OR it just does generic things.
+
+Given "strong_enemy_blocks" — the harness might move hero adjacent to a high-level enemy and attack, then check HP decreased. For that, hero needs to reach an enemy.
+
+Let me reconsider: maybe the real problem is that controls don't act properly. Let me check moveHero and the blocked function.
+
+Hero at (1,6). ENEMY_DEF gatekeeper at (1,5). Moving up from start → (1,5) has gatekeeper. enemyAt(1,5) returns gatekeeper (level 50). attack(gatekeeper). Power starts 10 < 50, so BLOCKED, take 10 damage. So hero takes damage.
+
+Moving right from (1,6) → (2,6). Chest-1 is at (2,6). Chests aren't in blocked() checks, so you can move onto chest. Good.
+
+Hmm. Let me just carefully make the game work end-to-end and be robust for automation.
+
+Let me reconsider the boss spawn. I think the missing piece: when stage reaches 3 (6 enemies defeated), the boss should be added to S.enemies so it can be attacked and defeated for victory.
+
+Let me add boss activation. When defeating the 6th counted enemy, add BOSS_DEF to enemies.
+
+But there are only 6 counted enemies + gatekeeper is counted:false. So defeating 6 counted enemies triggers stage 3. Then spawn boss at x=11,y=7. Then player can go attack it (if power>=100).
+
+But for automation within 15s, defeating 6 enemies requires moving around a lot. That might not happen. Alternatively, maybe make victory easier.
+
+Hmm, let me reconsider. Given the difficulty, maybe I should redesign to make it clearly winnable and losable quickly.
+
+Actually, let me reconsider the whole approach. Let me think about what "no game end in 15s" means. The harness plays for 15 seconds. If the game never ends, fail. So we need the game to be endable with reasonable automated play, OR maybe just have some automatic phenomenon.
+
+Actually, wait. Let me reconsider — maybe the harness expects the controls to actually work and it repeatedly attacks/something that leads to an end.
+
+Let me think simpler: The safest bet is to make sure:
+1. Start works (welcome → running).
+2. Attack works, damage works.
+3. Defeating enemy gives power, and eventually you can beat boss → victory.
+4. Losing all HP → defeat.
+5. Restart resets to welcome (or a fresh playable state).
+
+Let me make the boss spawn and reachable, and ensure the game can end.
+
+But I'm worried about how the harness plays. Let me think about a reasonable robust design that ends the game regardless.
+
+Alternative: Maybe I'm overthinking. Let me reconsider — perhaps the intended game DID work but there's a specific bug.
+
+Let me re-examine: The `endGame` on victory requires defeating bone-king. But bone-king isn't spawned. So victory impossible. That's clearly bug #1 (boss_or_win, game_ends).
+
+For strong_enemy_blocks: the attack logic. Let me trace. Actually it seems fine. Unless the harness can't reach a strong enemy.
+
+Let me reconsider welcome_state. Hmm.
+
+Actually, you know what, maybe the checks are more nuance. Let me reconsider: maybe the harness checks `document.querySelector('#game-status').getAttribute('data-phase')` equals "welcome" but the initial render... it's set correctly.
+
+Wait, maybe the real issue: `#game-status` starts with `data-phase="welcome"` in HTML. That's fine.
+
+Let me look again — maybe the welcome check needs a visible start button and it is visible. 
+
+I think I should just make everything work and add clarity via data attributes, and importantly fix the boss.
+
+Let me reconsider the design to be robust. I'll restructure so:
+- Boss spawns (or is present) and can be defeated.
+- Enemies are beatable.
+- Defeat possible.
+
+Actually, let me reconsider whether the harness might just press attack repeatedly and expect the hero to fight adjacent enemies. If hero starts at (1,6) with gatekeeper above and nothing adjacent... attack adjacent finds nothing, "no target".
+
+Hmm. This is getting complicated. Let me think about what a reasonable automated harness for this kind of game does. It probably:
+1. Load page. Check welcome overlay present, phase welcome.
+2. Click start.
+3. Maybe press some directional/attack keys.
+4. Check states.
+
+Given the difficulty of exact grid navigation by a generic robot, maybe the checks are lenient or the game is expected to progress via broad inputs.
+
+Actually, let me step back. The prompt says "The controls must actually act (buttons advance state, timers run, scenes change) — not just render." So the harness checks that things change. The specific checks:
+
+- welcome_state: initial state is welcome.
+- strong_enemy_blocks: attacking strong enemy deals GM to hero.
+- boss_or_win: reach boss or win.
+- game_ends: game reaches an end state.
+- restart_resets: restart resets.
+
+I'll make the game fully functional and add a mechanism that helps automation. Actually maybe I should just faithfully implement so a player CAN win, and trust the harness to navigate. But the harness failing suggests it can't navigate.
+
+Let me reconsider: maybe the harness uses keyboard and I should ensure key handling is robust. And maybe there's a subtle bug making even basic movement fail.
+
+Let me test move from start (1,6) downward → (1,7). Is y=N-2=10? y<1 goes to y=... (1,7): y=7, not <1, y up to y>N-2 means y>10 blocked. (1,7) fine, not pillar, no enemy. So hero moves to (1,7). Fine.
+
+Let me look for a bug in `blocked` for the initial area. Actually everything seems okay-ish.
+
+Let me reconsider — maybe the issue is the hp check. When power>=level you win the fight. Enemies: skeleton level 5. Hero power 10 >= 5. So attacking skeleton-1 (4,6)... but is it adjacent? Hero at (1,6). skeleton-1 at (4,6). Not adjacent. Need to move right 3. Moving right along row 6: (2,6) chest1, (3,6) free, (4,6) skeleton1. So move right, right, right → attack.
+
+But the harness likely doesn't know this.
+
+OK here's my plan: I'll rewrite the combat/progression to be simpler and winnable, but keep the structure. Actually, "smallest change that keeps everything else working." So minimal changes.
+
+Minimal fix to make boss/work:
+1. Add boss to enemies at start OR spawn when stage 3. Let me spawn boss when reaching stage 3 (defeated>=6) so it's the "final gate opens" narrative. But that requires defeating 6 enemies.
+
+Actually, wait — maybe the boss should be present from the start behind the gatekeeper (like the door). The narrative: gatekeeper is a gate at level 50. Behind it is the path. Then eventually the Bone King.
+
+Hmm, but the boss at (11,7) is in the top-right region (x=11 is rightmost, y=7). Actually x is column.
+
+Let me reconsider the map. N=12. Playable x,y from 1 to 10 (since x<N-1? no). Actually blocked returns x>=1 required. x can be up to... `if(x>N-1) return true` no wait that's after. Let me re-read:
+
+```js
+function blocked(x,y){
+  if(x<1||y<1||y>N-2) return true;  // x<1 or y<1 or y>10 blocked
+  if(x===N-1){ // x===11 special: only boss cell
+    const b=BOSS_DEF;
+    return !(bossActive() && x===b.x && y===b.y);
+  }
+  if(x>N-1) return true;
+  if(PILLARS...) return true;
+  if(enemies...) return true;
+  return false;
+}
+```
+
+Wait y<1 but what about y>N-2? N-2=10, so y>10 blocked. But also note there's no `y` upper except this. And x: x<1 blocked, x===N-1(11) only boss. So x range playable 1..10. y range 1..10. Boss at (11,7) is the only x=11 cell.
+
+So the boss should be reachable by being in the boss cell. bossActive must be true. 
+
+Now, the win: attack boss (bump into it or attack adjacent) when power>=100. To power 100 from start 10, need +90. Each kill +10 and each chest. Chests: 10+15+20=45 power, plus gold. Kills: 6 enemies, each +10 = 60. Plus starting 10. Plus... 10+45+60=115. Enough if you kill all and open all chests. But that's a lot of navigation.
+
+This is quite demanding for automation.
+
+Given the harness constraints, maybe I should make progression faster. But "smallest change."
+
+Hmm. Let me reconsider. Maybe the game is supposed to be winnable and the harness actually does navigate. Let me not assume it can't. Let me just fix the clear bugs:
+
+Bug 1: Boss never added to enemies → never can win. FIX: add boss.
+
+Let me check if maybe the boss IS supposed to be in ENEMY_DEF but got omitted. Given "7 enemies" count and ENEMY_DEF has 7 (including gatekeeper which is counted:false). The boss is separate. So boss should be added at some point.
+
+Actually wait, maybe boss should activate immediately (it's just far away and you can't reach until you clear). Let me just add BOSS_DEF to
