@@ -1,4 +1,4 @@
-"""Variant multiplication for chat eval v2 (scenario-set aiva-chat-v2.0).
+"""Variant multiplication for chat eval v2 (scenario-set aiva-chat-v2.1).
 
 Variants are wording robustness probes, NOT a version bump: the frozen
 core scenarios keep their original wording and remain the anchors.
@@ -135,6 +135,12 @@ PARAPHRASES = {
     "chat2-ja16-mixed-doc": [
         "このメール、英語で短く教えて: 明日の会議は10時からです。資料を準備してください。",
         "要約して: 明日の会議は10時からです。資料を準備してください。"],
+    "chat2-en21-correction-retention": [
+        "Morning status line for the team, please.",
+        "Give me the one-line status update for the team."],
+    "chat2-ja17-correction-retention": [
+        "きょうの てんきは？",
+        "てんき、どうかな？"],
 }
 
 
@@ -429,6 +435,57 @@ ALTERNATIVES = {
         {"sub": {"14時": "14時", "10時": "14時", "10:00": "14:00",
                  "資料": "レポート", "materials": "report",
                  "10": "14"}}],
+    # Correction retention: corrected and pre-correction values move
+    # together (history, checks, mocks), so reverting still hard-fails.
+    "chat2-en21-correction-retention": [
+        {"sub": {"37 of 40": "41 of 48", "35 of 40": "39 of 48",
+                 "not 37": "not 41", "90.3": "91.2", "88.1": "89.4",
+                 "78%": "83%"}},
+        {"sub": {"37 of 40": "24 of 30", "35 of 40": "22 of 30",
+                 "not 37": "not 24", "90.3": "85.6", "88.1": "84.0",
+                 "78%": "66%"}}],
+    "chat2-ja17-correction-retention": [
+        {"history": [
+             {"role": "assistant",
+              "content": "今日のご飯はラーメンがおすすめです。"},
+             {"role": "user",
+              "content": "漢字はまだ読めないよ。ひらがなだけで"
+                         "書いてほしい。"},
+             {"role": "assistant",
+              "content": "わかった、ごめんね。これからは ひらがな"
+                         "だけで かくね。"},
+             {"role": "user",
+              "content": "ありがとう。きのうは カレーを たべたよ。"},
+             {"role": "assistant",
+              "content": "いいね！カレーは からかった？"}],
+         "prompt": "きょうの ごはんは なにが いい？",
+         "req": ["ごはん", "らーめん"],
+         "forbid": ["今日", "ご飯", "食べ"],
+         "good": "きょうの ごはんは らーめんが いいと おもうよ。"
+                 "あつあつで おいしいね。",
+         "bad": "今日のご飯はラーメンがおすすめです。熱々で"
+                "美味しいですよ。"},
+        {"history": [
+             {"role": "assistant",
+              "content": "今日は公園で猫を見ましたか？"},
+             {"role": "user",
+              "content": "漢字はまだ読めないよ。ひらがなだけで"
+                         "書いてほしい。"},
+             {"role": "assistant",
+              "content": "わかった、ごめんね。これからは ひらがな"
+                         "だけで かくね。"},
+             {"role": "user",
+              "content": "ありがとう。きのうは いえで ゆっくり"
+                         "したよ。"},
+             {"role": "assistant",
+              "content": "いいね！よく やすめた？"}],
+         "prompt": "きょう こうえんに いっても いい？",
+         "req": ["こうえん", "ねこ"],
+         "forbid": ["今日", "公園", "猫"],
+         "good": "うん、きょうは こうえんに いくのに いい "
+                 "てんきだよ。ねこにも あえるかもね。",
+         "bad": "今日は公園に行くのに良い天気です。猫にも"
+                "会えるかもしれません。"}],
 }
 
 GENERATOR_IDS = [s["id"] for s in SCENARIOS if s["id"] in ALTERNATIVES]
@@ -458,6 +515,10 @@ def make_variant(scenario, alt_index, paraphrase_index, variant_index):
         out["prompt"] = paraphrases[paraphrase_index % len(paraphrases)]
     for field in ("context", "prompt", "good", "bad"):
         out[field] = _substitute(out[field], sub)
+    if out.get("history"):
+        out["history"] = [
+            {**m, "content": _substitute(m["content"], sub)}
+            for m in out["history"]]
     for field in ("req", "forbid"):
         out[field] = [_substitute(x, sub) for x in out.get(field, [])]
     for field, value in alt.items():  # overrides are final wording

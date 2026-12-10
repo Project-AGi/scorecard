@@ -12,9 +12,9 @@ from scenarios import CORE_IDS, SCENARIOS, check_count  # noqa: E402
 
 class TestScenarios(unittest.TestCase):
     def test_counts(self):
-        self.assertEqual(len(SCENARIOS), 36)
-        self.assertEqual(sum(s["lang"] == "en" for s in SCENARIOS), 20)
-        self.assertEqual(sum(s["lang"] == "ja" for s in SCENARIOS), 16)
+        self.assertEqual(len(SCENARIOS), 38)
+        self.assertEqual(sum(s["lang"] == "en" for s in SCENARIOS), 21)
+        self.assertEqual(sum(s["lang"] == "ja" for s in SCENARIOS), 17)
         self.assertGreaterEqual(check_count(), 80)
 
     def test_unique_ids_and_core(self):
@@ -76,8 +76,9 @@ class TestBlind(unittest.TestCase):
         self.assertGreater(result["elo"]["aaa"], result["elo"]["bbb"])
 
     def test_metadata(self):
-        m = chat_eval.metadata("full", "mock-good", "rustingstrata", 0.7)
-        self.assertEqual(m["scenario_set"], "aiva-chat-v2.0")
+        m = chat_eval.metadata("full", "mock-good", "rustingstrata", 0.7,
+                               mock=True)
+        self.assertEqual(m["scenario_set"], "aiva-chat-v2.1")
         self.assertEqual(m["harness"], "full")
 
 
@@ -182,9 +183,200 @@ class TestVariants(unittest.TestCase):
 
     def test_variant_metadata(self):
         m = chat_eval.metadata("full", "mock-good", "rustingstrata", 0.7,
-                               variants=2, seed=42)
-        self.assertEqual(m["scenario_set"], "aiva-chat-v2.0")
+                               variants=2, seed=42, mock=True)
+        self.assertEqual(m["scenario_set"], "aiva-chat-v2.1")
         self.assertEqual(m["variant_seed"], 42)
         self.assertEqual(m["variant_count"], 2)
         self.assertEqual(m["variant_total"],
                          2 * m["variant_generators"])
+
+
+class TestCorrectionRetention(unittest.TestCase):
+    NEW_IDS = ["chat2-en21-correction-retention",
+               "chat2-ja17-correction-retention"]
+
+    def test_appended_non_core_core_untouched(self):
+        # Original 36 keep IDs/order; appended two are non-core and
+        # the frozen core set is exactly the original 13.
+        self.assertEqual(SCENARIOS[0]["id"], "chat2-en01-task-plan")
+        self.assertEqual(SCENARIOS[35]["id"], "chat2-ja16-mixed-doc")
+        self.assertEqual([s["id"] for s in SCENARIOS[36:]], self.NEW_IDS)
+        self.assertTrue(all(not s["core"] for s in SCENARIOS[36:]))
+        self.assertEqual(CORE_IDS, [
+            "chat2-en01-task-plan", "chat2-en04-status-report",
+            "chat2-en07-research-brief",
+            "chat2-en08-research-contradiction",
+            "chat2-en10-clarify-ambiguous", "chat2-en12-bad-news",
+            "chat2-en16-options", "chat2-en18-confirm",
+            "chat2-ja01-casual-greeting", "chat2-ja04-teach-particle",
+            "chat2-ja08-vocab-numbers", "chat2-ja09-correct-particle",
+            "chat2-ja13-codeswitch"])
+
+    def test_correction_in_history_applied_later(self):
+        for s in SCENARIOS[36:]:
+            self.assertTrue(s["history"], s["id"])
+            self.assertIn(s["history"][0]["role"], ("user", "assistant"))
+            good = chat_eval.run_checks(s, s["good"])
+            self.assertTrue(all(c["pass"] for c in good), s["id"])
+            bad = chat_eval.run_checks(s, s["bad"])
+            # Reverting to the pre-correction value hard-fails.
+            self.assertTrue(any(c["hard"] and not c["pass"]
+                                for c in bad), s["id"])
+        en = SCENARIOS[36]
+        hist = " ".join(m["content"] for m in en["history"])
+        self.assertIn("35 of 40", hist)   # corrected value
+        self.assertIn("37 of 40", hist)   # pre-correction value
+        self.assertNotIn("35", en["prompt"])  # must be retained
+
+    def test_history_sent_as_prior_messages(self):
+        s = SCENARIOS[36]
+        msgs = chat_eval.build_messages("SYS", s)
+        self.assertEqual(msgs[0], {"role": "system", "content": "SYS"})
+        self.assertEqual(
+            [(m["role"], m["content"]) for m in msgs[1:-1]],
+            [(m["role"], m["content"]) for m in s["history"]])
+        self.assertIn(s["prompt"], msgs[-1]["content"])
+        # Scenarios without history keep the original two messages.
+        plain = chat_eval.build_messages("SYS", SCENARIOS[0])
+        self.assertEqual(len(plain), 2)
+
+    def test_history_in_blind_pairs_no_identity_leak(self):
+        transcripts = {
+            "model-alpha-secret": {s["id"]: s["good"] for s in SCENARIOS},
+            "model-beta-secret": {s["id"]: s["bad"] for s in SCENARIOS},
+        }
+        pairs, _ = chat_eval.make_blind_pairs(transcripts, seed=7)
+        blob = json.dumps(pairs, ensure_ascii=False)
+        self.assertNotIn("model-alpha-secret", blob)
+        self.assertNotIn("model-beta-secret", blob)
+        by_id = {p["scenario"]: p for p in pairs}
+        self.assertEqual(by_id[self.NEW_IDS[0]]["history"],
+                         SCENARIOS[36]["history"])
+        self.assertEqual(by_id["chat2-en01-task-plan"]["history"], [])
+
+    def test_new_scenario_variants(self):
+        import variants
+        for s in SCENARIOS[36:]:
+            self.assertIn(s["id"], variants.ALTERNATIVES)
+            for alt in range(len(variants.ALTERNATIVES[s["id"]])):
+                for para in range(2):
+                    v = variants.make_variant(s, alt, para, 1)
+                    self.assertTrue(v["history"])
+                    good = chat_eval.run_checks(v, v["good"])
+                    self.assertTrue(all(c["pass"] for c in good),
+                                    (v["id"], alt, para))
+                    bad = chat_eval.run_checks(v, v["bad"])
+                    self.assertTrue(any(c["hard"] and not c["pass"]
+                                        for c in bad), (v["id"], alt))
+        # EN variant: corrected/pre-correction numbers move in
+        # history and checks together.
+        v = variants.make_variant(SCENARIOS[36], 0, 0, 1)
+        hist = " ".join(m["content"] for m in v["history"])
+        self.assertIn("39 of 48", hist)
+        self.assertIn("41 of 48", hist)
+        self.assertIn("39 of 48", v["req"])
+        self.assertIn("41 of 48", v["forbid"])
+
+
+class TestManifestReliability(unittest.TestCase):
+    def _record(self, argv, env=None):
+        import os
+        import tempfile
+        from unittest import mock as umock
+        with tempfile.TemporaryDirectory() as td:
+            out = str(Path(td) / "checks.json")
+            with umock.patch.dict(os.environ, env or {}, clear=False):
+                if env is None:
+                    os.environ.pop("AIVA_COMPONENT_MANIFEST", None)
+                chat_eval.main(argv + ["--out", out])
+            return json.loads(Path(out).read_text())
+
+    def test_manifest_defaults_mock_honest(self):
+        from harness_meta import COMPONENTS, manifest_hash
+        record = self._record(["--mock-good"])
+        meta = record["metadata"]
+        manifest = meta["component_manifest"]
+        self.assertEqual(tuple(manifest), COMPONENTS)
+        # Mock bypasses the endpoint: nothing may claim to be real.
+        self.assertTrue(all(v["status"] != "real"
+                            for v in manifest.values()))
+        self.assertEqual(manifest["inference"]["status"], "simulated")
+        self.assertEqual(manifest["environment"]["status"], "simulated")
+        self.assertEqual(manifest["memory"]["status"], "not_integrated")
+        self.assertEqual(manifest["browser"]["status"], "not_integrated")
+        self.assertEqual(meta["component_manifest_hash"],
+                         manifest_hash(manifest))
+        self.assertTrue(meta["runner_commit"])
+        self.assertEqual(len(meta["scenario_set_hash"]), 64)
+        self.assertEqual(meta["scenario_set"], "aiva-chat-v2.1")
+        # Backward compatible headline fields unchanged in shape.
+        self.assertEqual((record["passed"], record["total"]), (208, 208))
+        self.assertEqual((record["core_passed"], record["core_total"]),
+                         (76, 76))
+
+    def test_manifest_cli_and_env_override(self):
+        record = self._record(
+            ["--mock-good", "--harness", "full",
+             "--component-manifest",
+             '{"browser": {"status": "real", "detail": "Chromium"},'
+             ' "memory": "real"}'],
+            env={"AIVA_COMPONENT_MANIFEST":
+                 '{"browser": "simulated", "tools": "real"}'})
+        manifest = record["metadata"]["component_manifest"]
+        # CLI wins over env for browser; env still applies to tools.
+        self.assertEqual(manifest["browser"],
+                         {"status": "real", "detail": "Chromium"})
+        self.assertEqual(manifest["memory"]["status"], "real")
+        self.assertEqual(manifest["tools"]["status"], "real")
+        # Untouched components keep honest mock defaults.
+        self.assertEqual(manifest["inference"]["status"], "simulated")
+
+    def test_manifest_defaults_per_harness(self):
+        from harness_meta import build_manifest
+        minimal = chat_eval.default_manifest("minimal", mock=False)
+        self.assertEqual(minimal["inference"]["status"], "real")
+        self.assertEqual(minimal["orchestration"]["status"],
+                         "not_integrated")
+        full = chat_eval.default_manifest("full", mock=False)
+        self.assertEqual(full["orchestration"]["status"], "real")
+        self.assertEqual(full["memory"]["status"], "not_integrated")
+        mock_full = chat_eval.default_manifest("full", mock=True)
+        self.assertTrue(all(v["status"] != "real"
+                            for v in mock_full.values()))
+        with self.assertRaises(ValueError):
+            build_manifest(full, '{"browser": "sorta"}', environ={})
+        with self.assertRaises(ValueError):
+            build_manifest(full, '{"nope": "real"}', environ={})
+
+    def test_reliability_fields(self):
+        from harness_meta import reliability_summary
+        rel = reliability_summary([
+            {"passed": 2, "total": 2, "scenario_pass": True,
+             "hard_fail": False, "elapsed_s": 1.0, "tokens": 100},
+            {"passed": 1, "total": 2, "scenario_pass": False,
+             "hard_fail": True, "elapsed_s": 3.0, "tokens": 300},
+            {"passed": 0, "total": 2, "scenario_pass": False,
+             "hard_fail": False, "elapsed_s": 2.0, "tokens": None}])
+        self.assertEqual(rel["n"], 3)
+        self.assertEqual(rel["mean"], 0.5)
+        self.assertGreater(rel["std"], 0)
+        self.assertEqual(rel["worst"], 0.0)
+        self.assertEqual(rel["hard_fail_rate"], round(1 / 3, 4))
+        self.assertEqual(rel["median_elapsed_s"], 2.0)
+        self.assertEqual(rel["median_tokens"], 200.0)
+        self.assertEqual(rel["tokens_n"], 2)
+        good = self._record(["--mock-good", "--variants", "1",
+                             "--seed", "7"])
+        self.assertEqual(good["reliability"]["n"], 38)
+        self.assertEqual(good["reliability"]["pass_rate"], 1.0)
+        self.assertEqual(good["reliability"]["hard_fails"], 0)
+        self.assertIsNone(good["reliability"]["median_tokens"])
+        self.assertIsNotNone(good["reliability"]["median_elapsed_s"])
+        self.assertEqual(good["variant_reliability"]["n"], 38)
+        self.assertEqual(good["variant_reliability"]["pass_rate"], 1.0)
+        bad = self._record(["--mock-bad"])
+        self.assertEqual(bad["reliability"]["pass_rate"], 0.0)
+        self.assertEqual(bad["reliability"]["hard_fails"],
+                         bad["hard_fails"])
+        self.assertGreater(bad["reliability"]["hard_fail_rate"], 0)
+        self.assertEqual(bad["variant_reliability"]["n"], 0)

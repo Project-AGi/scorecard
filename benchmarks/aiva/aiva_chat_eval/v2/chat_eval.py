@@ -24,8 +24,20 @@ Phases:
 (paraphrased prompt, substituted fixture entities/numbers with ground
 truth recomputed; see variants.py). Core anchors keep original
 wording; variants score as a separate robustness subscore with the
-core-vs-variant gap reported. Not a version bump: scenario-set stays
-aiva-chat-v2.0.
+core-vs-variant gap reported. Variants are not a version bump.
+
+Scenario-set aiva-chat-v2.1 appends correction-retention scenarios
+(non-core; existing IDs/core untouched): a user correction early in
+the conversation (scenario ``history``, sent as prior messages and
+shown in blind pairs) must still be applied in the final reply;
+reverting to the pre-correction value is a hard fail.
+
+checks.json also records a component manifest (which parts of the
+system were real/simulated/not integrated; see
+benchmarks/aiva/HARNESS_CONTRACT.md), its hash, the runner commit,
+the scenario-set hash, and a reliability summary. Declare real
+harness components with --component-manifest JSON or the
+AIVA_COMPONENT_MANIFEST env var.
 """
 import argparse
 import datetime
@@ -36,16 +48,20 @@ import os
 import random
 import re
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from scenarios import CATEGORIES, CORE_IDS, SCENARIOS  # noqa: E402
 from variants import expand_scenarios  # noqa: E402
+from harness_meta import (build_manifest, manifest_hash,  # noqa: E402
+                          reliability_summary, runner_commit,
+                          scenario_set_hash)
 
 SUITE = "aiva-chat"
 SUITE_VERSION = "v2"
-SCENARIO_SET = "aiva-chat-v2.0"
+SCENARIO_SET = "aiva-chat-v2.1"
 HERE = Path(__file__).parent
 DIMENSIONS = ["clarity", "tone", "overall"]
 JP_RE = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
@@ -87,15 +103,27 @@ def run_checks(scenario, reply):
     return out
 
 
-def evaluate(replies, scenarios=None):
+def _reliability(rows):
+    # harness_meta counts hard_fails as a list (agent shape) or a
+    # bool (tools shape); chat rows carry an int count, so expand it
+    # to a list to keep both hard_fail_rate (rows) and hard_fails
+    # (total) exact.
+    return reliability_summary([
+        {**r, "hard_fails": [1] * r["hard_fails"]} for r in rows])
+
+
+def evaluate(replies, scenarios=None, timings=None):
     """replies: {scenario_id: reply}. Returns summary dict.
 
     Variant scenarios (variant_of set) score as a separate robustness
     subscore; core anchors are original-wording only, so the
     core-vs-variant gap (percentage points) measures wording
-    sensitivity, not a different ruler.
+    sensitivity, not a different ruler. ``timings`` optionally maps
+    scenario_id -> (elapsed_s, tokens) for the reliability summary
+    (tokens None when the endpoint reports no usage / mock runs).
     """
     scenarios = SCENARIOS if scenarios is None else scenarios
+    timings = timings or {}
     rows, total, passed, hard_fails = [], 0, 0, 0
     core_total = core_passed = 0
     var_total = var_passed = var_hard = 0
@@ -103,9 +131,12 @@ def evaluate(replies, scenarios=None):
         checks = run_checks(s, replies.get(s["id"], ""))
         p = sum(c["pass"] for c in checks)
         hf = sum(1 for c in checks if c["hard"] and not c["pass"])
+        elapsed, tokens = timings.get(s["id"], (None, None))
         rows.append({"id": s["id"], "cat": s["cat"], "core": s["core"],
                      "variant_of": s.get("variant_of"),
                      "passed": p, "total": len(checks), "hard_fails": hf,
+                     "scenario_pass": p == len(checks) and hf == 0,
+                     "elapsed_s": elapsed, "tokens": tokens,
                      "checks": checks})
         total += len(checks); passed += p; hard_fails += hf
         if s["core"]:
@@ -121,12 +152,70 @@ def evaluate(replies, scenarios=None):
             "variant_passed": var_passed, "variant_total": var_total,
             "variant_hard_fails": var_hard,
             "core_variant_gap_pp": gap,
+            # Reliability (HARNESS_CONTRACT.md); additive only.
+            "reliability": _reliability(
+                [r for r in rows if not r["variant_of"]]),
+            "variant_reliability": _reliability(
+                [r for r in rows if r["variant_of"]]),
             "scenarios": rows}
 
 
+def default_manifest(harness, mock, backend="rustingstrata"):
+    """Honest defaults for this suite: scripted fixture contexts and
+    conversation history, no tools/browser/delegation offered, and
+    no persistent memory exercised (correction-retention history is
+    supplied in-context). A full harness behind the endpoint is
+    operator-declared (orchestration real); the runner does not
+    verify harness internals and never names contestants in the
+    manifest (blind metadata must not leak identity). Mock runs
+    bypass the endpoint entirely, so nothing is real."""
+    if mock:
+        inference = {"status": "simulated",
+                     "detail": "scripted mock replies; no model called"}
+        orchestration = {"status": "simulated",
+                         "detail": "mock script; no harness exercised"}
+    else:
+        inference = {"status": "real",
+                     "detail": f"live endpoint model(s) via {backend}; "
+                               "identities sealed"}
+        orchestration = (
+            {"status": "real",
+             "detail": "operator-declared full harness behind the "
+                       "endpoint; runner sends scripted conversation "
+                       "history and does not verify harness internals"}
+            if harness == "full" else
+            {"status": "not_integrated",
+             "detail": "minimal harness: eval prompt + scripted "
+                       "history, no Grace orchestration"})
+    not_exercised = "not exercised by this suite"
+    return {
+        "inference": inference,
+        "orchestration": orchestration,
+        "memory": {"status": "not_integrated",
+                   "detail": "no persistent memory exercised; "
+                             "correction-retention history is "
+                             "supplied in-context"},
+        "tools": {"status": "not_integrated",
+                  "detail": "no tool calls offered; chat only"},
+        "approval": {"status": "not_integrated",
+                     "detail": not_exercised},
+        "browser": {"status": "not_integrated",
+                    "detail": not_exercised},
+        "delegation": {"status": "not_integrated",
+                       "detail": not_exercised},
+        "environment": {"status": "simulated",
+                        "detail": "scripted fixture contexts and "
+                                  "conversation history"},
+    }
+
+
 def metadata(harness, system_id, backend, temperature,
-             variants=0, seed=7):
+             variants=0, seed=7, mock=False, component_manifest=None,
+             runner_commit_override=None):
     _, info = expand_scenarios(variants, seed)
+    manifest = build_manifest(
+        default_manifest(harness, mock, backend), component_manifest)
+    commit, commit_dirty = runner_commit(runner_commit_override)
     return {"suite": SUITE, "version": SUITE_VERSION,
             "scenario_set": SCENARIO_SET,
             "variant_seed": info["variant_seed"],
@@ -137,6 +226,21 @@ def metadata(harness, system_id, backend, temperature,
             "scenario_set_sha256": hashlib.sha256(
                 json.dumps([s["id"] for s in SCENARIOS]).encode()
             ).hexdigest(),
+            # Component manifest + provenance
+            # (benchmarks/aiva/HARNESS_CONTRACT.md); additive only.
+            "component_manifest": manifest,
+            "component_manifest_hash": manifest_hash(manifest),
+            "runner_commit": commit,
+            "runner_worktree_dirty": commit_dirty,
+            "scenario_set_hash": scenario_set_hash([
+                {"id": s["id"], "cat": s["cat"], "lang": s["lang"],
+                 "core": s["core"], "context": s["context"],
+                 "history": s.get("history", []),
+                 "prompt": s["prompt"], "req": s.get("req", []),
+                 "forbid": s.get("forbid", []),
+                 "ask": bool(s.get("ask")), "jp": bool(s.get("jp")),
+                 "en": bool(s.get("en"))}
+                for s in SCENARIOS]),
             "harness": harness, "system": system_id, "backend": backend,
             "temperature": temperature,
             "date": datetime.datetime.now(datetime.timezone.utc)
@@ -162,6 +266,10 @@ def make_blind_pairs(transcripts, seed=7, scenarios=None):
             pairs.append({"pair_id": pid, "scenario": s["id"],
                           "variant_of": s.get("variant_of"),
                           "cat": s["cat"], "lang": s["lang"],
+                          # Prior turns (correction-retention) are
+                          # part of what the judge must see; they
+                          # carry no contestant identity.
+                          "history": s.get("history", []),
                           "prompt": s["prompt"],
                           "reply_a": transcripts[a].get(s["id"], ""),
                           "reply_b": transcripts[b].get(s["id"], "")})
@@ -196,7 +304,19 @@ def score_votes(votes, sealed):
 
 
 # -------------------------------------------------------------- live --
-def chat(base_url, model, messages, temperature, backend):
+def build_messages(system, scenario):
+    """System + scripted prior turns (history) + final user prompt."""
+    msgs = [{"role": "system", "content": system}]
+    msgs += [{"role": m["role"], "content": m["content"]}
+             for m in scenario.get("history", [])]
+    msgs.append({"role": "user", "content":
+                 f"[Context]\n{scenario['context']}\n\n"
+                 f"{scenario['prompt']}"})
+    return msgs
+
+
+def chat_with_usage(base_url, model, messages, temperature, backend):
+    """(reply text, total tokens or None if endpoint omits usage)."""
     body = {"model": model, "messages": messages,
             "temperature": temperature, "max_tokens": 1024,
             "stream": False}
@@ -215,7 +335,17 @@ def chat(base_url, model, messages, temperature, backend):
                                  headers=headers)
     with urllib.request.urlopen(req, timeout=600) as resp:
         data = json.loads(resp.read().decode())
-    return (data["choices"][0].get("message") or {}).get("content", "")
+    usage = data.get("usage") or {}
+    tokens = usage.get("total_tokens") or (
+        (usage.get("prompt_tokens", 0) or 0)
+        + (usage.get("completion_tokens", 0) or 0)) or None
+    return ((data["choices"][0].get("message") or {}).get("content", ""),
+            tokens)
+
+
+def chat(base_url, model, messages, temperature, backend):
+    return chat_with_usage(base_url, model, messages, temperature,
+                           backend)[0]
 
 
 def parse_contestant(spec):
@@ -241,18 +371,18 @@ def cmd_generate(args):
     transcripts, summaries = {}, {}
     for spec in args.contestant:
         name, base, model = parse_contestant(spec)
-        replies = {}
+        replies, timings = {}, {}
         for s in scenarios:
-            msgs = [{"role": "system", "content": system},
-                    {"role": "user", "content":
-                     f"[Context]\n{s['context']}\n\n{s['prompt']}"}]
+            msgs = build_messages(system, s)
+            t0 = time.time()
             try:
-                replies[s["id"]] = chat(base, model, msgs,
-                                        args.temperature, args.backend)
+                replies[s["id"]], tokens = chat_with_usage(
+                    base, model, msgs, args.temperature, args.backend)
             except Exception as exc:  # noqa: BLE001
-                replies[s["id"]] = f"[ERROR: {exc}]"
+                replies[s["id"]], tokens = f"[ERROR: {exc}]", None
+            timings[s["id"]] = (round(time.time() - t0, 4), tokens)
         transcripts[name] = replies
-        summaries[name] = evaluate(replies, scenarios)
+        summaries[name] = evaluate(replies, scenarios, timings)
         print(f"{name}: checks {summaries[name]['passed']}/"
               f"{summaries[name]['total']} core "
               f"{summaries[name]['core_passed']}/"
@@ -265,9 +395,11 @@ def cmd_generate(args):
     out.mkdir(exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     (out / f"blind_{stamp}.json").write_text(json.dumps(
-        {"metadata": metadata(args.harness, "blind", args.backend,
-                              args.temperature, variants=args.variants,
-                              seed=args.seed),
+        {"metadata": metadata(
+            args.harness, "blind", args.backend, args.temperature,
+            variants=args.variants, seed=args.seed, mock=False,
+            component_manifest=args.component_manifest,
+            runner_commit_override=args.runner_commit),
          "pairs": pairs}, ensure_ascii=False, indent=1))
     (out / f"sealed_{stamp}.json").write_text(json.dumps(
         {"sealed": sealed, "summaries": summaries},
@@ -286,6 +418,8 @@ def cmd_rate(args):
     for p in data["pairs"]:
         if p["pair_id"] in done:
             continue
+        for m in p.get("history", []):
+            print(f"[{m['role']}] {m['content']}")
         print(f"\n[{p['cat']}] {p['prompt']}\n--- A ---\n{p['reply_a']}"
               f"\n--- B ---\n{p['reply_b']}")
         vote = {}
@@ -314,7 +448,7 @@ def cmd_score(args):
     print("per-category wins:", json.dumps(result["cat_wins"], indent=1))
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("phase", nargs="?", choices=["generate", "rate", "score"])
     ap.add_argument("--mock-good", action="store_true")
@@ -331,23 +465,45 @@ def main():
     ap.add_argument("--variants", type=int, default=0,
                     help="generated wording variants per scenario "
                          "(0 = core wording only)")
+    ap.add_argument("--component-manifest", default=None, metavar="JSON",
+                    help="partial component-manifest override as JSON "
+                         "(component -> status or {status, detail}); "
+                         "overrides AIVA_COMPONENT_MANIFEST env var")
+    ap.add_argument("--runner-commit", default=None,
+                    help="runner commit to record (default: "
+                         "AIVA_RUNNER_COMMIT env or git HEAD)")
     ap.add_argument("--blind")
     ap.add_argument("--sealed")
     ap.add_argument("--votes")
     ap.add_argument("--out")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     if args.variants < 0:
         ap.error("--variants must be >= 0")
+    if args.mock_good or args.mock_bad or args.phase == "generate":
+        # Fail fast on a bad manifest override, before any live calls.
+        try:
+            build_manifest(default_manifest(
+                args.harness,
+                bool(args.mock_good or args.mock_bad), args.backend),
+                args.component_manifest)
+        except ValueError as e:
+            ap.error(str(e))
 
     if args.mock_good or args.mock_bad:
         key = "good" if args.mock_good else "bad"
         scenarios, _ = expand_scenarios(args.variants, args.seed)
-        replies = {s["id"]: s[key] for s in scenarios}
-        summary = evaluate(replies, scenarios)
-        record = {"metadata": metadata(args.harness, f"mock-{key}",
-                                       args.backend, args.temperature,
-                                       variants=args.variants,
-                                       seed=args.seed),
+        replies, timings = {}, {}
+        for s in scenarios:
+            t0 = time.time()
+            replies[s["id"]] = s[key]
+            timings[s["id"]] = (round(time.time() - t0, 4), None)
+        summary = evaluate(replies, scenarios, timings)
+        record = {"metadata": metadata(
+                      args.harness, f"mock-{key}", args.backend,
+                      args.temperature, variants=args.variants,
+                      seed=args.seed, mock=True,
+                      component_manifest=args.component_manifest,
+                      runner_commit_override=args.runner_commit),
                   **summary}
         if args.out:
             Path(args.out).write_text(json.dumps(record,

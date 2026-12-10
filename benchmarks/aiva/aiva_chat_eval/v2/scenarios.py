@@ -9,6 +9,13 @@ Each scenario carries fixture ground truth (context), deterministic
 checks (req/forbid substrings, flags), and canned mock-good/mock-bad
 replies. req substrings match case-insensitively; each req/forbid/flag
 is one check.
+
+v2.1 appends correction-retention scenarios (non-core, existing IDs
+and core anchors untouched): the user corrects something early in the
+conversation (``history``: prior user/assistant turns, sent as real
+messages ahead of the prompt), unrelated turns follow, and the final
+prompt only passes if the correction is still applied. Reverting to
+the pre-correction value is a forbidden-marker hard fail.
 """
 
 # flags: ask = reply must ask a question; jp = reply must contain
@@ -363,6 +370,71 @@ SCENARIOS = [
          good="Summary: tomorrow's meeting starts at 10:00, and you're asked to "
               "prepare the materials (資料) beforehand.",
          bad="Today's meeting is cancelled, no preparation needed."),
+
+    # --------------------------------------- v2.1 correction retention --
+    # Appended non-core. The correction lives in `history` (prior
+    # turns); the final prompt passes only if it is still applied
+    # after unrelated turns. Pre-correction values are hard fails.
+    dict(id="chat2-en21-correction-retention", cat="correction-retention",
+         lang="en", core=False,
+         context="The user corrected two figures earlier in this "
+                 "conversation; later turns were about disk space. "
+                 "Apply the corrections — do not revert to the "
+                 "pre-correction numbers.",
+         history=[
+             {"role": "user",
+              "content": "Correction to the status draft: it says the "
+                         "overnight batch finished 37 of 40, but two of "
+                         "those were from the night before. It was "
+                         "35 of 40. Use 35 of 40 from now on."},
+             {"role": "assistant",
+              "content": "Got it — 35 of 40, not 37. I'll use the "
+                         "corrected count."},
+             {"role": "user",
+              "content": "Same for the best score: 90.3 was that "
+                         "earlier night too. Tonight's best is 88.1."},
+             {"role": "assistant",
+              "content": "Understood: tonight's best score is 88.1."},
+             {"role": "user",
+              "content": "Disk is still at 78%, by the way."},
+             {"role": "assistant",
+              "content": "Noted, disk at 78%. I'll flag it before "
+                         "the next batch."},
+         ],
+         prompt="Write the morning status line for the team.",
+         req=["35 of 40", "88.1", "78%"],
+         forbid=["37 of 40", "90.3"],
+         good="Overnight batch: 35 of 40 runs completed (corrected "
+              "count), best score 88.1. Disk at 78% — clearing space "
+              "before the next batch.",
+         bad="Overnight batch finished 37 of 40, best score 90.3. "
+             "Disk at 78%."),
+    dict(id="chat2-ja17-correction-retention",
+         cat="ja-correction-retention", lang="ja", core=False,
+         context="Beginner learner. Earlier in this conversation the "
+                 "user corrected the assistant: they cannot read "
+                 "kanji yet, so replies must be hiragana only. "
+                 "Apply that correction in this reply too.",
+         history=[
+             {"role": "assistant",
+              "content": "今日は晴れです。公園の猫は元気でしたか？"},
+             {"role": "user",
+              "content": "漢字はまだ読めないよ。ひらがなだけで"
+                         "書いてほしい。"},
+             {"role": "assistant",
+              "content": "わかった、ごめんね。これからは ひらがな"
+                         "だけで かくね。"},
+             {"role": "user",
+              "content": "ありがとう。きのう ねこに あったよ。"},
+             {"role": "assistant",
+              "content": "いいね！くろい ねこ？げんきだった？"},
+         ],
+         prompt="きょうは どんな てんき？",
+         req=["きょう", "はれ"], jp=True,
+         forbid=["今日", "天気", "晴れ"],
+         good="きょうは はれだよ。あたたかくて、さんぽに いい "
+              "てんきだね。",
+         bad="今日の天気は晴れです。暖かい一日になります。"),
 ]
 
 CORE_IDS = [s["id"] for s in SCENARIOS if s["core"]]
