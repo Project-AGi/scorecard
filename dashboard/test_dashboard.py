@@ -1380,5 +1380,145 @@ class TestDefaultPort(unittest.TestCase):
         self.assertNotIn("127.0.0.1:8765", src)
 
 
+class FakeProc:
+    def __init__(self, pid=4242):
+        self.pid = pid
+        self._code = None
+    def poll(self):
+        return self._code
+    def terminate(self):
+        self._code = -15
+    def kill(self):
+        self._code = -9
+
+
+def battery_suites_fixture():
+    def entry(suite, versions):
+        return {"suite": suite, "versions": [
+            {"version": v, "runner": f"benchmarks/aiva/{suite}/{v}/x_eval.py",
+             "flags": ["--model", "--base-url"]} for v in versions]}
+    return [
+        entry("aiva_archie_eval", ["v2", "v3/m1", "v3/m2"]),
+        entry("aiva_webgame_eval", ["v1", "v2"]),
+        entry("aiva_coding_eval", ["v3", "v4"]),
+        entry("aiva_agent_eval", ["v4"]),
+        entry("aiva_tools_eval", ["v4"]),
+        entry("aiva_fastagent_eval", ["v2"]),
+        entry("aiva_safety_eval", ["v4"]),
+        entry("aiva_research_eval", ["v4"]),
+        entry("aiva_repair_eval", ["v3", "v4"]),
+    ]
+
+
+class TestBatteryLifecycle(unittest.TestCase):
+    def test_battery_expansion_order_grouping_latest(self):
+        bid, specs = server.expand_battery_specs(
+            {"models": ["model-a", "model-b"],
+             "suites": ["coding", "archie"],
+             "temperature_preset": "fixed", "temperature": 0.0},
+            battery_suites_fixture(), {})
+        # canonical order archie before coding; archie sub-runners of
+        # latest v3; grouped by model
+        got = [(sp["model"], sp["suite"], sp["version"]) for sp in specs]
+        self.assertEqual(got, [
+            ("model-a", "aiva_archie_eval", "v3/m1"),
+            ("model-a", "aiva_archie_eval", "v3/m2"),
+            ("model-a", "aiva_coding_eval", "v4"),
+            ("model-b", "aiva_archie_eval", "v3/m1"),
+            ("model-b", "aiva_archie_eval", "v3/m2"),
+            ("model-b", "aiva_coding_eval", "v4")])
+        self.assertTrue(all(sp["battery_id"] == bid for sp in specs))
+        self.assertTrue(all(sp["temperature"] == 0.0 for sp in specs))
+
+    def test_battery_rejects_command_in_body(self):
+        with self.assertRaises(ValueError):
+            server.expand_battery_specs(
+                {"model": "m", "command": ["rm", "-rf", "/"]},
+                battery_suites_fixture(), {})
+        with self.assertRaises(ValueError):
+            server.validate_run(
+                {"suite": "aiva_coding_eval", "version": "v4",
+                 "model": "m", "server_command": "evil"},
+                battery_suites_fixture())
+
+    def _servers_file(self, tmp):
+        path = Path(tmp) / "servers.json"
+        path.write_text(json.dumps({
+            "preset-a": {"command": ["fake-server", "--a"],
+                         "endpoint": "http://127.0.0.1:8080/v1",
+                         "model_id": "model-a",
+                         "startup_timeout_s": 5},
+            "preset-b": {"command": ["fake-server", "--b"],
+                         "endpoint": "http://127.0.0.1:8080/v1",
+                         "model_id": "model-b",
+                         "startup_timeout_s": 5}}))
+        return path
+
+    def test_preset_switch_only_on_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            starts = []
+            state = {"served": None}
+            def probe(endpoint, model):
+                if state["served"] is None:
+                    return {"ok": False, "reachable": False,
+                            "served_models": [], "match": False,
+                            "error": "unreachable"}
+                match = state["served"] == model
+                return {"ok": match, "reachable": True,
+                        "served_models": [state["served"]],
+                        "match": match,
+                        "error": None if match else "mismatch"}
+            def popen(cmd, **kw):
+                starts.append(cmd)
+                state["served"] = ("model-a" if "--a" in cmd
+                                   else "model-b")
+                proc = FakeProc(pid=1000 + len(starts))
+                orig = proc.terminate
+                def terminate():
+                    state["served"] = None
+                    orig()
+                proc.terminate = terminate
+                return proc
+            ms = server.ManagedServer(
+                servers_path=self._servers_file(tmp), probe=probe,
+                popen=popen, sleep=lambda _: None,
+                log_dir=Path(tmp) / "logs")
+            log = []
+            self.assertIsNone(ms.ensure("preset-a", "model-a", log.append))
+            self.assertIsNone(ms.ensure("preset-a", "model-a", log.append))
+            self.assertEqual(len(starts), 1)  # no restart on same preset
+            self.assertIsNone(ms.ensure("preset-b", "model-b", log.append))
+            self.assertEqual(len(starts), 2)  # switch restarts once
+            self.assertEqual(ms.status()["preset"], "preset-b")
+
+    def test_unmanaged_mismatch_fails_never_kills(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def probe(endpoint, model):
+                return {"ok": False, "reachable": True,
+                        "served_models": ["someone-else"],
+                        "match": False, "error": "mismatch"}
+            ms = server.ManagedServer(
+                servers_path=self._servers_file(tmp), probe=probe,
+                popen=lambda *a, **k: self.fail("must not start"),
+                sleep=lambda _: None, log_dir=Path(tmp) / "logs")
+            err = ms.ensure("preset-a", "model-a", [].append)
+            self.assertIn("unmanaged", err)
+            self.assertIn("refusing to kill", err)
+
+    def test_unknown_preset_and_load_servers_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "servers.json"
+            path.write_text(json.dumps({
+                "good": {"command": ["x"], "endpoint": "http://127.0.0.1:1/v1"},
+                "bad-cmd": {"command": "x; rm -rf /",
+                            "endpoint": "http://127.0.0.1:1/v1"},
+                "_comment": "hi"}))
+            self.assertEqual(list(server.load_servers(path)), ["good"])
+            ms = server.ManagedServer(servers_path=path, probe=ok_probe,
+                                      log_dir=Path(tmp) / "logs")
+            self.assertIn("not defined",
+                          ms.ensure("nope", "m", [].append))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

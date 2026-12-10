@@ -229,6 +229,9 @@ async function refreshStatus() {
     : "";
   $("resLine").innerHTML = st.current && st.resources
     ? resourcesLine(st.resources) : "";
+  const mg = st.managed_server;
+  $("managedLine").textContent = mg && mg.managed
+    ? `Managed server: preset ${mg.preset} · pid ${mg.pid}` : "";
   $("log").textContent = st.log_tail.join("\n");
   $("log").scrollTop = $("log").scrollHeight;
   const runRow = (r, i, hist) =>
@@ -1342,3 +1345,41 @@ refreshSystem();
 setInterval(refreshStatus, 3000);
 setInterval(refreshSystem, 2000);
 setInterval(loadResults, 30000);
+
+/* ---------- battery ---------- */
+async function loadServers() {
+  try {
+    const r = await api("/api/servers");
+    $("b-preset").innerHTML =
+      '<option value="">(none — endpoint already serving)</option>' +
+      r.servers.map(sv => `<option>${esc(sv.name)}</option>`).join("");
+    $("b-suites").innerHTML = r.battery_suites.map(su =>
+      `<label style="margin-right:10px"><input type="checkbox" ` +
+      `class="b-suite" value="${esc(su)}" checked> ${esc(su)}</label>`
+    ).join("");
+  } catch (e) { /* battery card stays usable without presets */ }
+}
+$("addBatteryBtn").onclick = async () => {
+  const models = $("b-models").value.split(",").map(x => x.trim())
+    .filter(Boolean);
+  const suites = [...document.querySelectorAll(".b-suite:checked")]
+    .map(x => x.value);
+  const presetSel = $("b-temp-preset");
+  const preset = presetSel.value;
+  try {
+    const r = await api("/api/queue/battery", {method: "POST",
+      body: JSON.stringify({
+        models, suites,
+        endpoint: $("b-endpoint").value,
+        backend: $("b-backend").value,
+        server_preset: $("b-preset").value || null,
+        stop_server_when_empty: $("b-stop").checked,
+        temperature_preset: preset,
+        temperature: preset === "fixed"
+          ? Number(presetSel.selectedOptions[0].dataset.temp) : null})});
+    $("batteryMsg").textContent =
+      `Queued battery ${r.battery_id}: ${r.queued.length} runs.`;
+    refreshStatus();
+  } catch (e) { $("batteryMsg").textContent = "Error: " + e.message; }
+};
+loadServers();
