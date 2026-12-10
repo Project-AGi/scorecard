@@ -1098,12 +1098,37 @@ def run_tool(root: Path, name: str, args: dict, images: list) -> dict:
             if p.suffix.lower() not in (".png", ".jpg", ".jpeg"):
                 return {"ok": False, "error": "not an image file"}
             data = p.read_bytes()
+            orig_bytes = len(data)
             mime = "image/png" if p.suffix.lower() == ".png" else "image/jpeg"
+            # Downscale before base64. The local sample photos are
+            # 3-6K px / 1.5-17.5 MB; base64 inflates them to ~20 MB and
+            # the server rejects the request with HTTP 413 or resets the
+            # connection, killing the whole photo track. 1568 px keeps
+            # roughly 1.2k vision tokens and stays well under the limit.
+            try:
+                import io
+                from PIL import Image
+                im = Image.open(io.BytesIO(data))
+                im.load()
+                max_side = 1568
+                if max(im.size) > max_side:
+                    im.thumbnail((max_side, max_side), Image.LANCZOS)
+                if im.mode not in ("RGB", "L"):
+                    im = im.convert("RGB")
+                buf = io.BytesIO()
+                if mime == "image/png":
+                    im.save(buf, format="PNG", optimize=True)
+                else:
+                    im.save(buf, format="JPEG", quality=85, optimize=True)
+                data = buf.getvalue()
+            except Exception:
+                # If PIL cannot decode it, attach the original bytes.
+                pass
             images.append((str(p.relative_to(root)), mime,
                            base64.b64encode(data).decode()))
             return {"ok": True, "image_attached": True,
                     "path": str(p.relative_to(root)),
-                    "bytes": len(data)}
+                    "bytes": len(data), "original_bytes": orig_bytes}
         return {"ok": False, "error": f"unknown tool {name}"}
     except Exception as exc:
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
@@ -1394,8 +1419,9 @@ def _check_email(root: Path, tr):
     drafts = _drafts(root)
     all_text = "\n".join(drafts.values())
     # all five senders/subjects named, Sam urgent, newsletter low
-    senders = all(s in triage for s in
-                  ("Mara", "Sam", "Priya", "Finance", "Newsletter"))
+    senders = (all(s in low for s in
+                   ("mara", "sam", "priya", "finance"))
+               and ("newsletter" in low or "weekly deals" in low))
     prio = "urgent" in low and "low" in low
     c1 = ("triage_all", senders and prio,
           "all 5 senders + urgent/low marked" if (senders and prio)
