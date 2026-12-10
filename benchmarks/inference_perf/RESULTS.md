@@ -36,11 +36,18 @@ matched. `—` means no run exists at that length.
 | `occamy-1.0-apex` | APEX-I | 1.5.2² | chunk4096 / own recipe / dev0 / q4 | 1.13 / 463 / 100.8 | 3.48 / 591 / 95.4 | 12.88 / 637 / 101.5 | 159.73 / 810 / 48.5 | 506.17 / 510 / 31.3 | 11.1 GB | 1 | t0.0 |
 | `occamy-ornith` | Ornith | 1.5.2² | chunk4096 / own recipe / dev0 / q4 | 1.01 / 518 / 112.9 | 1.55 / 1330 / 110.5 | 4.35 / 1892 / 105.3 | 144.19 / 897 / 54.0 | 467.54 / 552 / 33.8 | 11.1 GB | 1 | t0.7 |
 | `agents-a1` | Q4_K_M | 1.5.2² | chunk4096 / own recipe / dev0 / q4 | 1.10 / 471 / 94.1 | 1.59 / 1288 / 97.4 | 7.76 / 1108 / 84.3 | 152.87 / 846 / 49.7 | 489.65 / 528 / 32.2 | 10.9 GB | 1 | t0.7 |
-| `agents-a1-apex` (uncensored SC117) | APEX-I | 1.8.1 | chunk512 / ngram-mod n12 / mtp2 / short32 / vrm256 / dev0 / f16 | 1.19 / 439 / 115.9 | 3.54 / 579 / 117.2 | 16.37 / 513 / 89.6 | 165.79 / 780 / 58.4 | 518.18 / 499 / 32.9 | 11.2 GB | 1 | t0.0 |
+| `qwen4-35b-gsq-sc117` | GSQ-RCO IQ3_XXS (SC117) | 1.8.1 | chunk2048 / k4v n12 / mtp1 / short16 / dev0 / q4 | 0.74 / 702 / 78.4 | 1.51 / 1357 / 85.7 | 5.36 / 1530 / 84.7 | 145.79 / 887 / 73.5 | 399.06 / 647 / 65.5 | 11.2 GB | 1 | t0.7 |
+| `agents-a1-apex` (uncensored SC117) | APEX-I | 1.8.1 | chunk512 / ngram-mod n12 / mtp2 / short32 / vrm256 / dev0 / q4² | 1.20 / 433 / 118.4 | 3.51 / 583 / 116.5 | 13.26 / 618 / 118.9 | 165.79 / 780 / 58.4 | 518.18 / 499 / 32.9 | 11.4 GB | 1 | t0.0 |
 | `cyber-tiel` | Cyber-Tiel | 1.5.2² | chunk4096 / own recipe / dev0 / q4 | 1.17 / 442 / 105.7 | 1.67 / 1236 / 108.2 | 4.51 / 1825 / 101.8 | 149.19 / 867 / 52.4 | 473.90 / 545 / 34.1 | 10.8 GB | 1 | t0.0 |
 
 ¹ Swift's Archie sweep winner is **t1.0** (68/79) over t0.0 (67) and t0.7 (59);
 the non-Archie battery was run at t0.0, so the row is one temp below optimum.
+
+² `agents-a1-apex` shorts re-ran 2026-12-10 at q4/128K ctx on a
+single card (dev0, 11.4 GB; the f16 shorts needed a 2-GPU split);
+129K/256K long cells remain the earlier f16 runs. `qwen4-gsq-sc117`
+full row landed the same day (sweep winner k4v n12/mtp1/c2048,
+all 5 lengths 3/3 at q4, single card 11.2 GB).
 
 ² 1.5.2 rows were probed before the 1.6.1 recalibration. Their short-context
 knobs are not guaranteed to be the 1.6.1 winner; re-run them on 1.7.0 before
