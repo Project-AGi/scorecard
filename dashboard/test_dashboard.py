@@ -945,6 +945,114 @@ class TestParserOrderingReliability(unittest.TestCase):
         self.assertEqual(comp["capability"]["missing"], 0)
         self.assertEqual(comp["overall"]["score"], 50.0)
 
+    def test_composite_uses_aggregated_display_cells(self):
+        # Regression: composite once took the last single run per
+        # suite, so occamy-apex outscored qwen4-gsq on the Models
+        # tab while losing every displayed suite cell.
+        def r(model, suite, version, score, path, passed=None,
+              total=None, ts=0):
+            return {"model": model, "suite": suite, "version": version,
+                    "score": score, "core_score": None,
+                    "variant_score": None, "hard_fails": 0,
+                    "passed": passed, "total": total,
+                    "elapsed_s": 10, "date": "2026-12-09",
+                    "temperature": 0.0, "timestamp": ts,
+                    "run_id": path, "path": path}
+        results = []
+        # model: agent, coding, cowork, research, tools single-run
+        # scores; archie final total/79; webgame and repair sums.
+        spec = {
+            "occamy-apex": (100, 78.3, 92.31, 94, 77.14, 62,
+                            [(10, 20), (10, 21), (12, 21)],
+                            [(20, 25), (20, 30), (22, 30)]),
+            "qwen4-gsq-iq3xxs": (100, 100, 100, 95.7, 77.14, 70,
+                                  [(20, 30), (20, 35), (25, 35)],
+                                  [(25, 30), (25, 35), (30, 35)]),
+        }
+        ts = 0
+        for model, (agent, coding, cowork, research, tools, archie,
+                    web, repair) in spec.items():
+            for suite, version, score in (
+                    ("aiva_agent_eval", "v3", agent),
+                    ("aiva_coding_eval", "v3", coding),
+                    ("aiva_cowork_eval", "v2", cowork),
+                    ("aiva_research_eval", "v3", research),
+                    ("aiva_tools_eval", "v3", tools),
+                    ("aiva_safety_eval", "v3", 100)):
+                ts += 1
+                results.append(r(model, suite, version, score,
+                                 f"{model}-{suite}.checks.json", ts=ts))
+            # Archie milestones: misleading single-run scores, the
+            # last-sorting one especially; final total is recorded.
+            for mil in range(1, 6):
+                ts += 1
+                results.append(r(
+                    model, "aiva_archie_eval", "v3", 10 * mil,
+                    f"results/m{mil}/{model}-m{mil}.checks.json",
+                    passed=mil, total=20, ts=ts))
+            for name, (passed, total) in zip(
+                    ("restaurant", "pacman", "hero"), web):
+                ts += 1
+                results.append(r(
+                    model, "aiva_webgame_eval", "v2",
+                    round(100.0 * passed / total, 2),
+                    f"{model}-{name}.checks.json",
+                    passed=passed, total=total, ts=ts))
+            for name, (passed, total) in zip(
+                    ("m4", "restaurant", "hero"), repair):
+                ts += 1
+                results.append(r(
+                    model, "aiva_repair_eval", "v4",
+                    round(100.0 * passed / total, 2),
+                    f"{model}-xrepair-{name}.checks.json",
+                    passed=passed, total=total, ts=ts))
+            # Later self-repair row must not displace cross-repair.
+            ts += 1
+            results.append(r(model, "aiva_repair_eval", "v4", 100,
+                             f"{model}-repair-m4.checks.json",
+                             passed=25, total=25, ts=ts))
+        finals = {
+            m: {"temperature": 0.0, "total": spec[m][5], "denom": 79,
+                "score": round(100.0 * spec[m][5] / 79, 2),
+                "source": "test final"}
+            for m in spec}
+        orig = server.archie_finals
+        server.archie_finals = lambda root=None: finals
+        try:
+            card = server.scorecard(results)
+            comp = server.composite_scores(results)
+            overview = server.models_overview(
+                results,
+                {m: {"id": m, "owned": True, "path": "", "notes": ""}
+                 for m in spec},
+                perf={})
+        finally:
+            server.archie_finals = orig
+        # Composite equals the mean of the displayed matrix cells
+        # (safety v3 displayed but excluded from composites).
+        for model in spec:
+            cells = [c["score"] for key, c in
+                     card["matrix"][model].items()
+                     if c and not key.startswith("aiva_safety_eval/")]
+            self.assertEqual(comp[model]["overall"]["score"],
+                             round(sum(cells) / len(cells), 1))
+            self.assertEqual(comp[model]["overall"]["count"], 8)
+            self.assertEqual(comp[model]["screening"]["count"], 7)
+            self.assertEqual(comp[model]["capability"]["count"], 1)
+        self.assertEqual(comp["occamy-apex"]["screening"]["score"],
+                         78.9)
+        self.assertEqual(comp["occamy-apex"]["overall"]["score"], 80.6)
+        self.assertEqual(
+            comp["qwen4-gsq-iq3xxs"]["screening"]["score"], 86.6)
+        self.assertEqual(
+            comp["qwen4-gsq-iq3xxs"]["overall"]["score"], 88.3)
+        cards = {c["model"]: c for c in overview["cards"]}
+        self.assertEqual(
+            cards["qwen4-gsq-iq3xxs"]["composite"]["score"], 88.3)
+        self.assertGreater(
+            cards["qwen4-gsq-iq3xxs"]["composite"]["score"],
+            cards["occamy-apex"]["composite"]["score"])
+
     def test_reliability_never_mixes_configs(self):
         def r(score, temp, manifest, hard=0, elapsed=10):
             return {"model": "m", "suite": "aiva_demo_eval",
