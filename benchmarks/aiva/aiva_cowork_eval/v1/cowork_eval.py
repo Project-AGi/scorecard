@@ -495,6 +495,9 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
               "failed": failed, "not_run": not_run, "checks": checks,
               "elapsed_s": time.perf_counter() - started,
               "visual_judge": None}
+    return report
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--base-url", required=True)
