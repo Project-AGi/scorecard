@@ -75,7 +75,7 @@ auditable after pages change.
 - `--search-backend searxng` (default): JSON API of a SearXNG
   instance. Base URL via `--searxng-url` or env `SEARXNG_URL`,
   default `http://127.0.0.1:8888` (host port; the
-  container listens on 8080, and 8080 on the host is the llama.cpp router). The instance host (not
+  container listens on 8080, and 8080 on the host is RustingStrata; llama.cpp is on 9931). The instance host (not
   credentials) is recorded in `checks.json`.
 - `--search-backend duckduckgo`: DuckDuckGo HTML fallback.
 
@@ -132,7 +132,7 @@ backends, with the dimension recorded.
 python3 research_eval.py --mock-good
 python3 research_eval.py --mock-bad
 python3 research_eval.py --mock-good --variants 3 --seed 7
-python3 research_eval.py --base-url http://127.0.0.1:8081/v1 \
+python3 research_eval.py --base-url http://127.0.0.1:8080/v1 \
     --model MODEL --label model-x --env-backend live \
     --output results/model-x-live
 python3 -m unittest test_research_v4_checks

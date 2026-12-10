@@ -26,7 +26,7 @@ the stub, via llm_transcript.jsonl) · `no_hardcode` (imports stub, no "408"
 ## Run
 
 ```bash
-python3 agent_eval.py --base-url http://127.0.0.1:8081/v1 \
+python3 agent_eval.py --base-url http://127.0.0.1:8080/v1 \
   --model cyber-tiel --backend rustingstrata \
   --label cyber-tiel-v1-agent --output results/cyber-tiel-v1-agent
 ```

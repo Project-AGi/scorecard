@@ -36,7 +36,7 @@ record. Election figures are rendered from the election JSON with
 ## Run and compare
 
 Most model runners use an OpenAI-compatible endpoint such as
-`http://127.0.0.1:8080/v1`. Check each suite's README for its exact command and
+`http://127.0.0.1:9931/v1`. Check each suite's README for its exact command and
 required flags; older runners use positional endpoint/model/label arguments,
 while newer runners use named options. Do not assume their arguments are
 interchangeable. Keep each run's raw files in that suite's `results/` directory.

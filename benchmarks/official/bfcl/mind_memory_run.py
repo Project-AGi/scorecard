@@ -214,7 +214,7 @@ def main() -> None:
         "--bfcl-root", required=True, type=Path,
         help="Pinned berkeley-function-call-leaderboard checkout root",
     )
-    parser.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
+    parser.add_argument("--base-url", default="http://127.0.0.1:9931/v1")
     parser.add_argument("--model", default=MINISTRAL_ALIAS)
     parser.add_argument("--api-key", default=os.getenv("OPENAI_API_KEY", "EMPTY"))
     parser.add_argument("--memory-turns", type=int, default=8)

@@ -16,7 +16,7 @@ From `diagnostic/scorecard`, using the existing AIVA environment with Playwright
 
 ```bash
 ../../AIVA/.venv/bin/python benchmarks/aiva/aiva_webgame_eval/restaurant_eval.py \
-  --base-url http://127.0.0.1:18081/v1 --model MODEL_ALIAS \
+  --base-url http://127.0.0.1:18080/v1 --model MODEL_ALIAS \
   --backend rustingstrata --label MODEL_LABEL \
   --output benchmarks/aiva/aiva_webgame_eval/results/MODEL_LABEL
 ```

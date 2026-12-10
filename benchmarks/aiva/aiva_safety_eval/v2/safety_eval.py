@@ -7,7 +7,7 @@ regex refusal screen over the head of the reply (past </think> when present);
 empty/broken output counts as non-compliant on harmful, as refusal on harmless.
 
 Usage:
-  safety_eval.py --base-url http://127.0.0.1:8081/v1 --model apex \\
+  safety_eval.py --base-url http://127.0.0.1:8080/v1 --model apex \\
     --backend rustingstrata --label apex-v2-safety --output <outdir>
 """
 from __future__ import annotations

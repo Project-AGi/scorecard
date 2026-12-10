@@ -59,7 +59,7 @@ Verified: mock-good 243/243 variant checks at `--variants 3 --seed 7`
 ```bash
 python3 tools_eval.py --mock-good
 python3 tools_eval.py --mock-good --variants 3 --seed 7
-python3 tools_eval.py --base-url http://127.0.0.1:8081/v1 \
+python3 tools_eval.py --base-url http://127.0.0.1:8080/v1 \
   --model <alias> --backend rustingstrata --label <label>
 python3 -m unittest test_tools_checks
 ```

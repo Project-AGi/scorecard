@@ -16,7 +16,7 @@ div0/badccy graceful · convert_ok · paraphrase_recall · persona ·
 transcript · no_hardcode. 35 turns, reasoning 4096.
 
 ```bash
-python3 agent_eval.py --base-url http://127.0.0.1:8081/v1 \
+python3 agent_eval.py --base-url http://127.0.0.1:8080/v1 \
   --model cyber-tiel --backend rustingstrata \
   --label cyber-tiel-v2-agent --output results/cyber-tiel-v2-agent
 ```

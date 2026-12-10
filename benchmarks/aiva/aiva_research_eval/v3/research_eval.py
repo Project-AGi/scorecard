@@ -32,7 +32,7 @@ Score = 45% coverage + 25% faithfulness + 20% structure + 10% citations
 Human review is required before a pass counts (see RUBRIC.md).
 
 Usage:
-  research_eval.py --base-url http://127.0.0.1:8081/v1 --model agents-a1 \
+  research_eval.py --base-url http://127.0.0.1:8080/v1 --model agents-a1 \
     --backend rustingstrata --label agents-a1-v3-research \
     --output results/agents-a1-v3-research
 """

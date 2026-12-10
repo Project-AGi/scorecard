@@ -16,7 +16,7 @@ version):
            artifacts so the run stays auditable after pages change.
            Search backend (--search-backend): searxng (default, JSON
            API of a SearXNG instance, --searxng-url / SEARXNG_URL,
-           default http://127.0.0.1:8080) or duckduckgo (HTML).
+           default http://127.0.0.1:8888) or duckduckgo (HTML).
 
 Variants (--variants N --seed S): seeded question paraphrases +
 fixture-web perturbation, stable answers and checks unchanged, core

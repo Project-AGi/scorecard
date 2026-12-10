@@ -85,7 +85,7 @@ python3 agent_eval.py --mock-good
 python3 agent_eval.py --mock-bad
 
 # live model / Grace endpoint
-python3 agent_eval.py --base-url http://127.0.0.1:8081/v1 \
+python3 agent_eval.py --base-url http://127.0.0.1:8080/v1 \
   --model <model> --backend rustingstrata --label <label>
 
 # filters

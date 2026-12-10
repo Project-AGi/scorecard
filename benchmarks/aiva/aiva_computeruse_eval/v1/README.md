@@ -67,7 +67,7 @@ info and `visual_judge: null` for human review.
 
 ```bash
 python3 computeruse_eval.py --mock-good
-python3 computeruse_eval.py --base-url http://127.0.0.1:8080/v1 \
+python3 computeruse_eval.py --base-url http://127.0.0.1:9931/v1 \
     --model <alias> --backend rustingstrata --label <label> \
     --repeats 3
 python3 -m unittest test_computeruse_checks
@@ -129,7 +129,7 @@ sudo apt install qemu-system-x86 qemu-utils cloud-image-utils
 ./provision_vm.sh provision   # cloud image + GNOME + agent + clean snapshot
 ./provision_vm.sh status
 python3 computeruse_eval.py --env-backend vm \
-    --base-url http://127.0.0.1:8080/v1 --model <alias> \
+    --base-url http://127.0.0.1:9931/v1 --model <alias> \
     --backend rustingstrata --label <label>-vm
 ./provision_vm.sh stop
 ```

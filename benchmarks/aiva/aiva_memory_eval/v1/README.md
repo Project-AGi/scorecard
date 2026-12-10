@@ -128,7 +128,7 @@ designed in:
 
 ```bash
 # Final-candidate run (full 128K packs)
-memory_eval.py --base-url http://127.0.0.1:8081/v1 --model qwen4-gsq \
+memory_eval.py --base-url http://127.0.0.1:8080/v1 --model qwen4-gsq \
   --backend rustingstrata --label qwen4-gsq-memory --pack-tokens 131072
 
 # Grace as a whole, real harness behind the endpoint

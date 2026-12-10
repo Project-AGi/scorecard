@@ -33,7 +33,7 @@ uv pip install --python /tmp/aiva-canvas-eval-venv/bin/python playwright pillow
 
 # a model must be served with the canvas_draw tool available
 AGI_REPO=/path/to/AGi /tmp/aiva-canvas-eval-venv/bin/python benchmarks/aiva/aiva_canvas_eval/v1/aiva_canvas_eval.py \
-    --base-url http://127.0.0.1:8080/v1 \
+    --base-url http://127.0.0.1:9931/v1 \
     --model ministral-3-8b-instruct-2512-abliterated \
     --label ministral3-8b-abliterated \
     --out results/ministral3-8b-abliterated.json \
@@ -117,7 +117,7 @@ constrained decoding, not a bigger quant. The working recipe:
    llama-server -m Swift-1.5-Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf \
        --mmproj <projector>.gguf -c 32768 -ngl 999 \
        --cache-type-k q8_0 --cache-type-v q8_0 --no-mmproj-offload \
-       --jinja --reasoning-effort medium --port 8080
+       --jinja --reasoning-effort medium --port 9931
    ```
 
 2. Send `response_format: {"type": "json_schema", ...}` whose `actions[]`
@@ -161,7 +161,7 @@ For a repeatable vector drawing run on a thinking model:
 
 ```bash
 AGI_REPO=/path/to/AGi python benchmarks/aiva/aiva_canvas_eval/v1/aiva_canvas_eval.py \
-  --base-url http://127.0.0.1:8080/v1 --model YOUR_MODEL \
+  --base-url http://127.0.0.1:9931/v1 --model YOUR_MODEL \
   --label YOUR_MODEL-thinkoff --think-off --force-tool \
   --out /tmp/canvas-run.json --out-dir /tmp/canvas-renders
 ```

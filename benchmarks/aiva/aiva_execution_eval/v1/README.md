@@ -177,7 +177,7 @@ retested on new evals. To maximize comparability:
 
 ```bash
 # live (128K ctx, q4 KV production setting; temp 0 default)
-python3 execution_eval.py --base-url http://127.0.0.1:8080/v1 \
+python3 execution_eval.py --base-url http://127.0.0.1:9931/v1 \
     --model <alias> --label <label> --backend rustingstrata
 # server-free verification (scripted agents, real sandbox)
 python3 execution_eval.py --mock-good   # expect 32/32, 0 hard fails

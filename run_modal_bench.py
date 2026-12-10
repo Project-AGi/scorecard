@@ -58,7 +58,7 @@ MODELS = {
         "desc": "Modal Inkling 2 Mini 26.4B MoE (A100, 4-bit) — coding/agentic",
     },
     "local": {
-        "base_url": "http://127.0.0.1:8080/v1",
+        "base_url": "http://127.0.0.1:9931/v1",
         "model": MINISTRAL_ALIAS,
         "label": f"{MINISTRAL_ALIAS}-local",
         "desc": "Local AGi router (free, instant) — baseline comparison",

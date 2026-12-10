@@ -70,7 +70,7 @@ copied into the sandbox and the user's grades are the ground truth
 
 Usage (from the scorecard repo root on dev):
   python benchmarks/aiva/aiva_tools_eval/v3/tools_eval.py \\
-    --base-url http://127.0.0.1:8081/v1 --model <alias> \\
+    --base-url http://127.0.0.1:8080/v1 --model <alias> \\
     --output benchmarks/aiva/aiva_tools_eval/v3/results/<label> --label <label>
 """
 from __future__ import annotations

@@ -26,7 +26,7 @@ Generate through an OpenAI-compatible model endpoint:
 ```bash
 export OPENAI_API_KEY=EMPTY
 .venv/bin/python benchmarks/official/livecodebench/livecodebench_run.py --stage generate \
-  --base-url http://127.0.0.1:8080/v1 --model MODEL \
+  --base-url http://127.0.0.1:9931/v1 --model MODEL \
   --output benchmarks/official/livecodebench/results/MODEL
 ```
 
@@ -38,7 +38,7 @@ directory, then run with the same flags and paths:
 
 ```bash
 .venv/bin/python benchmarks/official/livecodebench/livecodebench_run.py --stage score \
-  --base-url http://127.0.0.1:8080/v1 --model MODEL \
+  --base-url http://127.0.0.1:9931/v1 --model MODEL \
   --output benchmarks/official/livecodebench/results/MODEL
 ```
 

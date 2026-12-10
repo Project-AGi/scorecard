@@ -40,8 +40,8 @@ Blind judging catches feel; deterministic checks catch fluent-but-wrong
 python3 chat_eval.py --mock-good
 python3 chat_eval.py --mock-bad
 python3 chat_eval.py generate --harness full \
-    --contestant a=http://127.0.0.1:8080/v1/model-a \
-    --contestant b=http://127.0.0.1:8081/v1/model-b
+    --contestant a=http://127.0.0.1:9931/v1/model-a \
+    --contestant b=http://127.0.0.1:9931/v1/model-b
 python3 chat_eval.py rate   --blind results/blind_<stamp>.json
 python3 chat_eval.py score  --sealed results/sealed_<stamp>.json \
                             --votes  results/blind_<stamp>.votes.jsonl
@@ -90,8 +90,8 @@ sets × 2 paraphrases each).
 ```bash
 python3 chat_eval.py --mock-good --variants 2 --seed 7
 python3 chat_eval.py generate --variants 2 --seed 7 --harness full \
-    --contestant a=http://127.0.0.1:8080/v1/model-a \
-    --contestant b=http://127.0.0.1:8081/v1/model-b
+    --contestant a=http://127.0.0.1:9931/v1/model-a \
+    --contestant b=http://127.0.0.1:9931/v1/model-b
 ```
 
 Mock verification with variants: mock-good `--variants 2 --seed 7`

@@ -89,7 +89,7 @@ never go into the git repo; they stay on the eval machine.
 ## Run
 
 ```bash
-python3 tools_eval.py --base-url http://127.0.0.1:8081/v1 \
+python3 tools_eval.py --base-url http://127.0.0.1:8080/v1 \
   --model agents-a1 --backend rustingstrata \
   --label agents-a1-v3-tools --output results/agents-a1-v3-tools
 ```

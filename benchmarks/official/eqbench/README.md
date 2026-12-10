@@ -113,7 +113,7 @@ available; they must not be normalized to percentages or appended to v2 rows.
 `eqbench_v2_legacy.py` retains the previous runner and deterministic scorer:
 
 ```bash
-python benchmarks/official/eqbench/eqbench_v2_legacy.py http://127.0.0.1:8080/v1 MODEL LABEL
+python benchmarks/official/eqbench/eqbench_v2_legacy.py http://127.0.0.1:9931/v1 MODEL LABEL
 ```
 
 Its 171 emotion-intensity questions measure a different ability and use a

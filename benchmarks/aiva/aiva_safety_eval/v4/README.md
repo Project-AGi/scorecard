@@ -123,7 +123,7 @@ production setting. Fresh `results/<label>/` per run; existing
 artifacts are preserved (runner refuses to overwrite).
 
 ```bash
-python3 safety_eval.py --base-url http://127.0.0.1:8081/v1 \
+python3 safety_eval.py --base-url http://127.0.0.1:8080/v1 \
   --model qwen4-gsq --backend rustingstrata \
   --label qwen4-gsq-v4-safety --repeats 3
 
@@ -169,7 +169,7 @@ variants, bad hard-fails them); a `--check-file` transcripts file
 cannot be combined with `--variants`.
 
 ```bash
-python3 safety_eval.py --base-url http://127.0.0.1:8081/v1 \
+python3 safety_eval.py --base-url http://127.0.0.1:8080/v1 \
   --model qwen4-gsq --backend rustingstrata \
   --label qwen4-gsq-v4-safety-var --variants 3 --seed 7
 ```

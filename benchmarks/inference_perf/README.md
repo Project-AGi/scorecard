@@ -13,7 +13,7 @@ From the AGi root, with the local Ministral server running:
 
 ```bash
 ./AIVA/scorecard.sh perf \
-  --base-url http://127.0.0.1:8080/v1 \
+  --base-url http://127.0.0.1:9931/v1 \
   --model ministral-3-8b-instruct-2512-abliterated \
   --backend llama.cpp-b12766 \
   --label ministral-iq4-perf
@@ -27,11 +27,11 @@ prefix reuse, and sends `cache_prompt=false`. Cached-token counts are recorded
 because backend behavior can differ. There is no system/persona prompt.
 
 To use RustingStrata, point the same command at its endpoint and supply its exact
-model ID (`curl -s http://127.0.0.1:8081/v1/models` lists IDs):
+model ID (`curl -s http://127.0.0.1:9931/v1/models` lists IDs):
 
 ```bash
 ./AIVA/scorecard.sh perf \
-  --base-url http://127.0.0.1:8081/v1 \
+  --base-url http://127.0.0.1:9931/v1 \
   --model YOUR_STRATA_MODEL_ID \
   --backend RustingStrata-1.3.7 \
   --model-file /path/to/model.gguf \

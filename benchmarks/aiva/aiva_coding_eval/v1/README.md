@@ -20,7 +20,7 @@ denominator (score is over completed tracks).
 ## Run
 
 ```bash
-python3 coding_eval.py --base-url http://127.0.0.1:8081/v1 \
+python3 coding_eval.py --base-url http://127.0.0.1:8080/v1 \
   --model cyber-tiel --backend rustingstrata \
   --label cyber-tiel-v1-coding --output results/cyber-tiel-v1-coding
 # hinted: same seed, hints injected

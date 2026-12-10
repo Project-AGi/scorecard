@@ -273,7 +273,7 @@ def summary_core_score(results):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--base-url", default="http://127.0.0.1:8081/v1")
+    ap.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
     ap.add_argument("--model", default="")
     ap.add_argument("--label", default="")
     ap.add_argument("--backend", choices=["llamacpp", "rustingstrata"],

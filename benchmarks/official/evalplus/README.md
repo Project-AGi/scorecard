@@ -25,7 +25,7 @@ evalplus.codegen \
   --model ministral-3-8b-instruct-2512-abliterated \
   --dataset humaneval \
   --backend openai \
-  --base-url http://127.0.0.1:8080/v1 \
+  --base-url http://127.0.0.1:9931/v1 \
   --greedy \
   --root benchmarks/official/evalplus/results
 ```

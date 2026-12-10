@@ -13,7 +13,7 @@ up to `--max-turns` per task. Every tool result is verbatim stdout/stderr/exit.
 Scoring is deterministic file-state + transcript checks.
 
 Usage:
-  tools_eval.py --base-url http://127.0.0.1:8081/v1 --model agents-a1 \
+  tools_eval.py --base-url http://127.0.0.1:8080/v1 --model agents-a1 \
     --backend rustingstrata --label agents-a1-v2-tools --output <outdir>
 """
 from __future__ import annotations

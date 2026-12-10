@@ -122,7 +122,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True, type=Path, help="Official LongMemEval JSON file")
     parser.add_argument("--output", required=True, type=Path, help="Official-compatible hypothesis JSONL")
-    parser.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
+    parser.add_argument("--base-url", default="http://127.0.0.1:9931/v1")
     parser.add_argument("--model", required=True)
     parser.add_argument("--api-key", default=os.getenv("OPENAI_API_KEY", "EMPTY"))
     parser.add_argument("--limit", type=int, help="Run only the first N items")

@@ -20,7 +20,7 @@ Prepare without a model, or generate and score using an OpenAI-compatible endpoi
 
 export OPENAI_API_KEY=EMPTY  # replace for an authenticated endpoint
 .venv/bin/python benchmarks/official/ifbench/ifbench_run.py \
-  --base-url http://127.0.0.1:8080/v1 --model MODEL \
+  --base-url http://127.0.0.1:9931/v1 --model MODEL \
   --output benchmarks/official/ifbench/results/MODEL
 ```
 
@@ -123,7 +123,7 @@ The same runner supports the released fixed-history test suite:
   --stage prepare --output benchmarks/official/ifbench/results/multiturn-preflight
 
 .venv/bin/python benchmarks/official/ifbench/ifbench_run.py --suite multiturn \
-  --base-url http://127.0.0.1:8080/v1 --model MODEL \
+  --base-url http://127.0.0.1:9931/v1 --model MODEL \
   --output benchmarks/official/ifbench/results/multiturn-MODEL
 ```
 

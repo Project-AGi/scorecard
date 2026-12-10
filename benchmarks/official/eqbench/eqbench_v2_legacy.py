@@ -11,7 +11,7 @@ The 171 questions live in data/eq_bench_v2_questions_171.yaml (from the
 EQ-Bench repo, same license).
 
 Usage:
-    python eqbench_v2_legacy.py http://127.0.0.1:8080/v1 MODEL_NAME LABEL
+    python eqbench_v2_legacy.py http://127.0.0.1:9931/v1 MODEL_NAME LABEL
     # e.g. LABEL=ministral3-14b
 Results: results/eqbench_v2_<LABEL>.json
 

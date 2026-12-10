@@ -18,7 +18,7 @@ fraction as a quality score.
 
 ```
 python3 creation_eval.py \
-  --base-url http://127.0.0.1:8081/v1 \
+  --base-url http://127.0.0.1:8080/v1 \
   --model <model-id> --label <label> \
   --output results/<label> \
   --ctx 262144 --temperature <carried> \

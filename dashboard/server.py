@@ -20,6 +20,8 @@ MODELS_PATH = DASH / "models.json"
 LOG_DIR = DASH / "logs"
 MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 BACKENDS = {"llamacpp", "rustingstrata"}
+BACKEND_ENDPOINTS = {"llamacpp": "http://127.0.0.1:9931/v1",
+                     "rustingstrata": "http://127.0.0.1:8080/v1"}
 HARNESS = {"minimal", "full"}
 ENV_BACKENDS = {"simulated", "playwright", "vm", "local"}
 PROFILES_PATH = DASH / "profiles.json"
@@ -414,7 +416,10 @@ def validate_run(spec, suites):
     model = str(spec.get("model", "")).strip()
     if not MODEL_RE.match(model):
         raise ValueError("invalid model id")
-    endpoint = str(spec.get("endpoint", "http://127.0.0.1:8081/v1")).strip()
+    backend = spec.get("backend", "rustingstrata")
+    if backend not in BACKENDS:
+        raise ValueError("invalid backend")
+    endpoint = str(spec.get("endpoint") or BACKEND_ENDPOINTS[backend]).strip()
     u = urlparse(endpoint)
     if u.scheme not in ("http", "https") or not u.netloc:
         raise ValueError("invalid endpoint URL")
@@ -423,9 +428,6 @@ def validate_run(spec, suites):
     if host not in ("127.0.0.1", "localhost", "::1"):
         endpoint_warning = (f"endpoint host {host} is not localhost; "
                             "eval prompts/results will leave this machine")
-    backend = spec.get("backend", "rustingstrata")
-    if backend not in BACKENDS:
-        raise ValueError("invalid backend")
     harness = spec.get("harness", "minimal")
     if harness not in HARNESS:
         raise ValueError("invalid harness")
