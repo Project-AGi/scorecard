@@ -7,7 +7,7 @@ use --host with --token for Tailscale viewing.
 Security: run execution builds argv only from validated values against
 discovered suite runners (allowlist). No shell strings from user input.
 """
-import argparse, hmac, json, os, re, subprocess, sys, threading, time
+import argparse, hmac, json, os, re, shutil, subprocess, sys, threading, time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -151,6 +151,88 @@ def scan_results(root=ROOT):
     return out
 
 
+
+# ---------- temperature presets / Archie optimum ----------
+TEMP_PRESETS = {"default", "optimum", "fixed", "custom", "sweep"}
+SWEEP_TEMPS = [0.0, 0.7, 1.0]
+
+def archie_optima(root=ROOT):
+    """Per-model Archie optimum temp: recorded README table first,
+    else derived from recorded Archie sweep results (best score,
+    ties to lower temp). Returns {model: {temperature, source}}."""
+    out = {}
+    readme = (root / "benchmarks/aiva/aiva_archie_eval/v3/README.md")
+    try:
+        text = readme.read_text(errors="ignore")
+    except OSError:
+        text = ""
+    for line in text.splitlines():
+        m = re.match(r"\|\s*`([^`]+)`(?:\s*\(alias `([^`]+)`\))?"
+                     r"\s*\|\s*([0-9.]+)\s*\|\s*([^|]*)\|", line)
+        if m:
+            entry = {"temperature": float(m.group(3)),
+                     "source": "Archie v3 README optimum table"
+                               + (f" ({m.group(4).strip()})"
+                                  if m.group(4).strip() else "")}
+            out[m.group(1)] = entry
+            if m.group(2):
+                out[m.group(2)] = entry
+    # derive from recorded sweep results where no table entry
+    by_model = {}
+    for r in scan_results(root):
+        if r.get("suite") != "aiva_archie_eval":
+            continue
+        try:
+            d = json.loads((root / r["path"]).read_text(errors="ignore"))
+        except Exception:
+            continue
+        temp = d.get("temperature")
+        if isinstance(temp, (int, float)) and r.get("score") is not None:
+            by_model.setdefault(r["model"], []).append(
+                (float(temp), float(r["score"])))
+    for model, runs in by_model.items():
+        if model in out:
+            continue
+        temps = {t for t, _ in runs}
+        if len(temps) < 2:
+            continue
+        best = {}
+        for t, score in runs:
+            best[t] = max(best.get(t, -1), score)
+        win = min(best, key=lambda t: (-best[t], t))
+        out[model] = {"temperature": win,
+                      "source": f"derived from {len(runs)} recorded "
+                                f"Archie runs across {len(temps)} temps "
+                                f"(best {best[win]}% at t{win})"}
+    return out
+
+def expand_temp_specs(spec, optima):
+    """Expand a queue spec by temperature preset -> list of specs.
+    sweep -> three runs 0/0.7/1.0; optimum -> recorded value or
+    ValueError; fixed/custom -> spec temperature; default -> None."""
+    preset = spec.get("temperature_preset") or (
+        "custom" if spec.get("temperature") is not None else "default")
+    if preset not in TEMP_PRESETS:
+        raise ValueError("invalid temperature preset")
+    base = {k: v for k, v in spec.items() if k != "temperature_preset"}
+    if preset == "sweep":
+        return [{**base, "temperature": t, "temperature_preset": "sweep"}
+                for t in SWEEP_TEMPS]
+    if preset == "optimum":
+        entry = optima.get(str(spec.get("model", "")).strip())
+        if not entry:
+            raise ValueError("no Archie optimum recorded for this model")
+        return [{**base, "temperature": entry["temperature"],
+                 "temperature_preset": "optimum",
+                 "temperature_source": entry["source"]}]
+    if preset == "default":
+        return [{**base, "temperature": None,
+                 "temperature_preset": "default"}]
+    # fixed / custom: temperature value required and range-checked later
+    if spec.get("temperature") is None:
+        raise ValueError("temperature value required for preset")
+    return [{**base, "temperature_preset": preset}]
+
 # ---------- queue ----------
 def validate_run(spec, suites):
     """Validate a queue spec; return normalized dict or raise ValueError."""
@@ -194,6 +276,8 @@ def validate_run(spec, suites):
         "model": model, "endpoint": endpoint, "backend": backend,
         "harness": harness, "env_backend": env_backend,
         "temperature": num("temperature", 0, 2),
+        "temperature_preset": spec.get("temperature_preset"),
+        "temperature_source": spec.get("temperature_source"),
         "variants": num("variants", 0, 50, int),
         "seed": num("seed", 0, 10**9, int),
         "status": "queued", "created": time.time(),
@@ -224,7 +308,10 @@ def build_argv(run, root=ROOT):
 
 
 class Queue:
-    def __init__(self, state_path=STATE_PATH, root=ROOT):
+    def __init__(self, state_path=STATE_PATH, root=ROOT,
+                 sampler=None, sample_interval=2.0):
+        self.sampler, self.sample_interval = sampler, sample_interval
+        self._samples = []
         self.state_path, self.root = Path(state_path), root
         self.lock = threading.Lock()
         self.runs, self.history = [], []
@@ -258,6 +345,13 @@ class Queue:
             self.runs.append(run)
             self._save()
         return run
+
+    def add_many(self, specs, suites):
+        runs = [validate_run(spec, suites) for spec in specs]
+        with self.lock:
+            self.runs.extend(runs)
+            self._save()
+        return runs
 
     def move(self, run_id, delta):
         with self.lock:
@@ -300,6 +394,8 @@ class Queue:
                 "elapsed_s": (round(time.time() - self.current["started"], 1)
                               if self.current and self.current.get("started")
                               else None),
+                "resources": (summarize_resources(self._samples)
+                              if self.current and self._samples else None),
             }
 
     def _worker(self):
@@ -318,8 +414,29 @@ class Queue:
                 continue
             self._execute(nxt)
 
+    def _sample_loop(self, stop):
+        while not stop.wait(self.sample_interval):
+            try:
+                sample = self.sampler()
+            except Exception:
+                continue
+            with self.lock:
+                self._samples.append(sample)
+                self._samples = self._samples[-3600:]
+
     def _execute(self, run):
         argv = build_argv(run, self.root)
+        self._samples = []
+        stop = threading.Event()
+        sampler_thread = None
+        if self.sampler:
+            try:
+                self._samples.append(self.sampler())
+            except Exception:
+                pass
+            sampler_thread = threading.Thread(
+                target=self._sample_loop, args=(stop,), daemon=True)
+            sampler_thread.start()
         LOG_DIR.mkdir(exist_ok=True)
         log_path = LOG_DIR / f"{run['id']}.log"
         code = -1
@@ -340,7 +457,12 @@ class Queue:
         except Exception as e:  # spawn failure etc.
             with self.lock:
                 self.log_tail.append(f"dashboard: failed to run: {e}")
+        stop.set()
+        if sampler_thread:
+            sampler_thread.join(timeout=3)
         with self.lock:
+            if self._samples:
+                run["resources"] = summarize_resources(self._samples)
             run["status"] = "done" if code == 0 else "failed"
             run["exit_code"] = code
             run["finished"] = time.time()
@@ -349,6 +471,571 @@ class Queue:
             self.current, self.proc = None, None
             self._save()
 
+
+
+# ---------- catalog: custom + official evals ----------
+CAPABILITY = {  # Layer 2 Grace capability suites; rest = Layer 1 screening
+    ("aiva_cowork_eval", None), ("aiva_browser_eval", None),
+    ("aiva_computeruse_eval", None), ("aiva_memory_eval", None),
+    ("aiva_execution_eval", None), ("aiva_safety_eval", "v4"),
+    ("aiva_tools_eval", "v4"), ("aiva_agent_eval", "v4"),
+    ("aiva_research_eval", "v4"), ("aiva_chat_eval", "v2"),
+}
+
+def _layer(suite, version):
+    for su, ver in CAPABILITY:
+        if su == suite and (ver is None or ver == version):
+            return "capability"
+    return "screening"
+
+def readme_summary(path, limit=420):
+    """First real paragraph of a README, markdown lightly stripped."""
+    try:
+        text = path.read_text(errors="ignore")
+    except OSError:
+        return ""
+    para = []
+    for line in text.splitlines():
+        t = line.strip()
+        if t.startswith("#"):
+            if para: break
+            continue
+        if not t:
+            if para: break
+            continue
+        if t.startswith(("|", "```", "![", "[!")):
+            if para: break
+            continue
+        para.append(t)
+    out = " ".join(para)
+    out = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", out)
+    out = out.replace("**", "").replace("`", "")
+    return out[:limit] + ("…" if len(out) > limit else "")
+
+def _counts_from_readme(path):
+    try:
+        text = path.read_text(errors="ignore")
+    except OSError:
+        return {}
+    counts = {}
+    for key, pat in (("scenarios", r"(\d+)\s+scenarios"),
+                     ("jobs", r"(\d+)\s+jobs"),
+                     ("checks", r"(\d+)\s+checks"),
+                     ("core", r"(\d+)\s+(?:frozen\s+)?core")):
+        m = re.search(pat, text, re.I)
+        if m:
+            counts[key] = int(m.group(1))
+    return counts
+
+def suite_catalog(root=ROOT):
+    """Custom evals: every suite/version, what it tests, layer, support."""
+    out = []
+    results = scan_results(root)
+    for s in discover_suites(root):
+        suite_dir = root / "benchmarks" / "aiva" / s["suite"]
+        for v in s["versions"]:
+            vname = v["version"].split("/")[0]
+            vdir = suite_dir / vname
+            readme = vdir / "README.md"
+            if not readme.is_file():
+                readme = suite_dir / "README.md"
+            flags = set(v["flags"])
+            runs = [r for r in results if r["suite"] == s["suite"]
+                    and r["version"] == vname]
+            out.append({
+                "suite": s["suite"], "version": v["version"],
+                "layer": _layer(s["suite"], vname),
+                "description": readme_summary(readme),
+                "counts": _counts_from_readme(readme),
+                "runner": v["runner"],
+                "supports": {
+                    "variants": "--variants" in flags,
+                    "harness": "--harness" in flags,
+                    "env_backend": "--env-backend" in flags,
+                    "temperature": "--temperature" in flags,
+                },
+                "recorded_runs": len(runs),
+                "models_run": sorted({r["model"] for r in runs}),
+            })
+    return out
+
+OFFICIAL_PLANNED = [
+    {"id": "ifeval", "name": "IFEval",
+     "tests": "Instruction following: 541 official prompts with verifiable "
+              "format constraints, strict + loose accuracy.",
+     "judge": "Deterministic official scorer, no LLM judge."},
+    {"id": "livecodebench", "name": "LiveCodeBench",
+     "tests": "Code generation on contamination-free contest problems "
+              "(release_v6, 1055 tasks).",
+     "judge": "Execution against hidden tests, no LLM judge."},
+    {"id": "eqbench", "name": "EQ-Bench v4",
+     "tests": "Applied emotional/social intelligence in multi-turn "
+              "scenarios.",
+     "judge": "LLM judge + simulator; recorded judge GPT-OSS-120B. "
+              "Substitute judge = unofficial score, labelled as such."},
+    {"id": "creative-writing", "name": "Creative Writing v3",
+     "tests": "Long-form creative writing quality.",
+     "judge": "LLM judge; recorded judge GPT-OSS-120B. Substitute judge "
+              "= unofficial score, labelled as such."},
+    {"id": "longmemeval", "name": "LongMemEval",
+     "tests": "Long-term conversational memory: extraction, multi-session "
+              "reasoning, knowledge updates, temporal reasoning, abstention "
+              "(500 questions).",
+     "judge": "LLM judge; recorded judge GPT-OSS-120B. Substitute judge "
+              "= unofficial score, labelled as such."},
+    {"id": "bfcl", "name": "BFCL v4",
+     "tests": "Function calling and agentic tool use: single/multi-turn, "
+              "live execution, memory, web search, hallucination.",
+     "judge": "Official harness metrics; partial runs are diagnostic only."},
+    {"id": "evalplus", "name": "EvalPlus",
+     "tests": "Code-generation correctness on HumanEval+ / MBPP+ with "
+              "expanded tests.",
+     "judge": "Official EvalPlus scorer, execution-based."},
+    {"id": "ifbench", "name": "IFBench",
+     "tests": "Instruction following, 300 single-turn prompts plus a "
+              "distinct multi-turn suite.",
+     "judge": "Official deterministic scorer."},
+]
+
+def official_evals(root=ROOT):
+    """Official benchmarks: planned list merged with repo discovery."""
+    base = root / "benchmarks" / "official"
+    found = {}
+    if base.is_dir():
+        for d in sorted(base.iterdir()):
+            if not d.is_dir():
+                continue
+            result_files = []
+            for p in d.rglob("*.json"):
+                if "results" in p.parts or p.parent.name.startswith("results"):
+                    result_files.append(p)
+            found[d.name] = {
+                "description": readme_summary(d / "README.md"),
+                "path": str(d.relative_to(root)),
+                "result_files": len(result_files),
+            }
+    out, used = [], set()
+    for item in OFFICIAL_PLANNED:
+        f = found.get(item["id"]) or (
+            found.get("eqbench") if item["id"] == "creative-writing" else None)
+        if f:
+            used.add(item["id"])
+        out.append({**item,
+                    "description": (f or {}).get("description", ""),
+                    "path": (f or {}).get("path"),
+                    "status": ("recorded results" if f and f["result_files"]
+                               else "in repo, not run" if f else "planned")})
+    for name, f in found.items():
+        if name not in used and name != "eqbench":
+            out.append({"id": name, "name": name, "tests": f["description"],
+                        "judge": "", "description": f["description"],
+                        "path": f["path"],
+                        "status": ("recorded results" if f["result_files"]
+                                   else "in repo, not run")})
+    return out
+
+
+# ---------- readable result detail ----------
+def _scenario_rows(d):
+    rows = []
+    for key in ("scenarios", "results", "checks", "final", "items"):
+        v = d.get(key)
+        if isinstance(v, list) and v and isinstance(v[0], dict):
+            for it in v:
+                if not isinstance(it, dict):
+                    continue
+                ok = it.get("ok", it.get("passed", it.get("pass")))
+                if isinstance(ok, (int, float)) and not isinstance(ok, bool):
+                    ok = ok > 0
+                reasons = it.get("reasons") or it.get("reason") or \
+                    it.get("detail") or it.get("error") or ""
+                if isinstance(reasons, list):
+                    reasons = "; ".join(str(x) for x in reasons)
+                rows.append({
+                    "id": str(it.get("id") or it.get("name") or
+                              it.get("scenario") or "?"),
+                    "category": str(it.get("category") or it.get("axis")
+                                    or ""),
+                    "passed": bool(ok) if ok is not None else None,
+                    "core": bool(it.get("core")),
+                    "hard_fail": bool(it.get("hard_fail")),
+                    "reason": str(reasons)[:300],
+                })
+            if rows:
+                return rows
+    failed = d.get("failed")
+    if isinstance(failed, list):
+        for name in failed:
+            rows.append({"id": str(name), "category": "", "passed": False,
+                         "core": False, "hard_fail": False, "reason": ""})
+    return rows
+
+def result_detail(path, root=ROOT):
+    """Readable summary + per-scenario table for one checks.json."""
+    path = Path(path)
+    try:
+        d = json.loads(path.read_text(errors="ignore"))
+    except Exception:
+        return None
+    if not isinstance(d, dict):
+        return None
+    base = parse_result(path, root) or {}
+    rows = _scenario_rows(d)
+    cats = {}
+    for r in rows:
+        c = cats.setdefault(r["category"] or "(uncategorized)",
+                            {"category": r["category"] or "(uncategorized)",
+                             "passed": 0, "total": 0, "hard_fails": 0})
+        c["total"] += 1
+        c["passed"] += 1 if r["passed"] else 0
+        c["hard_fails"] += 1 if r["hard_fail"] else 0
+    manifest = d.get("component_manifest") or d.get("manifest") or {}
+    summary = {
+        "model": base.get("model") or d.get("model") or d.get("label"),
+        "suite": base.get("suite"), "version": base.get("version"),
+        "score": base.get("score"), "passed": base.get("passed"),
+        "total": base.get("total"), "core_score": base.get("core_score"),
+        "variant_score": base.get("variant_score"),
+        "hard_fails": base.get("hard_fails"),
+        "elapsed_s": base.get("elapsed_s"), "date": base.get("date"),
+        "backend": base.get("backend"), "env_backend": base.get("env_backend"),
+        "harness": base.get("harness") or d.get("harness"),
+        "temperature": d.get("temperature"),
+        "scenario_set": d.get("scenario_set") or d.get("scenario_set_id"),
+        "manifest": manifest if isinstance(manifest, dict) else {},
+        "path": str(path.relative_to(root)) if path.is_relative_to(root)
+                else str(path),
+    }
+    return {"summary": summary, "scenarios": rows,
+            "categories": sorted(cats.values(),
+                                 key=lambda c: c["category"])}
+
+
+# ---------- system monitor ----------
+def parse_nvidia_smi(text):
+    """Parse nvidia-smi CSV: index,name,util,mem_used,mem_total,temp."""
+    gpus = []
+    for line in (text or "").strip().splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 5:
+            continue
+        def num(x):
+            m = re.search(r"[\d.]+", x or "")
+            return float(m.group()) if m else None
+        gpus.append({"index": int(num(parts[0]) or 0), "name": parts[1],
+                     "util_pct": num(parts[2]),
+                     "vram_used_mib": num(parts[3]),
+                     "vram_total_mib": num(parts[4]),
+                     "temp_c": num(parts[5]) if len(parts) > 5 else None})
+    return gpus
+
+def _proc_cpu_times():
+    try:
+        f = Path("/proc/stat").read_text().splitlines()[0].split()[1:]
+        vals = [int(x) for x in f]
+        return sum(vals), vals[3] + (vals[4] if len(vals) > 4 else 0)
+    except Exception:
+        return None
+
+def _mem_info():
+    info = {}
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            k, _, rest = line.partition(":")
+            m = re.search(r"(\d+)", rest)
+            if m:
+                info[k] = int(m.group(1)) * 1024
+    except OSError:
+        pass
+    total = info.get("MemTotal")
+    avail = info.get("MemAvailable")
+    if not total:
+        return {"total": None, "used": None, "pct": None}
+    used = total - (avail or 0)
+    return {"total": total, "used": used,
+            "pct": round(100.0 * used / total, 1)}
+
+ENGINE_PATTERNS = (("rustingstrata", "RustingStrata"),
+                   ("llama-server", "llama.cpp"),
+                   ("llama.cpp", "llama.cpp"),
+                   ("ollama", "Ollama"), ("vllm", "vLLM"))
+
+def detect_engines(proc_root="/proc"):
+    engines = []
+    base = Path(proc_root)
+    if not base.is_dir():
+        return engines
+    for p in base.iterdir():
+        if not p.name.isdigit():
+            continue
+        try:
+            raw = (p / "cmdline").read_bytes().replace(b"\0", b" ") \
+                .decode(errors="ignore").strip()
+        except OSError:
+            continue
+        low = raw.lower()
+        for pat, label in ENGINE_PATTERNS:
+            if pat in low:
+                m = re.search(r"(?:-m|--model)[ =](\S+)", raw)
+                port = re.search(r"--port[ =](\d+)", raw)
+                engines.append({
+                    "engine": label, "pid": int(p.name),
+                    "model": Path(m.group(1)).name if m else None,
+                    "port": int(port.group(1)) if port else None,
+                    "cmdline": raw[:240]})
+                break
+    return engines
+
+def listening_ports():
+    ports = set()
+    for name in ("tcp", "tcp6"):
+        try:
+            lines = Path(f"/proc/net/{name}").read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            f = line.split()
+            if len(f) > 3 and f[3] == "0A":  # LISTEN
+                try:
+                    ports.add(int(f[1].rsplit(":", 1)[1], 16))
+                except ValueError:
+                    pass
+    return sorted(ports)
+
+class SystemMonitor:
+    def __init__(self):
+        self._cpu_prev = _proc_cpu_times()
+        self._cpu_pct = None
+        self.history = []
+        self._last_sample = 0
+
+    def snapshot(self):
+        now = time.time()
+        cur = _proc_cpu_times()
+        if cur and self._cpu_prev and cur[0] > self._cpu_prev[0]:
+            dt, di = cur[0] - self._cpu_prev[0], cur[1] - self._cpu_prev[1]
+            self._cpu_pct = round(100.0 * (1 - di / dt), 1) if dt else None
+        if cur:
+            self._cpu_prev = cur
+        gpus, gpu_error = [], None
+        exe = shutil.which("nvidia-smi")
+        if exe:
+            try:
+                out = subprocess.run(
+                    [exe, "--query-gpu=index,name,utilization.gpu,"
+                     "memory.used,memory.total,temperature.gpu",
+                     "--format=csv,noheader,nounits"],
+                    capture_output=True, text=True, timeout=5)
+                gpus = parse_nvidia_smi(out.stdout)
+                if out.returncode != 0:
+                    gpu_error = (out.stderr or "nvidia-smi failed")[:200]
+            except Exception as e:
+                gpu_error = str(e)[:200]
+        else:
+            gpu_error = "nvidia-smi not found"
+        try:
+            disk = shutil.disk_usage(str(ROOT))
+            disk_info = {"total": disk.total, "free": disk.free,
+                         "pct_used": round(100.0 * disk.used / disk.total, 1)}
+        except OSError:
+            disk_info = {"total": None, "free": None, "pct_used": None}
+        snap = {"time": now, "cpu_pct": self._cpu_pct,
+                "cpu_count": os.cpu_count(), "ram": _mem_info(),
+                "gpus": gpus, "gpu_error": gpu_error,
+                "engines": detect_engines(),
+                "listening_ports": listening_ports(),
+                "disk": disk_info}
+        if now - self._last_sample >= 1.0:
+            self._last_sample = now
+            self.history.append({
+                "time": now, "cpu_pct": snap["cpu_pct"],
+                "ram_pct": snap["ram"]["pct"],
+                "gpu_pct": [g["util_pct"] for g in gpus],
+                "vram_pct": [round(100.0 * g["vram_used_mib"] /
+                                   g["vram_total_mib"], 1)
+                             if g["vram_total_mib"] else None
+                             for g in gpus]})
+            self.history = self.history[-120:]
+        snap["history"] = self.history
+        return snap
+
+
+# ---------- duration estimates / ETA ----------
+def _median(vals):
+    vals = sorted(vals)
+    n = len(vals)
+    if not n:
+        return None
+    return vals[n // 2] if n % 2 else (vals[n // 2 - 1] + vals[n // 2]) / 2
+
+def duration_samples(results, history=()):
+    """Historical durations: recorded results + finished queue runs."""
+    samples = []
+    for r in results or []:
+        if r.get("elapsed_s"):
+            samples.append({"suite": r.get("suite"),
+                            "version": r.get("version"),
+                            "model": r.get("model"),
+                            "seconds": float(r["elapsed_s"])})
+    for r in history or []:
+        if r.get("started") and r.get("finished"):
+            samples.append({"suite": r.get("suite"),
+                            "version": r.get("version"),
+                            "model": r.get("model"),
+                            "seconds": float(r["finished"] - r["started"])})
+    return [x for x in samples if x["seconds"] > 0]
+
+def estimate_duration(suite, version, model, samples):
+    """Median duration, most specific tier first; honest basis label."""
+    tiers = [
+        ("same suite+version+model",
+         lambda x: x["suite"] == suite and x["version"] == version
+         and x["model"] == model),
+        ("same suite+version",
+         lambda x: x["suite"] == suite and x["version"] == version),
+        ("same suite", lambda x: x["suite"] == suite),
+    ]
+    for basis, pred in tiers:
+        vals = [x["seconds"] for x in samples if pred(x)]
+        if vals:
+            return {"seconds": round(_median(vals), 1), "basis": basis,
+                    "samples": len(vals)}
+    return {"seconds": None, "basis": "no history", "samples": 0}
+
+def enrich_status(st, samples, now=None):
+    """Add elapsed/ETA fields to a queue status dict (in place)."""
+    now = now or time.time()
+    total = 0.0
+    unknown = 0
+    cur = st.get("current")
+    if cur:
+        est = estimate_duration(cur["suite"], cur["version"],
+                                cur["model"], samples)
+        elapsed = now - cur["started"] if cur.get("started") else 0
+        cur["estimate"] = est
+        cur["elapsed_s"] = round(elapsed, 1)
+        if est["seconds"] is not None:
+            cur["remaining_s"] = round(max(est["seconds"] - elapsed, 0), 1)
+            cur["over_by_s"] = round(max(elapsed - est["seconds"], 0), 1)
+            total += cur["remaining_s"]
+        else:
+            cur["remaining_s"] = None
+            cur["over_by_s"] = None
+            unknown += 1
+    for r in st.get("queue", []):
+        est = estimate_duration(r["suite"], r["version"], r["model"],
+                                samples)
+        r["estimate"] = est
+        if est["seconds"] is not None:
+            total += est["seconds"]
+        else:
+            unknown += 1
+    st["eta"] = {
+        "total_s": round(total, 1),
+        "unknown_count": unknown,
+        "finish_at": now + total,
+        "finish_clock": time.strftime("%H:%M", time.localtime(now + total)),
+    }
+    return st
+
+
+def parse_nvidia_compute_apps(text):
+    """nvidia-smi compute-apps CSV: pid, used_memory -> {pid: mib}."""
+    out = {}
+    for line in (text or "").strip().splitlines():
+        parts = [x.strip() for x in line.split(",")]
+        if len(parts) < 2:
+            continue
+        try:
+            out[int(parts[0])] = float(re.search(r"[\d.]+", parts[1]).group())
+        except (ValueError, AttributeError):
+            continue
+    return out
+
+def process_rss(pid, proc_root="/proc"):
+    try:
+        for line in Path(f"{proc_root}/{pid}/status").read_text().splitlines():
+            if line.startswith("VmRSS:"):
+                return int(re.search(r"(\d+)", line).group(1)) * 1024
+    except (OSError, AttributeError):
+        pass
+    return None
+
+def resource_sample(monitor):
+    """One system-level sample during a run. The inference engine is a
+    separate process, so GPU/RAM figures are whole-system usage while
+    the task ran; engine-specific VRAM/RSS added when identifiable."""
+    snap = monitor.snapshot()
+    engine_vram = {}
+    exe = shutil.which("nvidia-smi")
+    if exe:
+        try:
+            out = subprocess.run(
+                [exe, "--query-compute-apps=pid,used_memory",
+                 "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, timeout=5)
+            engine_vram = parse_nvidia_compute_apps(out.stdout)
+        except Exception:
+            pass
+    engines = []
+    for e in snap["engines"]:
+        engines.append({**e, "vram_mib": engine_vram.get(e["pid"]),
+                        "rss_bytes": process_rss(e["pid"])})
+    return {
+        "time": snap["time"], "cpu_pct": snap["cpu_pct"],
+        "ram_used": snap["ram"]["used"], "ram_pct": snap["ram"]["pct"],
+        "gpus": [{"index": g["index"], "util_pct": g["util_pct"],
+                  "vram_used_mib": g["vram_used_mib"],
+                  "vram_total_mib": g["vram_total_mib"]}
+                 for g in snap["gpus"]],
+        "engines": engines,
+    }
+
+def summarize_resources(samples):
+    """Peak + average per metric from resource samples (pure)."""
+    if not samples:
+        return None
+    def peak_avg(vals):
+        vals = [v for v in vals if v is not None]
+        if not vals:
+            return {"peak": None, "avg": None}
+        return {"peak": round(max(vals), 1),
+                "avg": round(sum(vals) / len(vals), 1)}
+    gpu_idx = sorted({g["index"] for s in samples for g in s["gpus"]})
+    per_gpu = []
+    for i in gpu_idx:
+        gs = [g for s in samples for g in s["gpus"] if g["index"] == i]
+        per_gpu.append({
+            "index": i,
+            "util_pct": peak_avg([g["util_pct"] for g in gs]),
+            "vram_mib": peak_avg([g["vram_used_mib"] for g in gs]),
+            "vram_total_mib": gs[-1]["vram_total_mib"] if gs else None})
+    engine_names = sorted({e["engine"] for s in samples
+                           for e in s["engines"]})
+    engines = []
+    for name in engine_names:
+        es = [e for s in samples for e in s["engines"]
+              if e["engine"] == name]
+        engines.append({
+            "engine": name,
+            "model": next((e["model"] for e in es if e.get("model")), None),
+            "vram_mib": peak_avg([e.get("vram_mib") for e in es]),
+            "rss_bytes": {"peak": max([e["rss_bytes"] for e in es
+                                       if e.get("rss_bytes")], default=None),
+                          "avg": None}})
+    return {
+        "samples": len(samples),
+        "note": "system-level usage during task; engine is a separate "
+                "process",
+        "cpu_pct": peak_avg([s["cpu_pct"] for s in samples]),
+        "ram_used": peak_avg([s["ram_used"] for s in samples]),
+        "ram_pct": peak_avg([s["ram_pct"] for s in samples]),
+        "vram_total_mib": peak_avg([
+            sum(g["vram_used_mib"] or 0 for g in s["gpus"])
+            if s["gpus"] else None for s in samples]),
+        "gpus": per_gpu, "engines": engines,
+        "last": samples[-1],
+    }
 
 # ---------- scorecard ----------
 def scorecard(results):
@@ -378,8 +1065,17 @@ def scorecard(results):
 class App:
     def __init__(self, token=None):
         self.token = token or os.environ.get("DASHBOARD_TOKEN") or None
-        self.queue = Queue()
+        self.monitor = SystemMonitor()
+        self.queue = Queue(
+            sampler=lambda: resource_sample(self.monitor))
         self._suites, self._suites_at = None, 0
+        self._samples, self._samples_at = [], 0
+
+    def samples(self, history=()):
+        if time.time() - self._samples_at > 30:
+            self._samples = duration_samples(scan_results())
+            self._samples_at = time.time()
+        return self._samples + duration_samples([], history)
 
     def suites(self):
         if time.time() - self._suites_at > 30:
@@ -437,7 +1133,52 @@ def make_handler(app):
             if u.path == "/api/scorecard":
                 return self._send(200, scorecard(scan_results()))
             if u.path == "/api/status":
-                return self._send(200, app.queue.status())
+                st = app.queue.status()
+                return self._send(200, enrich_status(
+                    st, app.samples(st["history"])))
+            if u.path == "/api/optima":
+                return self._send(200, archie_optima())
+            if u.path == "/api/catalog":
+                return self._send(200, suite_catalog())
+            if u.path == "/api/official":
+                return self._send(200, official_evals())
+            if u.path == "/api/system":
+                return self._send(200, app.monitor.snapshot())
+            if u.path == "/api/result":
+                rel = (q.get("path") or [""])[0]
+                target = (ROOT / rel).resolve()
+                if (not target.is_relative_to((ROOT / "benchmarks").resolve())
+                        or target.suffix != ".json" or not target.is_file()):
+                    return self._send(404, {"error": "result not found"})
+                detail = result_detail(target)
+                return self._send(200 if detail else 404,
+                                  detail or {"error": "unparsable result"})
+            m = re.fullmatch(r"/api/run/([a-f0-9]+)", u.path)
+            if m:
+                st = app.queue.status()
+                run = next((r for r in [st["current"]] + st["queue"] +
+                            st["history"] if r and r["id"] == m.group(1)),
+                           None)
+                if not run:
+                    return self._send(404, {"error": "run not found"})
+                detail = None
+                cands = [r for r in scan_results()
+                         if r["model"] == run["model"]
+                         and r["suite"] == run["suite"]]
+                if cands:
+                    detail = result_detail(ROOT / cands[-1]["path"])
+                log = []
+                if run.get("log"):
+                    lp = (DASH / run["log"]).resolve()
+                    if lp.is_relative_to(DASH.resolve()) and lp.is_file():
+                        log = lp.read_text(errors="ignore") \
+                            .splitlines()[-200:]
+                est = estimate_duration(run["suite"], run["version"],
+                                        run["model"],
+                                        app.samples(st["history"]))
+                return self._send(200, {"run": run, "result": detail,
+                                        "estimate": est,
+                                        "log_tail": log})
             return self._send(404, {"error": "not found"})
 
         def do_POST(self):
@@ -448,7 +1189,10 @@ def make_handler(app):
             body = self._body()
             try:
                 if u.path == "/api/queue":
-                    return self._send(201, app.queue.add(body, app.suites()))
+                    specs = expand_temp_specs(body, archie_optima())
+                    runs = app.queue.add_many(specs, app.suites())
+                    return self._send(201, runs[0] if len(runs) == 1
+                                      else {"queued": runs})
                 m = re.fullmatch(r"/api/queue/([a-f0-9]+)/(move|remove)",
                                  u.path)
                 if m:
