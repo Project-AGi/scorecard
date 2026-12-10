@@ -7,7 +7,7 @@ use --host with --token for Tailscale viewing.
 Security: run execution builds argv only from validated values against
 discovered suite runners (allowlist). No shell strings from user input.
 """
-import argparse, hmac, json, os, re, shutil, subprocess, sys, threading, time
+import argparse, datetime, hashlib, hmac, json, math, os, re, shutil, signal, subprocess, sys, threading, time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -22,6 +22,9 @@ MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 BACKENDS = {"llamacpp", "rustingstrata"}
 HARNESS = {"minimal", "full"}
 ENV_BACKENDS = {"simulated", "playwright", "vm", "local"}
+PROFILES_PATH = DASH / "profiles.json"
+CHECKPOINTS_PATH = DASH / "checkpoints.json"
+_FILE_LOCK = threading.Lock()
 
 
 # ---------- discovery ----------
@@ -85,58 +88,211 @@ def _num(d, *keys):
     return None
 
 
-def parse_result(path, root=ROOT):
-    """Tolerant checks.json/summary.json parser -> normalized run dict."""
+def _parse_timestamp(value):
+    """ISO-8601 / epoch -> epoch seconds, else None."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value) / 1000.0 if value > 1e12 else float(value)
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip().replace("Z", "+00:00")
+    try:
+        dt = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        dt = None
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+            try:
+                dt = datetime.datetime.strptime(text, fmt)
+                break
+            except ValueError:
+                pass
+        if dt is None:
+            return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.timestamp()
+
+
+def _manifest_of(d, meta=None):
+    for src in (d, meta or {}):
+        for key in ("component_manifest", "manifest"):
+            v = src.get(key)
+            if isinstance(v, dict) and v:
+                return v
+    return {}
+
+
+def _manifest_hash(d, meta, manifest):
+    for src in (d, meta or {}):
+        for key in ("component_manifest_hash", "manifest_hash"):
+            if isinstance(src.get(key), str) and src[key]:
+                return src[key]
+    if manifest:
+        canonical = json.dumps(manifest, sort_keys=True, default=str)
+        return hashlib.sha256(canonical.encode()).hexdigest()[:16]
+    return None
+
+
+def attribution_for(d, manifest, harness=None):
+    """model / harness / integrated label; inferred unless explicit."""
+    explicit = d.get("attribution")
+    if explicit in ("model", "harness", "integrated"):
+        return {"level": explicit, "inferred": False}
+    states = []
+    for v in (manifest or {}).values():
+        states.append(v.get("state") if isinstance(v, dict) else v)
+    real = [x for x in states if x == "real"]
+    if real and (harness == "full" or len(real) >= 3):
+        level = "integrated"
+    elif real:
+        level = "harness"
+    else:
+        level = "model"
+    return {"level": level, "inferred": True}
+
+
+def parse_result_with_status(path, root=ROOT):
+    """Parse one result -> (run|None, warning|None).
+
+    Parser status is explicit: recognized (schema/manifest/timestamp
+    fields present), legacy (historical score shape only), or
+    unsupported (skipped, with a warning - never silently guessed).
+    Zero is a valid score everywhere; explicit is-not-None checks.
+    """
+    path = Path(path)
+    rel = path.relative_to(root) if path.is_relative_to(root) else path
+    def warn(reason, status="unsupported"):
+        return None, {"path": str(rel), "status": status,
+                      "warning": reason}
     try:
         d = json.loads(path.read_text(errors="ignore"))
-    except Exception:
-        return None
+    except Exception as e:
+        return warn(f"unreadable JSON: {e}")
     if not isinstance(d, dict):
-        return None
-    rel = path.relative_to(root)
+        return warn("result JSON is not an object")
     parts = rel.parts
     suite = version = None
-    for i, p in enumerate(parts):
-        if p.startswith("aiva_") and i + 1 < len(parts):
-            suite, version = p, parts[i + 1]
+    for i, part in enumerate(parts):
+        if part.startswith("aiva_") and i + 1 < len(parts):
+            suite, version = part, parts[i + 1]
             break
-    passed = _num(d, "passed", "checks_passed", "pass")
-    total = _num(d, "total", "checks_total", "total_checks")
-    score = _num(d, "score", "score_pct", "percent")
-    if score is None and passed is not None and total:
-        score = round(100.0 * passed / total, 2)
-    if score is not None and score <= 1.0 and total:
-        score = round(score * 100, 2)
-    if score is None:
-        return None
     meta = {}
-    for cand in path.parent.glob("*.meta.json"):
+    for cand in sorted(path.parent.glob("*.meta.json")):
         try:
             meta = json.loads(cand.read_text(errors="ignore"))
         except Exception:
-            pass
+            meta = {}
         break
+    if not isinstance(meta, dict):
+        meta = {}
+    passed = _num(d, "passed", "checks_passed", "pass")
+    total = _num(d, "total", "checks_total", "total_checks")
+    explicit_score = _num(d, "score", "score_pct", "percent")
+    warnings = []
+    if passed is not None and passed < 0:
+        return warn(f"passed={passed} is negative")
+    if total is not None and total < 0:
+        return warn(f"total={total} is negative")
+    if passed is not None and total is not None and passed > total:
+        return warn(f"passed ({passed}) exceeds total ({total})")
+    score = explicit_score
+    if score is not None and score <= 1.0 and total:
+        score = round(score * 100, 2)
+    if score is None and passed is not None and total:
+        score = round(100.0 * passed / total, 2)
+    if score is None:
+        return warn("no score / passed+total fields recognized")
+    if not (0 <= score <= 100):
+        return warn(f"score {score} outside 0-100")
+    if explicit_score is not None and passed is not None and total:
+        computed = 100.0 * passed / total
+        if abs(score - computed) > 0.6:
+            warnings.append(
+                f"score {score}% disagrees with passed/total "
+                f"{passed}/{total} = {computed:.1f}%")
     core = d.get("core") if isinstance(d.get("core"), dict) else {}
+    core_score = _num(core, "score", "score_pct")
+    if core_score is None:
+        core_score = _num(d, "core_score")
+    variant_score = _num(d, "variant_score", "robustness_score")
+    for label, val in (("core_score", core_score),
+                       ("variant_score", variant_score)):
+        if val is not None and not (0 <= val <= 100):
+            return warn(f"{label} {val} outside 0-100")
+    hard_fails = _num(d, "hard_fails", "hard_fail_count")
+    if hard_fails is None:
+        hard_fails = 0
+    if hard_fails < 0:
+        return warn(f"hard_fails {hard_fails} is negative")
+    schema = (d.get("schema") or d.get("result_schema")
+              or d.get("schema_version") or meta.get("schema"))
+    manifest = _manifest_of(d, meta)
+    started_at = d.get("started_at") or meta.get("started_at")
+    finished_at = d.get("finished_at") or meta.get("finished_at")
+    ts = _parse_timestamp(finished_at)
+    if ts is None:
+        ts = _parse_timestamp(started_at)
+    inferred = False
+    if ts is None:
+        ts = _parse_timestamp(d.get("date") or meta.get("date"))
+    if ts is None:
+        try:
+            ts = path.stat().st_mtime
+        except OSError:
+            ts = 0
+        inferred = True
+    recognized = bool(schema or manifest or started_at or finished_at
+                      or d.get("run_id")
+                      or d.get("component_manifest_hash"))
+    status = "recognized" if recognized else "legacy"
+    harness = d.get("harness") or meta.get("harness")
     model = (d.get("model") or meta.get("model") or d.get("label")
              or path.parent.name)
-    return {
+    run = {
         "suite": suite, "version": version, "model": str(model),
         "score": score, "passed": passed, "total": total,
-        "core_score": _num(core, "score", "score_pct") or _num(d, "core_score"),
-        "variant_score": _num(d, "variant_score", "robustness_score"),
-        "hard_fails": _num(d, "hard_fails", "hard_fail_count") or 0,
+        "core_score": core_score, "variant_score": variant_score,
+        "hard_fails": hard_fails,
         "backend": d.get("backend") or meta.get("backend"),
-        "env_backend": d.get("env_backend"),
-        "harness": d.get("harness"),
+        "env_backend": d.get("env_backend") or meta.get("env_backend"),
+        "harness": harness,
+        "temperature": _num(d, "temperature"),
         "elapsed_s": _num(d, "elapsed_s", "elapsed", "duration_s"),
         "vram_mib": _num(d, "vram_peak_mib", "vram_mib", "peak_vram_mib"),
         "date": d.get("date") or time.strftime(
-            "%Y-%m-%d", time.localtime(path.stat().st_mtime)),
+            "%Y-%m-%d", time.localtime(ts)),
+        "run_id": d.get("run_id") or meta.get("run_id"),
+        "started_at": started_at, "finished_at": finished_at,
+        "timestamp": ts, "timestamp_inferred": inferred,
+        "schema": schema, "parser_status": status,
+        "parser_warnings": warnings,
+        "manifest": manifest,
+        "manifest_hash": _manifest_hash(d, meta, manifest),
+        "profile_id": d.get("profile_id") or meta.get("profile_id"),
+        "profile_version": (d.get("profile_version")
+                            if d.get("profile_version") is not None
+                            else meta.get("profile_version")),
+        "attribution": attribution_for(d, manifest, harness),
         "path": str(rel),
     }
+    warning = ({"path": str(rel), "status": status,
+                "warning": "; ".join(warnings)} if warnings else None)
+    return run, warning
 
 
-def scan_results(root=ROOT):
+def parse_result(path, root=ROOT):
+    """Tolerant checks.json/summary.json parser -> normalized run dict."""
+    run, _ = parse_result_with_status(path, root)
+    return run
+
+
+def scan_results(root=ROOT, warnings=None):
+    """All recorded runs, oldest first by actual timestamp.
+
+    Ordering: finished/started timestamp, then run_id, then path.
+    Historical files without timestamps fall back to full file mtime
+    and are labelled timestamp_inferred. Skipped/unsupported files
+    append to `warnings` when a list is passed.
+    """
     out = []
     base = root / "benchmarks" / "aiva"
     if not base.is_dir():
@@ -145,12 +301,20 @@ def scan_results(root=ROOT):
         if "results" not in p.parts:
             continue
         if "checks" in p.name or p.name == "summary.json":
-            r = parse_result(p, root)
+            r, w = parse_result_with_status(p, root)
+            if w and warnings is not None:
+                warnings.append(w)
             if r:
                 out.append(r)
-    out.sort(key=lambda r: (r["date"] or "", r["path"]))
+    out.sort(key=lambda r: (r.get("timestamp") or 0,
+                            str(r.get("run_id") or ""), r["path"]))
     return out
 
+
+def scan_results_report(root=ROOT):
+    warnings = []
+    results = scan_results(root, warnings)
+    return {"results": results, "parser_warnings": warnings}
 
 
 # ---------- temperature presets / Archie optimum ----------
@@ -251,6 +415,11 @@ def validate_run(spec, suites):
     u = urlparse(endpoint)
     if u.scheme not in ("http", "https") or not u.netloc:
         raise ValueError("invalid endpoint URL")
+    host = (u.hostname or "").lower()
+    endpoint_warning = None
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        endpoint_warning = (f"endpoint host {host} is not localhost; "
+                            "eval prompts/results will leave this machine")
     backend = spec.get("backend", "rustingstrata")
     if backend not in BACKENDS:
         raise ValueError("invalid backend")
@@ -279,6 +448,13 @@ def validate_run(spec, suites):
         "temperature": num("temperature", 0, 2),
         "temperature_preset": spec.get("temperature_preset"),
         "temperature_source": spec.get("temperature_source"),
+        "endpoint_warning": endpoint_warning,
+        "profile_id": (str(spec["profile_id"])[:64]
+                       if spec.get("profile_id") else None),
+        "profile_version": (int(spec["profile_version"])
+                            if spec.get("profile_version") is not None
+                            else None),
+        "profile_snapshot": spec.get("profile_snapshot"),
         "variants": num("variants", 0, 50, int),
         "seed": num("seed", 0, 10**9, int),
         "status": "queued", "created": time.time(),
@@ -310,7 +486,10 @@ def build_argv(run, root=ROOT):
 
 class Queue:
     def __init__(self, state_path=STATE_PATH, root=ROOT,
-                 sampler=None, sample_interval=2.0):
+                 sampler=None, sample_interval=2.0, cancel_wait=3.0):
+        self.cancel_wait = cancel_wait
+        self.load_warning = None
+        self._cancel_requested = False
         self.sampler, self.sample_interval = sampler, sample_interval
         self._samples = []
         self.state_path, self.root = Path(state_path), root
@@ -323,20 +502,59 @@ class Queue:
         self.thread.start()
 
     def _load(self):
+        if not self.state_path.is_file():
+            return
         try:
             d = json.loads(self.state_path.read_text())
-            self.runs = [r for r in d.get("runs", [])
-                         if r.get("status") in ("queued", "paused")]
-            for r in self.runs:
+            if not isinstance(d, dict):
+                raise ValueError("state is not an object")
+        except Exception as e:
+            backup = self.state_path.with_name(
+                self.state_path.name + ".corrupt-"
+                + time.strftime("%Y%m%d%H%M%S"))
+            try:
+                self.state_path.replace(backup)
+            except OSError:
+                backup = self.state_path
+            self.load_warning = (f"corrupt queue state backed up to "
+                                 f"{backup.name} ({e}); "
+                                 "queue recovered empty")
+            self.runs, self.history = [], []
+            return
+        self.history = d.get("history", [])[-100:]
+        self.paused = bool(d.get("paused"))
+        interrupted = []
+        candidates = list(d.get("runs", []))
+        if isinstance(d.get("current"), dict):
+            candidates.append(d["current"])
+        for r in candidates:
+            if not isinstance(r, dict):
+                continue
+            if r.get("status") in ("queued", "paused"):
                 r["status"] = "queued"
-            self.history = d.get("history", [])[-100:]
-        except Exception:
-            pass
+                if r not in self.runs:
+                    self.runs.append(r)
+            elif r.get("status") == "running":
+                r = dict(r)
+                r["status"] = "interrupted"
+                r["interrupted_at"] = time.time()
+                r["exit_code"] = None
+                interrupted.append(r)
+        if interrupted:
+            self.history = (self.history + interrupted)[-100:]
+            self.load_warning = (f"{len(interrupted)} run(s) were running "
+                                 "at dashboard restart; "
+                                 "recorded interrupted")
+            self._save()
 
     def _save(self):
+        payload = {"runs": self.runs, "current": self.current,
+                   "paused": self.paused, "history": self.history}
         try:
-            self.state_path.write_text(json.dumps(
-                {"runs": self.runs, "history": self.history}, indent=1))
+            self.state_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.state_path.with_name(self.state_path.name + ".tmp")
+            tmp.write_text(json.dumps(payload, indent=1))
+            tmp.replace(self.state_path)  # atomic rename
         except OSError:
             pass
 
@@ -376,13 +594,34 @@ class Queue:
         with self.lock:
             if action == "pause":
                 self.paused = True
+                self._save()
             elif action == "start":
                 self.paused = False
+                self._save()
             elif action == "cancel" and self.proc:
-                self.proc.terminate()
+                self._cancel_requested = True
+                self._terminate_group(self.proc)
             else:
                 return False
             return True
+
+    def _terminate_group(self, proc):
+        """SIGTERM the whole process group, SIGKILL after wait."""
+        def kill(sig):
+            try:
+                os.killpg(os.getpgid(proc.pid), sig)
+            except (ProcessLookupError, PermissionError, OSError):
+                try:
+                    proc.send_signal(sig)
+                except Exception:
+                    pass
+        kill(signal.SIGTERM)
+        def escalate():
+            if proc.poll() is None:
+                kill(signal.SIGKILL)
+        t = threading.Timer(self.cancel_wait, escalate)
+        t.daemon = True
+        t.start()
 
     def status(self):
         with self.lock:
@@ -392,6 +631,7 @@ class Queue:
                 "queue": list(self.runs),
                 "history": list(reversed(self.history[-30:])),
                 "log_tail": self.log_tail[-200:],
+                "load_warning": self.load_warning,
                 "elapsed_s": (round(time.time() - self.current["started"], 1)
                               if self.current and self.current.get("started")
                               else None),
@@ -407,6 +647,19 @@ class Queue:
                     nxt = self.runs.pop(0)
                     nxt["status"] = "running"
                     nxt["started"] = time.time()
+                    nxt["actual_config"] = {
+                        "model": nxt["model"],
+                        "endpoint": nxt["endpoint"],
+                        "backend": nxt["backend"],
+                        "harness": nxt["harness"],
+                        "env_backend": nxt.get("env_backend"),
+                        "temperature": nxt.get("temperature"),
+                        "profile_id": nxt.get("profile_id"),
+                        "profile_version": nxt.get("profile_version"),
+                        "profile_snapshot": nxt.get("profile_snapshot"),
+                        "captured_at": time.strftime(
+                            "%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    }
                     self.current = nxt
                     self.log_tail = []
                     self._save()
@@ -445,9 +698,11 @@ class Queue:
             with open(log_path, "w") as lf:
                 lf.write("$ " + " ".join(argv) + "\n")
                 lf.flush()
+                self._cancel_requested = False
                 self.proc = subprocess.Popen(
                     argv, cwd=str(self.root), stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT, text=True)
+                    stderr=subprocess.STDOUT, text=True,
+                    start_new_session=True)
                 for line in self.proc.stdout:
                     lf.write(line)
                     lf.flush()
@@ -464,7 +719,9 @@ class Queue:
         with self.lock:
             if self._samples:
                 run["resources"] = summarize_resources(self._samples)
-            run["status"] = "done" if code == 0 else "failed"
+            run["status"] = ("cancelled" if self._cancel_requested
+                             else "done" if code == 0 else "failed")
+            self._cancel_requested = False
             run["exit_code"] = code
             run["finished"] = time.time()
             run["log"] = str(log_path.relative_to(DASH))
@@ -475,7 +732,7 @@ class Queue:
 
 
 # ---------- catalog: custom + official evals ----------
-CAPABILITY = {  # Layer 2 Grace capability suites; rest = Layer 1 screening
+CAPABILITY = {  # Layer 2 AIVA capability suites; rest = Layer 1 screening
     ("aiva_cowork_eval", None), ("aiva_browser_eval", None),
     ("aiva_computeruse_eval", None), ("aiva_memory_eval", None),
     ("aiva_execution_eval", None), ("aiva_safety_eval", "v4"),
@@ -703,6 +960,17 @@ def result_detail(path, root=ROOT):
         "harness": base.get("harness") or d.get("harness"),
         "temperature": d.get("temperature"),
         "scenario_set": d.get("scenario_set") or d.get("scenario_set_id"),
+        "run_id": base.get("run_id"),
+        "started_at": base.get("started_at"),
+        "finished_at": base.get("finished_at"),
+        "timestamp_inferred": base.get("timestamp_inferred"),
+        "parser_status": base.get("parser_status"),
+        "parser_warnings": base.get("parser_warnings", []),
+        "schema": base.get("schema"),
+        "manifest_hash": base.get("manifest_hash"),
+        "profile_id": base.get("profile_id"),
+        "profile_version": base.get("profile_version"),
+        "attribution": base.get("attribution"),
         "manifest": manifest if isinstance(manifest, dict) else {},
         "path": str(path.relative_to(root)) if path.is_relative_to(root)
                 else str(path),
@@ -1115,13 +1383,14 @@ def _version_key(version):
 
 
 def composite_scores(results, versions=None, included=None):
-    """Mean per-suite fraction over selected suites, per model.
+    """Mean per-suite percentages, split by layer, per model.
 
-    versions: {suite: version}; missing entries use the latest
-    recorded version. included: iterable of suites (default all).
-    Missing suite scores are excluded from the mean; the count used
-    is reported beside it. Scores are percentages within each suite;
-    this does not normalize difficulty across suites.
+    Returns per model: legacy overall fields (score/count/suites)
+    plus screening / capability / overall summaries, each with
+    included count and missing count. Screening = Layer 1 model
+    selection; capability = Layer 2 AIVA capability suites. Overall
+    mixes both and must not be read as the headline metric.
+    Missing suite scores are excluded from means, never zero.
     """
     latest = {}
     suite_versions = {}
@@ -1134,19 +1403,71 @@ def composite_scores(results, versions=None, included=None):
         selected[suite] = wanted if wanted in vers else max(
             vers, key=_version_key)
     include = set(included) if included is not None else set(selected)
+    include &= set(selected)
+    layers = {suite: _layer(suite, selected[suite]) for suite in include}
     out = {}
     for model in sorted({k[0] for k in latest}):
-        scores = []
-        for suite in sorted(include):
-            r = latest.get((model, suite, selected.get(suite)))
-            if r:
-                scores.append(r["score"] / 100.0)
-        out[model] = {
-            "score": round(100.0 * sum(scores) / len(scores), 1)
-                     if scores else None,
-            "count": len(scores),
-            "suites": sorted(include),
-        }
+        def summarize(suites):
+            scores = []
+            for suite in sorted(suites):
+                r = latest.get((model, suite, selected.get(suite)))
+                if r is not None and r.get("score") is not None:
+                    scores.append(r["score"])
+            return {
+                "score": round(sum(scores) / len(scores), 1)
+                         if scores else None,
+                "count": len(scores),
+                "missing": len(suites) - len(scores),
+                "suites": sorted(suites),
+            }
+        screening = summarize([x for x in include
+                               if layers[x] == "screening"])
+        capability = summarize([x for x in include
+                                if layers[x] == "capability"])
+        overall = summarize(sorted(include))
+        out[model] = {**overall, "screening": screening,
+                      "capability": capability, "overall": overall}
+    return out
+
+
+def reliability_aggregates(results):
+    """Run-to-run reliability grouped by identical configuration.
+
+    Group key: model+suite+version+harness+temperature+manifest
+    hash. Differing configurations are never aggregated together.
+    """
+    groups = {}
+    for r in results:
+        if r.get("score") is None:
+            continue
+        key = (r.get("model"), r.get("suite"), r.get("version"),
+               r.get("harness"), r.get("temperature"),
+               r.get("manifest_hash"))
+        groups.setdefault(key, []).append(r)
+    out = []
+    for key in sorted(groups, key=lambda k: tuple(str(x) for x in k)):
+        runs = groups[key]
+        scores = [float(r["score"]) for r in runs]
+        mean = sum(scores) / len(scores)
+        std = (math.sqrt(sum((x - mean) ** 2 for x in scores)
+                         / (len(scores) - 1))
+               if len(scores) > 1 else 0.0)
+        elapsed = [r["elapsed_s"] for r in runs if r.get("elapsed_s")]
+        hard_runs = sum(1 for r in runs if (r.get("hard_fails") or 0) > 0)
+        out.append({
+            "model": key[0], "suite": key[1], "version": key[2],
+            "harness": key[3], "temperature": key[4],
+            "manifest_hash": key[5], "n": len(runs),
+            "mean": round(mean, 2), "std": round(std, 2),
+            "worst": round(min(scores), 2),
+            "best": round(max(scores), 2),
+            "hard_fail_rate": round(hard_runs / len(runs), 3),
+            "hard_fails_total": sum(r.get("hard_fails") or 0
+                                    for r in runs),
+            "median_elapsed_s": (_median(elapsed)
+                                 if elapsed else None),
+            "recovery_rate": None,  # not observable from checks.json
+        })
     return out
 
 
@@ -1173,13 +1494,19 @@ def scorecard(results, registry=None):
                 {"score": r["score"], "core": r["core_score"],
                  "variant": r["variant_score"],
                  "hard_fails": r["hard_fails"],
-                 "elapsed_s": r["elapsed_s"], "date": r["date"]}
+                 "elapsed_s": r["elapsed_s"], "date": r["date"],
+                 "run_id": r.get("run_id"),
+                 "timestamp": r.get("timestamp"),
+                 "timestamp_inferred": r.get("timestamp_inferred"),
+                 "parser_status": r.get("parser_status"),
+                 "attribution": r.get("attribution")}
                 if r else None)
     suites = []
     for suite in sorted({c[0] for c in cells}):
         vers = sorted({c[1] for c in cells if c[0] == suite},
                       key=_version_key)
         suites.append({"suite": suite, "versions": vers,
+                       "layer": _layer(suite, vers[-1]),
                        "default_version": vers[-1]})
     reg = {}
     for m in models:
@@ -1194,6 +1521,7 @@ def scorecard(results, registry=None):
             "cells": [f"{s}/{v}" for s, v in cells],
             "suites": suites, "registry": reg,
             "composite": composite_scores(results),
+            "reliability": reliability_aggregates(results),
             "matrix": matrix}
 
 # ---------- models tab: owned cards, radar categories, pareto ----------
@@ -1651,13 +1979,204 @@ def accept_found_weights(report, registry_path=MODELS_PATH):
     return {"accepted": accepted, "conflicts": conflicts}
 
 
+
+# ---------- AIVA evaluation profiles + evolution timeline ----------
+PROFILE_FIELDS = ("model", "engine", "harness", "memory", "tools",
+                  "delegation")
+PROFILE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def _load_json_list(path, key):
+    try:
+        data = json.loads(Path(path).read_text(errors="ignore"))
+    except Exception:
+        return []
+    rows = data.get(key) if isinstance(data, dict) else data
+    return rows if isinstance(rows, list) else []
+
+
+def _save_json_list(path, key, rows):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps({key: rows}, indent=2) + "\n")
+    tmp.replace(path)
+
+
+def load_profiles(path=PROFILES_PATH):
+    return [r for r in _load_json_list(path, "profiles")
+            if isinstance(r, dict) and r.get("id")]
+
+
+def create_profile(spec, path=PROFILES_PATH):
+    """Create a versioned AIVA profile. Existing versions are never
+    mutated: reusing an id creates the next version, so a version
+    used by a run stays immutable."""
+    if not isinstance(spec, dict):
+        raise ValueError("profile must be an object")
+    pid = str(spec.get("id") or "").strip()
+    if not PROFILE_ID_RE.fullmatch(pid):
+        raise ValueError("invalid profile id")
+    with _FILE_LOCK:
+        profiles = load_profiles(path)
+        versions = [int(r.get("version") or 1) for r in profiles
+                    if r["id"] == pid]
+        wanted = spec.get("version")
+        if wanted is not None:
+            version = int(wanted)
+            if version in versions:
+                raise ValueError(
+                    f"profile {pid} v{version} already exists and is "
+                    "immutable; omit version to create the next one")
+        else:
+            version = (max(versions) + 1) if versions else 1
+        manifest = spec.get("manifest") or {}
+        if not isinstance(manifest, dict):
+            raise ValueError("manifest must be an object")
+        profile = {
+            "id": pid, "version": version,
+            "name": str(spec.get("name") or pid)[:128],
+            **{f: (str(spec[f])[:256] if spec.get(f) is not None
+                   else None) for f in PROFILE_FIELDS},
+            "manifest": manifest,
+            "manifest_hash": _manifest_hash({}, {}, manifest),
+            "used": False, "immutable": False,
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                                        time.gmtime()),
+        }
+        profiles.append(profile)
+        _save_json_list(path, "profiles", profiles)
+        return profile
+
+
+def get_profile(pid, version=None, path=PROFILES_PATH):
+    cands = [r for r in load_profiles(path) if r["id"] == pid]
+    if not cands:
+        return None
+    if version is not None:
+        return next((r for r in cands
+                     if int(r.get("version") or 1) == int(version)), None)
+    return max(cands, key=lambda r: int(r.get("version") or 1))
+
+
+def mark_profile_used(pid, version, path=PROFILES_PATH):
+    with _FILE_LOCK:
+        profiles = load_profiles(path)
+        hit = None
+        for r in profiles:
+            if r["id"] == pid and int(r.get("version") or 1) == int(version):
+                r["used"] = True
+                r["immutable"] = True
+                hit = r
+        if hit:
+            _save_json_list(path, "profiles", profiles)
+        return hit
+
+
+def load_checkpoints(path=CHECKPOINTS_PATH):
+    return [r for r in _load_json_list(path, "checkpoints")
+            if isinstance(r, dict) and r.get("id")]
+
+
+def checkpoint_snapshot(results, model):
+    """Suite/category/composite scores for one model, latest runs."""
+    card = scorecard(results)
+    suites, categories = {}, {}
+    for info in card["suites"]:
+        cell = card["matrix"].get(model, {}).get(
+            f"{info['suite']}/{info['default_version']}")
+        if cell:
+            suites[info["suite"]] = cell["score"]
+            categories.setdefault(suite_category(info["suite"]),
+                                  []).append(cell["score"])
+    comp = card["composite"].get(model) or {}
+    return {
+        "suites": suites,
+        "categories": {k: round(sum(v) / len(v), 1)
+                       for k, v in categories.items()},
+        "composites": {k: (comp.get(k) or {}).get("score")
+                       for k in ("screening", "capability", "overall")},
+    }
+
+
+def create_checkpoint(spec, results=None, path=CHECKPOINTS_PATH,
+                      profiles_path=PROFILES_PATH):
+    """Add an evolution checkpoint. No fabricated milestones: scores
+    come from recorded results for the profile model, or explicit
+    scores supplied by the caller."""
+    if not isinstance(spec, dict):
+        raise ValueError("checkpoint must be an object")
+    label = str(spec.get("label") or "").strip()
+    if not label:
+        raise ValueError("checkpoint label required")
+    profile = None
+    if spec.get("profile_id"):
+        profile = get_profile(spec["profile_id"],
+                              spec.get("profile_version"), profiles_path)
+        if profile is None:
+            raise ValueError("unknown profile")
+    model = spec.get("model") or (profile or {}).get("model")
+    scores = spec.get("scores")
+    if scores is None:
+        if results is None or not model:
+            scores = {"suites": {}, "categories": {}, "composites": {}}
+        else:
+            scores = checkpoint_snapshot(results, model)
+    with _FILE_LOCK:
+        checkpoints = load_checkpoints(path)
+        cp = {
+            "id": uuid.uuid4().hex[:12], "label": label[:128],
+            "date": str(spec.get("date") or time.strftime("%Y-%m-%d")),
+            "profile_id": (profile or {}).get("id"),
+            "profile_version": (profile or {}).get("version"),
+            "model": model,
+            "manifest_summary": str(spec.get("manifest_summary")
+                                    or "")[:512],
+            "manifest_hash": (profile or {}).get("manifest_hash"),
+            "scores": scores,
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                                        time.gmtime()),
+        }
+        checkpoints.append(cp)
+        _save_json_list(path, "checkpoints", checkpoints)
+        return cp
+
+
+def compare_checkpoints(a, b):
+    """Per-suite/category/composite deltas b - a; missing stays None."""
+    def deltas(section):
+        sa = (a.get("scores") or {}).get(section) or {}
+        sb = (b.get("scores") or {}).get(section) or {}
+        out = {}
+        for key in sorted(set(sa) | set(sb)):
+            va, vb = sa.get(key), sb.get(key)
+            out[key] = {"a": va, "b": vb,
+                        "delta": (round(vb - va, 1)
+                                  if va is not None and vb is not None
+                                  else None)}
+        return out
+    return {"a": {"id": a.get("id"), "label": a.get("label"),
+                  "date": a.get("date")},
+            "b": {"id": b.get("id"), "label": b.get("label"),
+                  "date": b.get("date")},
+            "suites": deltas("suites"),
+            "categories": deltas("categories"),
+            "composites": deltas("composites")}
+
+
 # ---------- HTTP ----------
 class App:
     def __init__(self, token=None, registry_path=MODELS_PATH,
-                 settings_path=SETTINGS_PATH):
+                 settings_path=SETTINGS_PATH,
+                 profiles_path=PROFILES_PATH,
+                 checkpoints_path=CHECKPOINTS_PATH,
+                 remote_access=False):
         self.token = token or os.environ.get("DASHBOARD_TOKEN") or None
         self.registry_path = Path(registry_path)
         self.settings_path = Path(settings_path)
+        self.profiles_path = Path(profiles_path)
+        self.checkpoints_path = Path(checkpoints_path)
+        self.remote_access = remote_access
         self.monitor = SystemMonitor()
         self.queue = Queue(
             sampler=lambda: resource_sample(self.monitor))
@@ -1675,11 +2194,13 @@ class App:
             self._suites, self._suites_at = discover_suites(), time.time()
         return self._suites
 
-    def authorized(self, handler, query):
+    def authorized(self, handler, query=None):
+        # Header only: query-string tokens leak via history/logs.
+        # The browser takes the token from the URL fragment, strips
+        # it, and sends this header thereafter.
         if not self.token:
             return True
-        given = handler.headers.get("X-Dashboard-Token") or \
-            (query.get("token") or [None])[0]
+        given = handler.headers.get("X-Dashboard-Token")
         return bool(given) and hmac.compare_digest(given, self.token)
 
 
@@ -1694,6 +2215,7 @@ def make_handler(app):
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(data)
 
@@ -1707,8 +2229,6 @@ def make_handler(app):
         def do_GET(self):
             u = urlparse(self.path)
             q = parse_qs(u.query)
-            if not app.authorized(self, q):
-                return self._send(401, {"error": "unauthorized"})
             if u.path in ("/", "/index.html"):
                 return self._send(200, (DASH / "static/index.html").read_bytes(),
                                   "text/html; charset=utf-8")
@@ -1719,14 +2239,21 @@ def make_handler(app):
                     ct = "text/css" if f.suffix == ".css" else "text/javascript"
                     return self._send(200, f.read_bytes(), ct)
                 return self._send(404, {"error": "not found"})
+            if not app.authorized(self, q):
+                return self._send(401, {"error": "unauthorized"})
             if u.path == "/api/suites":
                 return self._send(200, app.suites())
             if u.path == "/api/results":
                 return self._send(200, scan_results())
+            if u.path == "/api/parser-warnings":
+                return self._send(200, scan_results_report()
+                                  ["parser_warnings"])
             if u.path == "/api/scorecard":
-                results = scan_results()
+                report = scan_results_report()
+                results = report["results"]
                 card = scorecard(results,
                                  load_model_registry(app.registry_path))
+                card["parser_warnings"] = report["parser_warnings"]
                 versions = {}
                 for pair in (q.get("versions") or [""])[0].split(","):
                     if ":" in pair:
@@ -1739,6 +2266,24 @@ def make_handler(app):
                         results, versions or None,
                         included or None)
                 return self._send(200, card)
+            if u.path == "/api/reliability":
+                return self._send(200, reliability_aggregates(
+                    scan_results()))
+            if u.path == "/api/profiles":
+                return self._send(200, {"profiles": load_profiles(
+                    app.profiles_path)})
+            if u.path == "/api/checkpoints":
+                return self._send(200, {"checkpoints": load_checkpoints(
+                    app.checkpoints_path)})
+            if u.path == "/api/checkpoints/compare":
+                cps = {c["id"]: c for c in load_checkpoints(
+                    app.checkpoints_path)}
+                a = cps.get((q.get("a") or [""])[0])
+                b = cps.get((q.get("b") or [""])[0])
+                if not a or not b:
+                    return self._send(404,
+                                      {"error": "checkpoint not found"})
+                return self._send(200, compare_checkpoints(a, b))
             if u.path == "/api/models":
                 return self._send(200, {
                     "models": load_model_registry(app.registry_path)})
@@ -1819,9 +2364,45 @@ def make_handler(app):
                 return self._send(401, {"error": "unauthorized"})
             body = self._body()
             try:
+                if u.path == "/api/profiles":
+                    return self._send(201, create_profile(
+                        body, app.profiles_path))
+                if u.path == "/api/checkpoints":
+                    return self._send(201, create_checkpoint(
+                        body, scan_results(), app.checkpoints_path,
+                        app.profiles_path))
                 if u.path == "/api/queue":
+                    if body.get("profile_id"):
+                        profile = get_profile(
+                            body["profile_id"],
+                            body.get("profile_version"),
+                            app.profiles_path)
+                        if profile is None:
+                            raise ValueError("unknown AIVA profile")
+                        body = dict(body)
+                        body.setdefault("model", profile.get("model"))
+                        if profile.get("engine") in BACKENDS:
+                            body.setdefault("backend", profile["engine"])
+                        if profile.get("harness") in HARNESS:
+                            body.setdefault("harness", profile["harness"])
+                        body["profile_version"] = profile["version"]
+                        body["profile_snapshot"] = profile
                     specs = expand_temp_specs(body, archie_optima())
+                    validated = [validate_run(sp, app.suites())
+                                 for sp in specs]
+                    warn = next((r["endpoint_warning"] for r in validated
+                                 if r.get("endpoint_warning")), None)
+                    if warn and not body.get("confirm_remote_endpoint"):
+                        raise ValueError(
+                            warn + ("; dashboard is remotely accessible"
+                                    if app.remote_access else "")
+                            + ". Resend with confirm_remote_endpoint=true "
+                              "to queue anyway.")
                     runs = app.queue.add_many(specs, app.suites())
+                    if body.get("profile_id"):
+                        mark_profile_used(body["profile_id"],
+                                          body["profile_version"],
+                                          app.profiles_path)
                     return self._send(201, runs[0] if len(runs) == 1
                                       else {"queued": runs})
                 m = re.fullmatch(r"/api/queue/([a-f0-9]+)/(move|remove)",
@@ -1869,13 +2450,15 @@ def main():
     ap.add_argument("--token", default=None,
                     help="require this token (or env DASHBOARD_TOKEN)")
     args = ap.parse_args()
-    app = App(token=args.token)
+    app = App(token=args.token,
+              remote_access=args.host not in ("127.0.0.1", "localhost"))
     if args.host not in ("127.0.0.1", "localhost") and not app.token:
         print("WARNING: binding non-localhost without --token; "
               "anyone who can reach this port can queue eval runs.",
               file=sys.stderr)
     srv = ThreadingHTTPServer((args.host, args.port), make_handler(app))
-    print(f"Eval dashboard: http://{args.host}:{args.port}/")
+    print(f"Eval dashboard: http://{args.host}:{args.port}/"
+          + ("#token=<your-token>" if app.token else ""))
     srv.serve_forever()
 
 

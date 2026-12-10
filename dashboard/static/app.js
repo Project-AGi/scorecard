@@ -1,12 +1,23 @@
 "use strict";
 const $ = id => document.getElementById(id);
-const token = new URLSearchParams(location.search).get("token") || "";
+// Token arrives in the URL fragment (#token=...), is stripped from
+// the address bar immediately, kept in sessionStorage, and sent only
+// as a header. Query-string tokens are never used or kept.
+const token = (() => {
+  const frag = new URLSearchParams(location.hash.replace(/^#/, ""));
+  const fromFrag = frag.get("token");
+  if (fromFrag) sessionStorage.setItem("dashboard-token", fromFrag);
+  if (location.hash || new URLSearchParams(location.search).has("token"))
+    history.replaceState(null, "", location.pathname);
+  return fromFrag || sessionStorage.getItem("dashboard-token") || "";
+})();
 const headers = token ? {"X-Dashboard-Token": token} : {};
 let suites = [], results = [], card = null, catalog = [], official = [];
 let sys = null, runningSince = null, lastStatus = null, optima = {};
 let selectedVersions = {}, includedSuites = null;
 let modelFilter = "current", compositeSort = null;
 let overview = null, radarHidden = new Set();
+let profiles = [], checkpoints = [];
 
 const theme = localStorage.getItem("tp-theme") || "dark";
 document.documentElement.dataset.theme = theme;
@@ -16,13 +27,14 @@ $("themeBtn").onclick = () => {
   localStorage.setItem("tp-theme", t);
   drawModelCharts(); drawSpark(); renderModels();
 };
-const VIEWS = ["queue", "custom", "official", "scorecard", "models", "system"];
+const VIEWS = ["queue", "custom", "official", "scorecard", "models", "timeline", "system"];
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
   document.querySelectorAll("nav button").forEach(x => x.classList.remove("active"));
   b.classList.add("active");
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== b.dataset.view));
   if (b.dataset.view === "scorecard") drawModelCharts();
   if (b.dataset.view === "models") { loadModels(); loadWeights(false); }
+  if (b.dataset.view === "timeline") loadTimeline();
   if (b.dataset.view === "system") refreshSystem();
 });
 
@@ -91,10 +103,27 @@ $("addBtn").onclick = async () => {
   const presetSel = $("f-temp-preset");
   const preset = presetSel.value;
   const fixedTemp = presetSel.selectedOptions[0]?.dataset.temp;
+  const endpoint = $("f-endpoint").value;
+  let confirmRemote = false;
+  try {
+    const host = new URL(endpoint).hostname.toLowerCase();
+    if (!["127.0.0.1", "localhost", "::1"].includes(host)) {
+      if (!confirm(`Endpoint host ${host} is not localhost. Eval ` +
+          `prompts/results will leave this machine. Queue anyway?`))
+        return;
+      confirmRemote = true;
+    }
+  } catch (e) { $("addMsg").textContent = "Error: invalid endpoint URL"; return; }
+  const profileSel = $("f-profile").value;
+  const [profileId, profileVersion] = profileSel
+    ? profileSel.split("@") : [null, null];
   try {
     const r = await api("/api/queue", {method: "POST", body: JSON.stringify({
+      confirm_remote_endpoint: confirmRemote,
+      profile_id: profileId,
+      profile_version: profileVersion ? Number(profileVersion) : null,
       suite: $("f-suite").value, version: $("f-version").value,
-      model: $("f-model").value, endpoint: $("f-endpoint").value,
+      model: $("f-model").value, endpoint,
       backend: $("f-backend").value, harness: $("f-harness").value,
       env_backend: $("f-env").value || null,
       temperature_preset: preset,
@@ -123,7 +152,7 @@ $("cancelBtn").onclick = () => {
       `Cancel the running eval?\n\n${runLabel(cur)}\n` +
       `Elapsed: ${elapsed}\n\n` +
       `The runner process will be terminated and this run will be ` +
-      `marked failed. Partial results may be incomplete. ` +
+      `marked cancelled. Partial results may be incomplete. ` +
       `Queued runs are not affected.`))
     return;
   control("cancel");
@@ -280,7 +309,19 @@ function resultHtml(detail) {
     ["Hard fails", s.hard_fails ?? 0], ["Elapsed", fmtDur(s.elapsed_s)],
     ["Backend", s.backend || "-"], ["Env backend", s.env_backend || "-"],
     ["Harness", s.harness || "-"], ["Temperature", s.temperature ?? "-"],
-    ["Scenario set", s.scenario_set || "-"], ["Date", s.date || "-"]];
+    ["Scenario set", s.scenario_set || "-"], ["Date", s.date || "-"],
+    ["Run id", s.run_id || "-"],
+    ["Started", s.started_at || "-"], ["Finished", s.finished_at || "-"],
+    ["Timestamp", s.timestamp_inferred ? "inferred from file mtime"
+                                        : "recorded"],
+    ["Parser", (s.parser_status || "-") +
+      (s.schema ? " · schema " + s.schema : "")],
+    ["Attribution", s.attribution
+      ? s.attribution.level + (s.attribution.inferred ? " (inferred)" : "")
+      : "-"],
+    ["AIVA profile", s.profile_id
+      ? s.profile_id + " v" + (s.profile_version ?? "?") : "-"],
+    ["Manifest hash", s.manifest_hash || "-"]];
   let html = '<div class="scroll"><table>' +
     kv.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("") +
     "</table></div>";
@@ -313,11 +354,19 @@ function resultHtml(detail) {
   else
     html += '<p class="muted">This result file has no per-scenario ' +
       'breakdown recorded.</p>';
+  if ((s.parser_warnings || []).length)
+    html += `<p class="bad">⚠ Parser warning: ` +
+      esc(s.parser_warnings.join("; ")) + "</p>";
   html += `<p class="muted">Source: ${esc(s.path)} · ` +
-    `<a href="/api/result?path=${encodeURIComponent(s.path)}` +
-    `${token ? "&token=" + encodeURIComponent(token) : ""}">JSON</a></p>`;
+    `<a href="#" onclick="openResultJson('${esc(s.path)}');return false">JSON</a></p>`;
   return html;
 }
+window.openResultJson = async path => {
+  const d = await api("/api/result?path=" + encodeURIComponent(path));
+  const blob = new Blob([JSON.stringify(d, null, 2)],
+                        {type: "application/json"});
+  window.open(URL.createObjectURL(blob), "_blank");
+};
 window.showRun = async id => {
   const d = await api("/api/run/" + id);
   const r = d.run;
@@ -330,6 +379,8 @@ window.showRun = async id => {
       ? ` · elapsed ${fmtDur(Date.now() / 1000 - r.started)}` : "") +
     (r.started && r.finished
       ? ` · took ${fmtDur(r.finished - r.started)}` : "") +
+    (r.profile_id ? ` · AIVA profile ${esc(r.profile_id)} v${r.profile_version ?? "?"}` : "") +
+    (r.actual_config ? ` · actual config captured ${esc(r.actual_config.captured_at || "")}` : "") +
     (d.estimate ? (d.estimate.seconds != null
       ? ` · est. ${fmtDur(d.estimate.seconds)} (${esc(d.estimate.basis)}, n=${d.estimate.samples})`
       : " · estimate: no history") : "") + "</p>" +
@@ -382,15 +433,30 @@ function chosenVersion(suite) {
 function cellFor(model, suite) {
   return card?.matrix?.[model]?.[suite + "/" + chosenVersion(suite)] || null;
 }
-function compositeFor(model) {
-  const scores = suiteList()
+const CAPABILITY_SUITES = new Set(["aiva_cowork_eval", "aiva_browser_eval",
+  "aiva_computeruse_eval", "aiva_memory_eval", "aiva_execution_eval"]);
+const CAPABILITY_VERSIONS = {aiva_safety_eval: "v4", aiva_tools_eval: "v4",
+  aiva_agent_eval: "v4", aiva_research_eval: "v4", aiva_chat_eval: "v2"};
+function suiteLayer(suite) {
+  return CAPABILITY_SUITES.has(suite) ||
+    CAPABILITY_VERSIONS[suite] === chosenVersion(suite)
+    ? "capability" : "screening";
+}
+function compositeFor(model, layer) {
+  const suites = suiteList()
     .filter(x => !includedSuites || includedSuites.has(x.suite))
-    .map(x => cellFor(model, x.suite)).filter(Boolean)
-    .map(c => c.score / 100);
+    .filter(x => !layer || suiteLayer(x.suite) === layer);
+  const scores = suites.map(x => cellFor(model, x.suite))
+    .filter(Boolean).map(c => c.score);
   return {score: scores.length
-            ? Math.round(1000 * scores.reduce((a, b) => a + b, 0)
+            ? Math.round(10 * scores.reduce((a, b) => a + b, 0)
                          / scores.length) / 10 : null,
-          count: scores.length};
+          count: scores.length, missing: suites.length - scores.length};
+}
+function compositesFor(model) {
+  return {screening: compositeFor(model, "screening"),
+          capability: compositeFor(model, "capability"),
+          overall: compositeFor(model)};
 }
 function registryState(model) {
   return card?.registry?.[model] ||
@@ -499,8 +565,10 @@ function renderScorecard() {
               : compositeSort === "asc" ? " ▲" : "";
   $("scoreTbl").innerHTML =
     "<tr><th>Model</th>" +
-    `<th><button onclick="sortComposite()" title="Sort by composite">` +
-    `Composite${arrow}</button><br><span class="muted">mean % (n)</span></th>` +
+    `<th>Screening<br><span class="muted">mean % (n, missing)</span></th>` +
+    `<th>AIVA capability<br><span class="muted">mean % (n, missing)</span></th>` +
+    `<th><button onclick="sortComposite()" title="Sort by overall">` +
+    `Overall${arrow}</button><br><span class="muted">overview only</span></th>` +
     suites.map(info => {
       const included = !includedSuites || includedSuites.has(info.suite);
       return `<th class="suiteHead">${esc(short(info.suite))}` +
@@ -525,16 +593,19 @@ function renderScorecard() {
         : `<button onclick="setModelOwned('${esc(m)}',true,event)">Mark Current</button>`;
       const archive = reg.owned == null
         ? ` <button onclick="setModelOwned('${esc(m)}',false,event)">Mark archived</button>` : "";
-      const comp = compositeFor(m);
+      const comps = compositesFor(m);
+      const compCell = (c, muted) => c.score == null
+        ? `<td class="missing">missing (0, ${c.missing})</td>`
+        : `<td class="${muted ? "muted" : cls(c.score)}">` +
+          `${muted ? "" : "<b>"}${c.score.toFixed(1)}${muted ? "" : "</b>"} ` +
+          `<span class="muted">(${c.count}, ${c.missing} missing)</span></td>`;
       return `<tr class="clickable" onclick="selectModel('${esc(m)}')">` +
         `<td class="modelCell"><b>${esc(m)}</b><br>${badge} ${toggle}${archive}` +
         (reg.path ? `<br><span class="muted">${esc(reg.path)}</span>` : "") +
         (reg.notes ? `<br><span class="muted">${esc(reg.notes)}</span>` : "") +
         "</td>" +
-        (comp.score == null
-          ? `<td class="missing">missing (0)</td>`
-          : `<td class="${cls(comp.score)}"><b>${comp.score.toFixed(1)}</b> ` +
-            `<span class="muted">(${comp.count})</span></td>`) +
+        compCell(comps.screening) + compCell(comps.capability) +
+        compCell(comps.overall, true) +
         suites.map(info => {
           const cell = cellFor(m, info.suite);
           if (!cell) return `<td class="missing">missing</td>`;
@@ -561,6 +632,14 @@ async function loadResults() {
     includedSuites = new Set([...includedSuites]
       .filter(s => suiteList().some(x => x.suite === s)));
   renderScorecard();
+  const pw = card.parser_warnings || [];
+  $("parserWarnings").innerHTML = pw.length
+    ? `<p class="bad">⚠ ${pw.length} result file(s) skipped or ` +
+      `flagged by the parser:</p><ul>` +
+      pw.slice(0, 20).map(w =>
+        `<li>${esc(w.path)} [${esc(w.status)}]: ${esc(w.warning)}</li>`)
+        .join("") + "</ul>"
+    : "";
   $("runsTbl").innerHTML =
     "<tr><th>Date</th><th>Model</th><th>Suite</th><th>Ver</th><th>Score</th>" +
     "<th>Core</th><th>Variant</th><th>Hard fails</th><th>Backend</th>" +
@@ -590,11 +669,16 @@ function drawModelCharts() {
   $("modelSel").value = model;
   const suites = suiteList();
   const mine = suites.map(x => cellFor(model, x.suite)).filter(Boolean);
-  const comp = compositeFor(model);
+  const comps = compositesFor(model);
+  const compTxt = (label, c) => `${label} <b>` +
+    `${c.score == null ? "-" : c.score.toFixed(1) + "%"}</b> ` +
+    `(${c.count} included, ${c.missing} missing)`;
   $("modelSummary").innerHTML =
-    `<p><span class="big">${esc(model)}</span> · composite ` +
-    `<b>${comp.score == null ? "-" : comp.score.toFixed(1) + "%"}</b> ` +
-    `over ${comp.count} included suite(s) · ${mine.length}/${suites.length} ` +
+    `<p><span class="big">${esc(model)}</span> · ` +
+    compTxt("Screening", comps.screening) + " · " +
+    compTxt("AIVA capability", comps.capability) + " · " +
+    `<span class="muted">${compTxt("Overall", comps.overall)}</span>` +
+    ` · ${mine.length}/${suites.length} ` +
     `selected-version cells present · ${suites.length - mine.length} missing · ` +
     `${mine.reduce((a, c) => a + (c.hard_fails || 0), 0)} hard fail(s)</p>`;
 
@@ -674,6 +758,23 @@ function drawModelCharts() {
       `${m === model ? 'font-weight="bold"' : ""}>■ ${esc(m)}</text>`;
   });
   $("pareto").innerHTML = svg + "</svg>";
+  const rel = (card.reliability || []).filter(r => r.model === model);
+  $("reliability").innerHTML = rel.length
+    ? '<div class="scroll"><table><tr><th>Suite</th><th>Config</th>' +
+      '<th>n</th><th>Mean</th><th>Std</th><th>Worst</th>' +
+      '<th>Hard-fail rate</th><th>Median elapsed</th></tr>' +
+      rel.map(r => `<tr><td>${esc(short(r.suite))}/${esc(r.version)}</td>` +
+        `<td class="muted">harness ${esc(r.harness || "-")} · temp ` +
+        `${r.temperature ?? "-"} · manifest ${esc(r.manifest_hash || "-")}</td>` +
+        `<td>${r.n}</td><td class="${cls(r.mean)}">${r.mean}</td>` +
+        `<td>${r.std}</td><td class="${cls(r.worst)}">${r.worst}</td>` +
+        `<td>${r.hard_fail_rate}</td>` +
+        `<td>${r.median_elapsed_s != null ? fmtDur(r.median_elapsed_s) : "-"}</td></tr>`)
+        .join("") + "</table></div>" +
+      '<p class="muted">Grouped by model+suite+version+harness+' +
+      'temperature+manifest hash; differing configurations are never ' +
+      'aggregated together.</p>'
+    : '<p class="muted">No repeated runs recorded for this model.</p>';
 }
 
 /* ---------- models tab ---------- */
@@ -753,10 +854,14 @@ function renderModels() {
         : '<span class="badge unregistered">unregistered</span>') + "</h3>" +
       (c.path ? `<p class="muted">${esc(c.path)}</p>` : "") +
       (c.notes ? `<p class="muted">${esc(c.notes)}</p>` : "") +
-      `<p>Composite <span class="big ${cls(comp.score)}">` +
-      `${comp.score == null ? "-" : comp.score.toFixed(1)}</span> ` +
-      `<span class="muted">over ${comp.count ?? 0} suite(s) · ` +
-      `${c.hard_fails} hard fail(s)</span></p>` +
+      `<p>Screening <b class="${cls(comp.screening?.score)}">` +
+      `${comp.screening?.score ?? "-"}</b> (${comp.screening?.count ?? 0} included, ` +
+      `${comp.screening?.missing ?? 0} missing) · AIVA capability ` +
+      `<b class="${cls(comp.capability?.score)}">${comp.capability?.score ?? "-"}</b> ` +
+      `(${comp.capability?.count ?? 0} included, ${comp.capability?.missing ?? 0} missing) · ` +
+      `<span class="muted">Overall ${comp.score == null ? "-" : comp.score.toFixed(1)} ` +
+      `over ${comp.count ?? 0} suite(s)</span> · ` +
+      `${c.hard_fails} hard fail(s)</p>` +
       `<p>${cats || '<span class="muted">no category scores</span>'}</p>` +
       '<div class="scroll"><table><tr><th>Suite</th><th>Score</th>' +
       `<th>Median elapsed</th></tr>${rows}</table></div>` +
@@ -974,6 +1079,132 @@ document.addEventListener("keydown", e => {
     refreshAll();
 });
 
+
+/* ---------- AIVA profiles + evolution timeline ---------- */
+function profileOptions(sel, keepNone) {
+  const prev = sel.value;
+  sel.innerHTML = (keepNone ? '<option value="">(none)</option>' : "") +
+    profiles.map(pr =>
+      `<option value="${esc(pr.id)}@${pr.version}">` +
+      `${esc(pr.name)} (${esc(pr.id)} v${pr.version}` +
+      `${pr.immutable ? ", used" : ""})</option>`).join("");
+  if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+}
+async function loadProfiles() {
+  try {
+    profiles = (await api("/api/profiles")).profiles || [];
+  } catch (e) { profiles = []; }
+  profileOptions($("f-profile"), true);
+  profileOptions($("c-profile"), true);
+  updateProfileInfo();
+}
+function updateProfileInfo() {
+  const [pid, ver] = ($("f-profile").value || "").split("@");
+  const pr = profiles.find(x => x.id === pid &&
+                                String(x.version) === ver);
+  $("profileInfo").textContent = pr
+    ? `${pr.model || "-"} · ${pr.engine || "-"} · harness ` +
+      `${pr.harness || "-"} · memory ${pr.memory || "-"} · tools ` +
+      `${pr.tools || "-"} · delegation ${pr.delegation || "-"}`
+    : "";
+  if (pr && pr.model && !$("f-model").value) $("f-model").value = pr.model;
+}
+$("f-profile").onchange = updateProfileInfo;
+async function loadTimeline() {
+  await loadProfiles();
+  try {
+    checkpoints = (await api("/api/checkpoints")).checkpoints || [];
+  } catch (e) { checkpoints = []; }
+  $("profilesTbl").innerHTML =
+    "<tr><th>Profile</th><th>Model</th><th>Engine</th><th>Harness</th>" +
+    "<th>Memory</th><th>Tools</th><th>Delegation</th><th>State</th></tr>" +
+    (profiles.map(pr =>
+      `<tr><td><b>${esc(pr.name)}</b><br><span class="muted">` +
+      `${esc(pr.id)} v${pr.version}</span></td>` +
+      `<td>${esc(pr.model || "-")}</td><td>${esc(pr.engine || "-")}</td>` +
+      `<td>${esc(pr.harness || "-")}</td><td>${esc(pr.memory || "-")}</td>` +
+      `<td>${esc(pr.tools || "-")}</td><td>${esc(pr.delegation || "-")}</td>` +
+      `<td>${pr.immutable ? "used · immutable" : "unused"}</td></tr>`)
+      .join("") ||
+     '<tr><td colspan="8" class="muted">No AIVA profiles yet.</td></tr>');
+  $("checkpointsTbl").innerHTML =
+    "<tr><th>Date</th><th>Checkpoint</th><th>Profile</th><th>Model</th>" +
+    "<th>Screening</th><th>AIVA capability</th><th>Overall</th>" +
+    "<th>Manifest</th></tr>" +
+    (checkpoints.map(cp => {
+      const comp = cp.scores?.composites || {};
+      return `<tr><td>${esc(cp.date)}</td><td><b>${esc(cp.label)}</b></td>` +
+        `<td>${cp.profile_id ? esc(cp.profile_id) + " v" +
+              cp.profile_version : "-"}</td>` +
+        `<td>${esc(cp.model || "-")}</td>` +
+        `<td>${comp.screening ?? "-"}</td>` +
+        `<td>${comp.capability ?? "-"}</td>` +
+        `<td class="muted">${comp.overall ?? "-"}</td>` +
+        `<td class="muted">${esc(cp.manifest_summary || "")}</td></tr>`;
+    }).join("") ||
+     '<tr><td colspan="8" class="muted">No checkpoints yet — ' +
+     'add the first when AIVA reaches a state worth comparing.</td></tr>');
+  for (const id of ["cmpA", "cmpB"]) {
+    const sel = $(id), prev = sel.value;
+    sel.innerHTML = checkpoints.map(cp =>
+      `<option value="${esc(cp.id)}">${esc(cp.date)} · ` +
+      `${esc(cp.label)}</option>`).join("");
+    if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+  }
+  if (checkpoints.length > 1) $("cmpB").selectedIndex = checkpoints.length - 1;
+}
+$("addProfileBtn").onclick = async () => {
+  try {
+    const pr = await api("/api/profiles", {method: "POST",
+      body: JSON.stringify({
+        id: $("p-id").value, name: $("p-name").value,
+        model: $("p-model").value || null,
+        engine: $("p-engine").value || null,
+        harness: $("p-harness").value || null,
+        memory: $("p-memory").value || null,
+        tools: $("p-tools").value || null,
+        delegation: $("p-delegation").value || null})});
+    $("profileMsg").textContent =
+      `Saved ${pr.id} v${pr.version} (new version; old versions unchanged).`;
+    await loadTimeline();
+  } catch (e) { $("profileMsg").textContent = "Error: " + e.message; }
+};
+$("addCheckpointBtn").onclick = async () => {
+  const [pid, ver] = ($("c-profile").value || "").split("@");
+  try {
+    const cp = await api("/api/checkpoints", {method: "POST",
+      body: JSON.stringify({
+        label: $("c-label").value,
+        date: $("c-date").value || null,
+        profile_id: pid || null,
+        profile_version: ver ? Number(ver) : null,
+        manifest_summary: $("c-manifest").value})});
+    $("checkpointMsg").textContent = `Checkpoint "${cp.label}" added.`;
+    await loadTimeline();
+  } catch (e) { $("checkpointMsg").textContent = "Error: " + e.message; }
+};
+$("cmpBtn").onclick = async () => {
+  try {
+    const d = await api(`/api/checkpoints/compare?a=${$("cmpA").value}` +
+                        `&b=${$("cmpB").value}`);
+    const section = (title, rows) =>
+      `<h4>${title}</h4><div class="scroll"><table>` +
+      `<tr><th></th><th>${esc(d.a.label)}</th><th>${esc(d.b.label)}</th>` +
+      "<th>Delta</th></tr>" +
+      Object.entries(rows).map(([k, v]) =>
+        `<tr><td>${esc(k)}</td><td>${v.a ?? "missing"}</td>` +
+        `<td>${v.b ?? "missing"}</td>` +
+        `<td class="${v.delta == null ? "muted"
+                        : v.delta >= 0 ? "good" : "bad"}">` +
+        `${v.delta == null ? "-" : (v.delta >= 0 ? "+" : "") + v.delta}` +
+        "</td></tr>").join("") + "</table></div>";
+    $("cmpOut").innerHTML = section("Composites", d.composites) +
+      section("Categories", d.categories) + section("Suites", d.suites);
+  } catch (e) {
+    $("cmpOut").innerHTML = `<p class="bad">${esc(e.message)}</p>`;
+  }
+};
+
 /* ---------- system monitor ---------- */
 function bar(pct) {
   const p = pct == null ? 0 : Math.max(0, Math.min(100, pct));
@@ -1056,6 +1287,7 @@ function drawSpark() {
 }
 
 loadSuites().then(refreshStatus);
+loadProfiles();
 loadOptima();
 loadCatalog();
 loadResults();

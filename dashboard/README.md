@@ -19,7 +19,9 @@ BFCL, EvalPlus, IFBench — tests-for, judge/protocol notes, status),
 Current/archived model registry, sortable composite, per-model
 radar/bars/Pareto charts + all runs), **Models** (Current-weights
 model cards with inference perf and per-category scores, capability
-polygon overlaying all listed models, Pareto comparison), **System** (GPU%/VRAM per card via nvidia-smi, CPU%, RAM,
+polygon overlaying all listed models, Pareto comparison), **Timeline**
+(versioned AIVA evaluation profiles + evolution checkpoints with
+compare-two deltas), **System** (GPU%/VRAM per card via nvidia-smi, CPU%, RAM,
 disk, detected inference engine + model/port, history sparkline). A
 system strip in the header shows the same at a glance. The header
 **Refresh** button (or `R` key) rescans results, weights, system
@@ -57,11 +59,43 @@ seeded template of discovered models if you prefer editing JSON
 (`id`, `owned` — `null` = unregistered, the seeded default —
 optional `path`/`notes`). Each eval gets one column;
 choose its version in the column header (default latest recorded) or
-reset with **Latest version for all**. The sortable Composite column is
-the mean of per-suite percentages over included suites (checkbox per
-column) that have a score, with the count shown — e.g. `90.3 (7)`.
-Missing suites are excluded from the mean. Percentages are within-suite;
-composite does not normalize difficulty across suites.
+reset with **Latest version for all**. Composites are split into
+**Screening** (Layer 1 model selection), **AIVA capability** (Layer 2:
+can AIVA do the job) and **Overall** (broad overview only, not the
+headline metric, muted in the UI). Each is the mean of per-suite
+percentages over included suites (checkbox per column) that have a
+score, with included and missing counts shown. Missing suites are
+excluded from the mean, never zero. Percentages are within-suite;
+composites do not normalize difficulty across suites. Model detail
+shows run-to-run **reliability** (mean/std/worst/hard-fail rate/median
+elapsed, n) grouped by identical configuration only
+(model+suite+version+harness+temperature+manifest hash) — differing
+configurations are never aggregated together.
+
+Latest-run selection orders by recorded `finished_at`/`started_at`
+timestamp, then `run_id`, then path — same-day repeats resolve by
+actual execution time. Historical files without timestamps fall back
+to full file mtime and are labelled *inferred*. The result parser is
+explicit: every run carries a parser status (`recognized` schema /
+manifest / timestamp fields present, `legacy` historical shape, or
+`unsupported` skipped with a warning surfaced in the Scorecard tab
+and `/api/parser-warnings`), score-vs-passed/total conflicts warn,
+out-of-range values are rejected, and zero is a valid score. Runs
+also carry an attribution label — model / harness / integrated,
+derived from the component manifest and labelled *inferred* unless
+the result states it explicitly.
+
+The **Timeline** tab holds versioned **AIVA evaluation profiles**
+(model, engine, harness, memory, tools, delegation, component
+manifest) persisted to gitignored `dashboard/profiles.json`. Saving
+an existing id creates the next version; a version used by a run is
+immutable. The queue form's profile selector fills model/backend/
+harness, and each run captures its actual configuration (plus the
+profile snapshot) at start. **Evolution checkpoints** (gitignored
+`dashboard/checkpoints.json`) snapshot recorded suite/category/
+composite scores for the profile model — the timeline starts empty,
+no fabricated milestones — and any two checkpoints compare with
+per-suite/category/composite deltas (missing stays missing).
 
 The **Models** tab lists strictly Current-marked models (tick *include
 unregistered* to preview before marking; with none marked Current it
@@ -102,8 +136,12 @@ DASHBOARD_TOKEN=$(openssl rand -hex 16) \
   python3 dashboard/server.py --host 0.0.0.0 --token "$DASHBOARD_TOKEN"
 ```
 
-Then open `http://<tailscale-name>:8765/?token=<token>` from your phone.
-The token is required for every page/API call when set. Do not expose
+Then open `http://<tailscale-name>:8765/#token=<token>` from your phone.
+The token travels in the URL fragment (never sent to the server or
+kept in history/logs): the page strips it immediately, keeps it in
+sessionStorage, and sends it only as the `X-Dashboard-Token` header.
+Query-string tokens do not authenticate. API responses carry
+`Cache-Control: no-store`. Do not expose
 this port to the public internet: anyone with the token can queue eval
 runs against your model endpoint.
 
@@ -114,7 +152,14 @@ runs against your model endpoint.
   harness / env-backend, ranged numbers) and only flags the target
   runner itself declares. No shell, no user-supplied command strings.
 - Binds `127.0.0.1` by default; non-localhost without a token prints a
-  warning.
+  warning. A non-localhost eval endpoint requires explicit
+  confirmation (`confirm_remote_endpoint`) before queueing.
+- Cancel terminates the runner's whole process group (SIGTERM, then
+  SIGKILL after a wait), so spawned subprocesses do not survive.
+  Queue state writes are atomic (tmp + rename); a run interrupted by
+  a dashboard restart is recorded `interrupted`, and a corrupt state
+  file is backed up (`state.json.corrupt-*`) with a warning instead
+  of crashing.
 - The dashboard executes eval runners with your user's permissions —
   same trust level as running them by hand.
 
@@ -141,6 +186,11 @@ runs against your model endpoint.
 | `POST /api/queue/<id>/move` | `{delta: -1|1}` reorder |
 | `POST /api/queue/<id>/remove` | remove queued run |
 | `POST /api/control` | `{action: start|pause|cancel}` |
+| `GET /api/parser-warnings` | skipped/flagged result files with reasons |
+| `GET /api/reliability` | reliability aggregates per identical configuration |
+| `GET/POST /api/profiles` | list / create next version of an AIVA profile |
+| `GET/POST /api/checkpoints` | list / add evolution checkpoint |
+| `GET /api/checkpoints/compare?a=&b=` | per-suite/category/composite deltas |
 
 ## Telepathy integration path
 
@@ -162,9 +212,10 @@ python3 dashboard/test_dashboard.py
 
 - One run at a time (by design: one GPU stack).
 - Scorecard shows latest run per model at each suite's chosen version;
-  repeats and
-  reliability aggregates live in suite summaries, not yet charted here.
-- Results parsing is tolerant but heuristic across historical
-  checks.json shapes; unrecognized shapes are skipped, never guessed.
+  reliability aggregates cover repeats of identical configurations.
+- Results parsing is tolerant across historical checks.json shapes,
+  but explicit: unrecognized shapes are skipped with a surfaced
+  warning, never guessed. Recovery rate is not observable from
+  checks.json and is reported as null, not invented.
 - Charts use recorded elapsed/VRAM where present; missing data means
   missing points, not zeros.

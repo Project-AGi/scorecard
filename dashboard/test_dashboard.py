@@ -414,7 +414,7 @@ class TestCancelConfirmation(unittest.TestCase):
         self.assertIn("runLabel(cur)", app_js)
         self.assertIn("runLabel(item)", app_js)
         self.assertIn("Elapsed:", app_js)
-        self.assertIn("marked failed", app_js)
+        self.assertIn("marked cancelled", app_js)
         self.assertIn("It will not run", app_js)
         # cancel control only fires after the confirm block
         cancel_block = app_js.split('$("cancelBtn").onclick')[1]
@@ -472,9 +472,12 @@ class TestModelRegistryScorecard(unittest.TestCase):
     def test_composite_selected_versions_include_and_missing(self):
         comp = server.composite_scores(self.results())
         # model-a: demo v10 100 + other v1 70 -> 85 over 2
-        self.assertEqual(comp["model-a"], {
-            "score": 85.0, "count": 2,
-            "suites": ["aiva_demo_eval", "aiva_other_eval"]})
+        self.assertEqual(comp["model-a"]["score"], 85.0)
+        self.assertEqual(comp["model-a"]["count"], 2)
+        self.assertEqual(comp["model-a"]["missing"], 0)
+        self.assertEqual(comp["model-a"]["screening"]["score"], 85.0)
+        self.assertIsNone(comp["model-a"]["capability"]["score"])
+        self.assertEqual(comp["model-a"]["overall"]["count"], 2)
         # model-b missing other: excluded, count says so
         self.assertEqual(comp["model-b"]["score"], 60.0)
         self.assertEqual(comp["model-b"]["count"], 1)
@@ -532,7 +535,8 @@ class TestModelRegistryScorecard(unittest.TestCase):
                      'data-model-filter="archived"',
                      'id="latestAllBtn"', 'id="bulkMark"',
                      "Mark all visible Current",
-                     "does\n  not normalize difficulty"):
+                     "do not normalize difficulty", "AIVA capability",
+                     "not the headline"):
             self.assertIn(text, html)
         for text in ("Mark Current", "Mark archived", "sortComposite",
                      "bulkMarkVisible", "showModelFilter",
@@ -812,6 +816,426 @@ class TestWeightsScan(unittest.TestCase):
                      "Accept all found as Current" if False else
                      "acceptFoundBtn", "refreshed "):
             self.assertIn(text, js)
+
+
+class TestParserOrderingReliability(unittest.TestCase):
+    def write(self, root, name, data):
+        d = root / "benchmarks/aiva/aiva_demo_eval/v1/results/model-a"
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / name
+        f.write_text(json.dumps(data))
+        return f
+
+    def test_same_day_latest_by_timestamp_then_run_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # filename order would pick zzz (older) as latest
+            self.write(root, "zzz.checks.json",
+                       {"model": "model-a", "score": 10,
+                        "finished_at": "2026-12-09T08:00:00Z",
+                        "run_id": "a-run"})
+            self.write(root, "aaa.checks.json",
+                       {"model": "model-a", "score": 90,
+                        "finished_at": "2026-12-09T20:00:00Z",
+                        "run_id": "b-run"})
+            results = server.scan_results(root)
+            self.assertEqual([r["score"] for r in results], [10, 90])
+            card = server.scorecard(results)
+            self.assertEqual(
+                card["matrix"]["model-a"]["aiva_demo_eval/v1"]["score"], 90)
+            self.assertFalse(results[-1]["timestamp_inferred"])
+
+    def test_zero_scores_stay_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            f = self.write(root, "x.checks.json",
+                           {"model": "model-a", "score": 0, "passed": 0,
+                            "total": 10, "core": {"score": 0},
+                            "variant_score": 0, "hard_fails": 0})
+            r, w = server.parse_result_with_status(f, root)
+            self.assertIsNone(w)
+            self.assertEqual(r["score"], 0)
+            self.assertEqual(r["core_score"], 0)
+            self.assertEqual(r["variant_score"], 0)
+
+    def test_unsupported_and_conflict_warnings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.write(root, "bad.checks.json",
+                       {"model": "model-a", "passed": 11, "total": 10})
+            self.write(root, "weird.checks.json", {"hello": "world"})
+            self.write(root, "conflict.checks.json",
+                       {"model": "model-a", "score": 50, "passed": 9,
+                        "total": 10, "schema": "aiva-result/1"})
+            self.write(root, "range.checks.json",
+                       {"model": "model-a", "score": 150})
+            report = server.scan_results_report(root)
+            self.assertEqual(len(report["results"]), 1)
+            self.assertEqual(report["results"][0]["parser_status"],
+                             "recognized")
+            warnings = " ".join(w["warning"]
+                                for w in report["parser_warnings"])
+            self.assertIn("exceeds total", warnings)
+            self.assertIn("no score", warnings)
+            self.assertIn("disagrees with passed/total", warnings)
+            self.assertIn("outside 0-100", warnings)
+            statuses = {w["status"] for w in report["parser_warnings"]}
+            self.assertIn("unsupported", statuses)
+
+    def test_legacy_status_and_inferred_timestamp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            f = self.write(root, "x.checks.json",
+                           {"model": "model-a", "passed": 1, "total": 2})
+            r, _ = server.parse_result_with_status(f, root)
+            self.assertEqual(r["parser_status"], "legacy")
+            self.assertTrue(r["timestamp_inferred"])
+
+    def test_composite_split_screening_capability(self):
+        def r(suite, version, score):
+            return {"model": "m", "suite": suite, "version": version,
+                    "score": score, "core_score": None,
+                    "variant_score": None, "hard_fails": 0,
+                    "elapsed_s": 1, "date": "2026-12-09"}
+        comp = server.composite_scores([
+            r("aiva_archie_eval", "v3", 100),
+            r("aiva_memory_eval", "v1", 0),
+            r("aiva_browser_eval", "v1", 50)])["m"]
+        self.assertEqual(comp["screening"]["score"], 100.0)
+        self.assertEqual(comp["capability"]["score"], 25.0)
+        self.assertEqual(comp["capability"]["count"], 2)
+        self.assertEqual(comp["capability"]["missing"], 0)
+        self.assertEqual(comp["overall"]["score"], 50.0)
+
+    def test_reliability_never_mixes_configs(self):
+        def r(score, temp, manifest, hard=0, elapsed=10):
+            return {"model": "m", "suite": "aiva_demo_eval",
+                    "version": "v1", "score": score, "harness": "full",
+                    "temperature": temp, "manifest_hash": manifest,
+                    "hard_fails": hard, "elapsed_s": elapsed}
+        rel = server.reliability_aggregates([
+            r(80, 0.0, "h1"), r(100, 0.0, "h1", hard=1, elapsed=20),
+            r(0, 0.7, "h1"), r(50, 0.0, "h2")])
+        self.assertEqual(len(rel), 3)
+        main = next(x for x in rel if x["n"] == 2)
+        self.assertEqual(main["mean"], 90.0)
+        self.assertAlmostEqual(main["std"], 14.14, places=2)
+        self.assertEqual(main["worst"], 80.0)
+        self.assertEqual(main["hard_fail_rate"], 0.5)
+        self.assertEqual(main["median_elapsed_s"], 15)
+
+    def test_attribution_labels(self):
+        self.assertEqual(
+            server.attribution_for({}, {})["level"], "model")
+        self.assertTrue(server.attribution_for({}, {})["inferred"])
+        self.assertEqual(server.attribution_for(
+            {}, {"tools": {"state": "real"}})["level"], "harness")
+        self.assertEqual(server.attribution_for(
+            {}, {"tools": {"state": "real"}}, "full")["level"],
+            "integrated")
+        explicit = server.attribution_for(
+            {"attribution": "harness"}, {})
+        self.assertFalse(explicit["inferred"])
+
+
+class TestQueueSafeguards(unittest.TestCase):
+    def test_corrupt_state_backed_up_and_recovers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "state.json"
+            state.write_text("{not json")
+            q = server.Queue(state_path=state)
+            self.assertEqual(q.runs, [])
+            self.assertIn("corrupt", q.load_warning)
+            self.assertTrue(list(Path(tmp).glob("state.json.corrupt-*")))
+
+    def test_restart_records_interrupted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "state.json"
+            state.write_text(json.dumps({
+                "paused": True,
+                "runs": [{"id": "q1", "status": "queued"}],
+                "current": {"id": "r1", "status": "running",
+                            "started": 1},
+                "history": []}))
+            q = server.Queue(state_path=state)
+            self.assertEqual([r["id"] for r in q.runs], ["q1"])
+            self.assertEqual(q.history[-1]["status"], "interrupted")
+            self.assertIn("interrupted", q.load_warning)
+            # persisted, not just in memory
+            saved = json.loads(state.read_text())
+            self.assertEqual(saved["history"][-1]["status"],
+                             "interrupted")
+
+    def test_atomic_save_no_tmp_left(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "state.json"
+            q = server.Queue(state_path=state)
+            q._save()
+            self.assertTrue(state.is_file())
+            self.assertFalse((Path(tmp) / "state.json.tmp").exists())
+            json.loads(state.read_text())
+
+    def test_cancel_kills_child_process_group(self):
+        import os, time as _time
+        with tempfile.TemporaryDirectory() as tmp:
+            root = fixture_root(tmp)
+            v = root / "benchmarks/aiva/aiva_demo_eval/v1"
+            pid_file = Path(tmp) / "child.pid"
+            (v / "demo_eval.py").write_text(
+                "import subprocess, sys, time\n"
+                "c = subprocess.Popen([sys.executable, '-c',"
+                " 'import time; time.sleep(60)'])\n"
+                f"open({str(pid_file)!r}, 'w').write(str(c.pid))\n"
+                "time.sleep(60)\n")
+            suites = server.discover_suites(root)
+            q = server.Queue(state_path=Path(tmp) / "state.json",
+                             root=root, cancel_wait=1.0)
+            q.add({"suite": "aiva_demo_eval", "version": "v1",
+                   "model": "model-a",
+                   "endpoint": "http://127.0.0.1:8081/v1"}, suites)
+            deadline = _time.time() + 10
+            while not pid_file.is_file() and _time.time() < deadline:
+                _time.sleep(0.1)
+            self.assertTrue(pid_file.is_file())
+            child_pid = int(pid_file.read_text())
+            self.assertTrue(q.control("cancel"))
+            deadline = _time.time() + 10
+            alive = True
+            while _time.time() < deadline:
+                try:
+                    os.kill(child_pid, 0)
+                    # zombie counts as dead
+                    stat = Path(f"/proc/{child_pid}/stat").read_text()
+                    if stat.rsplit(")", 1)[1].split()[0] == "Z":
+                        alive = False
+                        break
+                    _time.sleep(0.1)
+                except (ProcessLookupError, FileNotFoundError):
+                    alive = False
+                    break
+            self.assertFalse(alive, "grandchild survived cancel")
+            deadline = _time.time() + 10
+            while not q.history and _time.time() < deadline:
+                _time.sleep(0.1)
+            self.assertEqual(q.history[-1]["status"], "cancelled")
+
+    def test_concurrent_queue_adds_no_loss(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = fixture_root(tmp)
+            suites = server.discover_suites(root)
+            q = server.Queue(state_path=Path(tmp) / "state.json",
+                             root=root)
+            q.paused = True
+            def add(i):
+                q.add({"suite": "aiva_demo_eval", "version": "v1",
+                       "model": f"model-{i}",
+                       "endpoint": "http://127.0.0.1:8081/v1"}, suites)
+            threads = [threading.Thread(target=add, args=(i,))
+                       for i in range(20)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(len(q.runs), 20)
+            saved = json.loads((Path(tmp) / "state.json").read_text())
+            self.assertEqual(len(saved["runs"]), 20)
+
+
+class TestProfilesTimelineToken(unittest.TestCase):
+    def test_profile_versions_immutable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "profiles.json"
+            p1 = server.create_profile(
+                {"id": "aiva-main", "model": "m1",
+                 "engine": "rustingstrata", "harness": "full",
+                 "memory": "WMC + EMC", "tools": "actual",
+                 "delegation": "real"}, path)
+            self.assertEqual(p1["version"], 1)
+            server.mark_profile_used("aiva-main", 1, path)
+            p2 = server.create_profile(
+                {"id": "aiva-main", "model": "m2"}, path)
+            self.assertEqual(p2["version"], 2)
+            self.assertEqual(
+                server.get_profile("aiva-main", 1, path)["model"], "m1")
+            self.assertTrue(
+                server.get_profile("aiva-main", 1, path)["immutable"])
+            with self.assertRaises(ValueError):
+                server.create_profile(
+                    {"id": "aiva-main", "version": 1}, path)
+
+    def test_checkpoint_compare_deltas_missing_not_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cpath = Path(tmp) / "checkpoints.json"
+            ppath = Path(tmp) / "profiles.json"
+            a = server.create_checkpoint(
+                {"label": "AIVA v0", "scores": {
+                    "suites": {"aiva_memory_eval": 40},
+                    "categories": {"Memory": 40},
+                    "composites": {"capability": 40}}},
+                path=cpath, profiles_path=ppath)
+            b = server.create_checkpoint(
+                {"label": "AIVA v1", "scores": {
+                    "suites": {"aiva_memory_eval": 70,
+                               "aiva_browser_eval": 90},
+                    "categories": {"Memory": 70},
+                    "composites": {"capability": 80}}},
+                path=cpath, profiles_path=ppath)
+            diff = server.compare_checkpoints(a, b)
+            self.assertEqual(
+                diff["suites"]["aiva_memory_eval"]["delta"], 30)
+            self.assertIsNone(
+                diff["suites"]["aiva_browser_eval"]["delta"])
+            self.assertEqual(diff["composites"]["capability"]["delta"],
+                             40)
+
+    def test_token_header_only_and_no_store(self):
+        from http.server import ThreadingHTTPServer
+        with tempfile.TemporaryDirectory() as tmp:
+            app = server.App(token="secret",
+                             registry_path=Path(tmp) / "models.json",
+                             profiles_path=Path(tmp) / "profiles.json",
+                             checkpoints_path=Path(tmp) / "cp.json")
+            app.queue = server.Queue(
+                state_path=Path(tmp) / "state.json")
+            srv = ThreadingHTTPServer(("127.0.0.1", 0),
+                                      server.make_handler(app))
+            port = srv.server_address[1]
+            threading.Thread(target=srv.serve_forever,
+                             daemon=True).start()
+            try:
+                # query token no longer authenticates API
+                with self.assertRaises(urllib.error.HTTPError) as cm:
+                    urllib.request.urlopen(
+                        f"http://127.0.0.1:{port}/api/status?token=secret")
+                self.assertEqual(cm.exception.code, 401)
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/status",
+                    headers={"X-Dashboard-Token": "secret"})
+                resp = urllib.request.urlopen(req)
+                self.assertEqual(resp.headers.get("Cache-Control"),
+                                 "no-store")
+                # shell loads so fragment token can be read + stripped
+                html = urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/").read().decode()
+                self.assertIn("Eval Dashboard", html)
+                # profile + checkpoint APIs round-trip
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/profiles",
+                    data=json.dumps({"id": "aiva-main",
+                                     "model": "m1"}).encode(),
+                    headers={"Content-Type": "application/json",
+                             "X-Dashboard-Token": "secret"},
+                    method="POST")
+                prof = json.loads(urllib.request.urlopen(req).read())
+                self.assertEqual(prof["version"], 1)
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/checkpoints",
+                    data=json.dumps({"label": "AIVA v0",
+                                     "profile_id": "aiva-main"}).encode(),
+                    headers={"Content-Type": "application/json",
+                             "X-Dashboard-Token": "secret"},
+                    method="POST")
+                cp = json.loads(urllib.request.urlopen(req).read())
+                self.assertEqual(cp["profile_version"], 1)
+            finally:
+                srv.shutdown()
+        js = (Path(__file__).resolve().parent
+              / "static/app.js").read_text()
+        self.assertIn("location.hash", js)
+        self.assertIn("history.replaceState", js)
+        self.assertIn("sessionStorage", js)
+        self.assertNotIn('"&token="', js)
+        self.assertNotIn("Grace", js)
+
+    def test_remote_endpoint_requires_confirmation(self):
+        from http.server import ThreadingHTTPServer
+        with tempfile.TemporaryDirectory() as tmp:
+            root = fixture_root(tmp)
+            app = server.App(registry_path=Path(tmp) / "models.json",
+                             profiles_path=Path(tmp) / "profiles.json",
+                             checkpoints_path=Path(tmp) / "cp.json",
+                             remote_access=True)
+            app.queue = server.Queue(
+                state_path=Path(tmp) / "state.json", root=root)
+            app._suites = server.discover_suites(root)
+            app._suites_at = 1e18
+            srv = ThreadingHTTPServer(("127.0.0.1", 0),
+                                      server.make_handler(app))
+            port = srv.server_address[1]
+            threading.Thread(target=srv.serve_forever,
+                             daemon=True).start()
+            body = {"suite": "aiva_demo_eval", "version": "v1",
+                    "model": "model-a",
+                    "endpoint": "http://192.168.1.50:8081/v1"}
+            try:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/queue",
+                    data=json.dumps(body).encode(),
+                    headers={"Content-Type": "application/json"},
+                    method="POST")
+                with self.assertRaises(urllib.error.HTTPError) as cm:
+                    urllib.request.urlopen(req)
+                self.assertEqual(cm.exception.code, 400)
+                self.assertIn("not localhost",
+                              cm.exception.read().decode())
+                body["confirm_remote_endpoint"] = True
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/queue",
+                    data=json.dumps(body).encode(),
+                    headers={"Content-Type": "application/json"},
+                    method="POST")
+                run = json.loads(urllib.request.urlopen(req).read())
+                self.assertIn("not localhost", run["endpoint_warning"])
+            finally:
+                srv.shutdown()
+
+
+class TestBrowserUi(unittest.TestCase):
+    def test_dashboard_renders_in_headless_chromium(self):
+        """Real browser smoke: screenshot must render non-blank.
+        Skips gracefully where no chromium is available."""
+        import glob, os, shutil, subprocess
+        candidates = [os.environ.get("CHROME_BIN"),
+                      shutil.which("chromium"),
+                      shutil.which("chromium-browser"),
+                      shutil.which("google-chrome")]
+        candidates += sorted(glob.glob(str(
+            Path.home() / ".cache/ms-playwright/*/chrome-headless-shell"
+            "-linux64/chrome-headless-shell")))
+        candidates += sorted(glob.glob(str(
+            Path.home() / ".cache/ms-playwright/*/chrome-linux/chrome")))
+        chrome = next((c for c in candidates if c and Path(c).exists()),
+                      None)
+        if not chrome:
+            self.skipTest("no headless chromium in this environment")
+        from http.server import ThreadingHTTPServer
+        with tempfile.TemporaryDirectory() as tmp:
+            app = server.App(registry_path=Path(tmp) / "models.json",
+                             profiles_path=Path(tmp) / "profiles.json",
+                             checkpoints_path=Path(tmp) / "cp.json")
+            app.queue = server.Queue(
+                state_path=Path(tmp) / "state.json")
+            srv = ThreadingHTTPServer(("127.0.0.1", 0),
+                                      server.make_handler(app))
+            port = srv.server_address[1]
+            threading.Thread(target=srv.serve_forever,
+                             daemon=True).start()
+            shot = Path(tmp) / "shot.png"
+            try:
+                subprocess.run(
+                    [chrome, "--no-sandbox", "--disable-gpu",
+                     "--window-size=1280,900",
+                     "--virtual-time-budget=6000",
+                     f"--screenshot={shot}",
+                     f"http://127.0.0.1:{port}/#token=unused"],
+                    capture_output=True, timeout=60)
+            finally:
+                srv.shutdown()
+            self.assertTrue(shot.is_file())
+            data = shot.read_bytes()
+            self.assertTrue(data.startswith(b"\x89PNG"))
+            self.assertGreater(len(data), 10000,
+                               "screenshot looks blank")
 
 
 if __name__ == "__main__":
