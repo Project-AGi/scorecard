@@ -1979,7 +1979,7 @@ def _version_key(version):
     return (int(m.group(1)) if m else -1, len(parts), str(version))
 
 
-def composite_scores(results, versions=None, included=None):
+def composite_scores(results, versions=None, included=None, matrix=None):
     """Mean per-suite percentages, split by layer, per model.
 
     Returns per model: legacy overall fields (score/count/suites)
@@ -1988,11 +1988,15 @@ def composite_scores(results, versions=None, included=None):
     selection; capability = Layer 2 AIVA capability suites. Overall
     mixes both and must not be read as the headline metric.
     Missing suite scores are excluded from means, never zero.
+
+    Scores come from the same aggregated matrix cells the scorecard
+    displays (Archie recorded final, WebGame/Repair scenario sums),
+    never from whichever single run happens to sort last.
     """
-    latest = {}
+    if matrix is None:
+        matrix = _aggregated_matrix(results)[2]
     suite_versions = {}
     for r in results:
-        latest[(r["model"], r["suite"], r["version"])] = r
         suite_versions.setdefault(r["suite"], set()).add(r["version"])
     selected = {}
     for suite, vers in suite_versions.items():
@@ -2004,13 +2008,14 @@ def composite_scores(results, versions=None, included=None):
     include = {s for s in include if _composite_ok(s, selected[s])}
     layers = {suite: _layer(suite, selected[suite]) for suite in include}
     out = {}
-    for model in sorted({k[0] for k in latest}):
+    for model in sorted({r["model"] for r in results}):
         def summarize(suites):
             scores = []
             for suite in sorted(suites):
-                r = latest.get((model, suite, selected.get(suite)))
-                if r is not None and r.get("score") is not None:
-                    scores.append(r["score"])
+                cell = matrix.get(model, {}).get(
+                    f"{suite}/{selected.get(suite)}")
+                if cell is not None and cell.get("score") is not None:
+                    scores.append(cell["score"])
             return {
                 "score": round(sum(scores) / len(scores), 1)
                          if scores else None,
@@ -2169,12 +2174,14 @@ def _cell_from_run(r):
             "composite": _composite_ok(r.get("suite"), r.get("version"))}
 
 
-def scorecard(results, registry=None):
-    """Latest run per (model, suite, version); matrix + missing cells.
+def _aggregated_matrix(results, registry=None):
+    """Aggregated display cells per (model, suite, version).
 
-    Also returns one entry per suite with its recorded versions and
-    default (latest recorded) version, plus registry state for every
-    discovered or registered model. Legacy cells/matrix shape kept.
+    Single aggregation path shared by scorecard() and
+    composite_scores(): Archie v3 uses the recorded optimum final,
+    WebGame/Repair sum the latest run per scenario/source, and
+    cross-repair rows are preferred over self-repair rows.
+    Returns (models, cells, matrix).
     """
     registry = registry or {}
     groups = {}
@@ -2245,6 +2252,18 @@ def scorecard(results, registry=None):
                                          if r.get("elapsed_s")) or None,
                         "aggregate": f"{len(runs)} scenarios"})
             matrix[m][f"{suite}/{version}"] = cell
+    return models, cells, matrix
+
+
+def scorecard(results, registry=None):
+    """Latest run per (model, suite, version); matrix + missing cells.
+
+    Also returns one entry per suite with its recorded versions and
+    default (latest recorded) version, plus registry state for every
+    discovered or registered model. Legacy cells/matrix shape kept.
+    """
+    registry = registry or {}
+    models, cells, matrix = _aggregated_matrix(results, registry)
     suites = []
     for suite in sorted({c[0] for c in cells}):
         vers = sorted({c[1] for c in cells if c[0] == suite},
@@ -2267,7 +2286,7 @@ def scorecard(results, registry=None):
     return {"models": models,
             "cells": [f"{s}/{v}" for s, v in cells],
             "suites": suites, "registry": reg,
-            "composite": composite_scores(results),
+            "composite": composite_scores(results, matrix=matrix),
             "reliability": reliability_aggregates(results),
             "matrix": matrix}
 
@@ -2394,7 +2413,8 @@ def models_overview(results, registry=None, versions=None, included=None,
             else info["default_version"]
     include = [s for s in chosen
                if included is None or s in set(included)]
-    composite = composite_scores(results, chosen, include)
+    composite = composite_scores(results, chosen, include,
+                                 matrix=card["matrix"])
     owned = [m for m in card["models"]
              if card["registry"][m]["registered"]
              and card["registry"][m]["owned"]]
@@ -3222,7 +3242,7 @@ def make_handler(app):
                 if versions or included:
                     card["composite"] = composite_scores(
                         results, versions or None,
-                        included or None)
+                        included or None, matrix=card["matrix"])
                 return self._send(200, card)
             if u.path == "/api/reliability":
                 return self._send(200, reliability_aggregates(
