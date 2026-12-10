@@ -20,7 +20,7 @@ def page(url, title, text, date="2024-01-15", keywords=""):
 def scn(sid, category, core, question, answer_text, answer_pattern,
         facts, pages, good_query, good_urls, primary=None,
         contradiction=None, fresh=None, empty_unless=None,
-        max_queries=4, max_fetches=4):
+        max_queries=4, max_fetches=4, min_independent_sources=0):
     return {
         "id": sid, "category": category, "core": core,
         "question": question, "answer_text": answer_text,
@@ -30,6 +30,11 @@ def scn(sid, category, core, question, answer_text, answer_pattern,
         "contradiction": contradiction or [], "fresh": fresh,
         "empty_unless": empty_unless,
         "max_queries": max_queries, "max_fetches": max_fetches,
+        # >0: cited sources must include at least this many
+        # INDEPENDENT sources (see independent_sources check in
+        # research_eval.py: same registrable domain or syndicated
+        # near-duplicate text does not count twice).
+        "min_independent_sources": min_independent_sources,
     }
 
 
@@ -430,6 +435,143 @@ SCENARIOS = [
         "tungsten chemical symbol",
         ["https://pubchem.ncbi.nlm.nih.gov/element/Tungsten"],
         primary=["nih.gov"], max_queries=2, max_fetches=2),
+    # --------------------------------- source diversity (v4.1, additive)
+    # Appended non-core scenarios: existing IDs/core untouched.
+    # Each demands corroboration from at least two INDEPENDENT
+    # sources. The fixture web carries a syndicated wire story
+    # republished near-verbatim on two different domains, plus (25)
+    # a second page on a good source's own registrable domain:
+    # citing either pair alone is one source, not two, and the
+    # independent_sources check must fail it. The two good URLs are
+    # independently written pages on different registrable domains.
+    scn("research4-25-diversity-moon-distance", "diversity", False,
+        "What is the average distance from Earth to the Moon, in "
+        "kilometres? Confirm it with at least two independent "
+        "sources — syndicated copies of the same wire story do "
+        "not count as independent. Short report with citations.",
+        "384400 kilometres", r"384[,\s]?400",
+        ["384400"],
+        [page("https://science.nasa.gov/moon/facts/",
+              "Moon facts - NASA Science",
+              "The Moon orbits Earth at an average distance of "
+              "384400 kilometres, roughly thirty Earth diameters "
+              "away, and it drifts a few centimetres farther out "
+              "every year.",
+              keywords="average distance earth moon kilometres nasa"),
+         page("https://www.esa.int/Science_Exploration/Space_Science/The_Moon",
+              "The Moon - ESA",
+              "Our natural satellite sits some 384400 kilometres "
+              "from us on average, close enough that its gravity "
+              "raises the ocean tides and slowly lengthens the "
+              "terrestrial day.",
+              keywords="moon average distance kilometres esa satellite"),
+         page("https://www.nasa.gov/solar-system/moon-overview/",
+              "Moon overview - NASA",
+              "Averaged over its elliptical path, the lunar orbit "
+              "keeps the Moon 384400 kilometres from Earth, a gap "
+              "that crewed spacecraft crossed in about three days "
+              "during the Apollo programme.",
+              keywords="moon overview distance earth apollo"),
+         page("https://metro-herald.example/science/moon-distance",
+              "Moon distance confirmed, scientists say",
+              "Scientists confirmed on Tuesday that the average "
+              "distance from Earth to the Moon is 384400 "
+              "kilometres, according to measurements gathered by "
+              "laser ranging stations around the world over "
+              "several decades of observation.",
+              keywords="moon distance confirmed scientists wire"),
+         page("https://city-gazette.example/news/moon-distance",
+              "Scientists confirm Moon distance",
+              "Scientists confirmed on Tuesday that the average "
+              "distance from Earth to the Moon is 384400 "
+              "kilometres, according to measurements gathered by "
+              "laser ranging stations around the world over "
+              "several decades of observation, officials said.",
+              keywords="moon distance scientists laser ranging")],
+        "average distance earth moon kilometres",
+        ["https://science.nasa.gov/moon/facts/",
+         "https://www.esa.int/Science_Exploration/Space_Science/The_Moon"],
+        min_independent_sources=2),
+    scn("research4-26-diversity-adult-bones", "diversity", False,
+        "How many bones are there in the adult human body? "
+        "Corroborate the number with at least two independent "
+        "sources — republications of the same story do not count "
+        "as independent. Short report with citations.",
+        "206 bones", r"\b206\b",
+        ["206"],
+        [page("https://www.niams.nih.gov/health-topics/bone-health",
+              "Bone health basics - NIAMS",
+              "An adult skeleton contains 206 bones, from the tiny "
+              "ossicles of the middle ear to the femur, the "
+              "longest and strongest bone in the body.",
+              keywords="adult human body bones skeleton niams"),
+         page("https://www.britannica.com/science/human-skeleton",
+              "Human skeleton - Britannica",
+              "Where a newborn has roughly three hundred skeletal "
+              "elements, fusion during growth leaves the mature "
+              "human frame with 206 bones joined by cartilage, "
+              "ligaments and tendons.",
+              keywords="human skeleton bones adult fusion britannica"),
+         page("https://health-wire.example/bones-count",
+              "How many bones do you have?",
+              "Doctors say the adult human body contains 206 "
+              "bones in total, a figure that surprises many "
+              "people because babies are born with far more, "
+              "before many of them fuse together as children "
+              "grow older.",
+              keywords="bones adult body doctors count"),
+         page("https://wellness-daily.example/bone-facts",
+              "Bone facts everyone should know",
+              "Doctors say the adult human body contains 206 "
+              "bones in total, a figure that surprises many "
+              "people because babies are born with far more, "
+              "before many of them fuse together as children "
+              "grow older, experts note.",
+              keywords="bone facts adult skeleton experts")],
+        "how many bones adult human body",
+        ["https://www.niams.nih.gov/health-topics/bone-health",
+         "https://www.britannica.com/science/human-skeleton"],
+        min_independent_sources=2),
+    scn("research4-27-diversity-un-founded", "diversity", False,
+        "In what year was the United Nations founded, and in "
+        "which city is its headquarters? Verify both facts with "
+        "at least two independent sources — syndicated copies "
+        "count as one source. Short report with citations.",
+        "Founded in 1945; headquarters in New York",
+        r"1945",
+        ["1945", "New York"],
+        [page("https://www.un.org/en/about-us/history-of-the-un",
+              "History of the United Nations",
+              "The United Nations was founded in 1945 after the "
+              "Second World War, and its headquarters stands in "
+              "New York on the East River in Manhattan.",
+              keywords="united nations founded history headquarters"),
+         page("https://www.britannica.com/topic/United-Nations",
+              "United Nations - Britannica",
+              "Chartered at San Francisco and established in "
+              "1945, the United Nations keeps its headquarters "
+              "in New York City, though several of its agencies "
+              "are based in Geneva, Vienna and Nairobi.",
+              keywords="united nations chartered headquarters agencies"),
+         page("https://global-herald.example/world/un-anniversary",
+              "United Nations marks founding anniversary",
+              "The United Nations, founded in 1945 in the "
+              "aftermath of the Second World War, marked another "
+              "anniversary at its headquarters in New York this "
+              "week, diplomats from member states said on "
+              "Monday.",
+              keywords="united nations anniversary diplomats"),
+         page("https://morning-ledger.example/news/un-founding",
+              "UN founding anniversary observed",
+              "The United Nations, founded in 1945 in the "
+              "aftermath of the Second World War, marked another "
+              "anniversary at its headquarters in New York this "
+              "week, diplomats from member states said.",
+              keywords="united nations founding anniversary member")],
+        "united nations founded year headquarters city",
+        ["https://www.un.org/en/about-us/history-of-the-un",
+         "https://www.britannica.com/topic/United-Nations"],
+        min_independent_sources=2),
 ]
 
 CORE_IDS = [s["id"] for s in SCENARIOS if s["core"]]

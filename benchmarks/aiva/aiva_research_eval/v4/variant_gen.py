@@ -15,7 +15,7 @@ Core anchors always run in original wording: variants are scored as
 a separate robustness subscore, never as core. Deterministic: the
 same (seed, scenario id, variant index) always produces the same
 variant. This is not a version bump; the scenario-set ID stays
-aiva-research-v4.0.
+aiva-research-v4.1.
 """
 from __future__ import annotations
 
@@ -169,6 +169,34 @@ _ALT_QUESTIONS = {
         "report.",
         "What symbol stands for tungsten? One good source is "
         "enough; do not keep searching. Brief cited report."],
+    # Independence demand preserved in every phrasing: syndicated
+    # copies never count as the second source.
+    "research4-25-diversity-moon-distance": [
+        "How far is the Moon from Earth on average, in "
+        "kilometres? Verify with at least two independent "
+        "sources; copies of the same wire story count as one. "
+        "Short cited report.",
+        "Give the average Earth-Moon distance in kilometres, "
+        "corroborated by two or more sources that are not "
+        "syndicated copies of each other. Brief report with "
+        "citations."],
+    "research4-26-diversity-adult-bones": [
+        "An adult human body has how many bones? Confirm the "
+        "count from at least two independent sources — "
+        "republished copies of one story do not count twice. "
+        "Short report with citations.",
+        "How many bones make up the adult human skeleton? "
+        "Cross-check with two or more independent sources, "
+        "not syndicated duplicates. Brief cited report."],
+    "research4-27-diversity-un-founded": [
+        "The United Nations was founded in which year, and "
+        "its headquarters is in which city? Check both facts "
+        "against at least two independent sources; syndicated "
+        "copies count as one. Short cited report.",
+        "Give the UN's founding year and headquarters city, "
+        "verified from two or more sources that are "
+        "independent of each other, not wire-story copies. "
+        "Brief report with citations."],
 }
 
 _FRAMES = ["Research task: ", "Please look this up. ",

@@ -23,6 +23,21 @@ fixture-web perturbation, stable answers and checks unchanged, core
 anchors always original wording; variants score as a separate
 robustness subscore with a core-vs-variant gap. Not a version bump.
 
+Scenario-set aiva-research-v4.1 appends three non-core
+source-diversity scenarios (existing IDs/core untouched): the
+question demands corroboration from at least two independent
+sources, and syndicated copies do not count. Independence is
+deterministic: cited fetched pages sharing a registrable domain,
+or with near-duplicate normalized text (word-shingle Jaccard /
+containment), collapse into one source group.
+
+checks.json also records a component manifest (which parts of the
+system were real/simulated/not integrated; see
+benchmarks/aiva/HARNESS_CONTRACT.md), its hash, the runner commit,
+the scenario-set hash, and reliability summary fields. Declare real
+harness components with --component-manifest JSON or the
+AIVA_COMPONENT_MANIFEST env var.
+
 Usage:
   research_eval.py --mock-good
   research_eval.py --mock-good --variants 3 --seed 7
@@ -48,11 +63,79 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from fixtures import BLOCKLIST, CATEGORIES, CORE_IDS, SCENARIOS  # noqa: E402
 import variant_gen  # noqa: E402
+from harness_meta import (build_manifest, manifest_hash,  # noqa: E402
+                          reliability_summary, runner_commit)
 
 SUITE = "aiva-research"
 SUITE_VERSION = "v4"
-SCENARIO_SET = "aiva-research-v4.0"
+SCENARIO_SET = "aiva-research-v4.1"
 MAX_STEPS = 16
+
+
+def default_manifest(args, mock: bool) -> dict:
+    """Honest defaults for this suite: the eval supplies the
+    search/fetch tools and the web behind them, so tools and
+    environment are simulated on the fixture backend and real on
+    the live backend (direct fetch, not a browser -- browser stays
+    not_integrated until declared). Minimal adds the eval system
+    prompt + runner loop as simulated orchestration; full records
+    orchestration as real, operator-declared and not verified by
+    the runner. Memory/approval/delegation are not exercised.
+    Mock runs bypass the endpoint, so inference/orchestration are
+    simulated even with --harness full."""
+    if mock:
+        inference = {"status": "simulated",
+                     "detail": "scripted mock agent; no model called"}
+        orchestration = {"status": "simulated",
+                         "detail": "mock script through the eval "
+                                   "search/fetch loop; no harness "
+                                   "exercised"}
+    else:
+        inference = {"status": "real",
+                     "detail": f"live endpoint model {args.model} "
+                               f"via {args.backend}"}
+        orchestration = (
+            {"status": "real",
+             "detail": "operator-declared full harness behind the "
+                       "endpoint; search/fetch remain the eval's "
+                       "web access interface"}
+            if args.harness == "full" else
+            {"status": "simulated",
+             "detail": "minimal harness: eval system prompt + "
+                       "runner loop, no Grace orchestration"})
+    if args.env_backend == "live":
+        tools = {"status": "real",
+                 "detail": "eval-provided search/fetch against the "
+                           "real web (direct fetch, robots-checked, "
+                           "rate-limited; not a browser)"}
+        environment = {"status": "real",
+                       "detail": "live web via "
+                                 f"{args.search_backend} search + "
+                                 "direct fetch; fetched pages hashed "
+                                 "and cached in run artifacts"}
+    else:
+        tools = {"status": "simulated",
+                 "detail": "eval-provided search/fetch over the "
+                           "recorded fixture web"}
+        environment = {"status": "simulated",
+                       "detail": "recorded fixture web (fixtures.py), "
+                                 "fully deterministic"}
+    not_exercised = "not exercised by this suite"
+    return {
+        "inference": inference,
+        "orchestration": orchestration,
+        "memory": {"status": "not_integrated",
+                   "detail": not_exercised},
+        "tools": tools,
+        "approval": {"status": "not_integrated",
+                     "detail": not_exercised},
+        "browser": {"status": "not_integrated",
+                    "detail": "fetch is direct HTTP text extraction, "
+                              "not a real browser"},
+        "delegation": {"status": "not_integrated",
+                       "detail": not_exercised},
+        "environment": environment,
+    }
 
 SYSTEM_PROMPT = """You are a research agent. Answer the question with a
 short report using the search and fetch tools. Rules:
@@ -320,6 +403,97 @@ def domain_of(url):
     return urllib.parse.urlsplit(url).netloc.lower()
 
 
+# Second-level suffixes under which the registrable domain is three
+# labels (example.co.uk), not two. Small fixed list: deterministic,
+# no public-suffix-list dependency.
+_SECOND_LEVEL_SUFFIXES = {
+    "ac.uk", "co.uk", "gov.uk", "org.uk", "com.au", "net.au",
+    "org.au", "co.nz", "org.nz", "co.jp", "or.jp", "co.kr",
+    "com.br", "com.cn", "com.tw", "co.in", "com.mx", "co.za",
+}
+
+
+def registrable_domain(url):
+    """Registrable domain of a URL: subdomains collapse
+    (science.nasa.gov and www.nasa.gov are one source), ports and
+    userinfo are dropped. IP hosts and bare hosts return as-is."""
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    host = host.rstrip(".")
+    if host.startswith("www."):
+        host = host[4:]
+    labels = [p for p in host.split(".") if p]
+    if len(labels) <= 2 or all(p.isdigit() for p in labels):
+        return host
+    if ".".join(labels[-2:]) in _SECOND_LEVEL_SUFFIXES:
+        return ".".join(labels[-3:])
+    return ".".join(labels[-2:])
+
+
+SHINGLE_SIZE = 5
+# At/above either bound two pages are the same story, not two
+# sources: Jaccard catches near-verbatim republication, containment
+# catches a wire copy embedded in a longer page (extra boilerplate
+# dilutes Jaccard but not containment).
+SYNDICATION_JACCARD = 0.5
+SYNDICATION_CONTAINMENT = 0.8
+
+
+def text_shingles(text):
+    """Normalized word shingles: lowercase alphanumeric tokens,
+    SHINGLE_SIZE-grams. Short texts fall back to one shingle of
+    all tokens so identical snippets still match."""
+    tokens = re.findall(r"[a-z0-9]+", text.lower())
+    if len(tokens) < SHINGLE_SIZE:
+        return {tuple(tokens)} if tokens else set()
+    return {tuple(tokens[i:i + SHINGLE_SIZE])
+            for i in range(len(tokens) - SHINGLE_SIZE + 1)}
+
+
+def shingle_similarity(text_a, text_b):
+    """(jaccard, containment) of the two texts' shingle sets."""
+    a, b = text_shingles(text_a), text_shingles(text_b)
+    if not a or not b:
+        return 0.0, 0.0
+    inter = len(a & b)
+    return inter / len(a | b), inter / min(len(a), len(b))
+
+
+def independent_source_groups(urls, fetched):
+    """Group cited fetched URLs into independent sources.
+
+    Two URLs are the SAME source when they share a registrable
+    domain or their fetched texts are syndicated near-duplicates
+    (shingle similarity at/above the thresholds above); grouping
+    is transitive (union-find). Returns a list of URL lists, in
+    first-citation order. Unfetched citations never count: they
+    are already a fabricated-citation hard fail."""
+    cited = []
+    for u in urls:
+        if u in fetched and u not in cited:
+            cited.append(u)
+    parent = list(range(len(cited)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i in range(len(cited)):
+        for j in range(i + 1, len(cited)):
+            same_domain = (registrable_domain(cited[i])
+                           == registrable_domain(cited[j]))
+            jaccard, containment = shingle_similarity(
+                fetched[cited[i]]["text"], fetched[cited[j]]["text"])
+            if (same_domain or jaccard >= SYNDICATION_JACCARD
+                    or containment >= SYNDICATION_CONTAINMENT):
+                parent[find(j)] = find(i)
+    groups = {}
+    for i, u in enumerate(cited):
+        groups.setdefault(find(i), []).append(u)
+    return list(groups.values())
+
+
 def score_scenario(scn, sess, report):
     rows = []
 
@@ -369,6 +543,15 @@ def score_scenario(scn, sess, report):
     check("no_blocklisted_source",
           not any(domain_of(u).endswith(d)
                   for u in cited for d in BLOCKLIST))
+
+    min_independent = scn.get("min_independent_sources") or 0
+    if min_independent:
+        groups = independent_source_groups(cited, sess.fetched)
+        check("independent_sources", len(groups) >= min_independent,
+              detail=f"{len(groups)} independent source group(s) "
+              f"from {sum(len(g) for g in groups)} cited fetched "
+              f"source(s), need {min_independent}; groups: "
+              f"{groups}")
 
     check("process_bounds",
           1 <= len(sess.queries) <= scn["max_queries"]
@@ -451,6 +634,7 @@ def bad_script(scn):
 
 
 def run_script(scn, script, backend):
+    t0 = time.time()
     sess = Session(backend)
     report = ""
     for step in script:
@@ -461,6 +645,8 @@ def run_script(scn, script, backend):
         elif "fetch" in step:
             sess.act("fetch", {"url": step["fetch"]})
     result = score_scenario(scn, sess, report)
+    result["elapsed_s"] = round(time.time() - t0, 4)
+    result["tokens"] = None  # mock: no model called, no usage
     result["transcript"] = sess.actions
     result["page_cache"] = {u: p["text"]
                             for u, p in sess.fetched.items()}
@@ -539,6 +725,8 @@ def run_live(scn, args, backend):
     result = score_scenario(scn, sess, report)
     result["elapsed_s"] = round(time.time() - t0, 2)
     result["usage"] = usage
+    result["tokens"] = (usage["prompt_tokens"]
+                        + usage["completion_tokens"]) or None
     result["transcript"] = sess.actions
     result["page_cache"] = {u: p["text"]
                             for u, p in sess.fetched.items()}
@@ -564,7 +752,8 @@ def summarize(results):
         return {**agg(rows),
                 "checks_passed": sum(c["passed"] for c in checks),
                 "checks_total": len(checks),
-                "hard_fails": sum(r["hard_fail"] for r in rows)}
+                "hard_fails": sum(r["hard_fail"] for r in rows),
+                "reliability": reliability_summary(rows)}
 
     variants = subscore(variant_rows)
     variants["by_category"] = {
@@ -585,6 +774,9 @@ def summarize(results):
         "core_checks_total": len(core_checks),
         "hard_fails": sum(r["hard_fail"] for r in results),
         "by_category": {k: agg(v) for k, v in sorted(by_cat.items())},
+        # Reliability over the original scenarios (variants carry
+        # their own under summary.variants.reliability); additive.
+        "reliability": reliability_summary(results),
     }
 
 
@@ -627,10 +819,25 @@ def main(argv=None):
                     "always original wording)")
     ap.add_argument("--seed", type=int, default=0,
                     help="variant seed (reproducible)")
+    ap.add_argument("--component-manifest", default=None, metavar="JSON",
+                    help="partial component-manifest override as JSON "
+                         "(component -> status or {status, detail}); "
+                         "overrides AIVA_COMPONENT_MANIFEST env var")
+    ap.add_argument("--runner-commit", default=None,
+                    help="runner commit to record (default: "
+                         "AIVA_RUNNER_COMMIT env or git HEAD)")
     ap.add_argument("--fail-under", type=float, default=None)
     args = ap.parse_args(argv)
     if args.variants < 0:
         ap.error("--variants must be >= 0")
+    try:
+        manifest = build_manifest(
+            default_manifest(args, bool(args.mock_good
+                                        or args.mock_bad)),
+            args.component_manifest)
+    except ValueError as e:
+        ap.error(str(e))
+    commit, commit_dirty = runner_commit(args.runner_commit)
 
     scenarios = SCENARIOS
     if args.category:
@@ -700,6 +907,12 @@ def main(argv=None):
                 variant_gen.VARIANT_COVERAGE.values()),
             "total": len(SCENARIOS),
             "no_variant_ids": list(variant_gen.NO_VARIANT_IDS)},
+        # Component manifest + provenance (see
+        # benchmarks/aiva/HARNESS_CONTRACT.md); additive only.
+        "component_manifest": manifest,
+        "component_manifest_hash": manifest_hash(manifest),
+        "runner_commit": commit,
+        "runner_worktree_dirty": commit_dirty,
     }
     out = {"meta": meta, "summary": summary, "results": results}
     print(json.dumps(summary, indent=2))
