@@ -24,6 +24,9 @@ HARNESS = {"minimal", "full"}
 ENV_BACKENDS = {"simulated", "playwright", "vm", "local"}
 PROFILES_PATH = DASH / "profiles.json"
 CHECKPOINTS_PATH = DASH / "checkpoints.json"
+# 8870, not 8765: AGi TOC output websocket owns ws://localhost:8765
+# (reserved AGi ports: TIC 8764, TOC 8765, API 8852, lighting 8854).
+DEFAULT_PORT = 8870
 _FILE_LOCK = threading.Lock()
 
 
@@ -2446,7 +2449,7 @@ def make_handler(app):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--token", default=None,
                     help="require this token (or env DASHBOARD_TOKEN)")
     args = ap.parse_args()
