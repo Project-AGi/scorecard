@@ -8,6 +8,7 @@ verified by actually importing and running the agent's code.
 
 | Model | Score | Elapsed | Tool errors | Notes |
 |---|---:|---:|---:|---|
+| `qwen4-35b-gsq-sc117-128k-t00` | **28/35** | 129s | 0 | t0.0 screen best, ties field best; repeats 26, 27, 26 |
 | `caveling-gsq-128k-t07` | **28/35** | 300s | 0 | t0.7; best of the field |
 | `occamy-1.0-apex-128k-t00` | 27/35 | 161s | 2 | t0.0 |
 | `qwen4-35b-gsq-iq3xxs-128k-t00` | 27/35 | **104s** | 0 | t0.0; fastest clean run |
