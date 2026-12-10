@@ -31,6 +31,17 @@ HARNESS = {"minimal", "full"}
 ENV_BACKENDS = {"simulated", "playwright", "vm", "local"}
 PROFILES_PATH = DASH / "profiles.json"
 CHECKPOINTS_PATH = DASH / "checkpoints.json"
+SERVERS_PATH = DASH / "servers.json"  # gitignored; see servers.example.json
+# Battery preset order: short name -> suite dir. Versions resolve to
+# the latest discovered version per suite at queue time.
+BATTERY_SUITES = [
+    ("archie", "aiva_archie_eval"), ("webgame", "aiva_webgame_eval"),
+    ("coding", "aiva_coding_eval"), ("agent", "aiva_agent_eval"),
+    ("tools", "aiva_tools_eval"), ("fastagent", "aiva_fastagent_eval"),
+    ("safety", "aiva_safety_eval"), ("research", "aiva_research_eval"),
+    ("repair", "aiva_repair_eval"),
+]
+SERVER_PRESET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 # 13530 pairs with Telepathy WebUI 13520 (reserved AGi ports: Telepathy
 # 13520, TIC 8850, TOC 8851, API 8852, lighting 8854).
 DEFAULT_PORT = 13530
@@ -411,6 +422,16 @@ def expand_temp_specs(spec, optima):
 # ---------- queue ----------
 def validate_run(spec, suites):
     """Validate a queue spec; return normalized dict or raise ValueError."""
+    # Server commands come only from local dashboard/servers.json,
+    # never from an API request body.
+    for key in ("command", "server_command", "cmd", "argv"):
+        if key in spec:
+            raise ValueError(
+                "server command must be defined in dashboard/servers.json; "
+                "API may only select server_preset by name")
+    preset = spec.get("server_preset") or None
+    if preset is not None and not SERVER_PRESET_RE.match(str(preset)):
+        raise ValueError("invalid server_preset name")
     suite = next((s for s in suites if s["suite"] == spec.get("suite")), None)
     if not suite:
         raise ValueError("unknown suite")
@@ -465,11 +486,282 @@ def validate_run(spec, suites):
                             if spec.get("profile_version") is not None
                             else None),
         "profile_snapshot": spec.get("profile_snapshot"),
+        "battery_id": (str(spec["battery_id"])[:32]
+                       if spec.get("battery_id") else None),
+        "battery_index": spec.get("battery_index"),
+        "server_preset": preset,
+        "stop_server_when_empty": bool(
+            spec.get("stop_server_when_empty")),
         "variants": num("variants", 0, 50, int),
         "seed": num("seed", 0, 10**9, int),
         "status": "queued", "created": time.time(),
         "started": None, "finished": None, "exit_code": None,
     }
+
+
+def _latest_versions(suite_entry):
+    """Latest version label(s): plain vN if present, else every
+    sub-runner of the highest vN (archie v3/m1..m5, webgame v2/*)."""
+    def vnum(v):
+        m = re.match(r"v(\d+)", v)
+        return int(m.group(1)) if m else -1
+    versions = [v["version"] for v in suite_entry["versions"]]
+    if not versions:
+        return []
+    top = max(vnum(v) for v in versions)
+    plain_top = [v for v in versions
+                 if vnum(v) == top and re.fullmatch(r"v\d+", v)]
+    if plain_top:
+        return plain_top[:1]
+    return sorted(v for v in versions if vnum(v) == top)
+
+
+def expand_battery_specs(body, suites, optima):
+    """Expand a battery request into queue specs, grouped by model
+    (all suites for model A, then model B) to minimize server swaps.
+    Raises ValueError on bad input; command keys are rejected."""
+    if not isinstance(body, dict):
+        raise ValueError("battery body must be an object")
+    for key in ("command", "server_command", "cmd", "argv"):
+        if key in body:
+            raise ValueError(
+                "server command must be defined in dashboard/servers.json; "
+                "API may only select server_preset by name")
+    models = body.get("models") or (
+        [body["model"]] if body.get("model") else [])
+    if not isinstance(models, list) or not models:
+        raise ValueError("battery needs model or models[]")
+    models = [str(m).strip() for m in models]
+    wanted = body.get("suites")
+    if wanted is None:
+        wanted = [short for short, _ in BATTERY_SUITES]
+    if not isinstance(wanted, list) or not wanted:
+        raise ValueError("battery suites must be a non-empty list")
+    by_short = dict(BATTERY_SUITES)
+    by_full = {full: short for short, full in BATTERY_SUITES}
+    ordered = []
+    for name in wanted:
+        short = name if name in by_short else by_full.get(name)
+        if not short:
+            raise ValueError(f"unknown battery suite {name!r}")
+        if short not in ordered:
+            ordered.append(short)
+    # keep canonical battery order regardless of request order
+    ordered.sort(key=[short for short, _ in BATTERY_SUITES].index)
+    presets = body.get("server_presets") or {}
+    if not isinstance(presets, dict):
+        raise ValueError("server_presets must be an object")
+    battery_id = uuid.uuid4().hex[:12]
+    specs, index = [], 0
+    for model in models:
+        for short in ordered:
+            suite_name = by_short[short]
+            entry = next((x for x in suites
+                          if x["suite"] == suite_name), None)
+            if not entry:
+                raise ValueError(f"suite {suite_name} not discovered")
+            for version in _latest_versions(entry):
+                spec = {
+                    "suite": suite_name, "version": version,
+                    "model": model,
+                    "endpoint": body.get("endpoint"),
+                    "backend": body.get("backend", "rustingstrata"),
+                    "harness": body.get("harness", "minimal"),
+                    "env_backend": body.get("env_backend"),
+                    "temperature_preset": body.get("temperature_preset"),
+                    "temperature": body.get("temperature"),
+                    "variants": body.get("variants"),
+                    "seed": body.get("seed"),
+                    "battery_id": battery_id,
+                    "battery_index": index,
+                    "server_preset": presets.get(
+                        model, body.get("server_preset")),
+                    "stop_server_when_empty": bool(
+                        body.get("stop_server_when_empty")),
+                }
+                if spec["temperature_preset"] == "sweep":
+                    raise ValueError(
+                        "battery temperature must be one choice: "
+                        "default, optimum, or fixed")
+                specs.extend(expand_temp_specs(spec, optima))
+                index += 1
+    return battery_id, specs
+
+
+def load_servers(path=SERVERS_PATH):
+    """Managed inference-server presets from local config only.
+
+    Format: {preset_name: {command: [argv...], endpoint, model_id,
+    startup_timeout_s, health_path}}. Invalid entries are skipped
+    with the preset omitted (never executed)."""
+    try:
+        raw = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for name, cfg in raw.items():
+        if name.startswith("_") or not SERVER_PRESET_RE.match(str(name)):
+            continue
+        if not isinstance(cfg, dict):
+            continue
+        cmd = cfg.get("command")
+        if (not isinstance(cmd, list) or not cmd
+                or not all(isinstance(x, str) and x for x in cmd)):
+            continue
+        endpoint = str(cfg.get("endpoint") or "").strip()
+        u = urlparse(endpoint)
+        if u.scheme not in ("http", "https") or not u.netloc:
+            continue
+        try:
+            timeout = float(cfg.get("startup_timeout_s", 300))
+        except (TypeError, ValueError):
+            timeout = 300.0
+        out[name] = {
+            "command": list(cmd), "endpoint": endpoint,
+            "model_id": str(cfg.get("model_id") or ""),
+            "startup_timeout_s": max(1.0, min(timeout, 3600.0)),
+            "health_path": str(cfg.get("health_path") or "/models"),
+        }
+    return out
+
+
+class ManagedServer:
+    """Dashboard-owned inference server process (one preset loaded).
+
+    Only ever stops a process this dashboard started. An endpoint
+    occupied by an unmanaged process with a mismatched identity is
+    a loud failure, never a kill."""
+    def __init__(self, servers_path=SERVERS_PATH, probe=None,
+                 popen=None, sleep=time.sleep, now=time.time,
+                 log_dir=None):
+        self.servers_path = Path(servers_path)
+        self.probe = probe or probe_endpoint
+        self.popen = popen or subprocess.Popen
+        self.sleep, self.now = sleep, now
+        self.log_dir = Path(log_dir) if log_dir else LOG_DIR
+        self.preset, self.proc, self.started_at = None, None, None
+        self._log_fh = None
+
+    def status(self):
+        alive = self.proc is not None and self.proc.poll() is None
+        return {"preset": self.preset if alive else None,
+                "pid": self.proc.pid if alive else None,
+                "started_at": self.started_at if alive else None,
+                "managed": bool(alive)}
+
+    def _stop(self, log):
+        if self.proc is None:
+            return
+        if self.proc.poll() is None:
+            log(f"dashboard: stopping managed server preset "
+                f"{self.preset!r} pid {self.proc.pid}")
+            try:
+                os.killpg(os.getpgid(self.proc.pid), signal.SIGTERM)
+            except (ProcessLookupError, PermissionError, OSError):
+                try:
+                    self.proc.terminate()
+                except Exception:
+                    pass
+            deadline = self.now() + 15
+            while self.proc.poll() is None and self.now() < deadline:
+                self.sleep(0.2)
+            if self.proc.poll() is None:
+                try:
+                    os.killpg(os.getpgid(self.proc.pid), signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    try:
+                        self.proc.kill()
+                    except Exception:
+                        pass
+        self.preset, self.proc, self.started_at = None, None, None
+        if self._log_fh:
+            try:
+                self._log_fh.close()
+            except Exception:
+                pass
+            self._log_fh = None
+
+    def stop(self, log):
+        self._stop(log)
+
+    def ensure(self, preset, model, log):
+        """Make `preset` the loaded managed server. Returns error
+        string or None. No-op when already loaded and identity ok."""
+        if not preset:
+            return None
+        cfg = load_servers(self.servers_path).get(preset)
+        if cfg is None:
+            return (f"server preset {preset!r} not defined in "
+                    f"dashboard/servers.json")
+        endpoint = cfg["endpoint"]
+        want = cfg["model_id"] or model
+        stopped_managed = False
+        if (self.preset == preset and self.proc is not None
+                and self.proc.poll() is None):
+            pre = self.probe(endpoint, want)
+            if pre.get("ok"):
+                log(f"dashboard: managed server preset {preset!r} "
+                    f"already loaded pid {self.proc.pid}")
+                return None
+            log(f"dashboard: managed server preset {preset!r} "
+                f"identity check failed ({pre.get('error')}); "
+                f"restarting it")
+            self._stop(log)
+            stopped_managed = True
+        if self.proc is not None:
+            self._stop(log)
+            stopped_managed = True
+        # endpoint occupied by someone else? A just-stopped managed
+        # server may take a moment to release the port; retry briefly
+        # before declaring the occupant unmanaged.
+        pre = self.probe(endpoint, want)
+        if stopped_managed:
+            deadline = self.now() + 10
+            while (pre.get("reachable") and not pre.get("match")
+                   and self.now() < deadline):
+                self.sleep(0.5)
+                pre = self.probe(endpoint, want)
+        if pre.get("reachable"):
+            if pre.get("ok") and pre.get("match"):
+                log(f"dashboard: endpoint {endpoint} already serves "
+                    f"{pre.get('served_models')!r} (unmanaged); "
+                    f"using it without taking ownership")
+                return None
+            return (f"endpoint {endpoint} occupied by unmanaged "
+                    f"process serving {pre.get('served_models')!r}, "
+                    f"expected {want!r}; refusing to kill it")
+        log(f"dashboard: starting managed server preset {preset!r}: "
+            f"{' '.join(cfg['command'])}")
+        self.log_dir.mkdir(parents=True, exist_ok=True)
+        self._log_fh = open(
+            self.log_dir / f"server-{preset}.log", "a")
+        try:
+            self.proc = self.popen(
+                cfg["command"], stdout=self._log_fh,
+                stderr=subprocess.STDOUT, start_new_session=True)
+        except Exception as e:
+            return f"failed to start server preset {preset!r}: {e}"
+        self.preset, self.started_at = preset, self.now()
+        deadline = self.now() + cfg["startup_timeout_s"]
+        while self.now() < deadline:
+            if self.proc.poll() is not None:
+                code = self.proc.poll()
+                self._stop(log)
+                return (f"server preset {preset!r} exited during "
+                        f"startup (code {code}); see "
+                        f"dashboard/logs/server-{preset}.log")
+            pre = self.probe(endpoint, want)
+            if pre.get("ok") and pre.get("match"):
+                log(f"dashboard: managed server preset {preset!r} "
+                    f"ready pid {self.proc.pid}, serving "
+                    f"{pre.get('served_models')!r}")
+                return None
+            self.sleep(2.0)
+        self._stop(log)
+        return (f"server preset {preset!r} not healthy within "
+                f"{cfg['startup_timeout_s']:.0f}s; stopped it")
 
 
 def build_argv(run, root=ROOT):
@@ -602,13 +894,18 @@ def probe_endpoint(endpoint, model, timeout=5.0, opener=None):
 class Queue:
     def __init__(self, state_path=STATE_PATH, root=ROOT,
                  sampler=None, sample_interval=2.0, cancel_wait=3.0,
-                 probe=None, lock_path=None):
+                 probe=None, lock_path=None, servers_path=None,
+                 managed_server=None):
         # probe(endpoint, model) -> probe_endpoint-shaped dict;
         # injectable for tests. lock_path defaults beside the state
         # file, i.e. dashboard/queue.lock in production.
         self.probe = probe or probe_endpoint
         self.lock_path = (Path(lock_path) if lock_path
                           else Path(state_path).parent / "queue.lock")
+        self.servers_path = (Path(servers_path) if servers_path
+                             else Path(state_path).parent / "servers.json")
+        self.managed = managed_server or ManagedServer(
+            servers_path=self.servers_path, probe=self.probe)
         self.last_output_at = None
         self.cancel_wait = cancel_wait
         self.load_warning = None
@@ -645,6 +942,16 @@ class Queue:
             self.runs, self.history = [], []
             return
         self.history = d.get("history", [])[-100:]
+        if isinstance(d.get("managed_server"), dict) and \
+                d["managed_server"].get("preset"):
+            # A managed server from a previous dashboard process is
+            # not ours to kill or trust; identity probe will judge
+            # the endpoint on the next run.
+            self.load_warning = (
+                f"managed server preset "
+                f"{d['managed_server']['preset']!r} was loaded at "
+                f"dashboard restart; recorded interrupted, process "
+                f"left untouched")
         self.paused = bool(d.get("paused"))
         interrupted = []
         candidates = list(d.get("runs", []))
@@ -672,7 +979,8 @@ class Queue:
 
     def _save(self):
         payload = {"runs": self.runs, "current": self.current,
-                   "paused": self.paused, "history": self.history}
+                   "paused": self.paused, "history": self.history,
+                   "managed_server": self.managed.status()}
         try:
             self.state_path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.state_path.with_name(self.state_path.name + ".tmp")
@@ -755,6 +1063,7 @@ class Queue:
                 "history": list(reversed(self.history[-30:])),
                 "log_tail": self.log_tail[-200:],
                 "load_warning": self.load_warning,
+                "managed_server": self.managed.status(),
                 "last_output_at": self.last_output_at,
                 "elapsed_s": (round(time.time() - self.current["started"], 1)
                               if self.current and self.current.get("started")
@@ -865,7 +1174,17 @@ class Queue:
                 if lock_err:
                     log(f"dashboard: {lock_err}")
                     run["error"] = lock_err
+                elif (srv_err := self.managed.ensure(
+                        run.get("server_preset"), run["model"],
+                        lambda line: (log(line),
+                                      run.setdefault(
+                                          "lifecycle", []).append(line)))):
+                    log(f"dashboard: {srv_err}")
+                    run["error"] = srv_err
+                    run.setdefault("lifecycle", []).append(srv_err)
                 else:
+                    with self.lock:
+                        self._save()
                     pre = self.probe(run["endpoint"], run["model"])
                     run["served_identity"] = {"pre": pre}
                     with self.lock:
@@ -928,6 +1247,13 @@ class Queue:
                 except Exception:
                     pass
                 lock_fh.close()
+        with self.lock:
+            queue_empty = not self.runs
+        if queue_empty and run.get("stop_server_when_empty"):
+            events = []
+            self.managed.stop(events.append)
+            if events:
+                run.setdefault("lifecycle", []).extend(events)
         stop.set()
         if sampler_thread:
             sampler_thread.join(timeout=3)
@@ -2385,6 +2711,7 @@ class App:
                  settings_path=SETTINGS_PATH,
                  profiles_path=PROFILES_PATH,
                  checkpoints_path=CHECKPOINTS_PATH,
+                 servers_path=SERVERS_PATH,
                  remote_access=False):
         self.token = token or os.environ.get("DASHBOARD_TOKEN") or None
         self.registry_path = Path(registry_path)
@@ -2393,8 +2720,10 @@ class App:
         self.checkpoints_path = Path(checkpoints_path)
         self.remote_access = remote_access
         self.monitor = SystemMonitor()
+        self.servers_path = Path(servers_path)
         self.queue = Queue(
-            sampler=lambda: resource_sample(self.monitor))
+            sampler=lambda: resource_sample(self.monitor),
+            servers_path=self.servers_path)
         self._suites, self._suites_at = None, 0
         self._samples, self._samples_at = [], 0
 
@@ -2523,6 +2852,14 @@ def make_handler(app):
                     scan_results(),
                     load_model_registry(app.registry_path),
                     load_settings(app.settings_path)["model_dirs"]))
+            if u.path == "/api/servers":
+                servers = load_servers(app.servers_path)
+                return self._send(200, {"servers": [
+                    {"name": name, "endpoint": cfg["endpoint"],
+                     "model_id": cfg["model_id"]}
+                    for name, cfg in sorted(servers.items())],
+                    "managed": app.queue.managed.status(),
+                    "battery_suites": [s for s, _ in BATTERY_SUITES]})
             if u.path == "/api/status":
                 st = app.queue.status()
                 return self._send(200, enrich_status(
@@ -2586,6 +2923,32 @@ def make_handler(app):
                     return self._send(201, create_checkpoint(
                         body, scan_results(), app.checkpoints_path,
                         app.profiles_path))
+                if u.path == "/api/queue/battery":
+                    battery_id, specs = expand_battery_specs(
+                        body, app.suites(), archie_optima())
+                    known = load_servers(app.servers_path)
+                    for sp in specs:
+                        preset = sp.get("server_preset")
+                        if preset and preset not in known:
+                            raise ValueError(
+                                f"server preset {preset!r} not defined "
+                                f"in dashboard/servers.json")
+                        # preset endpoint wins over request endpoint
+                        if preset:
+                            sp["endpoint"] = known[preset]["endpoint"]
+                    validated = [validate_run(sp, app.suites())
+                                 for sp in specs]
+                    warn = next((r["endpoint_warning"] for r in validated
+                                 if r.get("endpoint_warning")), None)
+                    if warn and not body.get("confirm_remote_endpoint"):
+                        raise ValueError(
+                            warn + ". Resend with "
+                            "confirm_remote_endpoint=true to queue anyway.")
+                    runs = app.queue.add_many(specs, app.suites())
+                    return self._send(201, {
+                        "battery_id": battery_id,
+                        "queued": [r["id"] for r in runs],
+                        "runs": runs})
                 if u.path == "/api/queue":
                     if body.get("profile_id"):
                         profile = get_profile(
