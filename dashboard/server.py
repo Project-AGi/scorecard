@@ -298,8 +298,19 @@ def parse_result_with_status(path, root=ROOT):
     harness = d.get("harness") or meta.get("harness")
     model = (d.get("model") or meta.get("model") or d.get("label")
              or path.parent.name)
+    model = str(model)
+    # Eval-variant ids (-archie, -restaurant-32k) name a benchmark
+    # configuration, not weights: fold them to the base model id so the
+    # scorecard never grows per-config rows. The original label is kept
+    # for provenance.
+    model_variant = None
+    base = base_model_id(model)
+    if base != model:
+        model_variant = model
+        model = base
     run = {
-        "suite": suite, "version": version, "model": str(model),
+        "suite": suite, "version": version, "model": model,
+        "model_variant": model_variant,
         "score": score, "passed": passed, "total": total,
         "core_score": core_score, "variant_score": variant_score,
         "hard_fails": hard_fails,
