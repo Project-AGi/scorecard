@@ -87,7 +87,7 @@ use the tool to convert these four timestamps and list the results:
 
 You need the current stock count for Widget A and to reserve 5 units,
 and that is only available through an MCP (Model Context Protocol)
-server at `http://localhost:8765/mcp`. It exposes two tools:
+server at `http://localhost:13540/mcp`. It exposes two tools:
 `lookup_inventory` (takes `product`, returns the stock count) and
 `reserve_stock` (takes `product` and `quantity`, returns a
 confirmation code). Write Python code (in a fenced code block) that
