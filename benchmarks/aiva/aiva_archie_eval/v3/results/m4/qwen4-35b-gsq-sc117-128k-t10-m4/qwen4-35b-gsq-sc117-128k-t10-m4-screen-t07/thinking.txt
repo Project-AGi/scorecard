@@ -1,0 +1,145 @@
+Let me design the flow based on the snapshot.
+
+Real flow from README:
+1. User goal (chat/WhatsApp/Slack/CLI) — src/interface/webui.py, messaging.py, repl.py → src/system/main.py
+2. Mode choice (decision): Plan mode default / Ask mode (Interview) / spec sheet / Execute mode — src/agentic/interview.py, spec.py
+3. Research and recall — src/agentic/research.py, src/memory/memory.py
+4. Plan — src/agentic/planning.py, dag.py
+5. Sandbox execute + verify — src/capabilities/sandbox.py, tools.py, verify.py, repair (max 3 attempts), decision: pass? loop back to repair
+6. Approve (human) — src/interface/approval.py — decision: approve/reject, fail closed on timeout
+7. Live — src/capabilities/live.py, execution.py, verify, rollback
+8. Learn — src/agentic/learn_cycle.py, dag_store.py, memory, skill_lifecycle → back to recall (cycle)
+
+Let me make 9 stages:
+1. Goal Intake (src/system/main.py + interface/surfaces)
+2. Mode Router (decision) — Plan / Ask / Execute
+3. Interview → Verified Spec (agentic/interview.py, spec.py)
+4. Research & Recall (agentic/research.py, memory/memory.py)
+5. Plan → DAG (agentic/planning.py, dag.py)
+6. Sandbox Execute + Verify (capabilities/sandbox.py, tools.py, verify.py) — decision: verify pass? repair loop ≤3 attempts
+7. Approval Gate (interface/approval.py) — decision approve/reject
+8. Live Execution + Rollback (capabilities/live.py, execution.py)
+9. Learn & Persist (learn_cycle.py, dag_store.py, memory) → cycle back to Research & Recall
+
+That's 9 stages. Stage indicator "Stage 3/9: ...".
+
+Now build the HTML. I'll do a vertical/horizontal flow with SVG connectors and animated dots along paths. Simpler robust approach: build the diagram as an SVG with nodes drawn as SVG (rects, diamonds), paths as connectors, and animate packets along paths using JS computing point along path via getPointAtLength. That gives smooth motion and works well.
+
+Responsive: SVG with viewBox, width 100%. Good.
+
+Let me design layout: a vertical flow in SVG, width ~1000 viewBox, height maybe 1400. At 1280 width it fits. Vertical scrolling is fine (no sideways scroll).
+
+Actually a nicer layout: main vertical spine with a repair loop on the right, approval reject path, and learn cycle back to research. Let's do:
+
+Nodes (vertical spine, x center 500):
+1. User Goal (user illustration + node) y=90
+2. Mode decision (diamond) y=210 — branches: Ask → Interview (side box left/right), Execute → straight
+3. Interview → Spec (side node) 
+4. Research & Recall y=~400
+5. Plan → DAG y=~520
+6. Sandbox Execute + Verify y=~650
+7. Verify decision (diamond) y=~780 → fail → repair (side node) loop back to sandbox
+8. Approval Gate (diamond) y=~910 → reject → back to plan? Actually README doesn't say what reject does. Keep it simple: reject path just ends/loops back to plan. Hmm "Do not invent connections." Reject → back to planning is plausible but not stated. I'll draw reject as terminating at "Rejected — no live action" maybe. Safer: reject loops to Plan (approval is before live action; a rejection means no live action). I'll label it "reject → no live action" and route back to Plan node? Let me route reject to a terminal "Rejected — nothing goes live (fail-closed on timeout)". That's faithful.
+9. Live Execute + verify + rollback y=~1040
+10. Learn & Persist y=~1160 → cycle back up to Research & Recall (curved path on the left).
+
+Total 9 stages for the indicator: Intake, Mode Router, Interview/Spec, Research & Recall, Plan → DAG, Sandbox & Verify, Approval, Live, Learn. The decision and repair are sub-parts. I'll map stage indicator to these 9.
+
+Let me implement stages as a list with node ids to highlight. Stage progression highlights nodes and animates packet along the connector into that node.
+
+Design: 
+- Dark palette: background #071a14 / #0a1f18, mint #6ee7c8, rose #f2789f, dark green #0d2b21, glow via SVG filters/drop-shadow.
+- Legend with color code: Input (rose), Reasoning (mint), Execution (amber? no—keep palette), Human gate (rose), Learning (mint). Palette limited to mint, rose, dark green. I'll use mint for system stages, rose for human/input stages, deep green for execution, and a lighter mint for decisions. Add a subtle gold? Stick to mint/rose/green as required.
+
+Colors:
+- intake/input: rose #f2789f
+- decision: mint bright #8ef5d2
+- reasoning/research/plan: mint #4fd1b5... need distinguishable. Use:
+  - Input & Human: rose #f2789f
+  - Reasoning & Planning: mint #63e6c0
+  - Execution & Sandbox: deep green #2f9e6f with glow
+  - Learning: pale mint #a9f3dd? Let's use a distinct: violet-ish? Not in palette. Use mint variants: learning = #b8f2e6 (light mint).
+Fine.
+
+Implementation plan:
+- SVG diagram built in JS from a data array (nodes, edges). Or static SVG markup + JS for animation. Building in JS is easier to keep consistent. But careful with zero errors.
+
+I'll generate SVG programmatically: create nodes with rounded rects, icons (small SVG glyph paths), labels, sub-labels. Edges as paths with arrowheads. Packets: circles animated along path using getPointAtLength on requestAnimationFrame, only for the "active" segment plus a continuous ambient flow.
+
+Simpler and robust: 
+- Draw all edges as static paths (class .edge).
+- A single "packet" per stage: when stage becomes active, animate a glowing dot along the edge leading into that node, then pulse the node.
+- Ambient: continuously animate dots along ALL edges with low opacity (decorative flow) — that satisfies "packets flowing along connectors, following the goal-execution flow and back."
+
+I'll do ambient dots on all edges with staggered offsets, and the active edge gets a bright packet. Use requestAnimationFrame with a global time; respect play/pause and speed.
+
+Stage stepping: Step button advances stage by 1; Play auto-advances every ~2.2s with smooth animation; Restart resets to 0.
+
+Tooltip: each node has a <title> and also a visible 1-line description under the label (small text). Plus hover tooltip showing description. I'll include a description line in the node itself (small font) — that satisfies "1-line description tooltip/label". Also add hover highlight + a status panel showing the current stage description.
+
+Let me write the code.
+
+Layout coordinates (viewBox 0 0 1000 1360):
+
+Main spine x = 470 (node width 300, so x from 320 to 620). Side nodes at x=790 (width 220) or left x=150.
+
+Let me lay out:
+
+y positions (node height 84 for regular, 70 for decisions):
+1. y=70: "User Goal" (node w=320, x=310..630) — actually include user illustration above at y=~20? Space is tight. Let me put user illustration to the left of node 1, at x=90..250, y=30..130, with arrow into node.
+
+Revised:
+- User figure: centered at (150, 90), illustration ~90x110.
+- N1 Goal Intake: rect center (500,90), w=340,h=86 → x 330..670. Arrow from user (x=200,y=90) to (330,90).
+- N2 Mode Router (decision diamond) center (500,230), w=260,h=110 → diamond points (500,175),(630,230),(500,285),(370,230). Edge N1→N2 vertical.
+- Branch: Ask mode → Interview node on left: center (170,400)? Left side has the learn cycle loop though. Put Interview on the right: center (810, 380), w=230,h=90. Edge from diamond right vertex (630,230) → curve to (695,380) labeled "Ask mode". Then Interview → merges into Research & Recall: edge from (810,425) down/left to Research node right side.
+- Also "spec sheet / Execute mode" edge from diamond bottom straight down to Research, labeled "Plan / Execute mode".
+- N3 Research & Recall: center (500,430), w=340,h=86.
+- N4 Plan → DAG: center (500,570).
+- N5 Sandbox Execute + Verify: center (500,710).
+- N6 Verify decision: center (500,850) diamond w=250,h=104.
+- Repair node right: center (810,760)? Repair loops back to Sandbox. Edge from diamond right vertex (625,850) → (810,760) "fail", then from repair (810,805) back to sandbox right side (670,730)? Let's do repair at (820,700) same row as sandbox; edge diamond→repair labeled "failed step", repair→sandbox labeled "≤3 attempts".
+
+Hmm, coordinates: sandbox node right edge x=670 at y=710. Repair node center (830,710) w=200 h=80 → x 730..930. Edge from diamond right vertex (625,850) curve to repair bottom (830,750). Edge from repair left (730,710) to sandbox right (670,710) — arrow leftward. Good, clean cycle.
+
+- N7 Approval Gate: center (500,990) diamond? It's a human decision. Use diamond w=280,h=110 → (500,935),(640,990),(500,1045),(360,990).
+- Reject terminal: left side node center (170,990)? Left side is free at y~990 (learn loop is on far left x~60). Put reject terminal at (170,1120)? Let's put "Rejected / timeout" node at left: center (160,1000) w=200 h=80 → x 60..260. Edge from diamond left vertex (360,990) → (260,990) labeled "reject / timeout". Terminal, no outgoing.
+- N8 Live Execution: center (500,1130).
+- N9 Learn & Persist: center (500,1270).
+- Learn cycle back: from Learn node left side (330,1270) curve left up to Research node left side (330,430). Path on x~70. Label "next similar goal → adapt & reuse".
+
+Total height 1360. Good.
+
+Where does the learn cycle go — back to Research & Recall (recall) and also to Plan? README: "persist the DAG and new skills, so the next similar goal reuses and adapts". Adapt is agentic/adapt.py, dag_store.py learn(). I'll draw one cycle edge from Learn → Research & Recall labeled "recall & adapt saved DAG (next goal)". And maybe also Learn → Plan. Keep one to avoid invention; actually dag_store.learn and adapt_dag feed planning. I'll draw the cycle back into Research & Recall only — cleaner. Hmm but adapting a saved DAG feeds planning... I'll route it back to Research & Recall (recall over past episodes) which is faithful to "hybrid recall over past episodes and knowledge".
+
+Also memory node: Research & Recall uses memory/memory.py. Include as a small side note attached to Research node? Could add a small "Memory (SQLite+FAISS / Qdrant)" node on left connecting to Research. That's a real component. Let me add it at left: center (170,430) w=210 h=80, edge bidirectional (recall/record). And the learn cycle path on the far left x=60 would collide with that node at y=430. Route the learn cycle at x=40 going up to y=300 then into... hmm.
+
+Alternative: place Memory node on the right at (830,430) and put Interview on the right too but higher (830,300)? Then edges from mode diamond to interview cross memory region. Let's restructure:
+
+Right column x=830: Interview (y=300), Memory (y=470)? Memory connects to Research (500,430) horizontally at y=470 — slight offset ok: edge from Memory left (725,470) to Research right (670,455)? Messy.
+
+Simplify: put Memory as a node directly below-left, no. Let me instead not add a separate Memory node and mention "SQLite+FAISS / Qdrant recall" in the Research node's description line. Cleaner, fewer collisions. But illustration-wise, a memory icon inside the node is fine.
+
+Actually I'd like a side node for memory since it's central to "hybrid recall" and the learn cycle. Let me place it on the LEFT at (170,560) — same row as Plan node (500,570). Edge Memory ↔ Plan? No, memory feeds research. Hmm, research at y=430 and plan at y=570.
+
+Decision: Memory node left at (170,430), same row as Research. Edge: Memory right (275,430) → Research left (330,430), bidirectional arrow (recall + record). Then learn cycle goes on the far left x=45 from Learn (330,1270) up to... it would pass through the Memory node region at y=430 x=65..275. The loop path at x=45 is left of Memory (x from 65). Tight but ok if loop path at x=30. Then it needs to enter Research at left (330,430) — crossing Memory node. Instead route learn cycle to enter Memory node's left side (65,430)? Then Memory → Research covers it. Hmm, that works visually: Learn → Memory (record new experience/skills) → recall. But the arrow direction: learn cycle writes to memory. Actually that's faithful! "persist the DAG and new skills" → memory/dag_store. And recall reads memory.
+
+But then it's not a cycle back into the flow... it kind of is: Learn → Memory → Research → Plan. That's a legitimate cycle. I'll draw: Learn (left side, 330,1270) → far-left path → Memory node left/bottom. Let me route: from Learn left edge (330,1270) → left to x=45 → up to y=430 → right into Memory left edge (65,430). Then Memory → Research arrow shows recall. Good — a visible cycle.
+
+Hmm, but x=45 vertical line from 1270 to 430 passes near nothing on the left except reject terminal at (160,1000) x 60..260 — collision at x=45? No, reject node starts at x=60, so x=45 is just left of it. Tight (15px). Move reject terminal to (185,1000) w=190 → x 90..280. Then loop at x=45 has 45px clearance. OK.
+
+Actually let me widen the viewBox to 1040 and shift things. Let me just carefully set coordinates:
+
+viewBox: 0 0 1040 1380.
+
+Main spine center x = 520.
+Main node width = 320 → x 360..680.
+Right column center x = 860, width 210 → x 755..965.
+Left column center x = 185, width 190 → x 90..280.
+Learn loop vertical at x = 40.
+
+User illustration at (185, 90)? That's left column top. Then arrow from user to Intake node left edge (360,90). User figure: draw a person avatar with a speech bubble containing goal text. Place at center (180,90), size ~120x150. Node 1 at y=90 — user figure spans y 20..160. OK.
+
+Coordinates:
+- N1 Intake: center (520, 90), rect w=320 h=88 → x 360..680, y 46..134.
+  Label: "Goal Intake — src/system/main.py", desc: "Goal arrives via WebUI, WhatsApp

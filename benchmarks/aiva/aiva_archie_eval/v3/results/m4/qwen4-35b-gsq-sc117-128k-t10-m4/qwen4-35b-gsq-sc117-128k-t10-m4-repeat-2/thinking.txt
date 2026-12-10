@@ -1,0 +1,117 @@
+The user wants a single self-contained HTML file explaining Aidon's goal-execution architecture. I need to depict the real flow from the snapshot:
+
+Flow steps (from README + signatures):
+1. `src/system/main.py` — entry point: `main(argv)`, Config.load, cli_parser, cli_webui/run_webui.
+2. Mode selection: Plan (default), Ask (InterviewRunner → Spec verify), Execute, attached spec sheet. Decision shape.
+3. `src/agentic/interview.py` InterviewRunner + `src/agentic/spec.py` Spec.verify → verified spec.
+4. `src/memory/memory.py` Memory recall (recall_both) — hybrid recall over past episodes and knowledge; embedder, stores (SQLite+FAISS / Qdrant).
+5. `src/agentic/research.py` Researcher.research — web search/YouTube, facts with sources.
+6. `src/agentic/planning.py` PlanningMixin._plan → Plan (DAG) via `src/agentic/dag.py` DAG (validate, topological_order, to_plan_steps); adapt.py / dag.adapt_dag for recalled experiences; memory.experience.
+7. `src/agentic/plan_run.py` PlanRunMixin._execute_plan → `src/agentic/dag_executor.py` DAGExecutor.execute → `src/capabilities/sandbox.py` Sandbox.run → `src/capabilities/tools.py` ToolRegistry.call.
+8. Verification: `src/agentic/verify.py` verify_plan (evidence not assertion); optional model verifier (verifier_model). Repair only failed steps at most 3 attempts (MAX_ATTEMPTS in run_types) → loop back (cycle).
+9. Approval: `src/interface/approval.py` ApprovalGate.ask → Decision; fail closed on timeout. Decision shape: approved → live; rejected/timeout → stop.
+10. Live execution: `src/capabilities/live.py`? There's `src/capabilities/live.py` in the tree. README says "Live — execute only what was approved, verify, rollback on failure". Hmm, but live.py signature isn't in the snapshot of 24 flow-critical files. The 24 flow-critical files listed: main.py, model_client.py, config.py, runtime.py, loop.py, interview.py, spec.py, research.py, planning.py, dag.py, adapt.py, dag_executor.py, plan_run.py, verify.py, dag_store.py, learn_cycle.py, governor.py, memory.py, stores.py, sandbox.py, tools.py, plugins.py, skill_lifecycle.py, approval.py. That's 24. Good.
+
+So live execution node should be run via loop.py's live path — README says execute only what was approved, verify, rollback. I can label it "GoalRunner.run — live actions (loop.py)" with note "only approved actions, verify, rollback on failure". That's fine, since it's in loop.py which is a flow-critical file. Actually live.py exists in the tree but not signatures; I could mention src/capabilities/live.py as a node? Better to avoid inventing. I'll use loop.py for live execution, referencing run's live_actions.
+
+11. Learn: `src/agentic/dag_store.py` DagStore.learn → save DAG; `src/capabilities/skill_lifecycle.py` LifecycleStore.record_learn / record_success; `src/memory/experience.py`? Not in the 24 but in tree. `src/agentic/learn_cycle.py` idle self-improvement — optional side node. And recall loop back: dag_store / memory → next similar goal (cycle back to planning/adapt).
+
+Also `src/agentic/adapt.py` adapt_experience — cycle when a similar goal arrives.
+
+Governor: `src/agentic/governor.py` Governor.check/record — budget caps, could be a side node ("budget caps, fail closed"). It's in the 24 files, so it's fair to include as a supporting node. It's used via runtime._make_governor. I'll include it as a guard node attached to the loop (maybe as a small side element, not a main stage). Hmm, "Every step of the flow appears as a node" — Governor isn't strictly a flow step but it's in the snapshot. I'll include it as a supporting node in the "budgets" lane with a dashed connector? Careful: "Do not invent connections". Governor.check is called in loop... I'd rather include it in a legend/supporting panel listing components rather than as a flow node with invented connections. Actually I can include it as a node with a dashed link to the sandbox/execute stage labelled "caps: calls/tokens/learns (fail closed)". Hmm risky. Let me include a "Governor (governor.py)" node connected via dashed line to the stage it guards, with the label "budget caps, fail closed" — that's supported by runtime._make_governor(config, budget_key) in main.py imports and GoalRunner's budget param. I think it's acceptable and shows completeness. I'll put it in a "supporting" color category.
+
+Also plugins.py acquisition: tool/skill creation — plugin_scan, adoption_gate, commit_plugin, approval. This is a branch: "Grows its own capabilities". Could be a side branch from planning: if capability missing → plugin_generation → sandbox test → scan → approval → adopt → PluginRegistry.call usable immediately. That's supported by plugins.py signatures (preflight_plugin, ask_plugin_approval, commit_plugin, PluginRegistry.adopt, call). I'll include it as a side loop feeding back into tools. Keep it as an optional branch node cluster, labelled with the real function names.
+
+Design approach: build an SVG-based diagram with nodes positioned in a vertical/serpentine layout, connectors as paths, animated dots along paths using JS with getPointAtLength, stage indicator, controls.
+
+Let me design a clean layout. Given 1280x800 without horizontal scroll, I'll make a scrollable-vertical page? "readable at 1280×800 without scrolling sideways" — vertical scroll is fine. But better: a fixed-layout diagram that fits nicely. I'll do a tall SVG canvas (e.g., viewBox 1200x1500) with serpentine flow, and the page scrolls vertically. Actually to maximize visual quality, I'll build a structured layout: header, legend, controls bar (sticky), then the diagram in a container with an SVG of fixed aspect ratio, responsive scaling via viewBox.
+
+Plan: stages array with metadata: id, label, file, description, color, x, y, shape.
+
+Let me define stages (9 stages as in README's 7 steps plus entry and learn... Let me count: README lists 7 steps: choose mode, research and recall, plan, sandbox, approve, live, learn. Plus entry (main.py) = 8. I'll do:
+
+Stage 1: Goal intake — src/system/main.py main(argv) → Config.load, cli_parser; also WebUI/WhatsApp/Slack/CLI surfaces. Node: "main.py — entry".
+Stage 2: Mode decision (decision diamond): Plan (default) / Ask / Execute / attached spec sheet. Node: "Mode router (loop.py mode, question_ask)". Hmm, mode is a parameter of GoalRunner. There's interface/mode_stops.py in tree. I'll label the diamond "Mode selection — Plan / Ask / Execute" and reference "GoalRunner(mode=…) loop.py". That's honest.
+Stage 3: Ask branch → InterviewRunner.start_from_message (interview.py) → Spec.verify (spec.py) → verified spec. Then merge into planning.
+Stage 2b Execute branch → straight to research/recall? README: "or run straight through in Execute mode". So Execute → skip interview, go to planning. I'll draw a connector from the diamond to planning labelled "Execute: straight through". And "spec sheet attached" → load_attached_spec → planning.
+Stage 4: Recall — memory.py Memory.recall_both (episodic + knowledge), stores.py hybrid search (SQLite+FAISS/Qdrant), embedder. Node: "Memory.recall_both — memory.py + stores.py".
+Stage 5: Research — research.py Researcher.research (web + YouTube, sources, facts only if excerpt contains them). Node "Researcher.research — research.py".
+Stage 6: Plan — planning.py PlanningMixin._plan → Plan; dag.py DAG.validate / topological_order / to_plan_steps; adapt.py adapt_experience when a similar stored workflow is recalled (cycle: dag_store → adapt). Node: "PlanningMixin._plan — planning.py" and "DAG — dag.py".
+Stage 7: Sandbox execute — plan_run.py PlanRunMixin._execute_plan → dag_executor DAGExecutor.execute → sandbox.py Sandbox.run → tools.py ToolRegistry.call.
+Stage 8: Verify — verify.py verify_plan (evidence not assertion); decision: "all steps pass?" → repair failed steps only (repair.py) at most 3 attempts → cycle back to sandbox. MAX_ATTEMPTS=3.
+Stage 9: Approve — approval.py ApprovalGate.ask → Decision; fail closed on timeout. Decision: approved? → live. rejected/timeout → stop/report.
+Stage 10: Live — loop.py live actions: only approved, verify, rollback on failure.
+Stage 11: Learn — dag_store.py DagStore.learn (save DAG), skill_lifecycle.py LifecycleStore.record_learn/record_success, memory record. Then cycle: next similar goal → adapt.py adapt_experience → back to planning.
+
+That's ~11 stages. Fine — stage indicator "Stage N/M".
+
+Let me set M = 11? Let's define stage list carefully with main path numbering:
+
+1. main.py — Entry (CLI / WebUI / WhatsApp / Slack)
+2. Mode selection (decision)
+3. Interview → verified spec (interview.py, spec.py) [Ask branch]
+4. Memory recall (memory.py, stores.py)
+5. Research (research.py)
+6. Plan → DAG (planning.py, dag.py)
+7. Sandbox execution (plan_run.py, dag_executor.py, sandbox.py, tools.py)
+8. Verify (verify.py) — decision + repair cycle (≤3 attempts)
+9. Approval (approval.py) — decision, fail closed
+10. Live execution (loop.py)
+11. Learn (dag_store.py, skill_lifecycle.py) → cycle back to adapt/planning
+
+Plus side nodes: plugins acquisition branch (plugins.py) from stage 7 area; governor (governor.py) as guard; learn_cycle.py idle cycle. I'll include plugins as a side branch node labeled "Plugin acquisition (plugins.py)" connected from sandbox stage "capability missing" → preflight → sandbox test → scan → approval → adopt → back to tools. That might be too much detail; I'll make it a compact secondary lane with 3 nodes: "preflight_plugin → scan_plugin → commit_plugin (plugins.py)" and "PluginRegistry.call" feeding back to tools. Hmm, keep it modest: one side node cluster "Capability growth" with a dashed connector to the sandbox node and back to tools node.
+
+Actually to keep clarity and avoid invention concerns, I'll include a small "Capability growth (plugins.py)" node with connector from the sandbox stage (needs a capability) and back into ToolRegistry.call. Label: "preflight → sandbox test → scan → human approval → adopt". This is supported by README + plugins.py signatures.
+
+Also Governor node: dashed connector from stage 7 and 11? Governor.check is with budget. I'll place Governor in a "Guard rails" side node with dashed link to the execute stage and learn stage. Hmm, maybe simpler: place "Governor.check / record — governor.py" as a node with dashed connectors to "Sandbox execute" and "Learn" labelled "caps: calls · tokens · learns — fail closed". Supported by runtime._make_governor and GoalRunner budget param, and learn_cycle's governor_check. I'll do dashed to execute and learn.
+
+Now visual design: dark theme with mint (#7EE7C7 / #5EEAD4), rose (#F472B6 / #FB7185), dark green (#0B2F26 / #06231C). Background dark green-black gradient. Glowing boxes with drop-shadow filters. Colour-coded stages: intake = mint, mode/interview = rose, memory/research = amber? The palette says dark palette of mint, rose, dark green. I'll use three accent hues: mint (execution/verification), rose (human/approval/interview), and a lighter green/teal variant for memory/research... Let me use:
+- Input & mode: rose (#FB7185)
+- Recall & research: teal/cyan-ish mint lighter (#5EEAD4)? Need distinct: use "mint" #6EE7B7 for plan & memory, "rose" #FB7185 for human touchpoints, "amber"?? Palette constraint says dark palette of mint, rose, dark green — I'll use mint (#7BE3C4), rose (#F2789F), and a third accent — soft violet? Better to stay: mint for system execution, rose for human, and a green (#4ADE80 deep green) for memory/learning. Deep green as background is specified. I'll use:
+  - mint #7FE3D0 — execution & verification
+  - rose #F58CA6 — human in the loop (mode, interview, approval)
+  - green #86D98C? Hmm mint vs green too close. Use amber/gold #E4B36A for memory & research (retrieval), and violet #A78BFA for learn? Let's keep 4 categories max:
+  - INPUT (rose): entry, mode, interview
+  - KNOW (mint-dark? ) ...
+
+Simplify: 4 stage colors:
+- Rose #F5849C — human/mode/interview/approval
+- Mint #79E6CF — plan/execute/verify (core agent)
+- Amber #E8C07D — recall/research (knowledge)
+- Green #8FE39B — learn/persist
+
+That's coherent: mint, rose, and green (dark green palette) plus amber accent. Good, professional.
+
+Layout: vertical serpentine within an SVG of viewBox 0 0 1240 1620? That's tall; page will scroll vertically. Alternatively arrange a two-column flow that fits ~1000px height. Let's design a layout that fits in about 1240x1180 viewBox so at 1280 width it renders ~ reasonable size with vertical scroll on 800px screens — acceptable.
+
+Better: Design a horizontal-ish pipeline in 3 rows:
+Row 1: Entry → Mode decision → (Ask branch: Interview/Spec) → 
+Row 2: Recall → Research → Plan/DAG →
+Row 3: Sandbox execute → Verify → (repair cycle) → Approval → Live → Learn → cycle back.
+
+I'll do a serpentine with rows and clear arrows, plus side lanes below for plugins, governor, learn_cycle.
+
+Let me set SVG viewBox width 1240, and rows at y = 120, 420, 720, and side lane at y ~ 1000. Total height ~1150.
+
+Actually with node cards being fairly large (need file names + 1-line description), I'd give each node ~220x92 px. In a row of 1240 width, 4 nodes of 220 + gaps works: 4*220=880, gaps 3*80=240 → 1120. OK.
+
+Hmm but a serpentine with 4 nodes per row and 3 rows = 12 nodes. Plus side lanes. Let's plan:
+
+Row A (y=140): 
+- A1 Entry (main.py) at x=60
+- A2 Mode decision (diamond) at x=340
+- A3 Interview→Spec (interview.py + spec.py) at x=620
+- A4 (Execute straight-through) — that's not a node; it's a connector from A2 to stage 4.
+
+Row B (y=400):
+- B1 Memory.recall_both (memory.py) x=60? The flow from A3 down to B1. Let's do row B right-to-left or left-to-right? Serpentine: Row A left→right, then down at right end to row B right→left? But A3 is in the middle. Simpler: make Row A: Entry → Mode → Interview. Then a downward connector from Interview to Row B's first node placed under it, then Row B flows right: Recall → Research → Plan/DAG. Then down from Plan to Row C which flows left: Sandbox → Verify → Approval → Live → Learn? That's 5 nodes in one row; each ~200 wide with gaps ~30 → 5*200+4*30=1120. OK.
+
+Then Learn at the left end of row C, and a cycle connector from Learn back up to Plan (adapt) — a long curved path on the left/bottom. Plus repair cycle from Verify back to Sandbox (short loop).
+
+Let me define coordinates concretely. Canvas: width 1240, height 1300 (includes side lane and legend? Legend will be HTML outside SVG). Let's put legend in HTML below/above.
+
+I'll build the diagram with HTML/CSS absolutely positioned nodes over an SVG connector layer? That gives nicer text rendering (HTML text wraps, tooltips, hover). But animated packets need to follow connectors — I can compute paths in SVG and animate dots along them with getPointAtLength. Mixing HTML nodes over SVG: I'd need to keep coordinates in sync — doable if I use a single coordinate system: a container with fixed pixel size (e.g., 1240x1300) that scales via CSS transform for responsiveness. Hmm, transform scaling complicates pointer events but is fine.
+
+Alternative: Pure SVG with foreignObject? Risky-ish but fine in modern browsers. Simpler: pure SVG with <text> elements and manual line breaking (I control the text). SVG text is fine and scales. Tooltips: use SVG <title> for native tooltips plus always-visible 1-line description labels in the node. The requirement: "Each stage node shows a 1-line description tooltip/label." I'll put a one-line description inside each node (small text) AND a <title> for native tooltip. Good.
+
+I'll go pure SVG, with viewBox and preserveAspectRatio, width 100% so it scales down on smaller screens. Add a min-width via container? At 1280 width it displays at natural size. Good.

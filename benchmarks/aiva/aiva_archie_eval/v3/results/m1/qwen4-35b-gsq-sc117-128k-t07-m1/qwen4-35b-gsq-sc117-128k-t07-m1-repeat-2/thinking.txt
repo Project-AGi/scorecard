@@ -1,0 +1,186 @@
+The task: write ARCHITECTURE.md documenting Aidon's goal-execution architecture based on the pinned snapshot. Must include a Mermaid flowchart TD, prose ≥150 words, headings `# Architecture`, `## Diagram`, `## How it works`. No invented components/connections. Only use components present in the snapshot.
+
+Let me carefully derive the flow from the signatures.
+
+Entry: `src/system/main.py` — `main(argv)`, uses `cli_parser.build_parser`, `cli_webui.run_webui`, `agentic.loop.GoalRunner`, `model_client.FakeClient`, `capabilities.sandbox.Sandbox`, `goal_tools._goal_extra_tools`, `runtime` helpers (`_LazyMemory`, `_cli_gate`, `_make_governor`, `_make_memory`, `_make_web_researcher`, `_network_available`, `_run_sandbox`, `_run_workspace`, `_scheduled_gate`, `_startup_style`, `make_deep_researcher`).
+
+Modes: Plan mode default, Ask mode interview, spec sheet attached, Execute mode. From README. Interview: `agentic/interview.py` InterviewRunner with `start_from_message`, `load_attached_spec`, `_save_spec`, `ensure_template`. Spec: `agentic/spec.py` Spec.verify, parse_spec_sheet.
+
+GoalRunner.run(goal, spec, research_report, live_actions). Methods: `_chat_goal_with_memory`, `_composed_plan`, `_propose_join_step`, `_is_image_edit_goal`, `_backend_name`, `_chat`.
+
+Planning: `agentic/planning.py` PlanningMixin `_plan`, `_research_and_replan`, `_memory_context`, `_memory_query_variants`, `_failure_lessons_note`. MAX_REPLANS.
+
+Research: `agentic/research.py` Researcher.research, fetch; `deep_research.py` (make_deep_researcher in runtime).
+
+Memory: `memory/memory.py` Memory recall_both, record_episodic, conversation_context; stores.
+
+DAG: `agentic/dag.py` DAG, DAGNode, adapt_dag, compose_dags, combine_dags, dag_from_experience, to_plan_steps, validate. `adapt.py` adapt_experience. `dag_store.py` DagStore learn/save/list_dags.
+
+Execution: `plan_run.py` PlanRunMixin `_execute_plan`; `dag_executor.py` DAGExecutor execute/execute_parallel/resume with checkpoints; `plan_execution.py` PlanExecutionMixin; `tool_dispatch.py` ToolDispatchMixin; `capabilities/tools.py` ToolRegistry.call; `capabilities/sandbox.py` Sandbox.run; `capabilities/plugins.py` PluginRegistry.call/adopt; `capabilities/repair.py` (repair failed steps).
+
+Verify: `agentic/verify.py` verify_plan, check_criterion; `validator.py`; `verifier_model.py`; `critic.py`.
+
+Approval: `interface/approval.py` ApprovalGate.ask, Decision; `preapproval.py`, `preapproval_gate.py`; `mode_stops.py`.
+
+Live execution: `capabilities/execution.py`, `capabilities/live.py`, `capabilities/outbox.py`, `capabilities/chain.py`.
+
+Learn: `agentic/learn_cycle.py` run_learn_cycle; `dag_store.learn`; `memory/experience.py`; `capabilities/skill_lifecycle.py` LifecycleStore record_success/record_failure/record_learn, governor_check; `governor.py` Governor.check/record.
+
+Run finalization: `run_finalization.py` RunFinalizationMixin; `delivery_summary.py`; `result_delivery.py`; `report.py`.
+
+Resume: `resume.py`, `checkpoint.py`.
+
+Budgets: `budgets.py`, `recall_budget.py`.
+
+Trace: `trace.py`.
+
+Router: `router.py`, `semantic_router.py`, `clef_router.py`, `system/model_router.py`.
+
+Now I need to be careful: "No invented connections. If a connection is not in the snapshot, do not draw it or describe it." The snapshot gives imports and signatures. So connections should be based on imports and the README's described flow. The README explicitly describes the run order: mode choice → research/recall → plan → sandbox → approve → live → learn. That's a documented flow, so it's fine.
+
+I should keep the diagram grounded: nodes named after real files/components. Let me design a flowchart that's valid Mermaid.
+
+Careful with Mermaid syntax: node labels with parentheses or slashes can break. Use quoted labels: `A["src/system/main.py main(argv)"]`. Quoted strings handle most characters. Avoid `"` inside. Use `-->` for edges, `-->|label|` for edge labels. Decision diamonds: `X{...}` — with quoted text inside braces: `X{"label"}` is valid in Mermaid? Yes, `id{text}` and quoted `id{"text"}` works. Safer: use `X{"Mode?"}`.
+
+Let me build the diagram:
+
+```mermaid
+flowchart TD
+    U["User goal: chat, WhatsApp, Slack, or CLI"] --> M["src/system/main.py main(argv)"]
+    M --> C["src/system/config.py Config.load"]
+    M --> R["src/system/runtime.py _make_memory / _make_governor / _cli_gate"]
+    M --> G["src/agentic/loop.py GoalRunner"]
+    G --> MD{"Mode?"}
+    MD -->|"Ask"| I["src/agentic/interview.py InterviewRunner.start_from_message"]
+    I --> SP["src/agentic/spec.py Spec.verify"]
+    SP -->|"spec incomplete"| I
+    SP -->|"verified"| G
+    MD -->|"attached spec sheet"| PS["src/agentic/spec.py parse_spec_sheet"]
+    PS --> G
+    MD -->|"Plan (default)"| G
+    MD -->|"Execute"| G
+```
+
+Hmm, careful: mode_stops.py exists in interface. I could reference `src/interface/mode_stops.py` for mode selection. But is there a connection in the snapshot? mode_stops.py has no signature listing (it's not among the 24 files). The 24 files listed: main.py, model_client.py, config.py, runtime.py, loop.py, interview.py, spec.py, research.py, planning.py, dag.py, adapt.py, dag_executor.py, plan_run.py, verify.py, dag_store.py, learn_cycle.py, governor.py, memory.py, stores.py, sandbox.py, tools.py, plugins.py, skill_lifecycle.py, approval.py. That's 24. Good.
+
+So I should focus on those 24 files primarily, plus the src tree layout for other components (which is given, so naming them is fine, but connections should be justified). The layout section lists files in each group, so I can name components like `src/agentic/verify.py`, `src/capabilities/repair.py`, `src/interface/approval.py`, etc. Connections: I'll base them on README run order + imports.
+
+Let me be careful about which connections are supported:
+
+- main.py imports GoalRunner, Sandbox, Config, runtime helpers, cli_parser, cli_webui, goal_tools, FakeClient. ✓
+- runtime.py imports ApprovalGate, Sandbox, Config, goal_tools. ✓ So runtime constructs the approval gate (`_cli_gate`, `_scheduled_gate`) and sandbox (`_run_sandbox`, `_run_workspace`) and memory (`_make_memory`, `_LazyMemory`) and governor (`_make_governor`) and researcher (`_make_web_researcher`, `make_deep_researcher`). ✓
+- loop.py imports ApprovalGate/Decision, Message/ModelClient, Sandbox, ToolRegistry, verify_plan, mixins (CapabilityInterviewMixin, PlanExecutionMixin, PlanRunMixin, ToolDispatchMixin, RunFinalizationMixin, RunSupportMixin, PlanningMixin), ElapsedTimer, run_types. ✓
+- planning.py imports Message, Plan. ✓
+- research.py: Researcher.research(question, urls, claims), fetch. ✓
+- dag.py imports adapt helpers, memory.experience. ✓
+- adapt.py imports memory.embedder.tokens, memory.experience. ✓
+- dag_executor.py: standalone, uses run_node callback. ✓
+- plan_run.py imports Decision, verify functions, verify_plan, run_types. ✓
+- verify.py: verify_plan(workdir, deliverables, criteria), check_criterion. ✓
+- dag_store.py imports memory.experience.dag_similarity_threshold, dag.DAG/DAGNode. ✓
+- learn_cycle.py: run_learn_cycle(home, sandbox, governor_check, max_per_day). ✓
+- governor.py: Governor.check/record. ✓
+- memory.py imports embedder, stores, retention. ✓
+- stores.py: make_store, hybrid search. ✓
+- sandbox.py: Sandbox.run. ✓
+- tools.py: ToolRegistry(workdir, sandbox, versioned_writes, network_available).call. ✓
+- plugins.py imports plugin_scan, PluginRegistry.call/adopt, preflight_plugin, ask_plugin_approval, commit_plugin. ✓
+- skill_lifecycle.py: LifecycleStore record_success/failure/learn, governor_check. ✓
+- approval.py: ApprovalGate.ask(kind, title, body) → Decision. ✓
+
+Good. Now the flow:
+
+1. User goal → main.py → Config.load → runtime helpers (memory, governor, sandbox, approval gate, researcher) → GoalRunner.
+2. GoalRunner.run(goal, spec, research_report, live_actions).
+3. Mode decision: Plan (default) / Ask (interview) / attached spec sheet / Execute.
+4. Ask → InterviewRunner → Spec.verify → back to interview if incomplete (loop) → verified spec → GoalRunner.
+5. Attached spec sheet → parse_spec_sheet → GoalRunner.
+6. Memory recall: `_chat_goal_with_memory`, `_memory_context` → Memory.recall_both (episodic + knowledge) → stores hybrid search.
+7. Research: Researcher.research → ResearchReport; deep researcher via make_deep_researcher.
+8. Planning: PlanningMixin._plan → Plan (steps, deliverables, criteria) → DAG (dag.py) → DAG.to_plan_steps.
+9. Recall/adapt: dag_from_experience / adapt_dag / adapt_experience → if a similar saved workflow exists, adapt instead of replan. Decision diamond: "Saved workflow found?" → yes: adapt_experience/adapt_dag → DAG; no: _plan.
+10. Research-and-replan loop: `_research_and_replan` with MAX_REPLANS → decision "replan needed?" loop back to _plan.
+11. Execution: PlanRunMixin._execute_plan → DAGExecutor.execute / execute_parallel / resume (checkpoints) → ToolRegistry.call → Sandbox.run (Modal/Docker/subprocess/SSH per README; sandbox.py has backend param).
+12. Tool/plugin: PluginRegistry.call for adopted plugin tools; preflight_plugin → scan_plugin → adoption_gate → ask_plugin_approval → commit_plugin. Decision: approved?
+13. Verify: verify_plan(workdir, deliverables, criteria) → check_criterion. Decision: pass? If fail → repair (capabilities/repair.py) → retry up to MAX_ATTEMPTS (3) → loop back to execution. Also MAX_PLAN_REPAIRS → replan loop.
+14. Approval: ApprovalGate.ask → Decision. Decision: approved? If yes → live execution (capabilities/execution.py, live.py, outbox.py); if no → stop / rollback. Fail-closed on timeout.
+15. Live: execute approved actions, verify, rollback on failure.
+16. Learn: run_finalization → DagStore.learn/save (persist DAG), Memory.record_episodic, skill_lifecycle record_success/record_failure, Governor.record.
+17. Resume: resume.py / checkpoint.py for crash-resume.
+
+Also governor check: Governor.check before calls (budget caps, fail closed).
+
+Now, cycles: interview loop, replan loop, repair loop (max 3 attempts), approval rejection path.
+
+I need to be careful not to over-claim. Let me write the diagram with reasonable fidelity.
+
+Let me now write the Mermaid carefully.
+
+```mermaid
+flowchart TD
+    USER["User goal (chat, WhatsApp, Slack, CLI)"] --> MAIN["src/system/main.py: main(argv)"]
+    MAIN --> CFG["src/system/config.py: Config.load"]
+    MAIN --> RT["src/system/runtime.py: _make_memory, _make_governor, _cli_gate, _run_sandbox, _make_web_researcher"]
+    RT --> MEM["src/memory/memory.py: Memory"]
+    MEM --> STORE["src/memory/stores.py: make_store (SQLite+FAISS / Qdrant)"]
+    RT --> GOV["src/agentic/governor.py: Governor"]
+    RT --> GATE["src/interface/approval.py: ApprovalGate"]
+    RT --> SBX["src/capabilities/sandbox.py: Sandbox"]
+    MAIN --> RUNNER["src/agentic/loop.py: GoalRunner"]
+    RUNNER --> MODE{"Mode?"}
+    MODE -->|"Ask"| INT["src/agentic/interview.py: InterviewRunner.start_from_message"]
+    INT --> SPEC["src/agentic/spec.py: Spec.verify"]
+    SPEC -->|"incomplete"| INT
+    SPEC -->|"verified"| RUNNER
+    MODE -->|"attached spec sheet"| SHEET["src/agentic/spec.py: parse_spec_sheet"]
+    SHEET --> RUNNER
+    MODE -->|"Plan (default)"| RUNNER
+    MODE -->|"Execute"| RUNNER
+    RUNNER --> RECALL["src/agentic/planning.py: _memory_context"]
+    RECALL --> MEM
+    RUNNER --> RES["src/agentic/research.py: Researcher.research"]
+    RES --> REP["ResearchReport"]
+    RUNNER --> HASW{"Saved workflow for this goal?"}
+    HASW -->|"yes"| ADAPT["src/agentic/adapt.py: adapt_experience"]
+    ADAPT --> DAG["src/agentic/dag.py: DAG.adapt_dag"]
+    HASW -->|"no"| PLAN["src/agentic/planning.py: _plan"]
+    PLAN --> DAG2["src/agentic/dag.py: DAG"]
+    DAG --> STEPS["src/agentic/dag.py: DAG.to_plan_steps"]
+    DAG2 --> STEPS
+    STEPS --> EXEC["src/agentic/plan_run.py: PlanRunMixin._execute_plan"]
+    EXEC --> DAGE["src/agentic/dag_executor.py: DAGExecutor.execute / execute_parallel / resume"]
+    DAGE --> TOOLS["src/capabilities/tools.py: ToolRegistry.call"]
+    TOOLS --> SBX
+    TOOLS --> PLUG["src/capabilities/plugins.py: PluginRegistry.call"]
+    PLUG --> PREF{"preflight_plugin + adoption_gate approved?"}
+    PREF -->|"yes"| COMMIT["src/capabilities/plugins.py: commit_plugin"]
+    PREF -->|"no"| SKIP["tool not adopted"]
+    DAGE --> VERIFY["src/agentic/verify.py: verify_plan"]
+    VERIFY --> OK{"criteria met?"}
+    OK -->|"no, attempts < MAX_ATTEMPTS"| REPAIR["src/capabilities/repair.py"]
+    REPAIR --> DAGE
+    OK -->|"no, plan repair budget left"| REPLAN["src/agentic/planning.py: _research_and_replan"]
+    REPLAN --> PLAN
+    OK -->|"yes"| APPROVE{"ApprovalGate.ask -> Decision"}
+    APPROVE -->|"approved"| LIVE["live execution: src/capabilities/execution.py, live.py, outbox.py"]
+    APPROVE -->|"rejected or timeout (fail closed)"| STOP["run stops, no live action"]
+    LIVE --> VERIFY2["verify live results, rollback on failure"]
+    VERIFY2 --> LEARN["src/agentic/run_finalization.py"]
+    LEARN --> DSTORE["src/agentic/dag_store.py: DagStore.learn"]
+    LEARN --> MEMREC["src/memory/memory.py: record_episodic"]
+    LEARN --> LIFE["src/capabilities/skill_lifecycle.py: record_success / record_failure"]
+    LEARN --> GOVREC["src/agentic/governor.py: Governor.record"]
+    DSTORE --> HASW
+```
+
+Hmm, "DSTORE --> HASW" is a cycle back to recall — that's supported by README ("the next similar goal reuses and adapts"). It's a bit of a stretch as an edge but conceptually the saved DAG is recalled for the next goal. I'll label it "next goal recalls". Actually to avoid inventing a connection, maybe I should keep it but label it clearly as recall for the next goal. The README says "Eligible successful workflows are saved and can be recalled and adapted to similar goals". So the edge DagStore → recall is documented. Fine.
+
+Also `Governor.check` should be in the flow: before model calls, governor caps. runtime `_make_governor(config, budget_key)`. I'll add GOV check node: `RUNNER --> GOVCHECK{"Governor.check within caps?"}` → over cap → stop. Hmm, is that in the snapshot? Governor.check(conversation_id, calls, tokens, learns) exists; README mentions budgets. I'll include it lightly: "Governor.check (file-based caps, fail closed)". I think it's acceptable but let me be careful — maybe include it as a node connected from runtime and to the loop. I'll include: `GOV --> GOVCHECK{"Governor.check: within call/token/learn caps?"}` and `GOVCHECK -->|"over cap"| STOP`. Hmm, that adds complexity. I'll include it but keep it simple and accurate: Governor.check is called with conversation_id, calls, tokens, learns; fail closed. I'll draw: RUNNER --> GOVCHECK; GOVCHECK -->|"over cap"| STOP; GOVCHECK -->|"within caps"| MODE. Hmm, that's a bit invented regarding ordering. Maybe simpler: place Governor.check as a gate node between RUNNER and MODE with a rejection edge. I think that's reasonable and grounded in "budgets" + governor fail-closed.
+
+Actually, to minimize invention risk, I could show Governor.check as a node that the loop consults, with an edge to STOP when over cap. I'll do that.
+
+Also `resume.py` / `checkpoint.py` — DAGExecutor has resume() and checkpoints. I'll include a decision: "crashed run?" → resume. Maybe: `DAGE --> RESUME{"checkpoint present?"}` → yes → `DAGExecutor.resume`. That's grounded in dag_executor signatures (_get_checkpoint, resume). I'll include it.
+
+Also model client: `src/system/model_client.py` ModelClient.chat_response used by loop (`_chat`). Include: RUNNER --> MC["src/system/model_client.py: ModelClient.chat_response"]. And planning uses Message. Fine.
+
+Also `src/system/model_router.py` and `clef_router.py` — routing decisions. README mentions Clef 9B for intent routing and workflow selection. I could include a router node. But careful: is it in the goal-execution flow? README says "Choose a mode". I'll include `src/system/model_router.py` lightly? Maybe skip to avoid invention. Actually the loop's constructor takes `router

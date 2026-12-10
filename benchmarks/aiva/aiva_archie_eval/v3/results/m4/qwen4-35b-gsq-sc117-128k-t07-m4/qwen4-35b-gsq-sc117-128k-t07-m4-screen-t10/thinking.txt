@@ -1,0 +1,111 @@
+The user wants a single self-contained HTML file rendering an animated explainer of Aidon's goal-execution architecture. Dark theme: mint, rose, dark green. Title centered. Animated packets flowing along connectors. Play/Pause/Restart/Step controls + stage indicator. Each stage node has 1-line tooltip. Responsive at 1280×800 without sideways scroll. Zero console errors. Single HTML, inline CSS/JS, no external requests.
+
+I need to design the flow from the snapshot: user goal → main.py (CLI) → config → runtime (gate, memory, sandbox, governor) → model_client → GoalRunner (loop.py) → mode selection (Plan / Ask / Execute) — decisions: InterviewRunner (Ask mode) → Spec.verify → PlanningMixin._plan → research (Researcher) → DAG (dag.py) → PlanRunMixin._execute_plan → Sandbox / ToolRegistry → verify_plan → ApprovalGate → live execution → learn (DagStore.learn / memory.record / experience) → reply delivery.
+
+Keep stage count reasonable — say 9 stages. Let me pick 9 stages:
+
+1. Goal intake — src/system/main.py → runtime.py (goal string via CLI/WebUI/messaging)
+2. Config + runtime wiring — src/system/config.py, runtime.py (_make_memory, Sandbox, ApprovalGate via _cli_gate)
+3. Mode decision — Plan (default) / Ask (InterviewRunner → Spec.verify) / Execute (diamond)
+4. Recall + Research — memory.Memory (SQLite+FAISS/Qdrant via stores.py), Researcher (agentic/research.py) — facts with sources
+5. Plan as DAG — planning.PlanningMixin._plan → dag.DAG (validate, topological_order), adapt from experience (adapt.py)
+6. Sandbox execute + repair loop (≤3, MAX_ATTEMPTS) — capabilities/sandbox.py, tools.ToolRegistry, plan_run.PlanRunMixin, verify.verify_plan — cycle back on failure
+7. Verify — agentic/verify.py (evidence not assertion), optional model second opinion (verifier_model) off by default
+8. Human approval — interface/approval.py ApprovalGate, fail-closed on timeout (diamond: approve/reject)
+9. Live execution — capabilities/live.py, dag_executor (replay of approved steps), rollback on failure
+10. Learn + persist — dag_store.DagStore.learn, memory.Memory.record_episodic, skill_lifecycle (candidate→validated→trusted), loop back to stage 3/5 for next similar goal.
+
+That's 10 stages. Stage indicator "Stage N/10". Fine.
+
+Implementation: Build an SVG-based diagram with nodes laid out to avoid horizontal scroll at 1280 width. Use viewBox with responsive scaling. Node labels as SVG text/foreignObject? foreignObject in SVG is generally fine but can be tricky. Simpler: use HTML absolutely positioned nodes over an SVG layer for connectors (SVG sized to the container via viewBox and preserveAspectRatio). Actually easiest reliable approach: fixed design canvas of e.g. 1560×900 in a container with `transform: scale()` or use canvas of width 100% with viewBox scaling. Use an outer wrapper with `width:100%; max-width: 1240px` and inside a `.stage` div with fixed width/height scaled via CSS transform based on container width computed in JS... but responsive resize handler needed. Alternative: SVG with viewBox handles connectors; HTML nodes positioned in percentage of container — then the connectors drawn in SVG with viewBox and `preserveAspectRatio="none"` aligning percentage coordinates. Hmm, viewBox scaling with `preserveAspectRatio="xMidYMid meet"` would letterbox; using percentage-based HTML positions plus SVG with viewBox 0..1000 x 0..600 with preserveAspectRatio="none" would map 1:1 to percentage positions if HTML uses the same percentage mapping. That works: node positions defined as percentages in the HTML layer, and connectors defined in the SVG coordinate system by mapping the same percentages to viewBox coordinates. Since SVG stretches with preserveAspectRatio="none", the coordinates align regardless of container size. Text inside the SVG would distort though — so keep SVG purely for connectors and packets (dots), with vector graphics for icons maybe distorted slightly. Better: use HTML+CSS for the illustration icons (person icon, boxes with glow), SVG only for connectors and animated packets. That's acceptable: "original inline vector illustrations" — CSS/SVG shapes count. I could also draw small inline SVG icons that are positioned in the HTML layer (unscaled), each with its own viewBox and fixed size — those stay undistorted. Good approach.
+
+So:
+- Container `.canvas` with position:relative; height fixed-ish; aspects. For responsiveness: at 1280 width, layout must be readable without sideways scroll. Use a fixed pixel canvas of ~1180×720 scaled down via CSS transform? Simpler: use percentage positions in a container that has fixed aspect ratio (e.g., `aspect-ratio: 16/10; max-width:1180px`). Node font sizes using clamp/vw? Could use `font-size: clamp(...)`. Percentages plus blurbs may overlap on narrow screens but requirement is 1280×800, so design optimally for ~1200×760 and allow scaling via CSS transform on resize for smaller screens.
+
+Plan: AJS approach:
+- `.stage-wrap { width:100%; max-width: 1200px; margin: auto; position: relative; }`
+- `.canvas { position: relative; height: 0; padding-bottom: 62%; }` hmm, simpler: `.canvas { height: 700px; }` fixed and overall body scrollable vertically if needed; requirement is no sideways scroll at 1280×800 — vertical scroll is fine but ideally minimal. Let's design a canvas of 1160×640 that fits 1280×800 page including header and controls: header ~110px, controls ~70px, canvas 640 → total ~820. Slightly tight. Reduce canvas to 560 height. Then everything fits within 800px roughly. Let's aim: title block ~90px, canvas ~520px, controls ~64px, legend ~... legend can be inside canvas as a corner panel or a compact bar. Let's put legend as a compact horizontal bar below controls (small height) — total maybe 90+520+64+40 = 714, fine.
+
+To be safe with responsiveness, implement a JS "fit" function: compute scale = min(1, containerWidth / DESIGN_WIDTH, availableHeight/DESIGN_HEIGHT) and apply CSS transform scale to canvas with transform-origin top center, and set wrapper height accordingly. That gives no horizontal scroll and shrinks gracefully. That's clean and robust. Let's do that: DESIGN_W = 1160, DESIGN_H = 560. Canvas is position:relative; width:1160px; height:560px; inside a wrapper that we set height = DESIGN_H*scale. On resize, recompute. Also transform scale changes text sizes — at 1280 width, container max-width 1200 → scale ~1.03 → capped at 1. Good.
+
+Now design the layout: 10 stages, vertical-ish flow with branches. A professional infographic feel: dark background (#07110d dark green), mint (#7ff3d2 / #8ff0d0), rose (#ff7a9c), plus deep green panels.
+
+Layout idea: A flow across two rows? Layout clarity: single-column-ish flow with a central spine might be clearer for a newcomer. But 10 stages with a spine needs vertical space. Let's do a left-to-right "swimlane" arrangement:
+
+Actually let's think: a good approach is a left-to-right main flow of 6-7 nodes plus branch/loop nodes above/below. Since the canvas is wide (1160) and short (560), a horizontal flow works well.
+
+Design a layout (1160×560 canvas, coordinate space):
+
+Left column (input): User (illustration) at x≈30..150, y≈200. Node "Goal · user goal" → arrow to "src/system/main.py".
+
+Then stage 2: config/runtime → "src/system/config.py · runtime.py" node.
+Stage 3 decision: "Mode? (Plan default · Ask · Execute)" diamond.
+- Ask branch → InterviewRunner node (below or above) → spec.verify → back to plan.
+- Execute → straight to execution? README says Execute mode runs straight through. Keep it as a branch label to stage 6? That might complicate. Keep it as an edge label bypassing plan stage? Hmm, "Execute mode — run straight through" — I'd connect Execute branch directly to the Sandbox/execution stage (stage 6) to avoid invention? Actually "run straight through in Execute mode" — I'd label the edge "Execute mode: run straight through" going down to the sandbox execution stage. That's faithful enough. Alternatively skip drawing that edge to avoid invention... There's `mode` param in GoalRunner.__init__ and `mode_stops.py` in interface. I'll draw the bypass edge labelled "Execute mode" to execution stage — reasonable and derived from README.
+
+Then stage 4: Recall + Research: "memory.Memory + Researcher". Then stage 5: "planning.PlanningMixin._plan → DAG (dag.py)". Then adaptation recall: adapt.py as a side node feeding DAG ("reuse saved workflow: dag.adapt_dag / adapt_experience"). Actually stage 10 loops back; but stage 5 can receive a recall edge from memory and a "DAG from experience" edge from dag_store. Let's keep the learn loop going back to stage 3/5 to satisfy "show cycles where the flow loops back" (the repair cycle also is a cycle).
+
+Stage 6: Sandbox execution: "capabilities/sandbox.py Sandbox.run" + "ToolRegistry" nodes. Cycle: "verify fails → repair failed steps (MAX_ATTEMPTS ≤ 3)" loop back to sandbox.
+
+Stage 7: Verify: "agentic/verify.py verify_plan" with decision "Verified?" diamond. If fail → repair loop back to stage 6 (up to 3). If pass → approval.
+
+Stage 8: Approval: "interface/approval.py ApprovalGate" diamond "Approved?" — fail closed on timeout → treat as reject/stop. Approve → stage 9.
+
+Stage 9: Live: "capabilities/live.py → dag_executor.DAGExecutor" execute approved steps, rollback on failure (edge back to verify? "rollback on failure" — I'll label an edge from live back toward approval/abort). Keep simple: "Live" node with note "only approved actions · rollback on failure".
+
+Stage 10: Learn/persist: "run_finalization + dag_store.DagStore.learn + memory.Memory.record_episodic + skill_lifecycle" then loop back to stage 3 (next goal) — cycle.
+
+Answer: 10 stages might be a lot to place. Maybe consolidate to 9 stages as the prompt example mentions "Stage 3/9: GoalRunner". Let's do 9 stages:
+
+S1 Goal intake (main.py → cli_parser → runtime.py)
+S2 Config & runtime wiring (config.py Config.load, runtime.py _make_memory, _cli_gate ApprovalGate, Sandbox)
+S3 Mode routing decision (Plan default / Ask insert / Execute bypass) — diamond
+S4 Recall + research (memory.Memory recall_both, research.Researcher)
+S5 Plan → DAG (planning.PlanningMixin._plan, dag.DAG validate/topological_order, adapt from experience)
+S6 Sandbox execute + repair loop (capabilities/sandbox.py Sandbox, capabilities/tools.py ToolRegistry, plan_run.PlanRunMixin, verify → repair ≤3)
+S7 Verify (agentic/verify.py verify_plan) — decision
+S8 Human approval (interface/approval.py ApprovalGate) — decision, fail-closed
+S9 Live + Learn (combined?) Hmm better keep separate: S9 Live execution (capabilities/live.py, dag_executor.DAGExecutor resume) and S10 Learn (dag_store.DagStore.learn, memory.record_episodic, skill_lifecycle). I'll go with 10 stages — fine, "e.g. Stage 3/9" is just an example.
+
+Hmm, but with 10 stages in a 1160×560 canvas, each node ~140 wide → 6 per row 1160/180≈... Let me design a layout with two rows: top row stages 1-5 flowing left→right, bottom row stages 6-10, with a connector from stage 5 (end of top row) down to stage 6 (bottom-left). That's a "S" layout — common and clear: row 1 left→right, then down, row 2 right→left? Or row 2 left→right with a long connector. Right→left for row 2 makes snake flow clearer but reading direction reversal can confuse. Let's do: Row 1 (top): S1 → S2 → S3(diamond) → S4 → S5. Row 2 (bottom): S6 → S7 → S8(diamond) → S9 → S10, flowing left→right, with a connector from S5 down-left to S6 (going through the middle-left area). Plus branch node for Ask (below S3) feeding S5? Ask branch should feed the plan: InterviewRunner → Spec.verify → plan. Place Ask node between rows: e.g., under S3 at y in the middle area, an arrow from S3 down to Ask node, then arrow from Ask node right/up into S5. And an "Execute mode" bypass edge from S3 down to S6.
+
+Also memory recall: an edge from S10 (learn) back to S4 (recall) — that's the learning cycle. And a repair loop: from S7 verify failure back to S6. And approval rejection path: "reject / timeout → fail closed → stop" node/edge.
+
+This is getting complex but doable. Let me simplify the visual: maybe a single flow of 10 nodes arranged in a snake, with small side nodes for branches, and the loops drawn as curved connectors.
+
+Let me now define concrete coordinates. Canvas 1160×560 (design space). Actually maybe give more vertical room: 1160×620. Page: title 80 + canvas 620 + controls 60 + legend 36 = ~800. Tight but the fit function will scale to fit available height, so fine.
+
+Let me instead do: canvas 1180×600. Nodes:
+
+Row 1 (y = 90..190 area, node height ~76):
+- S1 at x=40, w=150
+- S2 at x=225, w=150
+- S3 diamond at x=420..560 (center x=490, y center 130)
+- S4 at x=640, w=150
+- S5 at x=830, w=170
+
+Hmm that leaves right side empty; row1 total to x=1000. Fine.
+
+Row 2 (y = 330..430):
+- S6 at x=40..200
+- S7 at x=250..400
+- S8 diamond center (500)
+- S9 at x=620..770
+- S10 at x=830..1000
+
+Connectors:
+- User → S1 (user illustration at left? but S1 is at left). Put the user illustration left of S1: User illustration box x=... hmm no room. Alternative: put user illustration above S1 or make the user illustration part of stage 1 node's icon (a person SVG icon in the node). Better: dedicate a left strip: x=10..120 for user graphic, S1 at x=150. Hmm.
+
+Let me re-plan the grid with an illustration column:
+
+Illustration column (x 0–140): the user avatar (SVG drawn person) at top-left area, "You" label, plus chat channel icons (chat/WhatsApp/Slack/CLI) maybe as small badges under it — that's in README (chat, WhatsApp, Slack, command line). Nice illustration. Then arrow from user → S1.
+
+So x: user col 0–150; S1 at 190..330; S2 at 360..490; S3 diamond center 570; S4 660..800; S5 860..1000; and maybe S5 wider. Then right margin for a "outputs/deliverables" note? Could add a small "Result" node after? Actually stage 9 is Live and 10 Learn. Let's re-map:
+
+Row 1: User → S1 → S2 → S3(mode diamond) → S4 → S5. 6 items incl user. Widths: user 140, S 150 each with 40 gaps: 140 + 5*150 + 6*40 = 140+750+240=1130. Fits 1180 canvas. Good. Center row 1 vertically in row1 band: y band 60–200 (node y=90, height 76 → 90..166).
+
+Row 2: S6 → S7 → S8(di) → S9 → S10 → maybe "Done" node. 6 items: "Run report / delivery"? README step 7 learn then next goal. I could add a final terminal node "Result delivered · next goal reuses adapted DAG" — but is that invention? It's a description not a component. Maybe make S10 loop back to row 1 (to the mode/plan stage) as the cycle, which is the required cycle. And also S9 → nothing after; the loop is from S10 back up.
+
+Row 2 items widths: S6,S7,S8,S9,S10 = 5 nodes: 5*150 + 6*40 = 990, leaving space. Good, can put a small "fail-closed" terminal under S8 for reject/timeout.
+
+Also side nodes: Ask branch

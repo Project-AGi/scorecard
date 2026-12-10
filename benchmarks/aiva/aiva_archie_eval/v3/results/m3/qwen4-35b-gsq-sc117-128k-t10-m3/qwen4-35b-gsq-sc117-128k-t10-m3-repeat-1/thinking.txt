@@ -1,0 +1,95 @@
+The task: write PAPER.md, an arXiv-style paper about Aidon, based only on the snapshot. Must include title, abstract (100-300 words), introduction, related work, method/architecture (goal-execution pipeline in order, every step), evaluation (honest, no invented numbers), limitations, conclusion, references (descriptive references to snapshot documents).
+
+Constraints: no invented components, no invented capabilities, no benchmark numbers. Don't describe other systems (AuRoRA, CNC, TIC, HRM). Single file. Return only markdown contents, no fences.
+
+Let me carefully gather what's in the snapshot.
+
+README facts:
+- Aidon: autonomous AI agent for safe, verifiable goal execution. Repo OppaAI/Aidon, Apache-2.0, experimental status, start date October 26, 2026.
+- Python 3.12+, Ubuntu 22.04, NVIDIA accelerated, Sandbox: Modal | Docker, Docker supported, Memory: SQLite + FAISS → Qdrant.
+- Inference: Baseten; Cloud compute: Modal.
+- Chat model: Llama 3.2; Agentic model: Muse Spark Open; Image model: Muse Image 1.0; ASR: Muse Voice Transcribe; Segmentation: SAM; TTS: Fish Audio; Decision model: Clef 9B; Embedding: EmbeddingGemma 2.
+- Hackathon: Meta Global AI Developer Hackathon, codebase made Oct 26 – Nov 4, 2026.
+- Four capabilities: (1) human natural language and interview as source input; (2) grows its own capabilities with tools/skills creation; (3) keeps human in the loop for decision; (4) DAG graph generation of workflows after successful runs.
+- Meta models used: Muse Spark Open (Baseten API) — reasoning engine: goal understanding, interviewing, plan and DAG construction, recalling and adapting past workflows, repairing failed steps, verifying results. Lightweight phases can use a fast model tier. Muse Image 1.0 — generates/edits images and diagrams, approval-gated and credit-aware. Muse Voice Transcribe — speech-to-text via transcribe tool. Llama 3.2 via local Ollama handles front-end chat experience.
+- Pipeline 7 steps: choose a mode (Plan default; Ask mode guided interview → verified spec; attached spec sheet; Execute mode), research and recall (web search and YouTube, hybrid recall over past episodes and knowledge, facts only if source excerpt contains them), plan (steps, deliverables, criteria as DAG), sandbox (Modal Sandbox, Docker, subprocess, or VM over SSH; verify by code with optional model second opinion off by default; repair only failed steps, at most 3 attempts), approve (one decision card before any live action, fail-closed on timeout), live (execute only what was approved, verify, rollback on failure), learn (persist DAG and new skills, next similar goal reuses and adapts, saving tokens and calls).
+- Quickstart: ./setup.sh, fill endpoint/key/model in $AIDON_HOME/.env, ./launch.sh (WebUI at 127.0.0.1:8765), ./launch.sh --cli, ./launch.sh goal "Plan a dinner for two".
+- Guides: FEATURES.md, INSTALLATION.md, CONFIGURATION.md, USAGE.md, SECURITY.md, ARCHITECTURE.md, ROADMAP.md.
+- Models section: main agentic model Muse Spark Open from Baseten API; speech Muse Voice Transcribe STT only; images optional Muse Image 1.0 as tool not agent; segmentation SAM via Meta Model API Responses API.
+- Supporting stack: local Ollama Llama 3.2 front-end chat; Clef 9B decision model for compact routing and ranking decisions including intent routing and workflow selection, Modal serves Clef inference endpoint; EmbeddingGemma 2 via Sentence Transformers and PyTorch locally; memory backends sqlite-faiss/sqlite/qdrant with automatic selection preferring existing/configured Qdrant, else SQLite+FAISS, fallback Qdrant then plain SQLite; AIDON_MEMORY_BACKEND to force; optional FastEmbed/SPLADE learned sparse retrieval, keyword vectors when not enabled; Fish Audio TTS; Modal remote sandbox and Clef inference; local execution Bubblewrap and Docker; SSH to VM; Tavily or SearXNG web search; YouTube Data API, Gmail API, Slack API; Playwright MCP; Three.js and three-vrm for optional 3D avatar viewer; FFmpeg and Pillow.
+- No central Aidon-hosted service; run app and WebUI on own computer/server; Modal sends workdir; keys in local config.
+- Layout: src/system, src/memory, src/agentic, src/interface, src/capabilities, src/social, docker/, compose.yaml.
+- Run with python -m src.system.main goal "..." or ./launch.sh goal "...".
+- Future post-hackathon: procedural 3D game-asset generation (cube/sphere/cylinder primitives exist; arbitrary crate/chair/sword no usable mesh yet); dedicated live toolset (individual live tools exist: YouTube, webcam); stronger sandbox backend spike (Tier-2 backend behind isolation seam, bubblewrap default); deterministic plan validation (canonical plan format plus cross-file validator); Biological Simulation Layer with fruit fly connectome.
+
+Source tree: many files. I should reference some in the method section but not invent capabilities. I can mention modules by name as evidence of structure. Careful: describing a module's role from its name is somewhat inferential; the snapshot gives docstrings for the core structure files. I'll ground descriptions in docstrings and signatures.
+
+Core structure files with docstrings:
+- src/system/main.py — "Command line for Aidon." main(argv), imports GoalRunner, Sandbox, FakeClient, runtime helpers (_LazyMemory, _cli_gate, _make_governor, _make_memory, _make_web_researcher, _network_available, _run_sandbox, _run_workspace, _scheduled_gate, _startup_style, make_deep_researcher), goal_tools._goal_extra_tools, cli_parser.build_parser, cli_webui.run_webui, format_run_stats.
+- model_client.py — "Model client: one interface, any model behind it." Message, ToolCall, ChatResponse (parse_native_tool_calls, parse_openai_tool_calls, estimate_tokens, image_message, image_file_message), ModelClient (chat, chat_stream, chat_response), FakeClient, HttpModelClient (api_base, api_key, model, timeout), NativeModelClient (endpoint, model, timeout, think, num_ctx), MetaModelAPIClient (api_key, model, endpoint, timeout), client_for_config(config).
+- config.py — Config.load(home), workdir, library_dir, ingest_path, ensure_home, load_dotenv, default_home, _tool_posture.
+- runtime.py — helpers: _startup_style, _cli_gate, _scheduled_gate, _make_web_researcher, _network_available, _run_workspace, _run_sandbox, make_deep_researcher, _make_governor, _make_memory, _LazyMemory.
+- agentic/loop.py — "Goal loop: plan, execute in sandbox, verify, approve, learn." GoalRunner with huge constructor; run_react(client, messages, tools); methods _chat, _chat_goal_with_memory, _backend_name, run(goal, spec, research_report, live_actions), _propose_join_step, _is_image_edit_goal, _composed_plan. Mixins: CapabilityInterviewMixin, PlanExecutionMixin, PlanRunMixin, ToolDispatchMixin, RunFinalizationMixin, RunSupportMixin, PlanningMixin. run_types: MAX_ATTEMPTS, MAX_PLAN_REPAIRS, Plan, RunReport, Step, SIDE_EFFECT_TOOL_WORDS, plan_is_reversible, format_run_stats, etc.
+- interview.py — "Interview to a verified spec, in chat, not in cards." InterviewRunner (client, home, memory, gate, conversation_id, max_questions), start_from_message(message, ask, approve, use_memory), ensure_template, _save_spec, load_attached_spec(sheet_text, approve), _prefill, _record_exchange, _goals_related, InterviewResult.
+- spec.py — Spec dataclass with to_dict/from_dict/verify, spec_sheet, spec_sheet_md, parse_spec_sheet, PLACEHOLDERS, SPEC_SHEET_TEMPLATE, _parse_budget.
+- research.py — "Real research: facts with sources, not model assertions." Source, ResearchReport, Researcher(timeout_seconds, allowlist, grants, parallel_tools, allow_local, cache) with fetch, research(question, urls, claims), _NoRedirect.
+- planning.py — "Plan construction and research replanning for GoalRunner." PlanningMixin: _fallback_image_edit_plan, _memory_query_variants, _memory_context, _plan(goal, failure_context, spec, research_context, skill_full, triage_note), _research_and_replan, _failure_lessons_note. MAX_REPLANS, _SKILL_FULL_CHARS.
+- dag.py — "Adaptive DAG: Aidon edits its own workflow, by task, not by tool list." DAGNode, DAG (snapshot, add, remove, modify, reorder, relativize, validate, validate_strict, topological_order, to_plan_steps, compute_levels, dag_from_experience, _assumption_holds, adapt_dag, compose_dags, combine_dags), route_executor, relativize_paths.
+- adapt.py — "Adapt a saved workflow to a new goal, instead of replaying it blindly." distinctive_words, _word_map, _replace_word, _replace_in_args, generalize_nodes, instantiate_template, adapt_tools_skills, adapt_experience.
+- dag_executor.py — "DAG executor with crash-resume checkpoints." DAGExecutor(dag, run_node, state, run_id) with checkpoint get/set/clear, partial_results, execute, execute_parallel(max_workers), resume; _is_transient, resolve_parallel_workers.
+- plan_run.py — "Plan-wide validation, repair, and execution coordinator." PlanRunMixin._execute_plan(goal, plan).
+- verify.py — "Verifier: evidence, not assertion." read_deliverable, check_criterion, verify_plan, budget_currency_criteria, requested_shopping_item_criteria, requested_exact_content_criteria, PDF/office/binary text extraction, ledger totals, currency cents.
+- dag_store.py — "DAG library, file-based, for the WebUI DAG editor." DagStore list/get/save/learn/delete.
+- learn_cycle.py — "Idle self-improvement cycle over the skill library." run_learn_cycle(home, sandbox, governor_check, max_per_day), _consolidate.
+- governor.py — "Governor, Aidon governor concept, rebuilt, file-based caps, fail closed." Governor(home, max_calls, max_tokens, max_learns) check/record.
+- memory/memory.py — "Memory and knowledge framework, SQLite+FAISS preferred with Qdrant fallback." Memory with record, record_image, record_stm, record_episodic, remember, recall, recall_both, forget_search, forget, prune, promote_to_ltm, conversation_history, conversation_context, record_summary.
+- memory/stores.py — Point, Hit, retention_rank, _cosine, _rrf, _hybrid_search; InMemoryStore, SQLiteStore, SQLiteFaissStore, QdrantStore, make_store.
+- capabilities/sandbox.py — "Sandbox: run a command in an isolated workdir, or say so loudly." Sandbox(workdir, timeout_seconds, mem_mb, nproc, fsize_mb, cpu_seconds, backend, allow_network, require_isolation), isolated(), run(command, env, input_text), _apply_resource_limits, _bwrap_argv, _interpreter_exposes; SandboxResult.ok.
+- capabilities/tools.py — "Sandbox tools: the only tools the loop executes directly." ToolRegistry(workdir, sandbox, versioned_writes, network_available), call, names; ToolResult, Tool, _confined, _calc.
+- capabilities/plugins.py — "Tool, skill, and plugin system, arena side." Preflight, preflight_plugin, ask_plugin_approval, commit_plugin, PluginRegistry (load_all, tool_names, tool_owner, skill_texts, _trusted_skill_stems, call, context_for, adopt), plugin_tree_size; plugin_scan: BLOCKING_TYPES, MAX_PLUGIN_BYTES, NAME_RE, SECRET_RE, Plugin, ScanFinding, adoption_gate, load_plugin, plugin_is_adopted, plugin_tree_hash, sandbox_module_paths, scan_plugin.
+- capabilities/skill_lifecycle.py — "Skill and plugin lifecycle, plus a governor, stdlib only." LifecycleStore state/record_success/record_failure/record_learn/governor_check.
+- interface/approval.py — "Approval gate: the human decides before any live action." Decision, ApprovalGate(decide, timeout_seconds, policy).ask(kind, title, body).
+
+Now the pipeline in order. I need to describe every step of the flow. Let me construct:
+
+1. Entry and configuration: main(argv) parses CLI (cli_parser.build_parser), Config.load(home) from env/.env, runtime helpers construct memory (_LazyMemory), governor, sandbox (_run_sandbox / _run_workspace), web researcher, deep researcher, network availability check, approval gate (_cli_gate, _scheduled_gate). Launch modes: WebUI (cli_webui.run_webui), CLI (repl), goal one-shot.
+
+2. Mode selection: Plan (default), Ask (guided interview), Execute (straight through), attached spec sheet.
+
+3. Interview → verified spec: InterviewRunner.start_from_message, questions in chat, Spec.verify, spec_sheet/spec_sheet_md, load_attached_spec, _prefill, _record_exchange, _goals_related.
+
+4. Research and recall: Researcher.research(question, urls, claims) with allowlist, grants, cache; ResearchReport/Source; web search (Tavily/SearXNG), YouTube search/transcripts (social/youtube.py, youtube_transcript.py); memory recall_both over episodic and knowledge collections; facts only if source excerpt contains them.
+
+5. Planning: PlanningMixin._plan(goal, failure_context, spec, research_context, skill_full, triage_note) → Plan of Steps with deliverables and acceptance criteria; DAG representation (dag.py), topological_order, validate/validate_strict, to_plan_steps; _research_and_replan; MAX_REPLANS; MAX_PLAN_REPAIRS; capability triage/interview (capability_triage.py, capability_interview.py) — careful, these are in tree but no docstrings; I can mention them as modules present in the tree. Hmm, "no invented capabilities" — I can mention that the tree contains capability_triage.py and capability_interview.py, and that _plan takes a triage_note argument (that's in the signature). That's grounded.
+
+6. Sandbox execution: DAGExecutor.execute / execute_parallel / resume with checkpoints; PlanRunMixin._execute_plan; ToolRegistry.call dispatching to Sandbox.run with resource limits, bwrap argv, isolated(); backends: Modal Sandbox, Docker, subprocess, SSH VM (README). Repair only failed steps, at most 3 attempts (MAX_ATTEMPTS).
+
+7. Verification: verify_plan(workdir, deliverables, criteria), check_criterion, read_deliverable, budget currency criteria, shopping item criteria, exact content criteria; optional model verifier off by default (_model_verifier_wanted, verifier_model.py).
+
+8. Approval: ApprovalGate.ask(kind, title, body) → Decision; one decision card before any live action; fail-closed on timeout; approvals via WhatsApp/Slack replies "approve"/"reject" (README). preapproval.py, preapproval_gate.py, mode_stops.py exist in tree.
+
+9. Live execution: execute only what was approved, verify, rollback on failure (README). plan_is_reversible, versioned_writes, file_versions.py.
+
+10. Learn: persist DAG (DagStore.learn/save), experience (memory/experience.py), skills lifecycle (candidate → validated → trusted), learn_cycle idle self-improvement, failure_lessons, promote_to_ltm, retention/pruning. Next similar goal: dag_from_experience, adapt_dag, adapt_experience, dag_similarity_threshold, compose_dags/combine_dags.
+
+Also cross-cutting: Governor caps (max_calls, max_tokens, max_learns) fail closed; budgets.py; trace.py; run_control.py; autonomy metrics.
+
+Evaluation section: honest. What can Aidon do, from snapshot only. No numbers. I can describe: quickstart commands, WebUI at 127.0.0.1:8765, CLI, goal one-shot; the four hackathon capabilities; the presence of benchmark.py, eval.py, metrics.py, autonomy_metrics.py in the tree — but no reported numbers in the snapshot. Note the README says demo video "coming soon", status experimental, built in 10 days, not all planned capabilities implemented. Also note FakeClient exists for deterministic testing (a fake model client) — that's grounded: FakeClient(reply) with chat. And security_probe.py, security_gate.py, security_rules/. Also note the snapshot contains no measured results: no accuracy, latency, or cost figures.
+
+Limitations: from README future section: procedural 3D game assets limited to primitives; no dedicated live toolset subsystem; sandbox backend Tier-2 spike; deterministic plan validation not built (canonical plan format + cross-file validator); biological simulation layer is ideas only. Also: experimental status, 10-day build, not all planned agentic capabilities implemented; components continue to be tested; model verifier off by default; approval fails closed on timeout (so timeouts block progress); memory backend selection heuristics; requires external credentials for integrations; no central hosted service (user must run it); MAX_ATTEMPTS 3 repair cap; MAX_REPLANS cap. Also note the snapshot gives no measurements.
+
+References: descriptive references to snapshot documents: README.md, docs/FEATURES.md, docs/INSTALLATION.md, docs/CONFIGURATION.md, docs/USAGE.md, docs/SECURITY.md, docs/ARCHITECTURE.md, docs/ROADMAP.md, source tree, core structure signature snapshot, repository OppaAI/Aidon commit 5ecbbdec, LICENSE Apache-2.0, demo/assets/index.html, compose.yaml, docker/.
+
+I should be careful about "no invented citations to real papers" — I can mention model names and services as they appear in the README (Muse Spark Open, Llama 3.2, etc.) but not cite papers.
+
+Also "Do not describe any other system (no AuRoRA, CNC, TIC, HRM)". Fine.
+
+Length: a decent paper. Let's write maybe 2000-3000 words. Keep it well-structured with headings.
+
+Abstract 100-300 words. Let me draft ~200 words.
+
+Let me be careful about claims: "Aidon is an experimental autonomous agent... built during a 10-day hackathon (Oct 26 – Nov 4, 2026)". Good.
+
+I'll write the method section as ordered steps with subheadings, mapping to modules.
+
+One caution: the README says "Plan mode is the default; users can

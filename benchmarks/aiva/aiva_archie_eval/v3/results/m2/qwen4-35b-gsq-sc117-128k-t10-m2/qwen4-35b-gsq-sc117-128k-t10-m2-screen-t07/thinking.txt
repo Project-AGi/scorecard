@@ -1,0 +1,183 @@
+The task: write ONE Markdown file, README.md, documenting Aidon for a new user/developer. Required: overview, how it works (goal-execution pipeline in prose, every step of the flow), installation and setup, usage, key features, headings, at least one fenced code block.
+
+Constraints: no invented components/connections/capabilities. Don't describe other systems (AuRoRA, CNC, TIC, HRM). Single file, aimed at new user/developer.
+
+I should base everything on the snapshot: README content + src layout + signatures of 24 flow-critical files.
+
+Let me carefully enumerate what's in the snapshot.
+
+Overview: Aidon is an autonomous AI agent for safe, verifiable goal execution. Give it a goal in plain language; it plans, builds capabilities, executes in sandbox, verifies, asks human approval, executes live, learns. Created for Meta Global AI Developer Hackathon (Oct 26 – Nov 4, 2026). Experimental, under active development. Apache-2.0 license. Python 3.12+, Ubuntu 22.04. No central Aidon-hosted service; run locally.
+
+How it works — the pipeline. From README's numbered list:
+1. Choose a mode — Plan mode default; Ask mode guided interview → verified spec; attached spec sheet can provide requirements; Execute mode runs straight through.
+2. Research and recall — web search and YouTube, plus hybrid recall over past episodes and knowledge, facts only if a source excerpt contains them.
+3. Plan — steps, deliverables, criteria, as a DAG.
+4. Sandbox — execute in Modal Sandbox, Docker, subprocess, or VM over SSH; verify by code (optional model second opinion, off by default); repair only failed steps, at most 3 attempts.
+5. Approve (you) — one decision card before any live action, fail-closed on timeout.
+6. Live — execute only what was approved, verify, rollback on failure.
+7. Learn — persist the DAG and new skills, so next similar goal reuses and adapts, saving tokens and calls.
+
+Now map to source signatures for prose detail:
+- `src/system/main.py` — CLI entry point, `main(argv)`, builds parser via `cli_parser.build_parser`, `cli_webui.run_webui`, `GoalRunner` from agentic.loop, `FakeClient`, `Sandbox`, `_goal_extra_tools`, runtime helpers (`_LazyMemory`, `_cli_gate`, `_make_governor`, `_make_memory`, `_make_web_researcher`, `_network_available`, `_run_sandbox`, `_run_workspace`, `_scheduled_gate`, `_startup_style`, `make_deep_researcher`).
+- `GoalRunner.run(goal, spec, research_report, live_actions)` — the goal loop. Mixins: capability interview, plan execution, plan run, tool dispatch, run finalization, run support, planning.
+- `InterviewRunner` — start_from_message, ensure_template, load_attached_spec, _prefill, InterviewResult, spec saved to home.
+- `Spec` — verify(), spec_sheet, spec_sheet_md, parse_spec_sheet, PLACEHOLDERS, SPEC_SHEET_TEMPLATE.
+- `Researcher` — fetch(url), research(question, urls, claims); Source, ResearchReport.
+- Memory: `Memory` class — record, record_stm, record_episodic, recall, recall_both, conversation_context, etc. Stores: SQLite+FAISS, Qdrant, InMemory, SQLite. Embedder + HashEmbedder; hybrid ranking with RRF, sparse.
+- `PlanningMixin._plan(goal, failure_context, spec, research_context, skill_full, triage_note)`, `_research_and_replan`, `_memory_context`, `_failure_lessons_note`.
+- `DAG`, `DAGNode`, validate, validate_strict, topological_order, to_plan_steps, adapt_dag, compose_dags, combine_dags, dag_from_experience.
+- `adapt.py` — generalize_nodes, instantiate_template, adapt_tools_skills, adapt_experience.
+- `DAGExecutor` — execute, execute_parallel, resume, checkpoints.
+- `PlanRunMixin._execute_plan(goal, plan)` — coordinates verification/repair.
+- `verify_plan(workdir, deliverables, criteria)`, check_criterion, budget_currency_criteria, read_deliverable, extract PDF/office text.
+- `ApprovalGate.ask(kind, title, body)`, `Decision`.
+- `Sandbox` — workdir, timeout, mem_mb, nproc, fsize_mb, cpu_seconds, backend, allow_network, require_isolation; run(command, env, input_text); `_bwrap_argv`; isolated().
+- `ToolRegistry` — call(name, args), names(); Tool, ToolResult, `_confined`, `_calc`.
+- `PluginRegistry` — load_all, tool_names, skill_texts, call, adopt; preflight_plugin, scan_plugin, adoption_gate, commit_plugin.
+- `LifecycleStore` — state, record_success/failure/learn, governor_check.
+- `Governor` — check/record with max_calls, max_tokens, max_learns; fail closed.
+- `DagStore` — list/get/save/learn/delete — file-based DAG library for WebUI DAG editor.
+- `run_learn_cycle` — idle self-improvement over skill library.
+- Model clients: ModelClient, HttpModelClient, NativeModelClient (Ollama native chat API), MetaModelAPIClient, FakeClient. Model router.
+
+Models: Muse Spark Open (Baseten API) main agentic model; Muse Image 1.0; Muse Voice Transcribe (speech-to-text); SAM segmentation; Llama 3.2 via local Ollama for front-end chat; Clef 9B decision model; EmbeddingGemma 2 embeddings.
+
+Supporting stack: Tavily/SearXNG web search, YouTube Data API, Gmail API, Slack API, Playwright MCP, Three.js/three-vrm avatar, FFmpeg, Pillow. Modal for sandbox + Clef inference; Bubblewrap and Docker for local execution; SSH for VM. Fish Audio TTS.
+
+Installation and setup: 
+- Prerequisites: Python 3.12+, Ubuntu 22.04; Docker; Modal or Docker; Ollama for Llama 3.2; Meta Model API key; etc. Careful: README says "Prerequisites, setup, and launch" in docs/INSTALLATION.md but doesn't list them explicitly. I can describe what's needed based on badges and quickstart: Python 3.12+, Ubuntu 22.04 recommended, Docker optional, an API endpoint/key/model name.
+
+Commands:
+```sh
+./setup.sh
+# Fill in your own endpoint, key, and model name in $AIDON_HOME/.env
+./launch.sh            # WebUI at http://127.0.0.1:8765/
+./launch.sh --cli      # conversational command-line chat
+./launch.sh goal "Plan a dinner for two"
+```
+And `python -m src.system.main goal "..."`.
+
+Configuration: `Config.load(home)`, `$AIDON_HOME/.env`, `default_home()`, `workdir()`, `library_dir()`, `ingest_path()`, `ensure_home()`. `AIDON_MEMORY_BACKEND` env var to force a backend.
+
+Usage: WebUI at http://127.0.0.1:8765/, CLI chat (`--cli`), WhatsApp, Slack, command line with goal. Reply "approve"/"reject" on WhatsApp or Slack for approvals. Spec sheet attachment. Triggers/scheduler exist in interface (triggers.py, scheduler_loop.py) — mentioned in docs list "triggers". I should be careful: triggers and scheduler are in src/interface. The README mentions "triggers" in the Usage guide. I can mention there's a scheduler and triggers module but keep it brief and not invent details.
+
+Key features: the four hackathon capabilities:
+1. Natural language + interview as source input (Plan mode default, Ask mode interview → verified spec, chat/WhatsApp/Slack/CLI).
+2. Grows its own capabilities with tools/skills creation (plugin directory with manifest and module files, sandbox-tested, scanned for unsafe patterns, adopted on human approval, usable immediately in current run and later goals; skills candidate → validated → trusted lifecycle; only trusted skills enter plan prompts).
+3. Human in the loop for decisions (one decision card before live action, fail-closed on timeout, verification and rollback, sandbox first, verified by code, repair only failed steps at most 3 attempts, approve/reject by reply on WhatsApp/Slack).
+4. DAG graph generation of workflows after successful runs (plans as DAGs with steps, dependencies, deliverables, acceptance criteria; eligible successful workflows saved and recalled/adapted).
+
+Also I could add: memory (hybrid recall), research with sources, budgets/governor, trace. But careful not to invent. Budgets: `budgets.py`, `recall_budget.py`, `Governor` with max_calls/max_tokens/max_learns, `budget_currency_criteria`. The README mentions "budgets" in the Usage guide. I'll mention governor caps as a feature briefly, described from the signature: file-based caps, fail closed. That's from the module docstring: "Governor, Aidon governor concept, rebuilt, file-based caps, fail closed." That's fine.
+
+Also "no central Aidon-hosted service" — privacy note.
+
+Also mention the layout of src/ for developers.
+
+Also mention guides (docs/FEATURES.md, INSTALLATION.md, CONFIGURATION.md, USAGE.md, SECURITY.md, ARCHITECTURE.md, ROADMAP.md) and DeepWiki. And demo: demo/assets/index.html intro deck, YouTube demo coming soon.
+
+Careful with things like "swarm", "kernel_mode", "MCP" — MCP server/client in interface (mcp_server.py, mcp_client.py, mcp_http.py, mcp_oauth.py), capabilities mcp_acquisition.py, mcp_discovery.py, playwright_mcp.py. README mentions "MCP" in the Usage guide and "Playwright MCP for browser automation". I can mention MCP support briefly.
+
+Should not invent connections. E.g., don't say "Clef routes to the DAG builder" too specifically — README says Clef 9B handles compact routing and ranking decisions, including intent routing and workflow selection, served by Modal. That's fine.
+
+Let me also describe the pipeline in prose with every step. I'll write a section "How it works" with numbered steps and a short prose flow.
+
+Let me be careful about the claim "Every consequential action passes through human review and approval before it goes live" — that's from README. And "one decision card before any live action, fail-closed on timeout". Good.
+
+Also note Mode: Plan mode default, Ask mode, Execute mode. From README.
+
+Let me now think about the structure:
+
+# Aidon
+
+Badge-ish intro (maybe skip badges; keep plain).
+
+## What Aidon is
+## Why it exists
+## How it works: the goal-execution pipeline
+ - numbered steps 1-7 with prose, plus a note on run limits (MAX_ATTEMPTS 3, MAX_PLAN_REPLANS, MAX_PLAN_REPAIRS). Careful: constants exist: MAX_REPLANS, MAX_ATTEMPTS, MAX_PLAN_REPAIRS. README says repair at most 3 attempts. I'll keep to "at most three attempts" for repair as stated.
+## Installation and setup
+ - prerequisites, setup.sh, .env, config
+## Usage
+ - WebUI, CLI, WhatsApp/Slack, spec sheet, approvals, examples commands
+## Key features
+ - four capabilities + supporting: memory/recall, research with sources, budgets/governor, sandbox backends, DAG library
+## Project layout (for developers)
+## Models and services
+## Notes / status / roadmap
+## Guides
+
+Requirement says "at least one fenced code block showing an install or usage command" — I'll include several.
+
+Keep it single file, aimed at new user/developer. Length: reasonably comprehensive but not bloated. Maybe ~1200-1600 words. Let's write it well.
+
+Avoid mentioning other systems: AuRoRA, CNC, TIC, HRM — none appear in the snapshot anyway.
+
+One caution: "Aidon governor concept" — the word "governor" also appears as `acquisition_governor.py`, `security_gate.py`. Fine.
+
+Also careful: the snapshot says `src/capabilities/sandbox.py` Sandbox with backend param and `_bwrap_argv`, and README says Modal Sandbox, Docker, subprocess, or VM over SSH; also "Aidon also supports Bubblewrap and Docker" locally. I'll list: Modal Sandbox, Docker, Bubblewrap, local subprocess, and an SSH target for a VM you operate. Roadmap item 3 says "A Tier-2 backend behind the isolation seam, with bubblewrap staying default until the probes say otherwise" — that's a future item; I can mention bubblewrap is the default per roadmap. Hmm, that's a bit of extra detail; I can include it in a "not built yet" section maybe. Keep it simple: mention backends and that isolation is required/checked (`require_isolation`, `isolated()`).
+
+Let me include a note about `FakeClient` — used for tests/offline? It's in main.py imports and model_client. I could mention that a fake model client exists so the loop can run without a live model — but that's an inference. Better: just mention it exists in the model client module. Actually maybe skip to avoid invention. I could say "the model client module also provides a `FakeClient` used when no live model call is needed" — that's slightly inventive. I'll just mention it as present in the module without claiming behavior. Or skip. I'll skip or mention minimally in the layout section.
+
+Let's write about the entry point: `src/system/main.py` parses CLI args (`cli_parser.build_parser`), can start the WebUI (`cli_webui.run_webui`), and constructs the runtime pieces (config, memory, sandbox, governor, approval gate, researcher) via `src/system/runtime.py`, then runs `GoalRunner` from `src/agentic/loop.py`. That's supported by the imports.
+
+Now describe GoalRunner.run(goal, spec, research_report, live_actions) — takes a goal, optional spec, research report, and live actions. Good detail.
+
+Also `run_react(client, messages, tools)` exists — a ReAct loop with tools. I could mention it exists as a tool-calling loop. Hmm, keep it: "the loop module also exposes `run_react`, a tool-calling conversation loop." That's a factual signature statement. Fine but maybe unnecessary. I'll mention briefly in the developer section.
+
+Approval: `ApprovalGate.ask(kind, title, body)` returns Decision; `_cli_gate` for CLI, `_scheduled_gate` for scheduled runs; WhatsApp/Slack approval by replying approve/reject. Also `preapproval.py`, `preapproval_gate.py` exist. I'll mention approval is delivered through a gate with a CLI path and messaging path — supported by imports of `_cli_gate` in runtime and messaging modules. Careful not to over-claim.
+
+Verification details: verify.py checks deliverables by reading files (PDF text extraction, office text, binary text), currency criteria from ledgers, shopping item criteria, exact content criteria. verify_plan(workdir, deliverables, criteria). Optional model verifier (`verifier_model.py`, `_model_verifier_wanted`) off by default per README. Good.
+
+Repair: `repair.py` in capabilities, `clef_recovery.py`, MAX_PLAN_REPAIRS. README says repair only failed steps, at most 3 attempts.
+
+Learning: `DagStore.learn`, `dag_from_experience`, `adapt_experience`, `skill_library.py`, `skill_lifecycle.py` (candidate → validated → trusted), `learn_cycle.py` idle self-improvement with max_per_day and governor check.
+
+Memory: hybrid recall over episodic and knowledge collections; EmbeddingGemma 2 via Sentence Transformers/PyTorch; SQLite+FAISS preferred, Qdrant, plain SQLite fallback; `AIDON_MEMORY_BACKEND` to force; retention/pruning/promotion to long-term memory; redaction; entity graph; conversation history/context.
+
+Research: Researcher with allowlist, grants, cache, fetch, research(question, urls, claims); Source and ResearchReport; `_make_web_researcher`, `make_deep_researcher`, `deep_research.py`, `research_allow.py`, `research_cache.py`, `research_agents.py`. YouTube search/metadata/transcripts in src/social/youtube.py.
+
+Social publishing: one-way publishing to Threads and Instagram.
+
+OK. Also mention "no central Aidon-hosted service" for privacy.
+
+Let me write it now. Keep headings clear. Include code blocks.
+
+I need to be careful: "Do not describe any other system" — fine.
+
+Write final answer as Markdown only.
+
+Let me draft.
+
+---
+
+# Aidon
+
+Aidon is an autonomous AI agent for safe, verifiable goal execution... etc.
+
+I'll produce the final.
+
+For installation, I must be honest about prerequisites. The snapshot badges: Python 3.12+, Ubuntu 22.04, NVIDIA accelerated, Docker, Modal. I'll say: a machine running Ubuntu 22.04 or similar Linux with Python 3.12+; a model endpoint and API key (Meta Model API for Muse Spark Open via Baseten, or another OpenAI-style HTTP endpoint via `HttpModelClient`); optionally Ollama serving Llama 3.2 for the local chat front-end; Docker and/or Modal for sandbox execution. I should phrase as "Aidon talks to models through a single client interface, so you configure an OpenAI-style HTTP endpoint or a native chat endpoint" — supported by HttpModelClient/NativeModelClient/MetaModelAPIClient. Good.
+
+Config: `$AIDON_HOME/.env`, `Config.load(home)` reads environment and .env; keys stay in local config outside the repo; `Config.home` has workdir and library dir; `ensure_home()` creates it.
+
+Commands:
+
+```sh
+./setup.sh
+# edit $AIDON_HOME/.env — set your endpoint, key, and model name
+./launch.sh            # WebUI at http://127.0.0.1:8765/
+```
+
+```sh
+./launch.sh --cli                      # conversational command-line chat
+./launch.sh goal "Plan a dinner for two"
+python -m src.system.main goal "..."   # same entry point, run directly
+```
+
+Usage section: describe surfaces, modes, spec sheet attachment, approval replies, what happens after (research → plan → sandbox → approval → live → learn), trace/run stats (format_run_stats, trace.py, report.py, result_delivery.py).
+
+Key features: four hackathon capabilities + supporting capabilities.
+
+I'll write "Key features" with sub-bullets.
+
+Also mention Docker compose

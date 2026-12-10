@@ -1,0 +1,196 @@
+The task: write ARCHITECTURE.md documenting Aidon's goal-execution architecture based on the pinned snapshot. Need a Mermaid flowchart TD, prose at least 150 words, headings # Architecture, ## Diagram, ## How it works.
+
+I must only use components/files present in the snapshot. Let me think about the flow:
+
+1. User goal → src/system/main.py (CLI entry, `main(argv)`), which uses cli_parser.build_parser, cli_webui.run_webui, runtime helpers (_make_governor, _make_memory, _make_web_researcher, _run_sandbox, _run_workspace, _cli_gate, _scheduled_gate), and constructs GoalRunner from agentic/loop.py.
+
+2. GoalRunner.run(goal, spec, research_report, live_actions) — the goal loop: plan, execute in sandbox, verify, approve, learn.
+
+3. Mode selection: Plan mode (default), Ask mode (interview), Execute mode. InterviewRunner in agentic/interview.py produces InterviewResult; spec.py Spec.verify(), parse_spec_sheet, load_attached_spec.
+
+4. Planning: PlanningMixin._plan(goal, failure_context, spec, research_context, skill_full, triage_note) → Plan (run_types.Plan/Step). DAG: dag.py DAG, DAGNode, topological_order, to_plan_steps, validate.
+
+5. Research: research.py Researcher.research(question, urls, claims) → ResearchReport; PlanningMixin._research_and_replan(plan, goal, spec) → replan loop (MAX_REPLANS).
+
+6. Memory recall: memory/memory.py Memory.recall_both / recall; planning._memory_context.
+
+7. Execution: plan_run.PlanRunMixin._execute_plan(goal, plan); dag_executor.DAGExecutor.execute / execute_parallel / resume; sandbox.Sandbox.run; capabilities/tools.ToolRegistry.call; capabilities/execution.py (not in signature snapshot though — it's in the layout but no signature. Should I use it? The layout lists src/capabilities/execution.py. It's in the source tree so it exists, but I don't know its signature. Constraint says "No invented components, no invented connections." The layout is part of the snapshot, so execution.py exists. But connections... I'd rather stick to the signature-provided files to be safe. Hmm, but sandbox.py is provided with signature. Let me use Sandbox.run via ToolRegistry which has sandbox.
+
+8. Verification: verify.verify_plan(workdir, deliverables, criteria); verifier_model (no signature given, skip or mention lightly? It's in layout. Better to avoid). plan_run imports verify_plan and check criteria functions budget_currency_criteria etc.
+
+9. Approval: interface/approval.py ApprovalGate.ask(kind, title, body) → Decision. Fail-closed on timeout (README says approval card fails closed on timeout).
+
+10. Repair loop: MAX_ATTEMPTS (3), MAX_PLAN_REPAIRS, capabilities/repair.py (layout only). plan_run._execute_plan handles repair of failed steps.
+
+11. Live execution: execute approved only, verify, rollback on failure. Which file? plan_run imports Decision; run_types.plan_is_reversible. Rollback — probably in plan_run or execution.py. I'd describe live execution as part of PlanRunMixin._execute_plan without inventing a file. Hmm, but the diagram needs nodes naming real components/files. I can name PlanRunMixin._execute_plan and ApprovalGate.
+
+12. Learn: run_finalization.RunFinalizationMixin (layout only), dag_store.DagStore.learn(goal, nodes), memory.experience (layout only, but adapt.py imports dag_similarity_threshold, goal_shape_for from memory.experience), skill_lifecycle.LifecycleStore.record_success/record_failure/record_learn, memory.Memory.record_episodic/promote_to_ltm, dag.adapt_dag / adapt.adapt_experience for reuse on next similar goal.
+
+13. Governor: governor.Governor.check/record — caps on calls, tokens, learns; fail closed.
+
+14. Model client: system/model_client.py ModelClient/HttpModelClient/NativeModelClient/MetaModelAPIClient; model_router.py (layout only). GoalRunner._chat.
+
+15. Plugins: capabilities/plugins.py PluginRegistry.adopt, preflight_plugin, ask_plugin_approval, commit_plugin; plugin_scan.scan_plugin; plugin_generation (layout). Tools usable immediately in current run and later goals.
+
+16. Trace: agentic/trace.py (layout only), run_support (layout only).
+
+17. run_control (layout only) — GoalRunner takes run_control.
+
+Let me design the Mermaid flowchart with decision diamonds and cycles.
+
+Nodes:
+- U["User goal (chat / WhatsApp / Slack / CLI)"]
+- MAIN["src/system/main.py — main(argv)"]
+- PARSER["src/system/cli_parser.py — build_parser"]
+- WEBUI["src/system/cli_webui.py — run_webui"]
+- CFG["src/system/config.py — Config.load"]
+- RT["src/system/runtime.py — _make_governor, _make_memory, _make_web_researcher, _run_sandbox, _cli_gate"]
+- MC["src/system/model_client.py — ModelClient / HttpModelClient / MetaModelAPIClient"]
+- MODE{"Mode? Plan / Ask / Execute"}
+- INT["src/agentic/interview.py — InterviewRunner.start_from_message"]
+- SPEC["src/agentic/spec.py — Spec.verify / parse_spec_sheet"]
+- GR["src/agentic/loop.py — GoalRunner.run"]
+- MEM["src/memory/memory.py — Memory.recall_both"]
+- PLAN["src/agentic/planning.py — PlanningMixin._plan"]
+- DAG["src/agentic/dag.py — DAG.validate / topological_order / to_plan_steps"]
+- RES{"Research needed?"} → RESEARCH["src/agentic/research.py — Researcher.research"] → REPLAN{"Replan? MAX_REPLANS"} loop back to PLAN.
+- EXEC["src/agentic/plan_run.py — PlanRunMixin._execute_plan"]
+- DAGEX["src/agentic/dag_executor.py — DAGExecutor.execute / resume"]
+- TOOLS["src/capabilities/tools.py — ToolRegistry.call"]
+- SANDBOX["src/capabilities/sandbox.py — Sandbox.run"]
+- VERIFY{"verify_plan passed?"} → verify.verify_plan
+- REPAIR{"attempts < MAX_ATTEMPTS?"} loop back to EXEC (only failed steps)
+- APPROVE["src/interface/approval.py — ApprovalGate.ask"] → Decision
+- LIVE{"Decision approved?"} → live execution & verify & rollback; reject → end
+- LEARN["src/agentic/dag_store.py — DagStore.learn"] + skill_lifecycle.LifecycleStore.record_success + Memory.record_episodic
+- NEXT{"Similar goal later?"} → adapt: dag.adapt_dag / adapt.adapt_experience → back to PLAN or EXEC.
+- GOVERNOR checks.
+- Plugins: TOOLGAP{"Capability missing?"} → plugin_generation → plugin_scan.scan_plugin → preflight_plugin → ask_plugin_approval → commit_plugin → back to ToolRegistry.
+
+Careful about Mermaid syntax validity: avoid parentheses inside node labels? Parentheses inside quoted strings are fine: A["text (x)"] is valid. Yes, quoted labels allow parentheses. But avoid unquoted. I'll quote all labels. Also avoid using `"` inside labels. Avoid `[` `]` inside labels? Inside quotes it's fine generally but safer to avoid.
+
+Also avoid "/" issues — fine inside quotes.
+
+Avoid `#` — fine.
+
+Let me write the diagram carefully with subgraphs? Subgraphs are valid Mermaid. I'll keep it simpler maybe with a few subgraphs. Risk: mermaid rendering issues. I'll use plain flowchart with decision nodes.
+
+Let me draft:
+
+```mermaid
+flowchart TD
+    USER["User states a goal in chat, WhatsApp, Slack, or CLI"]
+    MAIN["src/system/main.py :: main(argv)"]
+    CLI["src/system/cli_parser.py :: build_parser"]
+    CFG["src/system/config.py :: Config.load"]
+    RT["src/system/runtime.py :: _make_governor, _make_memory, _run_sandbox, _make_web_researcher"]
+    SURFACE["src/interface/webui.py / messaging.py / repl.py / slack_inbound.py"]
+    ...
+```
+
+Hmm, careful: main.py imports cli_parser.build_parser and cli_webui.run_webui. Connection main → cli_parser, main → cli_webui (run_webui). That's in the snapshot. SURFACE files (interface/webui.py, messaging.py, repl.py, slack_inbound.py) — layout only, no signature. The README says WebUI at 127.0.0.1:8765, WhatsApp/Slack/CLI. I can include them as entry points but connection to GoalRunner would be invented-ish. Actually GoalRunner takes conversation_id, conversation_context, stream_callback, route_callback... messaging surfaces feed it. To be safe, I'll include a node for the interface surfaces feeding main/GoalRunner? Hmm. Let me include a single node "src/interface/ surfaces: webui.py, messaging.py, repl.py, slack_inbound.py" with an arrow to GoalRunner.run — that's a reasonable inference given GoalRunner's constructor takes conversation_id, stream_callback, route_callback, conversation_thread_id. But "no invented connections" — I think it's acceptable but risky. I'll keep it minimal: include the surfaces node with an edge to GoalRunner labelled "goal text / conversation context". Actually I'd rather describe it in prose and keep the diagram focused on goal execution flow from main.py. Hmm, the requirement: "showing the goal-execution flow, from the user's goal to completion." So starting at the user's goal. I'll include a node for the user goal and note the entry surfaces in prose.
+
+Let me be moderately inclusive but grounded:
+
+Nodes with actual signature evidence:
+- main.main(argv) — imports build_parser, run_webui, GoalRunner, FakeClient, Sandbox, _goal_extra_tools, runtime helpers.
+- runtime._make_governor(config, budget_key) → Governor
+- runtime._make_memory(config) → Memory (via _LazyMemory)
+- runtime._make_web_researcher(config, conversation_context) → Researcher
+- runtime._run_sandbox(config, run_id) → Sandbox
+- runtime._cli_gate / _scheduled_gate → ApprovalGate
+- GoalRunner.__init__(client, sandbox, gate, home, memory, ...) 
+- GoalRunner.run(goal, spec, research_report, live_actions)
+- GoalRunner._chat_goal_with_memory(goal), _chat(phase, messages, usage_phase) → ModelClient
+- InterviewRunner.start_from_message(message, ask, approve, use_memory) → InterviewResult; ensure_template, _save_spec, load_attached_spec
+- Spec.verify, parse_spec_sheet, spec_sheet
+- PlanningMixin._plan(goal, failure_context, spec, research_context, skill_full, triage_note) → Plan; _memory_context(query) → Memory.recall; _research_and_replan(plan, goal, spec); _failure_lessons_note
+- Researcher.research(question, urls, claims) → ResearchReport; Researcher.fetch
+- DAG: validate, topological_order, to_plan_steps; run_types.Plan/Step
+- PlanRunMixin._execute_plan(goal, plan)
+- DAGExecutor.execute / execute_parallel / resume / _set_checkpoint
+- Sandbox.run(command, env, input_text) → SandboxResult.ok()
+- ToolRegistry.call(name, args) — tools are the only tools the loop executes directly
+- verify.verify_plan(workdir, deliverables, criteria); check_criterion; budget_currency_criteria
+- ApprovalGate.ask(kind, title, body) → Decision
+- Governor.check / record
+- DagStore.learn(goal, nodes) / save / get / list_dags; dag_similarity_threshold from memory.experience
+- adapt.adapt_experience(experience, new_goal, client); dag.adapt_dag(experience, new_goal, client)
+- LifecycleStore.record_success/record_failure/record_learn, governor_check
+- Memory.record_episodic / promote_to_ltm / conversation_context
+- PluginRegistry.adopt(source_dir, gate, approve, ...) ; preflight_plugin; ask_plugin_approval; commit_plugin; scan_plugin (plugin_scan)
+- run_react(client, messages, tools) in loop.py — a fallback ReAct path.
+- ToolDispatchMixin (loop.py imports), CapabilityInterviewMixin, RunFinalizationMixin, RunSupportMixin.
+- model_router.py, clef_router.py / semantic_router.py — routing decisions (Clef). GoalRunner takes `router`, `semantic_router`, `clef_client`. So include a routing decision node: "src/agentic/clef_router.py / semantic_router.py — route goal" maybe. Hmm, no signature given for semantic_router.py or clef_router.py, but GoalRunner's constructor params prove they're used. I'll include a light node "intent/workflow routing (src/agentic/semantic_router.py, clef_router.py, clef_client.py)". That's grounded in constructor args.
+
+Now, cycles:
+- research → replan loop (MAX_REPLANS) back to _plan.
+- verify fail → repair ≤ MAX_ATTEMPTS → back to execution of failed steps.
+- plan repairs (MAX_PLAN_REPAIRS) → back to _plan.
+- learn → next similar goal → adapt → back to plan/execute.
+
+Approval flow: approval gate before live action; fail-closed on timeout; reject → report.
+
+Let me now write the Mermaid.
+
+```mermaid
+flowchart TD
+  GOAL(["User goal in plain language"])
+  ENTRY["src/system/main.py :: main(argv)"]
+  PARSER["src/system/cli_parser.py :: build_parser / src/system/cli_webui.py :: run_webui"]
+  CONF["src/system/config.py :: Config.load"]
+  WIRE["src/system/runtime.py :: _make_memory, _make_governor, _run_sandbox, _make_web_researcher"]
+  MODEL["src/system/model_client.py :: ModelClient / HttpModelClient / MetaModelAPIClient"]
+  GATE0["src/interface/approval.py :: ApprovalGate (_cli_gate / _scheduled_gate)"]
+  RUNNER["src/agentic/loop.py :: GoalRunner.run(goal, spec, research_report, live_actions)"]
+  MODE{"Mode selection"}
+  INTERVIEW["src/agentic/interview.py :: InterviewRunner.start_from_message"]
+  SPECP["src/agentic/spec.py :: Spec.verify / parse_spec_sheet"]
+  ROUTE{"src/agentic/semantic_router.py / clef_router.py :: route goal"}
+  RECALL["src/memory/memory.py :: Memory.recall_both / conversation_context"]
+  PLAN["src/agentic/planning.py :: PlanningMixin._plan"]
+  DAGC["src/agentic/dag.py :: DAG.validate / topological_order / to_plan_steps"]
+  NEEDRES{"Research needed?"}
+  RESEARCH["src/agentic/research.py :: Researcher.research -> ResearchReport"]
+  REPLAN{"Replan? (MAX_REPLANS)"}
+  CAPMISS{"Capability missing?"}
+  PLUGIN["src/capabilities/plugins.py :: PluginRegistry.adopt + preflight_plugin / ask_plugin_approval / commit_plugin"]
+  SCAN["src/capabilities/plugin_scan.py :: scan_plugin"]
+  EXEC["src/agentic/plan_run.py :: PlanRunMixin._execute_plan"]
+  DAGEX["src/agentic/dag_executor.py :: DAGExecutor.execute / resume"]
+  TOOLS["src/capabilities/tools.py :: ToolRegistry.call"]
+  SB["src/capabilities/sandbox.py :: Sandbox.run -> SandboxResult"]
+  VERIFY{"src/agentic/verify.py :: verify_plan passes?"}
+  REPAIR{"failed steps and attempts < MAX_ATTEMPTS?"}
+  APPROVE["src/interface/approval.py :: ApprovalGate.ask -> Decision"]
+  APPROVED{"Decision == approved?"}
+  LIVE["Live execution of approved steps only, verify, rollback on failure"]
+  REPORT["src/agentic/run_types.py :: RunReport / format_run_stats"]
+  LEARN["src/agentic/dag_store.py :: DagStore.learn + src/memory/memory.py :: Memory.record_episodic + src/capabilities/skill_lifecycle.py :: LifecycleStore.record_success"]
+  SIM{"Similar goal later?"}
+  ADAPT["src/agentic/adapt.py :: adapt_experience / src/agentic/dag.py :: adapt_dag"]
+  GOV["src/agentic/governor.py :: Governor.check / record"]
+  REACT["src/agentic/loop.py :: run_react (no-plan fallback)"]
+```
+
+Edges. Let's be careful about the LIVE node — "Live execution of approved steps only" is a description not a file. Maybe name it as part of PlanRunMixin._execute_plan with a note. Actually the README says "Live — execute only what was approved, verify, rollback on failure". Which file? Possibly src/capabilities/execution.py (layout, no signature) or plan_run. To avoid inventing, I'll label the node "src/agentic/plan_run.py :: live phase (approved steps only, verify, rollback)". Hmm, that's claiming plan_run does it. PlanRunMixin._execute_plan is the "Plan-wide validation, repair, and execution coordinator" and imports Decision from approval — so the approval/live transition lives in plan_run. That's reasonable. I'll label it "src/agentic/plan_run.py :: live execution of approved steps (verify + rollback on failure)".
+
+Also rollback: plan_is_reversible in run_types. I could reference "src/agentic/run_types.py :: plan_is_reversible" for rollback decision. That's grounded: plan_is_reversible exists and is imported by plan_run. Good — I can make a decision diamond "plan_is_reversible?" → rollback or report. Hmm, plan_is_reversible is a function in run_types imported by plan_run and loop. Using it as a gate for rollback is inference. I'll mention it in prose instead, and keep the diagram node as "live execution ... rollback on failure".
+
+Let me keep the diagram manageable: ~24-28 nodes.
+
+Now writing final Mermaid with valid syntax. Use `flowchart TD`. Node shapes: `[...]` rect, `{...}` diamond, `([...])` stadium. Avoid special chars like `>` inside labels? `->` inside quotes is fine. I'd avoid `<` and `>` maybe; `->` includes `>` which inside quotes is fine in mermaid. To be safe, I'll use plain text with words instead of arrows.
+
+Also avoid `::` — fine.
+
+Careful: mermaid treats `#` specially for entity codes (e.g., `#35;`). Avoid `#`.
+
+Also avoid stray quotes inside labels.
+
+Let me write it:
+
+```mermaid
+flowchart TD
+    U["User goal in plain language (chat, WhatsApp, Slack, or CLI)"]
+    MAIN["src/system/main.py main(argv)"]
+    PARSER["src/system/cli_parser.py build_parser and src/system/cli

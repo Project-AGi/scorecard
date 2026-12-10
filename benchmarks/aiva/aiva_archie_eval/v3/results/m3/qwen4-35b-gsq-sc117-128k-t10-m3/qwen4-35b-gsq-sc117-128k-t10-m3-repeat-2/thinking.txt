@@ -1,0 +1,116 @@
+The task: write PAPER.md, an arXiv-style paper about Aidon, based only on the pinned snapshot. Must include title, abstract (100-300 words), introduction, related work, method/architecture (goal-execution pipeline in order, every step), evaluation (honest, no invented numbers), limitations, conclusion, references (descriptive references to snapshot documents).
+
+Constraints: no invented components, no invented capabilities, no benchmark numbers, no other systems (AuRoRA, CNC, TIC, HRM). Single file. Return only markdown contents.
+
+Let me carefully enumerate what's in the snapshot.
+
+README facts:
+- Aidon: autonomous AI agent for safe, verifiable goal execution. Repo OppaAI/Aidon, Apache-2.0, experimental status, start date October 26, 2026.
+- Python 3.12+, Ubuntu 22.04, NVIDIA accelerated, Sandbox: Modal | Docker, Docker supported, Memory: SQLite + FAISS → Qdrant.
+- Inference: Baseten; Cloud compute: Modal.
+- Chat model: Llama 3.2; Agentic model: Muse Spark Open; Image model: Muse Image 1.0; ASR: Muse Voice Transcribe; Segmentation: SAM; TTS: Fish Audio; Decision model: Clef 9B; Embedding: EmbeddingGemma 2.
+- Hackathon: Meta Global AI Developer Hackathon, codebase made Oct 26 – Nov 4, 2026.
+- Four capabilities: (1) human natural language and interview as source input; (2) grows its own capabilities with tools/skills creation; (3) keeps human in the loop for decision; (4) DAG graph generation of workflows after successful runs.
+- Modes: Plan mode default; Ask mode guided interview producing verified spec; attached spec sheet can provide requirements; Execute mode runs straight through.
+- Research and recall: web search and YouTube, hybrid recall over past episodes and knowledge, facts only if a source excerpt contains them.
+- Plan: steps, deliverables, criteria, as DAG.
+- Sandbox: Modal Sandbox, Docker, subprocess, or VM over SSH; verify by code (optional model second opinion, off by default); repair only failed steps, at most 3 attempts.
+- Approve: one decision card before any live action, fail-closed on timeout.
+- Live: execute only what was approved, verify, rollback on failure.
+- Learn: persist DAG and new skills, next similar goal reuses and adapts, saving tokens and calls.
+- Quickstart: ./setup.sh, fill endpoint/key/model in $AIDON_HOME/.env, ./launch.sh (WebUI at 127.0.0.1:8765), ./launch.sh --cli, ./launch.sh goal "Plan a dinner for two".
+- Guides: docs/FEATURES.md, INSTALLATION.md, CONFIGURATION.md, USAGE.md, SECURITY.md, ARCHITECTURE.md, ROADMAP.md.
+- Models section: main agentic model Muse Spark Open from Baseten API; speech Muse Voice Transcribe STT only; images optional Muse Image 1.0 as tool; segmentation SAM via Meta Model API Responses API.
+- Supporting stack: local Ollama serving Llama 3.2 for lightweight conversational turns; Clef 9B for compact routing and ranking decisions (intent routing, workflow selection), Modal serves Clef inference endpoint; EmbeddingGemma 2 via Sentence Transformers and PyTorch; memory backends sqlite-faiss, sqlite, qdrant; automatic selection preserves existing/configured Qdrant, otherwise prefers SQLite+FAISS, falls back to Qdrant then plain SQLite; AIDON_MEMORY_BACKEND to force; optional FastEmbed/SPLADE learned sparse retrieval, keyword vectors when not enabled; Fish Audio TTS; Modal remote sandbox and Clef inference; Bubblewrap and Docker for local execution; SSH to VM; Tavily or SearXNG web search; YouTube Data API, Gmail API, Slack API; Playwright MCP; Three.js and three-vrm for optional 3D avatar viewer; FFmpeg and Pillow.
+- No central Aidon-hosted service; run app and WebUI on own computer/server.
+- Layout: src/system, src/memory, src/agentic, src/interface, src/capabilities, src/social, docker/, compose.yaml.
+- Run with python -m src.system.main goal "..." or ./launch.sh goal "...".
+- Future post-hackathon items: procedural 3D game-asset generation (cube/sphere/cylinder primitives exist; arbitrary crate/chair/sword no usable mesh yet); dedicated live toolset (individual live tools exist: YouTube, webcam); stronger sandbox backend spike (Tier-2 backend behind isolation seam, bubblewrap default); deterministic plan validation (canonical plan format + cross-file validator); Biological Simulation Layer with fruit fly connectome.
+
+Source tree: many files. I should describe components that appear in the tree, but be careful not to invent capabilities. I can mention module names as evidence of structure.
+
+Core structure signatures: main.py, model_client.py, config.py, runtime.py, loop.py, interview.py, spec.py, research.py, planning.py, dag.py, adapt.py, dag_executor.py, plan_run.py, verify.py, dag_store.py, learn_cycle.py, governor.py, memory.py, stores.py, sandbox.py, tools.py, plugins.py, skill_lifecycle.py, approval.py.
+
+Now the pipeline in order:
+1. Entry: CLI (src/system/main.py, cli_parser, cli_webui), WebUI, messaging (WhatsApp, Slack), v1 API, MCP, triggers/scheduler.
+2. Config load (Config.load, .env, home).
+3. Runtime construction: model client selection (HttpModelClient, NativeModelClient, MetaModelAPIClient, FakeClient), memory (_LazyMemory, _make_memory), sandbox (_run_sandbox, _run_workspace), governor (_make_governor), web researcher (_make_web_researcher), deep researcher, network availability check.
+4. Mode selection: Plan (default), Ask (interview), Execute; spec sheet attachment.
+5. Interview → verified spec (InterviewRunner, Spec.verify, spec_sheet, parse_spec_sheet, load_attached_spec, prefill, record_exchange, InterviewResult).
+6. Research and recall: Researcher (fetch, research with allowlist, grants, cache), ResearchReport, Source; memory recall_both (episodic + knowledge), hybrid dense+sparse ranking, retention ranking; experience recall; failure lessons.
+7. Planning: PlanningMixin._plan with failure_context, spec, research_context, skill_full, triage_note; MAX_REPLANS; _research_and_replan; DAG construction (dag.py DAGNode, DAG validate, topological_order, to_plan_steps); clef_dag / clef_validate / clef_router / semantic_router for routing; plan_guard; think_effort; budgets.
+8. Sandbox execution: Sandbox (workdir, timeout, mem_mb, nproc, fsize_mb, cpu_seconds, backend, allow_network, require_isolation, isolated(), run, _apply_resource_limits, _bwrap_argv); ToolRegistry (sandbox tools, _confined, _calc); tool_dispatch; plan_execution; DAGExecutor with checkpoints, execute, execute_parallel, resume; MAX_ATTEMPTS = 3; repair only failed steps (repair.py, clef_recovery).
+9. Verification: verify_plan, check_criterion, read_deliverable, extract PDF/office/binary text, budget currency criteria, shopping item criteria, exact content criteria; optional model verifier (verifier_model.py, off by default); critic.
+10. Approval: ApprovalGate.ask(kind, title, body), Decision, timeout policy fail-closed; preapproval/preapproval_gate; approval via WhatsApp/Slack reply "approve"/"reject"; mode_stops.
+11. Live execution: only approved actions, verify, rollback on failure (file_versions.py, versioned_writes), run_finalization, delivery_summary, result_delivery, report.
+12. Learn: DagStore.learn/save/list/get/delete; memory.experience; skill_lifecycle (candidate → validated → trusted); PluginRegistry.adopt, commit_plugin, preflight_plugin, scan_plugin, adoption_gate; learn_cycle (idle self-improvement over skill library, _consolidate, governor_check, max_per_day); Governor caps (max_calls, max_tokens, max_learns, fail closed).
+13. Adaptation for next similar goal: adapt.py (generalize_nodes, instantiate_template, adapt_tools_skills, adapt_experience), dag.adapt_dag, compose_dags, combine_dags, dag_from_experience, dag_similarity_threshold, goal_shape_for.
+
+Also: trace, metrics, autonomy_metrics, benchmark.py, eval.py — note that benchmark.py and eval.py exist in the tree but the snapshot gives no signatures for them, so I should say the snapshot contains modules named benchmark.py and eval.py but no measurements are provided.
+
+Evaluation section: describe capabilities honestly. No numbers except those in the snapshot: MAX_ATTEMPTS 3, MAX_PLAN_REPAIRS, MAX_REPLANS (values not given), timeout fail-closed, at most 3 attempts, 10-day hackathon, port 8765, Python 3.12+, Ubuntu 22.04. Careful: MAX_ATTEMPTS is imported but value not shown; README says "at most 3 attempts". So I can say at most 3 repair attempts per README.
+
+Also FakeClient exists — deterministic test double for the model client; that's a fact from signatures. I can mention it as a testing affordance (a fake client that returns a canned reply). That's honest: FakeClient(reply) with chat.
+
+Limitations: from README future section — no arbitrary 3D meshes; no dedicated live toolset subsystem; sandbox backend Tier-2 spike; deterministic plan validation not built (plan/ledger/deliverables agreement by code not enforced); biological simulation layer exploratory; experimental status; built in 10 days; not all planned agentic capabilities implemented; no central hosted service; optional integrations require own credentials; model verifier off by default; memory backend fallbacks; no benchmark numbers in snapshot.
+
+Also limitations grounded in code: Sandbox.isolated() and require_isolation — "run a command in an isolated workdir, or say so loudly" implies it may report non-isolation. Approval gate fail-closed on timeout means runs stall without a human. Governor caps are file-based per conversation.
+
+Related work: honest and general — describe categories: prompt-driven chat assistants, autonomous agent loops (ReAct-style — note run_react exists in loop.py, so I can mention a ReAct-style tool loop as an implementation detail), workflow/DAG planners, tool/skill acquisition frameworks, human-in-the-loop approval, RAG memory. Do not invent citations to real papers. I can reference the snapshot's own documents.
+
+References: descriptive references to snapshot documents: README.md, docs/FEATURES.md, docs/INSTALLATION.md, docs/CONFIGURATION.md, docs/USAGE.md, docs/SECURITY.md, docs/ARCHITECTURE.md, docs/ROADMAP.md, source tree, core structure signature snapshot, repository OppaAI/Aidon commit 5ecbbdec, demo/assets/index.html, compose.yaml, docker/.
+
+I should be careful about "no invented connections". E.g., I shouldn't claim that Clef 9B does X beyond README's statement (compact routing and ranking decisions, intent routing and workflow selection). The tree has clef_client.py, clef_dag.py, clef_recovery.py, clef_router.py, clef_validate.py — I can note these module names exist and correspond to routing/validation/recovery roles, but be careful: I can say "the tree contains modules named ... which the README's description of the decision model suggests handle routing and ranking; the snapshot provides no bodies, so their exact behavior is not established." That's honest hedging.
+
+Let me be careful about the abstract word count: 100–300 words. Aim ~200.
+
+Let me write the paper.
+
+Structure:
+
+# Aidon: A Human-in-the-Loop Agent for Safe, Verifiable Goal Execution
+
+## Abstract
+## 1. Introduction
+## 2. Related Work
+## 3. Method: The Goal-Execution Pipeline
+   3.1 Entry surfaces and configuration
+   3.2 Runtime construction
+   3.3 Mode selection and intake
+   3.4 Interview to a verified spec
+   3.5 Research and recall
+   3.6 Planning as a DAG
+   3.7 Sandbox execution and repair
+   3.8 Verification by code
+   3.9 Human approval
+   3.10 Live execution and rollback
+   3.11 Learning: DAG library, skills, plugins
+   3.12 Adaptation on the next similar goal
+   3.13 Cross-cutting: budgets, trace, run control
+## 4. Evaluation
+## 5. Limitations
+## 6. Conclusion
+## References
+
+Include a table maybe of components. Keep it honest.
+
+Let me note details from signatures I can use:
+
+- main.py: `main(argv)`, imports cli_parser.build_parser, cli_webui.run_webui, GoalRunner, format_run_stats, FakeClient, Sandbox, _goal_extra_tools, runtime helpers (_LazyMemory, _cli_gate, _make_governor, _make_memory, _make_web_researcher, _network_available, _run_sandbox, _run_workspace, _scheduled_gate, _startup_style, make_deep_researcher).
+- model_client.py: ModelClient.chat/chat_stream/chat_response; HttpModelClient(api_base, api_key, model, timeout); NativeModelClient(endpoint, model, timeout, think, num_ctx); MetaModelAPIClient(api_key, model, endpoint); client_for_config(config); FakeClient(reply); ChatResponse with parse_native_tool_calls, parse_openai_tool_calls, estimate_tokens, image_message, image_file_message; _KeepAlive connection pooling.
+- config.py: Config.load(home), workdir, library_dir, ingest_path, ensure_home, load_dotenv, _tool_posture, default_home.
+- runtime.py: helpers as above; _network_available(execution_backend, sandbox); _make_governor(config, budget_key); _cli_gate(home, timeout_seconds, conversation_id); _scheduled_gate(sandboxed).
+- loop.py: GoalRunner.__init__ with many params (client, sandbox, gate, home, memory, conversation_id, plugins, execution_backend, budget, trace, model_verifier, kernel_mode, semantic_router, use_semantic_router_skip, run_id, run_control, researcher, extra_tools, router, versioned_writes, network_available, guidance, image_paths, force_web, stream_callback, conversation_context, route_callback, trace_callback, allowed_side_effect_tools, gate_context, think_max, research_mode, deep_researcher, deadline_seconds, mode, question_ask, conversation_key, resume_plan, clef_client, acquisition_governor, resume_interview, conversation_thread_id). Methods: _chat, _chat_goal_with_memory, _backend_name, run(goal, spec, research_report, live_actions), _propose_join_step, _is_image_edit_goal, _composed_plan. run_react(client, messages, tools). Mixins: CapabilityInterviewMixin, PlanExecutionMixin, PlanRunMixin, ToolDispatchMixin, RunFinalizationMixin, RunSupportMixin, PlanningMixin. run_types: MAX_ATTEMPTS, MAX_PLAN_REPAIRS, Plan, RunReport, Step, SIDE_EFFECT_TOOL_WORDS, plan_is_reversible, _critic_wanted, _mentions_file, _model_verifier_wanted, _resolve_count, _resolve_critic_mode, format_run_stats.
+- interview.py: InterviewRunner(client, home, memory, gate, conversation_id, max_questions); start_from_message(message, ask, approve, use_memory); ensure_template; _save_spec; load_attached_spec(sheet_text, approve); _prefill(spec, previous); _record_exchange; InterviewResult; _goals_related; _content_words; spec.py PLACEHOLDERS, SPEC_SHEET_TEMPLATE, Spec.verify, spec_sheet, spec_sheet_md, parse_spec_sheet, _parse_budget.
+- research.py: Source, ResearchReport, Researcher(timeout_seconds, allowlist, grants, parallel_tools, allow_local, cache), fetch, research(question, urls, claims); _NoRedirect; memory.kb.strip_html.
+- planning.py: PlanningMixin._plan(goal, failure_context, spec, research_context, skill_full, triage_note); _research_and_replan; _memory_query_variants; _memory_context; _failure_lessons_note; _fallback_image_edit_plan; MAX_REPLANS; _SKILL_FULL_CHARS.
+- dag.py: DAGNode to_dict/from_dict; DAG(nodes), snapshot, add, remove, modify, reorder, relativize, validate, validate_strict, topological_order, to_plan_steps, compute_levels, dag_from_experience, _assumption_holds, adapt_dag(experience, new_goal, client), compose_dags, combine_dags; route_executor(node); relativize_paths.
+- adapt.py: distinctive_words, _word_map, _replace_word, _replace_in_args, generalize_nodes, instantiate_template, adapt_tools_skills, adapt_experience; memory.embedder.tokens; memory.experience.dag_similarity_threshold, goal_shape_for.
+- dag_executor.py: DAGExecutor(dag, run_node, state, run_id); checkpoint key/fingerprint; _ensure_identity; partial_results; execute; execute_parallel(max_workers); resume; _is_transient; resolve_parallel_workers.
+- plan_run.py: PlanRunMixin._execute_plan(goal, plan); imports verify_plan, budget_currency_criteria, requested_exact_content_criteria, requested_shopping_item_criteria, Decision, MAX_ATTEMPTS, MAX_PLAN_REPAIRS, plan_is_reversible.
+- verify.py: functions as listed; read_deliverable(path, head_chars); check_criterion(workdir, criterion); verify_plan(workdir, deliverables, criteria); PDF text extraction (_pdf_literal_strings, _extract_pdf_text), office text, binary text; ledger totals; currency cents; zipfile/zlib.
+- dag_store.py: DagStore(home); list_dags, get, save(dag_id, goal, nodes, memory, merge, layout), learn(goal, nodes), delete; _goal_slug, _safe_id.
+- learn_cycle.py: run_learn_cycle(home, sandbox, governor_check, max_per_day); _consolidate(library, skills, auto_retire, survivor_note); _signature; _keywords.
+- governor.py: Governor(home, max_calls, max_tokens, max_learns); check(conversation_id, calls, tokens, learns); record; _path/_load; "file-based caps, fail closed".
+- memory.py: Memory(home, embedder, store, entity_graph); record, record_image, record_stm, record_episodic, remember, record_access, recall, recall_both, forget_search, forget, prune, promote_to_ltm, list_points, iter_points, conversation_history, conversation_context, record_summary.
+- stores.py: Point, Hit, retention_rank,

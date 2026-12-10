@@ -1,0 +1,113 @@
+The task: write ARCHITECTURE.md documenting Aidon's goal-execution architecture based on the pinned snapshot. Need a Mermaid flowchart TD with real components/files as node labels, decision diamonds where flow branches, cycles for loops back. Prose at least 150 words outside the diagram. Headings: # Architecture, ## Diagram, ## How it works. Single file, no fences.
+
+Constraints: no invented components, no invented connections. So I should only draw connections visible in the snapshot signatures. Let me carefully reason about what's in the snapshot.
+
+Available files with signatures:
+- src/system/main.py: imports Config, build_parser (cli_parser), run_webui (cli_webui), GoalRunner + format_run_stats (agentic.loop), FakeClient (model_client), Sandbox (capabilities.sandbox), _goal_extra_tools (goal_tools), runtime helpers (_LazyMemory, _cli_gate, _make_governor, _make_memory, _make_web_researcher, _network_available, _run_sandbox, _run_workspace, _scheduled_gate, _startup_style, make_deep_researcher). main(argv).
+- src/system/model_client.py: ModelClient, Message, ToolCall, ChatResponse, FakeClient, HttpModelClient, NativeModelClient, MetaModelAPIClient with client_for_config(config).
+- src/system/config.py: Config with load(home), workdir, library_dir, ingest_path, ensure_home.
+- src/system/runtime.py: helpers constructing Sandbox, ApprovalGate,_make_governor, _make_memory, _make_web_researcher, make_deep_researcher, _cli_gate, _scheduled_gate, _run_workspace, _run_sandbox, _network_available, _LazyMemory.
+- src/agentic/loop.py: GoalRunner with many constructor args (client, sandbox, gate, home, memory, plugins, execution_backend, budget, trace, model_verifier, kernel_mode, semantic_router, run_id, run_control, researcher, extra_tools, router, versioned_writes, network_available, guidance, image_paths, force_web, stream_callback, conversation_context, route_callback, trace_callback, allowed_side_effect_tools, gate_context, think_max, research_mode, deep_researcher, deadline_seconds, mode, question_ask, conversation_key, resume_plan, clef_client, acquisition_governor, resume_interview, conversation_thread_id). Methods: _chat, _chat_goal_with_memory, _backend_name, run(goal, spec, research_report, live_actions), _propose_join_step(goal, dags), _is_image_edit_goal(goal), _composed_plan(experiences, goal). run_react(client, messages, tools).
+- src/agentic/interview.py: InterviewRunner, InterviewResult, methods start_from_message(message, ask, approve, use_memory), ensure_template, _save_spec, load_attached_spec(sheet_text, approve), _prefill, _record_exchange. Imports Spec, PLACEHOLDERS, SPEC_SHEET_TEMPLATE, parse_spec_sheet, spec_sheet, spec_sheet_md.
+- src/agentic/spec.py: Spec with verify(), spec_sheet, parse_spec_sheet.
+- src/agentic/research.py: Researcher(fetch, research), ResearchReport, Source.
+- src/agentic/planning.py: PlanningMixin with _plan(goal, failure_context, spec, research_context, skill_full, triage_note), _research_and_replan(plan, goal, spec), _memory_context(query), _memory_query_variants, _fallback_image_edit_plan, _failure_lessons_note. Imports Plan, _resolve_count.
+- src/agentic/dag.py: DAG, DAGNode, route_executor, adapt_dag, compose_dags, combine_dags, dag_from_experience, to_plan_steps, topological_order, validate, validate_strict.
+- src/agentic/adapt.py: adapt_experience(experience, new_goal, client), generalize_nodes, instantiate_template, adapt_tools_skills, distinctive_words, _word_map.
+- src/agentic/dag_executor.py: DAGExecutor with execute(), execute_parallel(), resume(), checkpoints.
+- src/agentic/plan_run.py: PlanRunMixin._execute_plan(goal, plan) — imports Decision, verify_plan, MAX_ATTEMPTS, MAX_PLAN_REPAIRS, plan_is_reversible.
+- src/agentic/verify.py: verify_plan(workdir, deliverables, criteria), check_criterion, budget_currency_criteria, etc.
+- src/agentic/dag_store.py: DagStore learn(goal, nodes), save, list_dags, get, delete.
+- src/agentic/learn_cycle.py: run_learn_cycle(home, sandbox, governor_check, max_per_day).
+- src/agentic/governor.py: Governor check/record.
+- src/memory/memory.py: Memory record, recall, recall_both, conversation_context, promote_to_ltm, prune, etc.
+- src/memory/stores.py: make_store, SQLiteStore, SQLiteFaissStore, QdrantStore, InMemoryStore, hybrid search.
+- src/capabilities/sandbox.py: Sandbox.run(command, env, input_text), SandboxResult, isolated().
+- src/capabilities/tools.py: ToolRegistry(workdir, sandbox, versioned_writes, network_available).call(name, args), names().
+- src/capabilities/plugins.py: PluginRegistry.load_all, tool_names, skill_texts, call(name, args, ctx, context_factory, sandbox, attachments, approval_callback, execution_backend), adopt(source_dir, gate, approve, memory, conversation_id, tool_posture, kernel_mode, test_backend_factory); preflight_plugin, ask_plugin_approval(gate, approve, preflight, context), commit_plugin.
+- src/capabilities/skill_lifecycle.py: LifecycleStore state/record_success/record_failure/record_learn/governor_check.
+- src/interface/approval.py: ApprovalGate.ask(kind, title, body), Decision.
+
+Now, the goal-execution flow: user goal → main.py (CLI entry, cli_parser build_parser) → config.Config.load → runtime helpers (_make_memory, _make_governor, _cli_gate / ApprovalGate, _run_sandbox → Sandbox, _make_web_researcher / make_deep_researcher, _network_available) → GoalRunner.run(goal, spec, research_report, live_actions).
+
+Mode branching: Plan mode default, Ask mode interview via InterviewRunner.start_from_message → Spec.verify → _save_spec; attached spec sheet via load_attached_spec → parse_spec_sheet; Execute mode runs straight through. That's from README, which is part of the snapshot (README is included). The README describes modes: "Choose a mode — Plan mode is the default. Choose Ask mode for a guided interview that turns chat answers into a verified spec; an attached spec sheet can also provide the requirements, or run straight through in Execute mode." That's a legit source.
+
+Then research: Researcher.research(question, urls, claims) → ResearchReport; memory recall_both for episodes/knowledge.
+
+Planning: PlanningMixin._plan(goal, failure_context, spec, research_context, skill_full, triage_note) → Plan (run_types). DAG: dag.to_plan_steps / DAG.validate. _research_and_replan(plan, goal, spec) — a loop back to planning (MAX_REPLANS in planning.py). That's a cycle: plan → research and replan → plan (bounded by MAX_REPLANS).
+
+Execution: PlanRunMixin._execute_plan(goal, plan) → steps executed in Sandbox via ToolRegistry.call (tools.py: "the only tools the loop executes directly"), verify_plan (verify.py) → verify pass/fail decision → repair only failed steps, at most MAX_ATTEMPTS (3) — loop back to execution. MAX_PLAN_REPAIRS for plan-level repairs — loop back to planning.
+
+Then approval: ApprovalGate.ask → Decision approve/reject/timeout fail-closed. Live execution: only approved actions; verify; rollback on failure. Hmm — "rollback" is in the README ("execute only what was approved, verify, rollback on failure"). Which file? plan_run imports plan_is_reversible. I should be careful — I can mention rollback as described in README but not invent a component. I'll keep it in prose carefully or tie to plan_is_reversible/plan_run.
+
+Learning: memory.record_episodic, DAG saved via DagStore.learn(goal, nodes), dag_from_experience/adapt_dag, adapt_experience for reuse on next similar goal, promote_to_ltm, learn_cycle.run_learn_cycle, PluginRegistry.adopt with preflight/scan/approval, skill lifecycle candidate→validated→trusted.
+
+Also GoalRunner._chat_goal_with_memory(goal), _chat(phase, messages, usage_phase) → ModelClient.chat/chat_response (HttpModelClient/NativeModelClient/MetaModelAPIClient). Governor.check/record for budgets.
+
+Semantic router: GoalRunner takes semantic_router, use_semantic_router_skip, router, clef_client. But we only have signatures for some. I should be careful about drawing router connections since semantic_router.py isn't in the pinned core structure (only listed in tree). The pinned core structure includes only 24 files. The instruction says "no invented components" — components from the src tree listing are real (they exist as files). But connections not in the snapshot shouldn't be drawn. Hmm, the tree lists files but no signatures. Safer: draw only components with signatures in the pinned core structure, plus maybe a few tree-listed names where the connection is explicit (e.g., _goal_extra_tools imported by main.py; goal_tools). Actually main.py imports `_goal_extra_tools` from goal_tools — that's an explicit connection. I could include "goal_tools._goal_extra_tools" feeding GoalRunner extra_tools. That's fine but maybe unnecessary complexity. I'll include it lightly maybe. Let's keep the diagram focused on the main flow with real files.
+
+Let me design the flowchart:
+
+```mermaid
+flowchart TD
+    U["User goal (chat, WhatsApp, Slack, CLI)"] --> MAIN["src/system/main.py: main(argv)"]
+    MAIN --> PARSER["src/system/cli_parser.py: build_parser"]
+    MAIN --> CFG["src/system/config.py: Config.load / workdir"]
+    CFG --> RT["src/system/runtime.py: _cli_gate, _make_governor, _make_memory, _run_sandbox, _make_web_researcher, _network_available"]
+    RT --> GATE["src/interface/approval.py: ApprovalGate"]
+    RT --> MEM["src/memory/memory.py: Memory"]
+    MEM --> STORES["src/memory/stores.py: make_store (SQLite+FAISS / Qdrant)"]
+    RT --> SBX["src/capabilities/sandbox.py: Sandbox"]
+    RT --> GOV["src/agentic/governor.py: Governor"]
+    RT --> GR["src/agentic/loop.py: GoalRunner"]
+    MAIN --> GR
+    GR --> MC["src/system/model_client.py: ModelClient.chat / chat_response"]
+    GR --> MODE{"Mode?"}
+    MODE -->|"Ask"| INT["src/agentic/interview.py: InterviewRunner.start_from_message"]
+    MODE -->|"attached spec sheet"| SPECLOAD["src/agentic/interview.py: load_attached_spec"]
+    MODE -->|"Plan (default)"| PLAN0
+    MODE -->|"Execute"| EXEC
+    INT --> SPEC["src/agentic/spec.py: Spec.verify / _save_spec"]
+    SPECLOAD --> SPEC
+    SPEC --> PLAN0["src/agentic/planning.py: PlanningMixin._plan"]
+    ...
+```
+
+Careful: mode selection — README says mode is chosen; GoalRunner has `mode`, `question_ask` args. That's consistent.
+
+Research: PLAN0 uses research_context; Researcher.research → ResearchReport → GoalRunner.run(research_report). Also _research_and_replan(plan, goal, spec) loops.
+
+Memory recall: Memory.recall_both / conversation_context feed planning context.
+
+Then: plan → DAG (src/agentic/dag.py: DAG.validate / to_plan_steps) → PlanRunMixin._execute_plan(goal, plan) → step loop: ToolRegistry.call(name, args) → Sandbox.run(command, env, input_text) → SandboxResult.ok() → verify_plan → decision: all steps verified? If not and attempts < MAX_ATTEMPTS → repair failed steps → loop back to execution. If plan repairs needed (MAX_PLAN_REPAIRS) → back to planning.
+
+Also plugins: PluginRegistry.tool_names / skill_texts feed planning (skill_full) and ToolRegistry/PluginRegistry.call for plugin tools. Approval for plugin adoption: preflight_plugin → scan_plugin? scan_plugin is in plugin_scan (not in pinned signature set but imported by plugins.py: `from plugin_scan import BLOCKING_TYPES, ..., adoption_gate, load_plugin, plugin_is_adopted, plugin_tree_hash, sandbox_module_paths, scan_plugin`). So scan_plugin is a real imported name. I can include it as a node labeled `capabilities/plugin_scan.py: scan_plugin`. Hmm, it's an import in plugins.py signature, so the connection plugins → plugin_scan exists. Fine.
+
+Approval gate: before live actions. ApprovalGate.ask(kind, title, body) → Decision approve/reject → timeout fail-closed. Then live execution.
+
+Learning: after run — GoalRunner uses run_finalization (mixin, no signature detail beyond import). Hmm, run_finalization.RunFinalizationMixin is imported. I could include but with no methods. Better: memory.record_episodic (Memory) and DagStore.learn(goal, nodes) and dag.dag_from_experience / adapt_dag for reuse. Connections: does anything in the snapshot explicitly connect DagStore.learn to the run? dag_store imports memory.experience.dag_similarity_threshold. GoalRunner constructor takes memory, run_id... Learning cycle: run_learn_cycle(home, sandbox, governor_check, max_per_day) — a separate idle cycle. I should be careful not to over-claim. I can draw: GoalRunner --records--> Memory.record_episodic; DAG --> DagStore.learn; and the reuse path Memory.recall_both → adapt_dag/adapt_experience → planning. That's supported by adapt.py's adapt_experience(experience, new_goal, client) and dag.adapt_dag(experience, new_goal, client), and GoalRunner._composed_plan(experiences, goal) — which takes experiences! Good: `_composed_plan(self, experiences, goal)` and `_propose_join_step(goal, dags)`. So there's explicit evidence that experiences and dags feed plan composition in loop.py.
+
+Also DAGExecutor with resume/checkpoints — crash-resume. Connect DAG → DAGExecutor.execute/resume? dag_executor's DAGExecutor(dag, run_node, state, run_id) takes a dag. So DAG → DAGExecutor is a real connection (constructor param). Good.
+
+Also resume.py exists but no signature. Skip.
+
+Cycles:
+1. Plan → research_and_replan → plan (bounded MAX_REPLANS).
+2. Execute step → verify → failed → repair (capabilities/repair.py exists but no signature; plan_run handles repair) → back to execute, bounded MAX_ATTEMPTS.
+3. Approval reject → ? README: "only failed steps are repaired (at most 3 attempts)"; approval fail-closed on timeout. On reject, presumably run stops. I shouldn't invent a loop back from reject to planning unless supported. Hmm. Let me think: Decision dataclass in approval.py. plan_run imports Decision. I'll draw reject → run stops (terminal node) rather than a loop. Actually maybe reject → replan? Not in snapshot. Keep terminal: "Run ends: not approved (fail-closed)".
+4. Learn cycle: run_learn_cycle → skill library → back into planning (skill_full in _plan). I can show learn_cycle → skill_texts/PluginRegistry → planning. Hmm, skill_texts is in PluginRegistry. _plan takes skill_full. Connection planning._plan ← skill_full is plausible via plugins. But is that "invented"? The README says "only trusted skills enter plan prompts". That's a documented connection. I'll draw skill_lifecycle/PluginRegistry → planning with a label "trusted skills only" — supported by README.
+
+Governor: Governor.check(conversation_id, calls, tokens, learns) → over budget? → stop. That's a decision diamond. Governor.record after.
+
+Memory pruning/promotion: Memory.promote_to_ltm, prune — part of learning. Could include lightly.
+
+Let me also include the interface entry points: webui.py, messaging.py, slack_inbound, repl.py — these are in the tree but no signatures. main.py imports cli_webui.run_webui. I'll draw main → run_webui (src/system/cli_webui.py: run_webui) as the WebUI path, per the import. And messaging surfaces (interface/messaging.py) — mentioned in README ("The same conversation works in chat, on WhatsApp or Slack, or on the command line"). I'll put user goal entry as a single node listing surfaces, referencing README claim, then main.py. To avoid inventing connections, I'll keep surfaces as one node "User goal (WebUI / WhatsApp / Slack / CLI)" and connect to main.py. That's fine since README says the same conversation works across those surfaces.
+
+Semantic router: GoalRunner semantic_router param and router param. Hmm, I could draw a decision "Route: recall/skip?" but without signature detail, risky. I'll include semantic_router as a node connected to GoalRunner (constructor arg) — that's a real connection (it's passed in). Actually the constructor arg proves GoalRunner receives it, not that it routes. I'll mention in prose minimally or draw it as a node with a label "semantic_router / router (passed to GoalRunner)". Maybe better to include in a decision diamond: `ROUTE{"Route / skip planning?"}`. Hmm, `use_semantic_router_skip` suggests skipping planning. I'll draw it lightly: GoalRunner --> ROUTE{"semantic_router: skip planning?"} -->|yes| EXEC ... -->|no| PLAN. That's a reasonable reading of the arg names but could be considered invented. Risky but the arg names are explicit in the snapshot. I think it's acceptable — it's a decision about whether planning is skipped based on the semantic router. Hmm. The constraint says "No invented components, no invented connections." The connection GoalRunner↔semantic_router exists as a constructor parameter. The semantics of "skip" is in the arg name. I'll include it but keep it cautious and describe it in prose as "the GoalRunner receives a semantic router and a router plus a clef client, used for compact routing decisions" — that's from README (Clef 9B handles intent routing and workflow selection). OK.
+
+Let me now be careful about Mermaid syntax validity:
+- Use `flowchart TD`.
+- Node labels with parentheses/quotes: use quoted strings `["..."]`. Avoid special chars like `(` inside unquoted labels. Quoted labels can contain parentheses. But careful: `["src/system/main.py: main(argv)"]` — parentheses inside quotes are fine. Colons inside quotes fine. Avoid `"` inside.
+- Edge labels: `-->|"Ask mode"|` — quoted edge labels fine.
+- Decision: `MODE{"Mode?"}` fine.
+- Avoid `#` inside quoted labels? `#` is fine inside quotes but can be interpreted as entity start (e.g., `#34;`). Avoid `#

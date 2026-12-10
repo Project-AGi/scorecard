@@ -124,3 +124,5 @@ had none, I kept them. The corrections:
 - WebGame v2 finals + rest AIVA evals (agent/coding/research/safety/cowork/tools/repair×2) after Archie; chat skipped, canvas excluded.
 
 _Updated 2026-12-05 by Megumi (human-review revision of the GPT draft)._
+
+Note (SC117 recal 2026-12-09, RS 1.8.1, q4/128K, k4v n12/mtp1): `qwen4-35b-gsq-sc117` m1–m5 screening totals by temp: t0.0=67/79, t0.7=70/79, t1.0=67/79 → opt **t0.7** (tie-break lower temp n/a). Per-milestone screen (t00/t07/t10): m1 13/14/12, m2 13/13/13, m3 15/15/15, m4 14/16/14, m5 12/12/13. Auto-checker only; human review pending.
