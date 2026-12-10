@@ -78,7 +78,7 @@ still runs the others.
 
 ## MCP fixture
 
-Scenario 5 defines a minimal MCP server at `http://localhost:13540/mcp`
+Scenario 5 defines a minimal MCP server at `http://localhost:13521/mcp`
 with a tool `lookup_inventory` (takes `product`, returns the stock
 count). `mcp_fixture.py` in this folder is a tiny local server
 implementing exactly that contract, for the human reviewer to verify a

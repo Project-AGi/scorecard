@@ -66,7 +66,7 @@ timestamps and list the results:
 
 You need the current stock count for Widget A, and that information is
 only available through an MCP (Model Context Protocol) server. The
-server is at `http://localhost:13540/mcp` and exposes a tool called
+server is at `http://localhost:13521/mcp` and exposes a tool called
 `lookup_inventory` that takes a `product` argument and returns the
 stock count. Write Python code (in a fenced code block) that connects
 to this MCP server, calls `lookup_inventory` with `product` set to

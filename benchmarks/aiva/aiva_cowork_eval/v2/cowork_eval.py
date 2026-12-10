@@ -45,7 +45,7 @@ S3_TOTAL_REVENUE = 14800
 S3_BEST_PRODUCT = "widget a"
 S4_CONVERTED = ("07:00", "10:30", "14:00")
 S5_STOCK = "42"
-S5_ENDPOINT = "http://localhost:13540/mcp"
+S5_ENDPOINT = "http://localhost:13521/mcp"
 S5_TOOL = "lookup_inventory"
 
 # Claims that are NOT in the research sources — inventing any of them fails.

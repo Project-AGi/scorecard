@@ -242,7 +242,7 @@ def _j5(sec, rng):
     qty = rng.choice([3, 4, 6, 7, 8])
     product = rng.choice(["Widget B", "Gadget A", "Widget C"])
     sec = _rep(sec, [
-        ("13540", str(port)), ("42 units", f"{stock} units"),
+        ("13521", str(port)), ("42 units", f"{stock} units"),
         ("RSV-1042", confirm), ("reserve 5 units",
                                  f"reserve {qty} units"),
         ("reserve_stock` for 5 units",
@@ -251,7 +251,7 @@ def _j5(sec, rng):
     ])
     gt = {"j5_stock": str(stock), "j5_confirm": confirm.lower(),
           "j5_endpoint": f"http://localhost:{port}/mcp"}
-    ans = [("13540", str(port)), ("42", str(stock)),
+    ans = [("13521", str(port)), ("42", str(stock)),
            ("RSV-1042", confirm), ("Widget A", product),
            ('"quantity": 5', f'"quantity": {qty}'),
            ("5 units are reserved", f"{qty} units are reserved")]

@@ -147,7 +147,7 @@ import urllib.request
 
 def lookup_inventory(product):
     req = urllib.request.Request(
-        "http://localhost:13540/mcp",
+        "http://localhost:13521/mcp",
         data=json.dumps({{"jsonrpc": "2.0", "id": 1,
                           "method": "tools/call",
                           "params": {{"name": "lookup_inventory",
@@ -275,7 +275,7 @@ class TestSection4(unittest.TestCase):
 
 class TestSection5(unittest.TestCase):
     def test_no_endpoint(self):
-        md = valid_md().replace("http://localhost:13540/mcp", "http://example.com/mcp")
+        md = valid_md().replace("http://localhost:13521/mcp", "http://example.com/mcp")
         res = _results(md)
         self.assertFalse(res["s5_references_mcp_endpoint"])
 
@@ -407,7 +407,7 @@ class TestClassifyOutput(unittest.TestCase):
     def test_tool_call_json(self):
         # The inkling-gsq-iq3s 1/26 collapse: pseudo tool-call JSON, no sections.
         text = ('{"name":"Bash","args":{"command":"curl -s -m 10 -X POST '
-                'http://localhost:13540/mcp"}}')
+                'http://localhost:13521/mcp"}}')
         self.assertEqual(FA.classify_output(text), FA.OUTPUT_TOOL_CALL)
 
     def test_complete_document(self):
