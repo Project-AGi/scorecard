@@ -106,9 +106,35 @@ const control = a => api("/api/control",
   {method: "POST", body: JSON.stringify({action: a})}).then(refreshStatus);
 $("startBtn").onclick = () => control("start");
 $("pauseBtn").onclick = () => control("pause");
-$("cancelBtn").onclick = () => control("cancel");
+function runLabel(r) {
+  return `${short(r.suite)} ${r.version} · ${r.model}` +
+    (r.temperature != null ? ` · temp ${r.temperature}` : "");
+}
+$("cancelBtn").onclick = () => {
+  const cur = lastStatus && lastStatus.current;
+  if (!cur) { $("addMsg").textContent = "Nothing running to cancel."; return; }
+  const elapsed = cur.started
+    ? fmtDur(Date.now() / 1000 - cur.started) : "?";
+  if (!confirm(
+      `Cancel the running eval?\n\n${runLabel(cur)}\n` +
+      `Elapsed: ${elapsed}\n\n` +
+      `The runner process will be terminated and this run will be ` +
+      `marked failed. Partial results may be incomplete. ` +
+      `Queued runs are not affected.`))
+    return;
+  control("cancel");
+};
 async function queueAction(id, action, delta, ev) {
   ev.stopPropagation();
+  if (action === "remove") {
+    const item = lastStatus && lastStatus.queue.find(r => r.id === id);
+    const label = item ? runLabel(item) : id;
+    if (!confirm(
+        `Remove this queued eval?\n\n${label}\n\n` +
+        `It will not run. This does not affect the running eval ` +
+        `or finished history.`))
+      return;
+  }
   await api(`/api/queue/${id}/${action}`,
     {method: "POST", body: JSON.stringify({delta})});
   refreshStatus();

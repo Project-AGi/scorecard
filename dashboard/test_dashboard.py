@@ -404,5 +404,23 @@ class TestTemperaturePresets(unittest.TestCase):
         self.assertEqual(specs[0]["temperature_preset"], "default")
 
 
+class TestCancelConfirmation(unittest.TestCase):
+    def test_cancel_and_remove_confirm_first(self):
+        app_js = (Path(__file__).resolve().parent
+                  / "static/app.js").read_text()
+        # both destructive actions gate on confirm() naming the run
+        self.assertIn("Cancel the running eval?", app_js)
+        self.assertIn("Remove this queued eval?", app_js)
+        self.assertIn("runLabel(cur)", app_js)
+        self.assertIn("runLabel(item)", app_js)
+        self.assertIn("Elapsed:", app_js)
+        self.assertIn("marked failed", app_js)
+        self.assertIn("It will not run", app_js)
+        # cancel control only fires after the confirm block
+        cancel_block = app_js.split('$("cancelBtn").onclick')[1]
+        self.assertLess(cancel_block.index("confirm("),
+                        cancel_block.index('control("cancel")'))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
