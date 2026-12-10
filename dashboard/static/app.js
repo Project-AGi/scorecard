@@ -1319,9 +1319,15 @@ function drawSpark() {
     return;
   }
   const h = sys.history, W = 756, H = 160;
+  // Anchor the newest sample at the right edge and grow leftwards. With
+  // only a handful of samples the line must not be stretched across the
+  // whole card; it fills the width once we have SPARK_MIN_POINTS.
+  const SPARK_MIN_POINTS = 13;
+  const span = Math.max(h.length, SPARK_MIN_POINTS);
+  const xAt = i => ((i + (span - h.length)) / Math.max(span - 1, 1)) * W;
   const line = (vals, color, label, y0) => {
     const pts = vals.map((v, i) =>
-      `${(i / Math.max(h.length - 1, 1)) * W},${H - (v || 0) / 100 * (H - 20)}`)
+      `${xAt(i)},${H - (v || 0) / 100 * (H - 20)}`)
       .join(" ");
     return `<polyline points="${pts}" fill="none" stroke="${color}" ` +
       `stroke-width="2"/><text x="4" y="${y0}" fill="${color}">■ ${label}</text>`;

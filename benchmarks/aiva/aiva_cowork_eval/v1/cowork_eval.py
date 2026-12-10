@@ -495,6 +495,20 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
               "failed": failed, "not_run": not_run, "checks": checks,
               "elapsed_s": time.perf_counter() - started,
               "visual_judge": None}
+    # Persist the report the same way v2/v3 do: the dashboard (and any
+    # downstream comparison) needs the labelled checks file, not just the
+    # raw COWORK.md + generation.json.
+    (out_dir / f"{label}.checks.json").write_text(json.dumps(report, indent=2))
+    (out_dir / f"{label}.meta.json").write_text(json.dumps(
+        {"model": a.model, "temperature": temperature,
+         "max_tokens": a.max_tokens,
+         "reasoning_effort": None if (a.think_off or a.no_reasoning_effort)
+         else a.reasoning_effort,
+         "think_off": a.think_off,
+         "prompt_sha256": __import__("hashlib").sha256(
+             PROMPT.encode()).hexdigest(),
+         "backend": a.backend,
+         "reasoning_budget": a.reasoning_budget}, indent=2))
     return report
 
 
