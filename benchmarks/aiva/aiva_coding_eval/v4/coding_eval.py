@@ -1702,13 +1702,30 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
             transcript.append({"role": "harness",
                                "content": "turn cap reached"})
             break
-        try:
-            resp = chat(a.base_url, a.model, messages, a.max_tokens,
-                        a.request_timeout, a.reasoning_budget, a.backend,
-                        temperature=temperature)
-        except Exception as exc:
+        # Retry transient transport failures (HTTP 400/500, timeouts,
+        # connection resets) instead of aborting the whole session on a
+        # single blip. 2026-12-10: one 400 at turn 22 truncated caveling
+        # to 24/36. Retries do not consume a turn; a persistent failure
+        # still ends the session but is recorded as such.
+        resp = None
+        last_exc = None
+        for attempt in range(4):
+            try:
+                resp = chat(a.base_url, a.model, messages, a.max_tokens,
+                            a.request_timeout, a.reasoning_budget, a.backend,
+                            temperature=temperature)
+                break
+            except Exception as exc:
+                last_exc = exc
+                print(f"[{label}] turn {turn + 1} transport error "
+                      f"(attempt {attempt + 1}/4): "
+                      f"{type(exc).__name__}: {exc}", flush=True)
+                time.sleep(5 * (attempt + 1))
+        if resp is None:
             transcript.append({"role": "harness",
-                               "content": f"transport error: {type(exc).__name__}: {exc}"})
+                               "content": f"transport error, session aborted "
+                               f"after 4 attempts at turn {turn + 1}: "
+                               f"{type(last_exc).__name__}: {last_exc}"})
             break
         turns_used = turn + 1
         msg = ((resp.get("choices") or [{}])[0].get("message") or {})
