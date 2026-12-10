@@ -13,7 +13,7 @@ swept the same way and landed t0.0 (24/24/24).
 | Model | Temp | r1 | r2 | r3 | Failed checks (union) | Notes |
 |---|---:|---:|---:|---|---|---|
 | `qwen4-35b-gsq-sc117` | t1.0 (sweep) | **26** | **26** | **26** | — | three full passes; joins udq4kxl at the top |
-| `swift` | t0.0 (sweep) | 24 | 24 | 24 | `s5_calls_lookup_tool` (all) | steady 24s; same miss pattern as the field |
+| `swift` | t0.0 (sweep) | 24 | 24 | 24 | `s5_calls_lookup_tool` + `min_total_length` (all) | steady 24s; short on words (511 < 600) plus the field-wide MCP miss |
 | `qwen4-35b-udq4kxl` | t1.0 (unified) | **26** | 25 | **26** | `s5_calls_lookup_tool` (r2) | best of the field; two full passes |
 | `qwen4-35b-gsq-iq3xxs` | t0.0 | 25 | 25 | **26** | `s5_calls_lookup_tool` (r1, r2) | |
 | `occamy-ornith` | t0.7 | 25 | **26** | 25 | `s6_summary_length` (r1), `min_total_length` (r3) | |
