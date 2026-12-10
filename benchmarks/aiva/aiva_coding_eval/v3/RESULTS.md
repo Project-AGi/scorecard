@@ -20,6 +20,7 @@ Engine/config changed vs the superseded rows below: **RustingStrata 1.7.0**,
 |---|---:|---:|---:|---:|---:|---|
 | `qwen4-35b-gsq-iq3xxs-128k-t00-coding-v2` | **23/23** | **6/6** | 21 | 35918.8 | 171s | t0.0; only full pass (incl. github); finished under budget |
 | `qwen4-35b-gsq-sc117-128k-t07-coding-v2` | 22/23 | 7/7 | 23 | 35021.6 | 115s | t0.7; all tracks incl. cs + github (PR #4 auto-closed); 1 minimal-edits flag (2078 > 600 bound) |
+| `swift-128k-t10-coding-v2` | 22/23 | 7/7 | 24 | 43419.7 | 986s | t1.0; all tracks incl. cs + github (PR #5 auto-closed); 1 minimal-edits flag (2079 > 600 bound) |
 | `caveling-gsq-128k-t07-coding-v2` | 18/23 | 5/6 | 25 | 41791.2 | 161s | t0.7; github 1/6 (clone only; branch created, no push) |
 | `inkling-gsq-iq3s-128k-t00-coding-v2` | 18/23 | 5/6 | 25 | 46106.2 | 252s | t0.0; github 1/6 (clone only) |
 | `qwen4-35b-udq4kxl-128k-t10-coding-v2` | 18/23 | 5/6 | 25 | 42921.2 | 267s | t1.0 (unified battery temp; Archie t0.0 69 vs t1.0 68 noted); github 1/6 (clone only) |

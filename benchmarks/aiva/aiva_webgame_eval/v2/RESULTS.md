@@ -12,6 +12,7 @@ to the generated build. Raw data in `results/<label>/`.
 | `qwen4-35b-gsq-iq3xxs-128k-t00` | t0.0 | **23/23** | 12/18 | 9/18 | full restaurant pass |
 | `caveling-gsq-128k-t07` | t0.7 | **23/23** | 7/18 | 3/5 | full restaurant pass |
 | `swift-128k-t00` | t0.0 run (optimum t1.0; rerun deferred) | **23/23** | 2/5 | 7/8 | full restaurant pass |
+| `swift-128k-t10-wg2` | t1.0 | 5/24 | 3/19 | 6/18 | wg2 finals; weak everywhere (restaurant scenario aborted, pacman start disabled, hero JS redeclare) |
 | `inkling-gsq-iq3s-128k-t00` | t0.0 | 9/11 | **17/18** | **17/18** | strongest pacman + hero |
 | `qwen4-35b-udq4kxl-128k-t10` | t1.0 (unified) | 4/8 | 4/7 | 13/18 | |
 | `agents-a1-128k-t07` | t0.7 | 8/11 | 2/9 | 4/6 | dies early in pacman |

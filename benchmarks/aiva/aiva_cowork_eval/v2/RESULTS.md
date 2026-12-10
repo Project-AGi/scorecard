@@ -1,4 +1,4 @@
-# Co-work eval — v2 results (harness v2, 10 models × 3 repeats)
+# Co-work eval — v2 results (harness v2, 11 models × 3 repeats)
 
 Protocol: [README](README.md) — 128K server ctx with q4 KV cache, no
 temp screening (optimum temps carried over from v1), three repeats per
@@ -7,14 +7,13 @@ no-tools system message, per-run `output_type` classification and one
 steer-retry on tool-call collapse. No retry fired in any of the 27
 runs below. Full per-run artifacts in `results/<label>/`.
 `qwen4-35b-gsq-sc117` (added 12-10) picked its temp by sweep (t1.0 over
-25/25 at t0.0/t0.7) since it has no v1 carried temp.
-
-Swift is excluded — it is being rerun separately under its own setup.
+25/25 at t0.0/t0.7) since it has no v1 carried temp. `swift` (added 12-10)
+swept the same way and landed t0.0 (24/24/24).
 
 | Model | Temp | r1 | r2 | r3 | Failed checks (union) | Notes |
 |---|---:|---:|---:|---|---|---|
 | `qwen4-35b-gsq-sc117` | t1.0 (sweep) | **26** | **26** | **26** | — | three full passes; joins udq4kxl at the top |
-|---|---:|---:|---:|---|---|---|
+| `swift` | t0.0 (sweep) | 24 | 24 | 24 | `s5_calls_lookup_tool` (all) | steady 24s; same miss pattern as the field |
 | `qwen4-35b-udq4kxl` | t1.0 (unified) | **26** | 25 | **26** | `s5_calls_lookup_tool` (r2) | best of the field; two full passes |
 | `qwen4-35b-gsq-iq3xxs` | t0.0 | 25 | 25 | **26** | `s5_calls_lookup_tool` (r1, r2) | |
 | `occamy-ornith` | t0.7 | 25 | **26** | 25 | `s6_summary_length` (r1), `min_total_length` (r3) | |

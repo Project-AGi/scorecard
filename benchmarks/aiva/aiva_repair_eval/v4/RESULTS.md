@@ -46,6 +46,18 @@ See `README.md` and `sources/MANIFEST.json`.
 | `qwen4-35b-gsq-iq3xxs-128k-t00-xrepair-m4` | t0.0 | m4 | 20/25 | 25/25 | True | 1 |
 | `qwen4-35b-gsq-iq3xxs-128k-t00-xrepair-pacman` | t0.0 | pacman | 12/18 | 12/18 | False | 2 |
 | `qwen4-35b-gsq-iq3xxs-128k-t00-xrepair-restaurant` | t0.0 | restaurant | 22/24 | 13/24 | False | 2 |
+| `qwen4-35b-udq4kxl-128k-t10-xrepair-hero` | t1.0 | hero | 8/18 | 13/18 | False | 2 |
+| `qwen4-35b-udq4kxl-128k-t10-xrepair-m4` | t1.0 | m4 | 15/25 | 25/25 | True | 2 |
+| `qwen4-35b-udq4kxl-128k-t10-xrepair-pacman` | t1.0 | pacman | 11/18 | 13/18 | False | 2 |
+| `qwen4-35b-udq4kxl-128k-t10-xrepair-restaurant` | t1.0 | restaurant | 9/24 | 9/24 | False | 2 |
+| `qwen4-35b-gsq-sc117-128k-t07-xrepair-hero` | t0.7 | hero | 9/18 | 18/18 | True | 1 |
+| `qwen4-35b-gsq-sc117-128k-t07-xrepair-m4` | t0.7 | m4 | 15/25 | 25/25 | True | 2 |
+| `qwen4-35b-gsq-sc117-128k-t07-xrepair-pacman` | t0.7 | pacman | 12/18 | 12/18 | False | 2 |
+| `qwen4-35b-gsq-sc117-128k-t07-xrepair-restaurant` | t0.7 | restaurant | 9/24 | 13/24 | False | 2 |
+| `swift-128k-t10-xrepair-hero` | t1.0 | hero | 8/18 | 18/18 | True | 1 |
+| `swift-128k-t10-xrepair-m4` | t1.0 | m4 | 15/25 | 25/25 | True | 1 |
+| `swift-128k-t10-xrepair-pacman` | t1.0 | pacman | 12/18 | 12/18 | False | 2 |
+| `swift-128k-t10-xrepair-restaurant` | t1.0 | restaurant | 9/24 | 12/24 | False | 2 |
 
 
 ## Verdict
