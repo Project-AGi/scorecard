@@ -24,9 +24,9 @@ HARNESS = {"minimal", "full"}
 ENV_BACKENDS = {"simulated", "playwright", "vm", "local"}
 PROFILES_PATH = DASH / "profiles.json"
 CHECKPOINTS_PATH = DASH / "checkpoints.json"
-# 8870, not 8765: AGi TOC output websocket owns ws://localhost:8765
-# (reserved AGi ports: TIC 8764, TOC 8765, API 8852, lighting 8854).
-DEFAULT_PORT = 8870
+# 13510 pairs with Telepathy WebUI 13520 (reserved AGi ports: Telepathy
+# 13520, TIC 8764, TOC 8765, API 8852, lighting 8854).
+DEFAULT_PORT = 13510
 _FILE_LOCK = threading.Lock()
 
 

@@ -1240,10 +1240,10 @@ class TestBrowserUi(unittest.TestCase):
 
 class TestDefaultPort(unittest.TestCase):
     def test_default_port_avoids_agi_toc_websocket(self):
-        # 8765 is AGi TOC output websocket; dashboard defaults to 8870.
-        self.assertEqual(server.DEFAULT_PORT, 8870)
+        # Dashboard 13510 pairs with Telepathy WebUI 13520.
+        self.assertEqual(server.DEFAULT_PORT, 13510)
         src = (Path(server.__file__).parent / "README.md").read_text()
-        self.assertIn("127.0.0.1:8870", src)
+        self.assertIn("127.0.0.1:13510", src)
         self.assertNotIn("127.0.0.1:8765", src)
 
 

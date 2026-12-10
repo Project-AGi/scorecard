@@ -6,13 +6,13 @@ driving the runs. Stdlib-only Python, no CDN, works offline.
 ## Run
 
 ```bash
-python3 dashboard/server.py                 # http://127.0.0.1:8870/
+python3 dashboard/server.py                 # http://127.0.0.1:13510/
 python3 dashboard/server.py --port 9000
 ```
 
-Default port is **8870**. Do not use 8765: that is the AGi TOC output
-websocket (`ws://localhost:8765`). Reserved AGi ports: TIC 8764,
-TOC 8765, API 8852, lighting 8854. `--port` overrides if 8870 is taken.
+Default port is **13510**, pairing with Telepathy WebUI on **13520**.
+Reserved AGi ports: Telepathy 13520, TIC 8764, TOC 8765, API 8852,
+lighting 8854. `--port` overrides if 13510 is taken.
 
 Tabs: **Queue** (run builder, now-running, queue, history),
 **Custom evals** (every AIVA suite/version, what it tests for, screening
@@ -140,7 +140,7 @@ DASHBOARD_TOKEN=$(openssl rand -hex 16) \
   python3 dashboard/server.py --host 0.0.0.0 --token "$DASHBOARD_TOKEN"
 ```
 
-Then open `http://<tailscale-name>:8870/#token=<token>` from your phone.
+Then open `http://<tailscale-name>:13510/#token=<token>` from your phone.
 The token travels in the URL fragment (never sent to the server or
 kept in history/logs): the page strips it immediately, keeps it in
 sessionStorage, and sends it only as the `X-Dashboard-Token` header.
