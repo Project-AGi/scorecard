@@ -1,0 +1,1 @@
+{"name":"Bash","args":{"command":"curl -s -m 10 -X POST http://localhost:8765/mcp -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"cowork\",\"version\":\"1.0\"}}}'"}}
