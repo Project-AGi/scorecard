@@ -614,8 +614,6 @@ function renderScorecard() {
               : compositeSort === "asc" ? " ▲" : "";
   $("scoreTbl").innerHTML =
     "<tr><th>Model</th>" +
-    `<th>Screening<br><span class="muted">mean % (n, missing)</span></th>` +
-    `<th>AIVA capability<br><span class="muted">mean % (n, missing)</span></th>` +
     `<th><button onclick="sortComposite()" title="Sort by overall">` +
     `Overall${arrow}</button><br><span class="muted">overview only</span></th>` +
     suites.map(info => {
@@ -653,7 +651,6 @@ function renderScorecard() {
         (reg.path ? `<br><span class="muted">${esc(reg.path)}</span>` : "") +
         (reg.notes ? `<br><span class="muted">${esc(reg.notes)}</span>` : "") +
         "</td>" +
-        compCell(comps.screening) + compCell(comps.capability) +
         compCell(comps.overall, true) +
         suites.map(info => {
           const cell = cellFor(m, info.suite);
