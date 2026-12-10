@@ -8,18 +8,20 @@ verified by actually importing and running the agent's code.
 
 | Model | Score | Elapsed | Tool errors | Notes |
 |---|---:|---:|---:|---|
-| `qwen4-35b-gsq-sc117-128k-t00` | **28/35** | 129s | 0 | t0.0 screen best, ties field best; repeats 26, 27, 26 |
-| `caveling-gsq-128k-t07` | **28/35** | 300s | 0 | t0.7; best of the field |
-| `occamy-1.0-apex-128k-t00` | 27/35 | 161s | 2 | t0.0 |
+| `qwen4-35b-gsq-sc117-128k-t00` | **28/35** | 129s | 0 | t0.0 screen best; repeats 26, 27, 26 |
+| `caveling-gsq-128k-t00` | **28/35** | 265s | 3 | t0.0 wins 28/28 tie-break over t0.7; repeats 28, 27, 28 |
+| `inkling-gsq-iq3s-128k-t07` | **28/35** | 466s | 1 | t0.7 (was t0.0 24); repeats 28, 28, 28 |
+| `cyber-tiel-128k-t00` | 27/35 | 291s | 7 | t0.0 (was 22); repeat-1 hit 28; 7× faster than the 1938s pre-fix run |
+| `occamy-1.0-apex-128k-t00` | 27/35 | 254s | 2 | t0.0 wins 27/27/27 three-way tie; repeats 27, 26, 27 |
+| `occamy-ornith-128k-t07` | 27/35 | 171s | 2 | t0.7 (was 26); repeats 25, 26, 26 |
 | `qwen4-35b-gsq-iq3xxs-128k-t00` | 27/35 | **104s** | 0 | t0.0; fastest clean run |
 | `agents-a1-128k-t07` | 27/35 | 148s | 0 | t0.7 |
-| `agents-a1-apex-128k-t00` (uncensored SC117) | 26/35 | 148s | 0 | t0.0 |
-| `occamy-ornith-128k-t07` | 26/35 | 159s | 2 | t0.7 |
+| `agents-a1-apex-128k-t00` (uncensored SC117) | 26/35 | 166s | 0 | t0.0; repeats 25, 24, 24 |
 | `qwen4-35b-udq4kxl-128k-t10` | 26/35 | 261s | 2 | t1.0 (unified battery temp) |
 | `swift-128k-t00` | 26/35 | 459s | 0 | t0.0 run (optimum t1.0; rerun deferred) |
-| `inkling-gsq-iq3s-128k-t00` | 24/35 | 454s | 1 | t0.0 |
-| `cyber-tiel-128k-t00` | 22/35 | **1938s** | 1 | 4–13× slower than the field |
 
-> 128K finals after the `write_file`/`read_image` subpath fix; all rows above
-> are the regenerated runs. The older `reject/path-bug-subpath/` runs are kept
-> for the record and are not comparable.
+> 128K finals after the `write_file`/`read_image` subpath fix, re-swept
+> 2026-12-10 (t0.0/t0.7/t1.0 screens + 3 repeats at winner; filed by
+> winner temp — caveling moved t07→t00 on tie-break, inkling t00→t07).
+> Pre-fix rows (incl. `reject/path-bug-subpath/`) were removed, not
+> comparable.
