@@ -131,3 +131,5 @@ failure, do not delete it without asking.
 and the small/front-end models (`ministral-*`, `agents-a1-4b-*`,
 `minicpm5-2b-*`, `neohorse-1-4b-*`). Those are calibration evidence, not roster
 rows, and are not reproduced here. Use `perf compare` to diff any two labels.
+
+- SC117 winner short row `sc117-16k-full-k4v-n12` (k4v n12 / mtp1, 1.8.1, 3 reps+1 warmup): 512: 0.69s / 752 / 92.2 (ok 3/fail 0), 2048: 1.5s / 1365 / 92.8 (ok 3/fail 0), 8192: 5.77s / 1421 / 91.9 (ok 3/fail 0).
