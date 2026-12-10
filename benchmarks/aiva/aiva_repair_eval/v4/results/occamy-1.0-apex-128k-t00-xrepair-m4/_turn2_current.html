@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Aidon — Goal-Execution Architecture</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#070e0a;--bg2:#0c1a12;--bg3:#111f16;
+  --mint:#3ee8a0;--mint-dim:#1a7a52;--mint-glow:rgba(62,232,160,.25);
+  --rose:#f0506e;--rose-dim:#8b2040;--rose-glow:rgba(240,80,110,.22);
+  --green:#1a3a28;--green-lt:#2a5a3e;
+  --txt:#d4e8dc;--txt-dim:#6a8a7a;--txt-bright:#eafff4;
+  --gold:#e8c84a;
+  --node-w:172;--node-h:52;
+}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--txt);font-family:'Segoe UI',system-ui,-apple-system,Helvetica,Arial,sans-serif}
+#app{display:flex;flex-direction:column;height:100vh;max-width:1280px;margin:0 auto;padding:10px 16px 8px}
+header{text-align:center;padding:6px 0 4px;flex-shrink:0}
+header h1{font-size:1.35rem;font-weight:700;letter-spacing:.04em;color:var(--txt-bright);text-shadow:0 0 18px var(--mint-glow)}
+header h1 span{color:var(--mint)}
+header p{font-size:.72rem;color:var(--txt-dim);margin-top:2px;letter-spacing:.06em}
+#controls{display:flex;align-items:center;justify-content:center;gap:8px;padding:6px 0;flex-shrink:0;flex-wrap:wrap}
+.btn{background:var(--bg3);border:1px solid var(--mint-dim);color:var(--mint);padding:5px 14px;border-radius:6px;cursor:pointer;font-size:.78rem;font-weight:600;letter-spacing:.03em;transition:all .2s}
+.btn:hover{background:var(--green);box-shadow:0 0 12px var(--mint-glow)}
+.btn.active{background:var(--mint-dim);color:var(--txt-bright)}
+#stage-ind{font-size:.82rem;font-weight:700;color:var(--gold);min-width:220px;text-align:center;letter-spacing:.03em}
+#diagram-wrap{flex:1;position:relative;overflow:hidden;border-radius:10px;background:var(--bg2);border:1px solid rgba(62,232,160,.08);margin-top:4px}
+#diagram-wrap svg{width:100%;height:100%;display:block}
+#legend{display:flex;justify-content:center;gap:18px;padding:6px 0 2px;flex-shrink:0;flex-wrap:wrap}
+.lg{display:flex;align-items:center;gap:5px;font-size:.68rem;color:var(--txt-dim)}
+.lg .sw{width:14px;height:10px;border-radius:2px}
+#tooltip{position:fixed;pointer-events:none;background:rgba(10,22,15,.94);border:1px solid var(--mint-dim);border-radius:6px;padding:6px 10px;font-size:.72rem;color:var(--txt);max-width:280px;line-height:1.4;opacity:0;transition:opacity .15s;z-index:99;backdrop-filter:blur(4px)}
+#tooltip.show{opacity:1}
+@keyframes pulse{0%,100%{opacity:.5}50%{opacity:1}}
+@keyframes glowPulse{0%,100%{filter:drop-shadow(0 0 4px var(--mint-glow))}50%{filter:drop-shadow(0 0 10px var(--mint-glow))}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1><span>Aidon</span> — Goal-Execution Architecture</h1>
+    <p>Autonomous AI agent · one goal in, done out · commit 5ecbbdec · webui · launch.sh</p>
+  </header>
+  <div id="controls">
+    <button class="btn" id="btn-play">▶ Play</button>
+    <button class="btn" id="btn-pause">⏸ Pause</button>
+    <button class="btn" id="btn-restart">↺ Restart</button>
+    <button class="btn" id="btn-step">⏭ Step</button>
+    <div id="stage-ind">Stage 1/13: Entry</div>
+  </div>
+  <div id="diagram-wrap">
+    <svg id="svg" viewBox="0 0 1060 1520" preserveAspectRatio="xMidYMid meet"></svg>
+  </div>
+  <div id="legend">
+    <div class="lg"><div class="sw" style="background:var(--mint)"></div>Process</div>
+    <div class="lg"><div class="sw" style="background:var(--rose)"></div>Decision</div>
+    <div class="lg"><div class="sw" style="background:var(--gold)"></div>Loop / Repair</div>
+    <div class="lg"><div class="sw" style="background:var(--green-lt)"></div>Memory / Store</div>
+    <div class="lg"><div class="sw" style="background:#5a8a6a"></div>Connector</div>
+  </div>
+</div>
+<div id="tooltip"></div>
+
+<script>
+(function(){
+"use strict";
+
+/* ── stage definitions ── */
+const STAGES=[
+{id:"entry",label:"Entry",file:"src/system/main.py · launch.sh",desc:"CLI entry point via launch.sh — parses goal, builds GoalRunner with all dependencies",color:"mint"},
+{id:"setup",label:"Config & Runtime",file:"config.py · runtime.py · llama.cpp · ministral",desc:"Loads Config, builds Memory, Governor, Sandbox, ModelClient (llama.cpp backend, ministral model), DeepResearcher",color:"mint"},
+{id:"mode",label:"Mode Selection",file:"src/agentic/interview.py",desc:"Decision: Plan (default) / Ask (interactive interview) / Execute — InterviewRunner.start_from_message",color:"rose"},
+{id:"spec",label:"Verified Spec",file:"src/agentic/spec.py",desc:"Spec sheet with goals, deliverables, criteria — Spec.verify() gates the plan",color:"mint"},
+{id:"research",label:"Research & Recall",file:"research.py · memory.py · telepathy",desc:"Researcher.research() for web facts + Memory.recall_both() + telepathy-style hybrid episodic/knowledge recall",color:"mint"},
+{id:"plan",label:"Plan / DAG",file:"planning.py · dag.py",desc:"PlanningMixin._plan() builds DAG — validate(), topological_order(), to_plan_steps()",color:"mint"},
+{id:"adapt",label:"Adapt Workflow",file:"src/agentic/adapt.py",desc:"Decision: adapt_experience() recalls past DAG, generalizes nodes, instantiates for new goal",color:"rose"},
+{id:"execute",label:"DAG Execute",file:"dag_executor.py · sandbox.py · tools.py · rosbridge",desc:"DAGExecutor.execute() runs nodes in topo order — Sandbox.run() + ToolRegistry.call() + rosbridge service bridge",color:"mint"},
+{id:"verify",label:"Verify",file:"src/agentic/verify.py",desc:"Decision: verify_plan() checks deliverables & criteria by code — evidence, not assertion",color:"rose"},
+{id:"approve",label:"Approval Gate",file:"src/interface/approval.py",desc:"Decision: ApprovalGate.ask() — human approves/rejects via webui, fail-closed on timeout",color:"rose"},
+{id:"live",label:"Live Execute",file:"plan_run.py · execution · canvas",desc:"Execute only approved actions on the canvas, verify results, rollback on failure",color:"mint"},
+{id:"persist",label:"Persist & Learn",file:"dag_store.py · skill_lifecycle.py",desc:"DagStore.learn() saves DAG, LifecycleStore records success/failure, skills promoted",color:"green"},
+{id:"cycle",label:"Learn Cycle",file:"src/agentic/learn_cycle.py",desc:"run_learn_cycle() — idle self-improvement over skill library, consolidation, retirement",color:"green"}
+];
+
+/* ── node geometry ── */
+const NW=176,NH=50,DW=130,DH=64;
+const CX=530;
+const nodes={};
+function rect(id,x,y,w,h){nodes[id]={id,x,y,w:w||NW,h:h||NH,shape:"rect"}}
+function dmd(id,cx,cy){nodes[id]={id,x:cx-DW/2,y:cy-DH/2,w:DW,h:DH,shape:"diamond",cx,cy}}
+
+rect("entry",CX-NW/2,30);
+rect("setup",CX-NW/2,130);
+dmd("mode",CX,262);
+rect("spec",CX-NW/2,350);
+rect("research",CX-NW/2-130,460);
+rect("memory",CX-NW/2+130,460);
+rect("plan",CX-NW/2,580);
+dmd("adapt",CX,712);
+rect("execute",CX-NW/2,810);
+dmd("verify",CX,942);
+dmd("approve",CX,1072);
+rect("live",CX-NW/2,1170);
+rect("persist",CX-NW/2,1280);
+rect("cycle",CX-NW/2,1390);
+
+/* ── edges ── */
+const edges=[
+{from:"entry",to:"setup",label:""},
+{from:"setup",to:"mode",label:""},
+{from:"mode",to:"spec",label:"Plan / Ask"},
+{from:"spec",to:"research",label:""},
+{from:"spec",to:"memory",label:""},
+{from:"research",to:"plan",label:""},
+{from:"memory",to:"plan",label:""},
+{from:"plan",to:"adapt",label:""},
+{from:"adapt",to:"execute",label:"adapt / new"},
+{from:"execute",to:"verify",label:""},
+{from:"verify",to:"execute",label:"repair (≤3)",loop:true},
+{from:"verify",to:"approve",label:"pass"},
+{from:"approve",to:"plan",label:"reject",loop:true},
+{from:"approve",to:"live",label:"approve"},
+{from:"live",to:"persist",label:""},
+{from:"persist",to:"cycle",label:""}
+];
+
+/* ── SVG helpers ── */
+const NS="http://www.w3.org/2000/svg";
+const svg=document.getElementById("svg");
+function el(tag,attrs){const e=document.createElementNS(NS,tag);if(attrs)for(const k in attrs)e.setAttribute(k,attrs[k]);return e}
+function txt(x,y,str,attrs){const t=el("text",Object.assign({x,y,"font-size":"11","font-family":"system-ui,sans-serif","text-anchor":"middle",fill:"#d4e8dc"},attrs||{}));t.textContent=str;return t}
+
+/* ── defs ── */
+const defs=el("defs");
+const gMint=el("radialGradient",{id:"gMint",cx:"50%",cy:"50%",r:"60%"});
+gMint.appendChild(el("stop",{offset:"0%","stop-color":"rgba(62,232,160,.18)"}));
+gMint.appendChild(el("stop",{offset:"100%","stop-color":"rgba(62,232,160,.02)"}));
+defs.appendChild(gMint);
+const gRose=el("radialGradient",{id:"gRose",cx:"50%",cy:"50%",r:"60%"});
+gRose.appendChild(el("stop",{offset:"0%","stop-color":"rgba(240,80,110,.18)"}));
+gRose.appendChild(el("stop",{offset:"100%","stop-color":"rgba(240,80,110,.02)"}));
+defs.appendChild(gRose);
+const gGreen=el("radialGradient",{id:"gGreen",cx:"50%",cy:"50%",r:"60%"});
+gGreen.appendChild(el("stop",{offset:"0%","stop-color":"rgba(42,90,62,.25)"}));
+gGreen.appendChild(el("stop",{offset:"100%","stop-color":"rgba(42,90,62,.04)"}));
+defs.appendChild(gGreen);
+/* arrow markers */
+function mkMarker(id,color){const m=el("marker",{id,viewBox:"0 0 10 10",refX:"9",refY:"5",markerWidth:"7",markerHeight:"7",orient:"auto-start-reverse"});m.appendChild(el("path",{d:"M0,0 L10,5 L0,10 Z",fill:color}));defs.appendChild(m)}
+mkMarker("arrMint","#3ee8a0");
+mkMarker("arrRose","#f0506e");
+mkMarker("arrGold","#e8c84a");
+mkMarker("arrGreen","#5a8a6a");
+svg.appendChild(defs);
+
+/* ── draw edges ── */
+const edgeGroup=el("g",{id:"edges"});
+svg.appendChild(edgeGroup);
+const edgePaths=[];
+
+function nodeBottom(n){return{x:n.x+n.w/2,y:n.y+n.h}}
+function nodeTop(n){return{x:n.x+n.w/2,y:n.y}}
+function nodeLeft(n){return{x:n.x,y:n.y+n.h/2}}
+function nodeRight(n){return{x:n.x+n.w,y:n.y+n.h/2}}
+
+function edgePath(e){
+  const f=nodes[e.from],t=nodes[e.to];
+  if(e.loop){
+    /* loop-back: go out to the side and back */
+    const side=e.from==="verify"?1:-1;
+    const sx=f.x+f.w/2+side*(f.w/2+30);
+    const sy=f.y+f.h/2;
+    const tx=t.x+t.w/2+side*(t.w/2+30);
+    const ty=t.y+t.h/2;
+    const mx=sx+side*50;
+    return`M${sx},${sy} C${mx},${sy} ${mx},${ty} ${tx},${ty}`;
+  }
+  const s=nodeBottom(f),tt=nodeTop(t);
+  if(Math.abs(s.x-tt.x)<5){
+    return`M${s.x},${s.y} L${tt.x},${tt.y}`;
+  }
+  const my=(s.y+tt.y)/2;
+  return`M${s.x},${s.y} C${s.x},${my} ${tt.x},${my} ${tt.x},${tt.y}`;
+}
+
+edges.forEach((e,i)=>{
+  const d=edgePath(e);
+  const isLoop=e.loop;
+  const color=isLoop?(e.label&&e.label.includes("reject")?"#f0506e":"#e8c84a"):"#3a6a52";
+  const marker=isLoop?(e.label&&e.label.includes("reject")?"url(#arrRose)":"url(#arrGold)"):"url(#arrMint)";
+  const p=el("path",{d,fill:"none",stroke:color,"stroke-width":isLoop?1.5:2,"stroke-dasharray":isLoop?"6,4":"none","marker-end":marker,opacity:isLoop?.7:.8});
+  edgeGroup.appendChild(p);
+  edgePaths.push({el:p,edge:e,idx:i});
+  /* edge label */
+  if(e.label){
+    const mid=edgeMidpoint(d);
+    const lt=txt(mid.x,mid.y-6,e.label,{"font-size":"9",fill:isLoop?"#e8c84a":"#6a8a7a","font-style":"italic"});
+    edgeGroup.appendChild(lt);
+  }
+});
+
+function edgeMidpoint(d){
+  /* approximate midpoint by parsing the path */
+  const m=d.match(/M([\d.]+),([\d.]+)\s*(?:C|L)\s*([\d.]+),([\d.]+)\s*([\d.]+),([\d.]+)\s*([\d.]+),([\d.]+)/);
+  if(m){
+    const x1=+m[1],y1=+m[2],x2=+m[7],y2=+m[8];
+    return{x:(x1+x2)/2,y:(y1+y2)/2};
+  }
+  return{x:530,y:700};
+}
+
+/* ── draw nodes ── */
+const nodeGroup=el("g",{id:"nodes"});
+svg.appendChild(nodeGroup);
+const nodeEls={};
+
+STAGES.forEach((s,i)=>{
+  const n=nodes[s.id];
+  if(!n)return;
+  const g=el("g",{class:"node","data-idx":i,style:"cursor:pointer"});
+  const isDec=n.shape==="diamond";
+  const col=s.color==="rose"?"#f0506e":s.color==="green"?"#4a8a6a":"#3ee8a0";
+  const fill=s.color==="rose"?"url(#gRose)":s.color==="green"?"url(#gGreen)":"url(#gMint)";
+  const stroke=col;
+  if(isDec){
+    const cx=n.cx,cy=n.cy,hw=DW/2,hh=DH/2;
+    g.appendChild(el("polygon",{points:`${cx},${cy-hh} ${cx+hw},${cy} ${cx},${cy+hh} ${cx-hw},${cy}`,fill:fill,stroke,"stroke-width":"1.5",rx:4}));
+  }else{
+    g.appendChild(el("rect",{x:n.x,y:n.y,width:n.w,height:n.h,rx:8,ry:8,fill:fill,stroke,"stroke-width":"1.5"}));
+  }
+  /* icon dot */
+  const ix=n.x+16,iy=n.y+n.h/2;
+  g.appendChild(el("circle",{cx:ix,cy:iy,r:4,fill:col,opacity:.7}));
+  /* label */
+  const lx=n.x+n.w/2+8,ly=n.y+n.h/2+1;
+  g.appendChild(txt(lx,ly-2,s.label,{"font-size":"11.5","font-weight":"700",fill:"#eafff4","text-anchor":"middle"}));
+  g.appendChild(txt(lx,ly+12,s.file,{"font-size":"8.5",fill:"#6a8a7a","text-anchor":"middle"}));
+  nodeGroup.appendChild(g);
+  nodeEls[s.id]=g;
+});
+
+/* ── animated dots ── */
+const dotGroup=el("g",{id:"dots"});
+svg.appendChild(dotGroup);
+const DOTS_PER_EDGE=3;
+const dotEls=[];
+edgePaths.forEach((ep,i)=>{
+  for(let d=0;d<DOTS_PER_EDGE;d++){
+    const c=el("circle",{r:5,fill:"#3ee8a0",opacity:0});
+    dotGroup.appendChild(c);
+    dotEls.push({el:c,edgeIdx:i,offset:d/DOTS_PER_EDGE});
+  }
+});
+
+/* ── state ── */
+let currentStage=0;
+let playing=false;
+let autoTimer=null;
+let dotTime=0;
+let lastTs=null;
+let rafId=null;
+
+const stageInd=document.getElementById("stage-ind");
+const tooltip=document.getElementById("tooltip");
+
+function setStage(i){
+  currentStage=Math.max(0,Math.min(STAGES.length-1,i));
+  const s=STAGES[currentStage];
+  stageInd.textContent=`Stage ${currentStage+1}/${STAGES.length}: ${s.label}`;
+  /* highlight */
+  STAGES.forEach((st,j)=>{
+    const g=nodeEls[st.id];
+    if(!g)return;
+    const active=j===currentStage;
+    const shapes=g.querySelectorAll("rect,polygon");
+    shapes.forEach(sh=>{
+      sh.setAttribute("stroke-width",active?"2.5":"1.5");
+      sh.setAttribute("opacity",active?"1":"0.55");
+    });
+    g.style.filter=active?"drop-shadow(0 0 8px rgba(62,232,160,.5))":"";
+  });
+  /* highlight connected edges */
+  edgePaths.forEach(ep=>{
+    const e=ep.edge;
+    const fromIdx=STAGES.findIndex(s=>s.id===e.from);
+    const toIdx=STAGES.findIndex(s=>s.id===e.to);
+    const active=(fromIdx===currentStage||toIdx===currentStage);
+    ep.el.setAttribute("opacity",active?"1":"0.3");
+    ep.el.setAttribute("stroke-width",active?"2.5":"1.5");
+  });
+}
+
+/* ── dot animation ── */
+function getPointOnPath(pathEl,t){
+  const len=pathEl.getTotalLength();
+  const pt=pathEl.getPointAtLength(t*len);
+  return pt;
+}
+
+function animateDots(ts){
+  if(!lastTs)lastTs=ts;
+  const dt=(ts-lastTs)/1000;
+  lastTs=ts;
+  if(playing)dotTime+=dt;
+  const speed=0.2;
+  edgePaths.forEach((ep,i)=>{
+    const pathEl=ep.el;
+    const len=pathEl.getTotalLength();
+    dotEls.forEach(d=>{
+      if(d.edgeIdx!==i)return;
+      let t=(dotTime*speed+d.offset)%1;
+      const pt=pathEl.getPointAtLength(t*len);
+      d.el.setAttribute("cx",pt.x);
+      d.el.setAttribute("cy",pt.y);
+      d.el.setAttribute("opacity",playing?"0.9":"0.3");
+    });
+  });
+  rafId=requestAnimationFrame(animateDots);
+}
+
+/* ── controls ── */
+function startAuto(){
+  if(autoTimer)return;
+  autoTimer=setInterval(()=>{
+    setStage(currentStage+1>=STAGES.length?0:currentStage+1);
+  },2200);
+}
+function stopAuto(){clearInterval(autoTimer);autoTimer=null}
+
+document.getElementById("btn-play").onclick=()=>{playing=true;startAuto()};
+document.getElementById("btn-pause").onclick=()=>{playing=false;stopAuto()};
+document.getElementById("btn-restart").onclick=()=>{playing=false;stopAuto();dotTime=0;setStage(0)};
+document.getElementById("btn-step").onclick=()=>{
+  playing=false;stopAuto();
+  setStage(currentStage+1>=STAGES.length?0:currentStage+1);
+};
+
+/* ── tooltips ── */
+const wrap=document.getElementById("diagram-wrap");
+wrap.addEventListener("mousemove",e=>{
+  const t=e.target.closest(".node");
+  if(t){
+    const idx=+t.getAttribute("data-idx");
+    const s=STAGES[idx];
+    tooltip.innerHTML=`<strong style="color:var(--mint)">${s.label}</strong><br><span style="color:var(--txt-dim)">${s.file}</span><br>${s.desc}`;
+    tooltip.classList.add("show");
+    const r=wrap.getBoundingClientRect();
+    let tx=e.clientX+14,ty=e.clientY-10;
+    if(tx+280>window.innerWidth)tx=e.clientX-290;
+    if(ty<10)ty=e.clientY+20;
+    tooltip.style.left=tx+"px";
+    tooltip.style.top=ty+"px";
+  }else{
+    tooltip.classList.remove("show");
+  }
+});
+wrap.addEventListener("mouseleave",()=>tooltip.classList.remove("show"));
+
+/* ── init ── */
+setStage(0);
+rafId=requestAnimationFrame(animateDots);
+
+/* auto-play on load */
+setTimeout(()=>{playing=true;startAuto()},600);
+
+})();
+</script>
+</body>
+</html>

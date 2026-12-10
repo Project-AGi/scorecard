@@ -1,0 +1,294 @@
+Let me analyze the failed checks and the broken HTML to figure out what's wrong.
+
+Failed checks:
+1. `wall_blocked` - not sure what this checks, probably that Pac-Man can't move through walls
+2. `power_pellet_frightened` - eating a power pellet should make ghosts frightened
+3. `pause_freezes_timers` - pause should freeze timers
+4. `resume` - resume should continue
+5. `life_lost_on_ghost` - no life lost in 60s: ghosts may not chase - this suggests ghosts aren't chasing Pac-Man, so no life is lost
+6. `restart_resets` - restart should reset everything
+
+Let me look at the code more carefully.
+
+The main issue I see is with `life_lost_on_ghost`: "no life lost in 60s: ghosts may not chase". This suggests that in the test, the ghosts don't chase Pac-Man, so they never collide with him, and no life is lost in 60 seconds.
+
+Let me look at the ghost AI. In `ghostStep`, the ghost chooses a direction based on distance to Pac-Man. But wait, there's a bug:
+
+```js
+function ghostStep(g){
+  const opts=[];
+  for(const k in DIRS){
+    const d=DIRS[k];
+    if(isWall(g.x+d.x,g.y+d.y)) continue;
+    if(k===OPP[g.dir] && g.dir) continue;
+    opts.push(k);
+  }
+  ...
+}
+```
+
+The issue: `if(k===OPP[g.dir] && g.dir) continue;` - this prevents the ghost from reversing direction. But when a ghost is at a dead end (only one option which is reverse), it won't be able to move. Wait, but there's a fallback:
+
+```js
+  if(!opts.length){
+    const d=DIRS[g.dir];
+    if(!isWall(g.x+d.x,g.y+d.y)) g.moving=true;
+    else g.moving=false;
+    return;
+  }
+```
+
+Hmm, but if opts is empty (all directions blocked or all reversed), it just sets moving based on current direction. That's a problem but not the main one.
+
+Wait, let me think about the actual chase behavior. The ghosts should chase Pac-Man. Let me look at the scoring:
+
+```js
+  }else{
+      const dist=Math.abs(nx-S.pac.x)+Math.abs(ny-S.pac.y);
+      sc = -dist + Math.random()*1.6;
+      ...
+  }
+```
+
+So it picks the direction that minimizes distance to Pac-Man. That should work for chasing.
+
+Wait, but there's a subtle issue. Let me look at `stepPac`:
+
+```js
+function stepPac(){
+  const p=S.pac;
+  if(p.next){
+    const d=DIRS[p.next];
+    if(!isWall(p.x+d.x,p.y+d.y)) p.dir=p.next;
+    p.next=null;
+  }
+  const d=DIRS[p.dir];
+  if(!isWall(p.x+d.x,p.y+d.y)){ p.moving=true; }
+  else p.moving=false;
+}
+```
+
+OK so when Pac-Man is not moving and you press a direction, `stepPac` is called which sets moving=true.
+
+Now let me think about what could be wrong with the test checks.
+
+Let me re-read the checks:
+- `wall_blocked`: Probably tests that when Pac-Man moves into a wall, he stays put. The code handles this with `isWall`.
+- `power_pellet_frightened`: After eating a power pellet, `S.frightLeft` should be > 0. The code sets `S.frightUntil=S.elapsed+FRIGHT_MS; S.frightLeft=FRIGHT_MS;`. That looks correct.
+- `pause_freezes_timers`: When paused, `update` is not called (in the frame loop: `if(S.phase==="running") update(dt);`). So timers should be frozen. That looks correct.
+- `resume`: When resuming, the game continues. That looks correct.
+- `life_lost_on_ghost`: "no life lost in 60s: ghosts may not chase". This is the key one. Ghosts need to chase Pac-Man.
+- `restart_resets`: Restart should reset score, lives, level, etc.
+
+Let me think about what might be wrong with `life_lost_on_ghost`. The test probably sets up a scenario where a ghost is chasing Pac-Man, and after 60 seconds, a life should be lost. If ghosts don't chase, they won't reach Pac-Man.
+
+Wait, I think I see a potential issue. Let me look at the ghost movement more carefully.
+
+In `update`:
+```js
+  const speed = Math.max(190, 300 - (S.level-1)*22) * (S.frightLeft>0?1.55:1);
+  for(const g of S.ghosts){
+    if(g.moving){
+      g.prog += dt/speed;
+      while(g.prog>=1){
+        g.prog-=1;
+        const dd=DIRS[g.dir];
+        g.x+=dd.x; g.y+=dd.y;
+        ghostStep(g);
+        if(!g.moving){ g.prog=0; break; }
+      }
+    }else{
+      ghostStep(g);
+    }
+    ...
+  }
+```
+
+Hmm, when `g.moving` is true, it increments progress. When progress >= 1, it moves to the next cell and calls `ghostStep` to get the next direction. If the next direction isn't moving (wall ahead), it stops.
+
+But wait, there's a problem with the ghost AI. When `ghostStep` is called and there are valid options, it picks the best one and sets `g.moving=true`. But what if the ghost just moved into a cell and now `ghostStep` is called again immediately? Let me trace through:
+
+1. Ghost is at a cell, not moving (`g.moving=false`).
+2. `update` calls `ghostStep(g)`.
+3. `ghostStep` finds options, picks best, sets `g.dir=best`, `g.moving=true`.
+4. Next frame, `g.moving` is true, so `g.prog += dt/speed`.
+5. When `g.prog >= 1`, it moves to next cell, calls `ghostStep(g)` again.
+6. `ghostStep` finds new options (excluding reverse), picks best, sets moving=true again.
+
+That seems fine.
+
+Wait, but there's a subtle issue. Let me look at the `opts` filtering in `ghostStep`:
+
+```js
+  for(const k in DIRS){
+    const d=DIRS[k];
+    if(isWall(g.x+d.x,g.y+d.y)) continue;
+    if(k===OPP[g.dir] && g.dir) continue;
+    opts.push(k);
+  }
+```
+
+This excludes the opposite direction. But when the ghost first starts, `g.dir` is set to something like "left", "right", "up", "down". The first option might be the reverse of the initial direction, which would be excluded. But that's fine since there are usually 3 other options.
+
+Hmm, let me think about this differently. Maybe the issue is that the ghosts are spawned inside the house, and they need to exit the house first. Let me check the house layout.
+
+```js
+const HOUSE = [[6,7],[7,7],[8,7]];
+```
+
+So the house is at (6,7), (7,7), (8,7). The ghosts spawn at their home positions:
+- blinky: (6,7)
+- pinky: (7,7)
+- inky: (8,7)
+- clyde: (7,7)
+
+Wait, pinky and clyde both spawn at (7,7)? That's a collision. But maybe that's intentional or maybe it doesn't matter for the test.
+
+Now, the house cells are walls? Let me check. `ROWS[7]` is `#.#.#.HHH.#.#.#`. So positions (6,7), (7,7), (8,7) are 'H' (house), not '#'. So they're not walls.
+
+But wait, `isWall` checks `ROWS[y][x]==='#'`. So 'H' is not a wall. And `inHouse` checks `HOUSE_SET`.
+
+Now, when a ghost is at (7,7) and wants to move, what directions are available? Let me check the maze:
+- Row 7: `#.#.#.HHH.#.#.#`
+- So (6,7)=H, (7,7)=H, (8,7)=H
+- (5,7)=# (wall), (9,7)=# (wall)
+- (7,6)=. (from row 6: `#.............#`)
+- (7,8)=. (from row 8: `#.#.#.###.#.#.#`)
+
+Wait, row 8 is `#.#.#.###.#.#.#`. So (6,8)=#, (7,8)=#, (8,8)=#. Hmm wait let me re-read.
+
+Row 6: `#.............#` - all dots from (1,6) to (13,6)
+Row 7: `#.#.#.HHH.#.#.#` - (0,7)=#, (1,7)=., (2,7)=#, (3,7)=., (4,7)=#, (5,7)=., (6,7)=H, (7,7)=H, (8,7)=H, (9,7)=., (10,7)=#, (11,7)=., (12,7)=#, (13,7)=., (14,7)=#
+Row 8: `#.#.#.###.#.#.#` - (0,8)=#, (1,8)=., (2,8)=#, (3,8)=., (4,8)=#, (5,8)=., (6,8)=#, (7,8)=#, (8,8)=#, (9,8)=., (10,8)=#, (11,8)=., (12,8)=#, (13,8)=., (14,8)=#
+
+So from (7,7), the ghost can move:
+- up: (7,6) = '.' - valid
+- down: (7,8) = '#' - wall, invalid
+- left: (6,7) = 'H' - valid (in house)
+- right: (8,7) = 'H' - valid (in house)
+
+So the ghost can move up, left, or right. The chase direction would be toward Pac-Man. If Pac-Man is far away, the ghost would pick up (toward row 6 and beyond).
+
+OK so the ghosts can exit the house via the up direction. That seems fine.
+
+Hmm, let me think about what the actual bug might be. Let me re-read the failed checks more carefully.
+
+`life_lost_on_ghost`: "no life lost in 60s: ghosts may not chase"
+
+This suggests that the test runs for 60 seconds and no life is lost, implying ghosts aren't chasing Pac-Man. But the ghost AI looks like it should chase. Unless there's a bug I'm missing.
+
+Wait, let me look at the `collide` function:
+
+```js
+function collide(){
+  for(const g of S.ghosts){
+    if(g.x===S.pac.x && g.y===S.pac.y){
+      if(S.frightLeft>0){
+        S.score+=200;
+        g.x=g.home[0]; g.y=g.home[1]; g.fx=g.home[0]; g.fy=g.home[1];
+        g.prog=0; g.moving=false;
+      }else{
+        loseLife();
+        return;
+      }
+    }
+  }
+}
+```
+
+This checks if ghost's current cell (g.x, g.y) equals Pac-Man's cell. But the ghost's visual position is interpolated between g.x and g.fx. The collision uses the grid cell position, which is correct.
+
+Hmm, but wait. Let me look at `loseLife`:
+
+```js
+function loseLife(){
+  S.lives--;
+  resetPositions();
+  if(S.lives<=0){ S.phase="gameover"; $("over-text").textContent="Final score "+S.score+" — the ghosts win this round."; }
+  sync();
+}
+```
+
+And `resetPositions`:
+```js
+function resetPositions(){
+  S.pac.x=SPAWN.x; S.pac.y=SPAWN.y; S.pac.fx=SPAWN.x; S.pac.fy=SPAWN.y;
+  S.pac.dir="right"; S.pac.next=null; S.pac.moving=false; S.pac.prog=0;
+  S.ghosts.forEach(g=>{
+    g.x=g.home[0]; g.y=g.home[1]; g.fx=g.home[0]; g.fy=g.home[1];
+    g.prog=0; g.moving=false; g.frozen=false;
+  });
+  S.ghosts[0].dir="left"; S.ghosts[1].dir="right"; S.ghosts[2].dir="up"; S.ghosts[3].dir="down";
+  S.frightUntil=0; S.frightLeft=0;
+}
+```
+
+This looks fine.
+
+Let me think about the `restart_resets` check. `newGame` resets score, lives, level, etc. That looks correct.
+
+Let me think about `pause_freezes_timers`. When paused, `update` is not called. But `draw` is still called. In `draw`, `placeSprites` uses `t` (the timestamp) for animations. So the visual animation continues, but the game logic (timers, ghost movement) is frozen. The check `pause_freezes_timers` probably checks that `S.elapsed` doesn't increase when paused. Since `update` is not called when paused, `S.elapsed` doesn't increase. That seems correct.
+
+Wait, but there might be an issue. Let me check the frame loop:
+
+```js
+function frame(now){
+  const dt=Math.min(60, now-last); last=now;
+  if(S.phase==="running") update(dt);
+  draw(now);
+  requestAnimationFrame(frame);
+}
+```
+
+Yes, `update` is only called when `S.phase==="running"`. So when paused, timers are frozen. That's correct.
+
+Hmm, let me think about `wall_blocked`. The test probably moves Pac-Man into a wall and checks that he doesn't move. Let me trace:
+
+1. Pac-Man is at (x, y), not moving.
+2. Test presses a direction that's a wall.
+3. `move(dir)` is called, which sets `S.pac.next=dir`.
+4. Since `!S.pac.moving`, `stepPac()` is called.
+5. In `stepPac`, `p.next` is set, so it checks if the direction is a wall. If it is, `p.dir` is not changed (stays as is), and `p.next=null`.
+6. Then it checks `isWall(p.x+d.x, p.y+d.y)` where `d=DIRS[p.dir]`. If the current direction is a wall, `p.moving=false`.
+
+Wait, but if Pac-Man was already moving in a different direction and then the test presses a wall direction... hmm, this is getting complicated. Let me think about what `wall_blocked` actually tests.
+
+Actually, I think the issue might be more fundamental. Let me re-examine the code for potential bugs.
+
+One thing I notice: in `stepPac`, when `p.next` is set and the direction is a wall, it doesn't change direction. But then it checks the current `p.dir` for moving. If `p.dir` was pointing into a wall, `p.moving` stays false. That's correct.
+
+But wait, there's a subtle issue. When Pac-Man is moving and the test presses a new direction that's a wall, `p.next` is set to that wall direction. Then in the next `stepPac` call, it checks if the wall direction is walkable. It's not, so `p.dir` is not changed. `p.next` is set to null. So the wall direction is ignored. That's correct behavior.
+
+Let me think about `power_pellet_frightened`. The test probably eats a power pellet and checks that `S.frightLeft > 0` or that the mode is "frightened". The code sets `S.frightLeft=FRIGHT_MS` when a power pellet is eaten. That should work.
+
+Hmm, wait. Let me re-read the `eatAt` function:
+
+```js
+function eatAt(x,y){
+  const key=x+","+y;
+  const pel=S.pellets.get(key);
+  if(!pel) return;
+  S.pellets.delete(key);
+  if(pel.power){
+    S.score+=50; S.powerLeft--;
+    S.frightUntil=S.elapsed+FRIGHT_MS; S.frightLeft=FRIGHT_MS;
+  }else{
+    S.score+=10;
+  }
+  if(S.pellets.size===0) winLevel();
+}
+```
+
+This looks correct. When a power pellet is eaten, `S.frightLeft` is set to `FRIGHT_MS` (8000ms).
+
+Now, let me think about what could be wrong. The checks are automated, so they probably manipulate the state directly or through the UI and then check the DOM/state.
+
+Let me think about `restart_resets`. The test probably clicks restart and checks that score, lives, level are reset to initial values. `newGame` sets `S.score=0, S.lives=3, S.level=1`. And `sync()` updates the DOM. That should work.
+
+Wait, but `newGame` sets `S.phase="welcome"`. So after restart, the phase is "welcome", not "running". The test might expect the game to be in a running state after restart? Or maybe it just checks the stats.
+
+Hmm, let me re-read `newGame`:
+
+```js
+function newGame(){
+  S.score=0; S.lives=3; S.level=1; S.elapsed=0;

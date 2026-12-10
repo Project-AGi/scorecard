@@ -1,0 +1,366 @@
+Let me analyze the failure. The check `wrong_dish_rejected` failed, and the browser scenario timed out trying to click `[data-dish="pasta"]` because the button was disabled.
+
+The issue is in the `chooseDish` function and the `render` function's button disabling logic.
+
+Let me trace the flow:
+1. The scenario probably starts the day, waits for a customer, seats them at a table, then tries to click the pasta dish button.
+2. The dish button is disabled.
+
+Looking at the render function:
+```js
+const sel = state.selected !== null ? state.tables[state.selected] : null;
+dishBtns.forEach(b=>{
+  b.disabled = !(state.phase === "running" && sel && sel.state === "ordered");
+});
+```
+
+So dish buttons are only enabled when:
+- phase is "running"
+- a table is selected
+- that table's state is "ordered"
+
+The `chooseDish` function:
+```js
+function chooseDish(dish){
+    if(state.phase !== "running"){ showToast("Game is not running."); return; }
+    const i = state.selected;
+    if(i === null){ showToast("Select a table first."); return; }
+    const t = state.tables[i];
+    if(!t.customer){ showToast("No guest at that table."); return; }
+    if(t.state !== "ordered"){ showToast("Dish already cooking or served."); return; }
+    t.state = "cooking";
+    t.dish = dish;
+    t.cookLeft = DISHES[dish].time;
+    showToast(`Cooking ${DISHES[dish].name}…`);
+    render();
+  }
+```
+
+The `wrong_dish_rejected` check name suggests the scenario is testing that when you cook the WRONG dish and serve it, it's rejected. So the scenario would:
+1. Start day
+2. Wait for customer
+3. Seat customer at table
+4. Cook the wrong dish (e.g., pasta when customer wants soup)
+5. Serve it
+6. Verify it's rejected (patience decreases, dish is null, state goes back to "ordered")
+7. Then maybe cook the right dish and serve it
+
+Wait, but the failure is that the pasta button is disabled when they try to click it. Let me think about what scenario would lead to clicking pasta being disabled.
+
+Actually, the `wrong_dish_rejected` check is the FIRST failed check. The scenario aborted at clicking `[data-dish="pasta"]`. So the automated test is trying to click the pasta button but it's disabled.
+
+Let me think about what the scenario does. The check name `wrong_dish_rejected` suggests the test is checking that a wrong dish is rejected. So the scenario probably:
+1. Starts the day
+2. Waits for a customer to arrive and wait
+3. Seats the customer at a table
+4. Cooks the wrong dish (pasta)
+5. Serves it
+6. Checks that it's rejected
+
+But wait, the click on pasta is timing out because it's disabled. So at the point where the test tries to click pasta, the button is disabled.
+
+Hmm, let me think about when the pasta button would be disabled. It's disabled when:
+- phase is not "running", OR
+- no table is selected, OR
+- the selected table's state is not "ordered"
+
+So if the test seats a customer at a table (state becomes "ordered"), then tries to click pasta... but the pasta button is disabled. That would happen if `state.selected` is null or the table state isn't "ordered".
+
+Wait, but actually there might be a subtle issue. Let me re-read `selectTable`:
+
+```js
+function selectTable(i){
+    if(state.phase !== "running" && state.phase !== "paused") return;
+    state.selected = i;
+    const t = state.tables[i];
+    if(t.state === "free" && state.waiting.length > 0){
+      const c = state.waiting.shift();
+      removeCustomerEl(c.id);
+      t.state = "ordered";
+      ...
+    } else if(t.state === "free"){
+      showToast("No waiting guests right now.");
+    }
+    render();
+  }
+```
+
+So when you click a table that's free and there are waiting customers, it seats them and sets state to "ordered". Then the dish buttons should be enabled.
+
+Hmm, but what if the scenario clicks the table BEFORE a customer has spawned? Then `state.waiting.length` is 0, so the customer isn't seated, table stays "free", and dish buttons stay disabled.
+
+Actually wait, let me re-read. The scenario for `wrong_dish_rejected`... let me think about what the harness expects.
+
+Actually, I don't have the harness code. Let me think about what's most likely.
+
+The `wrong_dish_rejected` check likely:
+1. Starts the day
+2. Waits for a customer to arrive (waiting)
+3. Clicks a table to seat them
+4. Clicks the wrong dish (pasta)
+5. Clicks serve
+6. Checks that the dish was rejected (patience decreased, state back to ordered)
+
+The issue is that when the test tries to click pasta, it's disabled. This means either:
+- The table wasn't properly seated (state not "ordered"), or
+- The test clicked pasta before seating
+
+Actually, wait. Let me re-examine. The `wrong_dish_rejected` check is the FIRST check that failed. All subsequent checks are skipped because the scenario aborted. So the very first action that failed was clicking `[data-dish="pasta"]`.
+
+This means the test did something before clicking pasta. Let me think about what the test scenario does.
+
+Given the check name `wrong_dish_rejected`, the test probably:
+1. Starts the day
+2. Waits for a customer
+3. Seats the customer at a table
+4. Clicks the wrong dish (pasta) — this is where it fails
+
+But why would pasta be disabled after seating? 
+
+Oh wait! Maybe the issue is that the test clicks the table, but the table doesn't have a customer because no customer has spawned yet, OR the test clicks the table and it seats the customer, but then... hmm.
+
+Actually, let me reconsider. Maybe the issue is different. Let me look at the `wrong_dish_rejected` check more carefully.
+
+Actually, I think the problem might be that the test is clicking the wrong dish button (pasta) when the customer wants a different dish, and the button is disabled because... hmm.
+
+Wait, let me re-read the render logic:
+```js
+const sel = state.selected !== null ? state.tables[state.selected] : null;
+dishBtns.forEach(b=>{
+  b.disabled = !(state.phase === "running" && sel && sel.state === "ordered");
+});
+```
+
+So if the selected table's state is "ordered", all dish buttons are enabled. That seems right.
+
+Hmm, but what if the test clicks a table to seat a customer, but the customer hasn't spawned yet? Then `state.waiting.length` is 0, the `if` block doesn't execute, table stays "free", and dish buttons stay disabled.
+
+But the test should wait for a customer to spawn before clicking the table.
+
+Actually, let me think about this differently. The `wrong_dish_rejected` check name suggests the test is specifically testing that a wrong dish is rejected. So the test scenario probably:
+
+1. Start day
+2. Wait for customer to arrive and be in waiting row
+3. Click table to seat customer
+4. Click wrong dish (e.g., pasta)
+5. Click serve
+6. Assert that patience decreased and state is back to "ordered"
+
+The problem is step 4 fails because pasta is disabled.
+
+Wait, maybe the issue is that after seating, the state is "ordered", but the test clicks pasta... and it IS enabled. So why would it be disabled?
+
+Let me think... maybe the issue is that the test clicks the table, but the table click handler doesn't actually seat the customer because... hmm.
+
+Actually, let me re-read `selectTable` more carefully:
+
+```js
+function selectTable(i){
+    if(state.phase !== "running" && state.phase !== "paused") return;
+    state.selected = i;
+    const t = state.tables[i];
+    if(t.state === "free" && state.waiting.length > 0){
+      const c = state.waiting.shift();
+      removeCustomerEl(c.id);
+      t.state = "ordered";
+      t.customer = c;
+      t.order = c.order;
+      t.dish = null;
+      t.cookLeft = 0;
+      t.eatLeft = 0;
+      t.patience = c.patience;
+      c.patience = c.patience;
+      makeTableCustomer(c, i);
+      showToast(`Seated a guest — wants ${DISHES[c.order].name}.`);
+    } else if(t.state === "free"){
+      showToast("No waiting guests right now.");
+    }
+    render();
+  }
+```
+
+This looks fine. If the table is free and there are waiting customers, it seats them.
+
+Hmm, wait. Let me think about the `wrong_dish_rejected` scenario differently. Maybe the scenario is:
+
+1. Start day
+2. Wait for customer
+3. Seat customer at table 1
+4. Click pasta (wrong dish) — but this is disabled?
+
+If the customer wants soup, and the test clicks pasta... the pasta button should be enabled because the table state is "ordered".
+
+Unless... the test clicks the table, but the table was already selected or something?
+
+Actually, let me reconsider. Maybe the issue is that the test clicks the table button, but the table button's click handler is `selectTable(i)`, and that works. Then the test clicks pasta. But pasta is disabled.
+
+Wait, maybe the issue is that the test clicks the table, but the customer hasn't spawned yet (waiting row is empty), so the table stays "free", and then when the test tries to click pasta, it's disabled because the table state is "free" not "ordered".
+
+But the test should wait for a customer to spawn.
+
+Hmm, let me think about this from a different angle. What if the `wrong_dish_rejected` test does NOT start the day itself, but the scenario is already set up? No, that doesn't make sense.
+
+Actually, let me re-read the failure. The `wrong_dish_rejected` check failed with the browser scenario timing out on clicking `[data-dish="pasta"]`. The button was disabled.
+
+Let me think about what the test scenario does. Given the check names:
+- `wrong_dish_rejected`: Test that a wrong dish is rejected
+- `browser_scenario_completed`: The overall scenario completed
+- `cooking_started`: Cooking has started
+- `pause_freezes_timers`: Pause freezes timers
+- `resume`: Resume after pause
+- `cooking_finishes`: Cooking finishes
+- `payment_and_table_freed`: Payment and table freed
+- `table_2_seats_customer`: Table 2 seats customer
+- `table_3_seats_customer`: Table 3 seats customer
+- `table_4_seats_customer`: Table 4 seats customer
+- `new_customers_arrive`: New customers arrive
+- `patience_and_reputation`: Patience and reputation
+- `day_ends`: Day ends
+- `restart_resets`: Restart resets
+- `mobile_no_horizontal_overflow`: Mobile no horizontal overflow
+
+This looks like a comprehensive scenario that tests the whole game flow. The `wrong_dish_rejected` is the first check, and it involves clicking the pasta dish button.
+
+Let me think about what the scenario does step by step:
+1. Start the day
+2. Wait for a customer to arrive
+3. Seat the customer at a table
+4. Cook the wrong dish (pasta)
+5. Serve it — should be rejected
+6. Then cook the right dish
+7. Serve it — should be accepted
+8. ... and so on
+
+The problem is at step 4, clicking pasta is disabled.
+
+Wait, maybe the issue is that the test clicks the table, but the table click doesn't seat the customer because the test clicks the table BEFORE the customer spawns. Or maybe the test clicks the table, seats the customer, but then the `state.selected` gets reset somewhere.
+
+Actually, let me look at the `startDay` function:
+```js
+function startDay(){
+    state = freshState();
+    state.phase = "running";
+    clearCustomerEls();
+    welcomeOverlay.classList.add("hidden");
+    endOverlay.classList.add("hidden");
+    spawnCustomer();
+    state.spawnTimer = 6 + Math.random()*4;
+    showToast("Day 1 — a guest is waiting!");
+    render();
+  }
+```
+
+`freshState()` sets `selected: null`. So after starting the day, `state.selected` is null. The test needs to click a table to select it.
+
+So the scenario:
+1. Click "Start Day 1" → startDay() → selected = null, customer spawned
+2. Wait for customer to appear in waiting row
+3. Click a table → selectTable(i) → seats customer, state = "ordered", selected = i
+4. Click pasta → chooseDish("pasta")
+
+At step 4, the pasta button should be enabled because:
+- phase === "running" ✓
+- sel (state.tables[state.selected]) exists ✓
+- sel.state === "ordered" ✓
+
+So why would it be disabled?
+
+Hmm, wait. Let me re-read the render function's button logic:
+```js
+const sel = state.selected !== null ? state.tables[state.selected] : null;
+dishBtns.forEach(b=>{
+  b.disabled = !(state.phase === "running" && sel && sel.state === "ordered");
+});
+```
+
+This looks correct. If the selected table is "ordered", all dish buttons are enabled.
+
+Let me think... maybe the issue is that the test clicks the table, but the table click handler has a bug.
+
+Actually, wait. Let me re-read `selectTable`:
+```js
+function selectTable(i){
+    if(state.phase !== "running" && state.phase !== "paused") return;
+    state.selected = i;
+    ...
+```
+
+The condition is `if(state.phase !== "running" && state.phase !== "paused") return;`. This means if phase is "welcome" or "ended", it returns early. But after starting the day, phase is "running", so this should be fine.
+
+Hmm, let me think about this differently. Maybe the issue is that the test clicks the table, but the customer hasn't spawned yet. The `spawnCustomer()` is called in `startDay()`, so there should be at least one customer waiting immediately after starting the day.
+
+Wait, let me re-read `spawnCustomer`:
+```js
+function spawnCustomer(){
+    const orders = Object.keys(DISHES);
+    const order = orders[Math.floor(Math.random()*orders.length)];
+    const c = {
+      id: ++customerSeq,
+      order,
+      patience: PATIENCE,
+      skin: SKIN[Math.floor(Math.random()*SKIN.length)],
+      apron: APRON[Math.floor(Math.random()*APRON.length)]
+    };
+    state.waiting.push(c);
+    return c;
+  }
+```
+
+This adds a customer to `state.waiting`. So after `startDay()`, there's 1 customer waiting. The test should be able to seat them.
+
+Hmm, let me think about this more carefully. Maybe the issue is that the test clicks the table, but the table is not "free" because... no, all tables start as "free".
+
+Actually, wait. Let me re-read the HTML for the table buttons. They have `data-state="free"` initially. And `selectTable` checks `t.state === "free"`. The `t` is `state.tables[i]`, which is the JS state, not the DOM attribute. So the DOM attribute doesn't matter for the logic.
+
+Let me re-read `render`:
+```js
+tableBtns.forEach((btn, i)=>{
+      const t = state.tables[i];
+      ...
+      btn.setAttribute("data-state", t.state);
+      ...
+    });
+```
+
+So `render` updates the DOM attribute `data-state` from the JS state. But `selectTable` uses `state.tables[i].state`, which is the JS state. So they should be in sync.
+
+OK here's another thought. Maybe the issue is that the test clicks the table, but the click doesn't register because the table button is covered by something, or the customer SVG is covering it. Let me check the z-indexes.
+
+The `.customer` has `z-index: 5`, and the `.table-btn`... let me check. The table-btn doesn't have an explicit z-index. The customer is positioned at `top: (top - 4) + "%"` which is above the table. So the customer SVG might be covering the table button.
+
+But that shouldn't prevent the table button from being clicked, since the customer has `pointer-events: none`.
+
+Hmm, let me think about this differently. Let me re-read the `wrong_dish_rejected` check name. Maybe the test is:
+1. Start day
+2. Wait for customer
+3. Seat customer at table
+4. Click the WRONG dish (pasta when customer wants soup)
+5. Click serve
+6. Check that the dish was rejected
+
+But the failure is at step 4, clicking pasta is disabled.
+
+Wait, maybe the issue is that the test clicks the table, but the test expects the table to already have a customer (because the scenario pre-seats them), and then clicks pasta. But the table is "free" because the scenario didn't seat them yet.
+
+Actually, I think I need to consider that the test might be clicking the table and the pasta in quick succession, and there's a race condition. But that's unlikely with Playwright.
+
+Let me re-examine the code more carefully. 
+
+Oh wait! I think I see the issue. Let me re-read `selectTable`:
+
+```js
+function selectTable(i){
+    if(state.phase !== "running" && state.phase !== "paused") return;
+    state.selected = i;
+    const t = state.tables[i];
+    if(t.state === "free" && state.waiting.length > 0){
+      const c = state.waiting.shift();
+      removeCustomerEl(c.id);
+      t.state = "ordered";
+      ...
+    } else if(t.state === "free"){
+      showToast("No waiting guests right now.");
+    }
+    render();
+  }
+```

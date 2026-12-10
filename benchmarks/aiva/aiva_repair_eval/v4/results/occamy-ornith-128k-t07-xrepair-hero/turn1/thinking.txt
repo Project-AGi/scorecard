@@ -1,0 +1,350 @@
+Let me analyze the broken HTML and the failed checks.
+
+The errors mention:
+- `Cannot read properties of null (reading 'dataset')` - multiple times
+- `Cannot read properties of null (reading 'querySelector')`
+
+Let me look at the code to find what could be null.
+
+The main issues:
+1. `heroEl=$("#hero")` - this is selected at boot time. But `buildEntities()` creates the hero element with `h.id="hero"`. Wait, `buildEntities` is called in `restart()` and at boot. Let me check the order.
+
+At boot:
+```
+S=freshState();
+buildEntities();
+layout();
+syncDOM();
+requestAnimationFrame(loop);
+```
+
+`buildEntities` creates the hero element with `h.id="hero"`. So `heroEl` should be found.
+
+Wait, but `heroEl` is selected via `const heroEl=$("#hero")` at the top level, which runs when the script loads. At that point, the DOM is being parsed. The `#hero` element is inside `#arena` which is inside `#stage-wrap`. Since the script is at the end of body, the DOM should be parsed. But `#arena` is empty at parse time (buildEntities adds content). So `$("#hero")` returns null at script load time!
+
+That's the issue. `heroEl` is null because `#hero` doesn't exist yet when the script runs (it's created by `buildEntities`).
+
+Wait, the script is at the end of the body, so DOM is parsed. But `#arena` is empty div. `buildEntities()` is called inside the IIFE, which runs after the script is parsed. But the `const heroEl=$("#hero")` line runs at IIFE execution time... no wait.
+
+Let me re-read:
+
+```html
+<script>
+(function(){
+"usestrict";
+...
+const $ = s=>document.querySelector(s);
+const arena=$("#arena"), fx=$("#fx"), shakeEl=$("#shake"), wrap=$("#stage-wrap"),
+      cv=$("#bg"), ctx=cv.getContext("2d"), status=$("#game-status"),
+      heroEl=$("#hero"), banner=$("#banner"), bannerTitle=$("#banner-title"), bannerSub=$("#banner-sub");
+```
+
+The IIFE runs immediately. By this time, `document.querySelector("#arena")` etc. should work because the script is at the end of body and all those elements exist in the DOM. But `#hero` does NOT exist yet because it's created by `buildEntities()`.
+
+So `heroEl = $("#hero")` returns null. That's the bug!
+
+Then later in `syncDOM()`:
+```
+heroEl.dataset.x=S.hx;
+```
+This fails because `heroEl` is null.
+
+So the fix: `heroEl` needs to be selected after `buildEntities()` runs, or we need to select it lazily.
+
+Let me check other selectors:
+- `arena=$("#arena")` - exists in DOM ✓
+- `fx=$("#fx")` - exists ✓
+- `shakeEl=$("#shake")` - exists ✓
+- `wrap=$("#stage-wrap")` - exists ✓
+- `cv=$("#bg")` - exists ✓
+- `status=$("#game-status")` - exists ✓
+- `heroEl=$("#hero")` - does NOT exist yet ✗ (created by buildEntities)
+- `banner=$("#banner")` - exists ✓
+- `bannerTitle`, `bannerSub` - exist ✓
+
+So the fix is to not select `heroEl` at the top. We can make it a function or select it later.
+
+The simplest fix: change `heroEl=$("#hero")` to be selected inside `buildEntities` where it's created, or use a getter function.
+
+Actually, the cleanest minimal fix: in `buildEntities`, after creating the hero element, we set `heroEl`. But `heroEl` is a `const`. We could change it to `let` and assign it in `buildEntities`.
+
+Or, we could just use `document.querySelector("#hero")` everywhere instead of the `heroEl` variable. But that would be more changes.
+
+The minimal change: change `heroEl=$("#hero")` to `let heroEl=null` and then in `buildEntities`, set `heroEl = h;` (the created element). And in `restart()`, `buildEntities()` is called which would set it.
+
+Wait, but `buildEntities` is also called at boot before `syncDOM`. Let me trace:
+
+```
+S=freshState();
+buildEntities();   // here we can set heroEl = h
+layout();
+syncDOM();
+```
+
+In `layout()`, `syncDOM()` is called. So if `buildEntities` sets `heroEl`, then `syncDOM` will work.
+
+Let me modify:
+1. Change `heroEl=$("#hero")` to `let heroEl=null;` (move it out)
+2. In `buildEntities`, set `heroEl = h;` after creating the hero element.
+
+Actually wait, let me reconsider. The `heroEl` is used in many places. Let me make it a `let` and assign in buildEntities.
+
+Let me look at `buildEntities`:
+```js
+function buildEntities(){
+  arena.innerHTML=""; fx.innerHTML="";
+  // hero
+  const h=document.createElement("div");
+  h.className="cell"; h.id="hero";
+  h.innerHTML=`<div class="unit">${SVG.hero}<div class="badge" id="hero-badge">10</div></div>`;
+  arena.appendChild(h);
+  ...
+```
+
+I'll add `heroEl = h;` after `arena.appendChild(h);`. But `heroEl` needs to be `let`.
+
+Let me change:
+```js
+heroEl=$("#hero"), banner=$("#banner"), ...
+```
+to
+```js
+heroEl=null, banner=$("#banner"), ...
+```
+
+Wait, but `heroEl` is declared with `const` in the let/const declaration. Actually it's in a comma-separated `const` declaration:
+```js
+const arena=..., fx=..., ..., heroEl=$("#hero"), banner=...;
+```
+
+So `heroEl` is a `const`. I need to change the declaration to make `heroEl` a `let`.
+
+The cleanest approach: separate `heroEl` from the `const` and declare it as `let heroEl = null;` before the const, or change the whole thing.
+
+Let me think about the minimal change. I'll change:
+```js
+const arena=$("#arena"), fx=$("#fx"), shakeEl=$("#shake"), wrap=$("#stage-wrap"),
+      cv=$("#bg"), ctx=cv.getContext("2d"), status=$("#game-status"),
+      heroEl=$("#hero"), banner=$("#banner"), bannerTitle=$("#banner-title"), bannerSub=$("#banner-sub");
+```
+
+to:
+```js
+const arena=$("#arena"), fx=$("#fx"), shakeEl=$("#shake"), wrap=$("#stage-wrap"),
+      cv=$("#bg"), ctx=cv.getContext("2d"), status=$("#game-status"),
+      banner=$("#banner"), bannerTitle=$("#banner-title"), bannerSub=$("#banner-sub");
+let heroEl=null;
+```
+
+Then in `buildEntities`, after creating hero `h` and appending, set `heroEl=h`.
+
+Actually, an even simpler approach: since `buildEntities` is called at boot AND in `restart()`, and in both cases `heroEl` would be set. Let me add `heroEl = h;` in buildEntities.
+
+Wait, but there's a subtlety. In `restart()`:
+```js
+function restart(){
+  S=freshState(); buildEntities(); hideBanner(); layout();
+}
+```
+`buildEntities()` sets `heroEl`, then `layout()` calls `syncDOM()` which uses `heroEl`. Good.
+
+At boot:
+```
+S=freshState();
+buildEntities();  // sets heroEl
+layout();
+syncDOM();
+```
+Good.
+
+So the plan:
+1. Remove `heroEl=$("#hero")` from the const chain, declare `let heroEl=null;`
+2. In `buildEntities`, set `heroEl=h;`
+
+Let me also double check: are there other null issues?
+
+`cv.getContext("2d")` - `#bg` exists in DOM at script load. ✓
+
+Let me also check the `data-unit`, `data-chest`, `data-enemy` selectors used in `syncDOM`:
+```js
+S.enemies.forEach(e=>{
+  const el=arena.querySelector(`[data-enemy="${e.id}"]`);
+  ...
+```
+These are created in `buildEntities`. Good.
+
+```js
+S.chests.forEach(c=>{
+  const el=arena.querySelector(`[data-chest="${c.id}"]`);
+```
+Good.
+
+Now, the `attack` function:
+```js
+const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);
+```
+Wait, in `buildEntities`, the enemy element is:
+```js
+d.innerHTML=`<div class="unit" data-unit="${e.id}">${art}<div class="badge ${bc}">${e.level}</div></div>`;
+```
+So `[data-unit="${e.id}"]` is the `.unit` div itself. Then `arena.querySelector(\`[data-unit="${en.id}"] .unit`\`)` selects a `.unit` *descendant* of `[data-unit=...]`, which doesn't exist!
+
+Hmm wait, let me re-read:
+```js
+d.innerHTML=`<div class="unit" data-unit="${e.id}">${art}<div class="badge ${bc}">${e.level}</div></div>`;
+```
+So the structure is: `d (cell) > div.unit(data-unit=e.id) > svg + div.badge`.
+
+Then `arena.querySelector(\`[data-unit="${en.id}"] .unit`\`)` - this looks for a `.unit` element that is a descendant of `[data-unit=en.id]`. But there's no `.unit` inside `.unit`. So this returns null!
+
+Then `pulse(unit, "hit")` - `pulse` checks `if(!el) return;` so it won't crash there. But `pulse(unit,"die")` same. And `floatText` doesn't use unit. So this might not crash but the hit/die animations won't play.
+
+Hmm, but the check `attack_works` requires the attack to actually work. Let me re-read `attack`:
+
+```js
+function attack(en){
+  if(!en) return;
+  slashAt(en.x,en.y);
+  const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);
+  if(S.power > en.level){
+    en.hp=0; en.alive=false;
+    S.defeated++; S.power+=10; S.gold+=en.level;
+    pulse(unit,"hit"); pulse(unit,"die");
+    ...
+```
+
+The `unit` being null means `pulse(unit, ...)` returns early (no animation), but the attack still "works" (enemy dies, power increases). So `attack_works` might still pass if it checks state changes.
+
+But wait, let me reconsider. The selector `[data-unit="${en.id}"] .unit` - the space means descendant. Since `.unit` is the element with `data-unit`, there's no nested `.unit`. So it returns null.
+
+Actually, maybe the intent was `arena.querySelector(\`[data-unit="${en.id}"]\`)` to get the `.unit` itself. Let me fix that to `arena.querySelector(\`[data-unit="${en.id}"]\`)`.
+
+Hmm, but let me be careful. Let me check if `heroEl.querySelector(".unit")` is used:
+```js
+pulse(heroEl.querySelector(".unit"),"bump");
+```
+`heroEl` is the `.cell` div (h.className="cell"). Inside it: `<div class="unit">...</div>`. So `heroEl.querySelector(".unit")` returns the `.unit` div. That's correct.
+
+And `pulse(unit,"hit")` in attack - `unit` should be the enemy's `.unit` div. The selector `[data-unit="${en.id}"] .unit` is wrong; should be `[data-unit="${en.id}"]`.
+
+Let me fix that.
+
+Now let me reconsider all the failed checks:
+- `welcome_state`: probably checks that the welcome overlay is shown initially. With the crash, `syncDOM()` at boot fails because `heroEl` is null. So the welcome overlay's `hide` class toggle fails... actually `syncDOM` crashes at `heroEl.dataset.x` before reaching `$("#welcome").classList.toggle`. So welcome_state check fails.
+
+- `strong_enemy_blocks`: attack an enemy stronger than hero. Needs `attack` to work.
+- `hero_moves`: move hero.
+- `chest_opens`: open chest.
+- `dpad_moves_hero`: dpad buttons.
+- `attack_works`: attack.
+- `boss_or_win`: defeat boss or win.
+- `restart_resets`: restart.
+- `zero_browser_errors`: the null errors.
+
+The main fix is `heroEl` being null. Let me also fix the `data-unit` selector issue.
+
+Let me also double-check `restart_resets`. In `restart()`:
+```js
+function restart(){
+  S=freshState(); buildEntities(); hideBanner(); layout();
+}
+```
+`layout()` calls `syncDOM()`. `buildEntities()` recreates the DOM including `#hero`. After `buildEntities`, `heroEl` is set to the new `h`. So `syncDOM` works. Good.
+
+But wait - `heroEl` is a `let` now (after my fix). In `restart`, `buildEntities()` sets `heroEl=h`. Good.
+
+Now, let me also verify there are no other null references.
+
+In `syncDOM`:
+```js
+$("#hero-badge").textContent=S.power;
+```
+`#hero-badge` is created in `buildEntities`. At boot, `buildEntities` is called before `syncDOM`. In `restart`, `buildEntities` before `layout`→`syncDOM`. Good. But what about the initial call order?
+```
+S=freshState();
+buildEntities();   // creates #hero-badge
+layout();          // calls syncDOM()
+syncDOM();
+```
+Good.
+
+Hmm, wait. `layout()` calls `syncDOM()` at the end. Then `syncDOM()` is called again explicitly. That's fine.
+
+Let me also check: in `layout()`:
+```js
+function layout(){
+  ...
+  syncDOM();
+}
+```
+And `syncDOM` uses `heroEl`. After my fix, `heroEl` is set in `buildEntities` which is called before `layout`. Good.
+
+Now let me reconsider the `data-unit` selector. Actually, let me re-examine. Maybe I should just fix it to select the `.unit` directly.
+
+`arena.querySelector(\`[data-unit="${en.id}"] .unit\`)` → `arena.querySelector(\`[data-unit="${en.id}"]\`)`
+
+This returns the `.unit` div (which has `data-unit`). Then `pulse(unit, "hit")` works.
+
+OK let me also think about whether there are other issues.
+
+Let me look at `showBanner`:
+```js
+function showBanner(title,sub,cls,ms){
+  bannerTitle.textContent=title; bannerSub.textContent=sub;
+  banner.querySelector(".band").className="band "+(cls||"");
+  banner.classList.remove("show"); void banner.offsetWidth; banner.classList.add("show");
+  S.bannerT = ms/1000;
+}
+```
+`banner.querySelector(".band")` - `#banner` contains `<div class="band">`. Good.
+
+In `endGame`:
+```js
+if(res==="victory"){
+  showBanner("VICTORY",...,"win",4000);
+  ...
+} else {
+  showBanner("DEFEAT",...,"lose",4000);
+  ...
+}
+```
+Good.
+
+Now the stage change banner:
+```js
+if(ns===3) showBanner("BONE KING","The final gate opens — level 100 awaits","#",2600);
+else showBanner("STAGE "+ns,"The trial deepens","#",1600);
+```
+`cls="#"` - then `banner.querySelector(".band").className="band #"` - that sets class to "band #". A bit odd but not a crash. The `#` is probably meant as a placeholder. Not a check failure though.
+
+Let me also check `moveHero` and chest logic. The `ch.style.left` etc. - fine.
+
+Now, one concern: the `blocked` function:
+```js
+function blocked(x,y){
+  if(x<1||y<1||x>N-2||y>N-2) return true;
+  return PILLARS.some(p=>p[0]===x&&p[1]===y);
+}
+```
+`N=12`, so `N-2=10`. The hero starts at `hx=1, hy=6`. Enemies at various positions. The arena is 1..10 in both axes (0-indexed 0..11). OK.
+
+Let me check `enemyAt`:
+```js
+function enemyAt(x,y){ return S.enemies.find(e=>e.alive&&e.x===x&&e.y===y); }
+```
+Good.
+
+Now the `attackAdjacent`:
+```js
+const dirs={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]};
+const order=[S.facing].concat(["up","right","down","left"]);
+for(const d of order){
+  const v=dirs[d]; if(!v) continue;
+  ...
+}
+```
+`dirs[S.facing]` - `S.facing` is "right" initially, `dirs["right"]=[1,0]`. Good. Other directions map. Good.
+
+Now let me reconsider the main crash. The `heroEl` null is the primary issue. Let me also verify that `cv.getContext("2d")` doesn't crash - `#bg` is a `<canvas id="bg">` in the DOM at load. `document.querySelector("#bg")` returns the canvas. `.getContext("2d")` works. Good.
+
+Wait, actually, let me reconsider. The script is inside `<script>` at the end of `<body>`. When the IIFE runs, is the DOM fully parsed? Yes, because the script is at the end of body. So `#arena`, `#fx`, etc. all exist. Only `#hero` (inside `#arena

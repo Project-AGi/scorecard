@@ -1,0 +1,183 @@
+Let me analyze the failed checks:
+
+1. wall_blocked: presumably the harness checks that moving into a wall keeps pacman in place. The current code: `move(dir)` sets `S.pac.next=dir`, and if not moving, calls stepPac(). stepPac: if p.next, check if next dir is walkable; if so set dir=next. Then check if dir walkable; if so moving=true else moving=false. That seems fine. But wait — the issue: `move()` sets next=dir, then stepPac sets dir=next if walkable. If not walkable, dir stays old, next=null. Then moving=false. OK.
+
+Hmm, but maybe the issue is that the harness presses a direction and expects pacman to stay. Actually maybe the bug: in `move()`, if pac is moving, next is set but stepPac isn't called; next is applied at next cell arrival in update loop. That's fine.
+
+Wait, maybe the bug is in update: when p.moving and prog>=1, it moves, eats, then stepPac() — stepPac applies p.next. Fine.
+
+Hmm, wall_blocked failing... Let me think. Maybe the harness checks that pacman doesn't move into a wall. With the current code, when pacman is at a cell and presses a direction into a wall, moving=false, stays. That seems right.
+
+Wait — maybe the issue is the initial state: phase="welcome", so move() returns early. The harness probably starts the game first. Hmm.
+
+Actually, let me reconsider: maybe the bug is that `move()` when phase is "welcome" does nothing, but harness starts game. Fine.
+
+Let me look at power_pellet_frightened: harness probably moves pacman to a power pellet and checks mode becomes "frightened". In eatAt, power sets frightUntil=elapsed+8000, frightLeft=8000. But in update, frightLeft = max(0, frightUntil - elapsed). elapsed only advances when running. OK. But wait — the fright timer: `S.frightLeft = Math.max(0, S.frightUntil - S.elapsed)`. That works.
+
+Hmm, but maybe the bug: power pellets are at [[1,1],[13,1],[1,11],[13,11]]. Are those cells walkable? Row 1: "#....#...#....#" — x=1 is '.', yes. Row 11: "#.....#.#.....#" — x=1 is '.', yes. OK.
+
+But wait — the harness might check that after eating a power pellet, mode becomes "frightened". In eatAt, score+=50, powerLeft--, frightUntil set. Then sync() is called at end of update. mode = frightLeft>0 ? "frightened". frightLeft set to 8000 in eatAt, but then in update, after hero movement, frightLeft recomputed = frightUntil - elapsed = 8000 - elapsed... wait frightUntil = elapsed+8000, so frightUntil - elapsed = 8000. OK.
+
+Hmm, but the order in update: hero moves first (eatAt sets frightLeft=8000), then fright timer recomputes frightLeft = frightUntil - elapsed = 8000 (since elapsed just advanced by dt, frightUntil = old elapsed + 8000, so frightUntil - new elapsed = 8000 - dt). Fine.
+
+So why would power_pellet_frightened fail? Maybe the harness moves pacman via keyboard events and checks mode. Hmm.
+
+Wait — maybe the issue is that the harness checks `data-mode` on statusEl. sync() sets it. OK.
+
+Let me think about pause_freezes_timers and resume: togglePause sets phase paused/running. In frame loop, update only when running. draw always. That seems fine. But maybe the bug: when paused, `last` keeps updating, so dt is small on resume. Fine.
+
+Hmm, wait. Let me look at the pause button: `$("pause-game").addEventListener("click",togglePause)`. togglePause toggles between running and paused. Fine.
+
+life_lost_on_ghost: "no life lost in 60s: ghosts may not chase". Ghosts chase: ghostStep picks best option minimizing distance to pac. But ghosts start in house at [6,7],[7,7],[8,7]. The house cells: HOUSE = [[6,7],[7,7],[8,7]]. Row 7: "#.#.#.HHH.#.#.#" — x=6,7,8 are 'H'. isWall checks ROWS[y][x]==='#', so 'H' is walkable. Ghosts move out of house.
+
+Ghost movement: ghostStep picks best option. For blinky (idx 0), sc = -dist + random*1.6. dist = abs(nx-pac.x)+abs(ny-pac.y). So it moves toward pac. Should chase.
+
+But wait — ghosts start moving only when update runs and g.moving... Initially makeGhosts sets moving=false. In update, for each ghost: if g.moving, advance; else ghostStep(g). ghostStep sets g.dir and g.moving=true. So ghosts move.
+
+Hmm, but the issue: ghosts may not chase because... let's check ghostStep's opts: for each dir k, if wall skip; if k===OPP[g.dir] skip (can't reverse). For blinky at [6,7] with dir "left": opts = up,down,right (left is reverse). dist to pac at [2,6]: up → [6,6] dist=4+1=5; down → [6,8] dist=4+2=6; right → [7,7] dist=5+1=6. Best = up. OK chases.
+
+Hmm wait, but maybe the issue is that ghosts never collide because pacman doesn't move? The harness probably moves pacman toward ghosts. Actually "no life lost in 60s: ghosts may not chase" — the harness probably starts the game and waits 60s, expecting a life lost. Ghosts chase pacman at spawn [2,6]. Ghosts start at house [6-8,7]. They should converge.
+
+Wait, but there's a subtle bug: ghostStep is called when g.moving is false, but g.moving is set true and prog=0. Then in the same update, g.fx computed. Next frame, g.moving true, prog advances. OK.
+
+Hmm, but wait: in update, ghosts loop: `if(g.moving){...}else{ghostStep(g);}`. ghostStep sets g.moving=true. Then `const gd=DIRS[g.dir]; g.fx = g.x + (g.moving? gd.x*g.prog : 0);` — prog is 0, so fx=x. Fine.
+
+Now collide(): checks g.x===pac.x && g.y===pac.y. Ghosts move one cell per speed ms. Pacman moves one cell per 150ms. Ghost speed = max(190, 300-(level-1)*22) = 300ms at level 1. So pacman is faster. Ghosts chase but pacman can outrun. Harness waits 60s — pacman presumably moves randomly? Actually the harness might just let the game run with no input. Pacman stays at spawn [2,6]. Ghosts chase toward it. They should reach it.
+
+Wait — but ghosts can't reverse direction. At spawn, blinky dir="left", pinky "right", inky "up", clyde "down". Blinky at [6,7] dir left: opts up/down/right. It moves toward pac. Should reach [2,6] eventually.
+
+Hmm, but wait: is there a bug where ghosts get stuck? Let's check ghostStep when opts is empty: `if(!opts.length){ const d=DIRS[g.dir]; if(!isWall(...)) g.moving=true; else g.moving=false; return; }`. OK.
+
+Hmm, so why would life_lost fail? Let me reconsider. Maybe the issue is that ghosts never move because... in update, `for(const g of S.ghosts){ if(g.moving){...} else { ghostStep(g); } ...}`. ghostStep sets g.moving=true. But then next frame, g.moving is true, prog advances. Fine.
+
+Wait, actually maybe the bug is in the fright timer: `S.frightLeft = Math.max(0, S.frightUntil - S.elapsed)`. frightUntil=0 initially, elapsed grows, so frightLeft=0. Fine.
+
+Hmm, let me reconsider the wall_blocked failure. Maybe the harness: start game, press right repeatedly, check pacman doesn't pass wall. Spawn [2,6], row 6 is "#.............#" — all walkable. Pressing right moves along row 6. At x=12 (last walkable before wall at 13), pressing right: dir=right, isWall(13,6)? Row 6: "#.............#" — index 13 is '#'. So moving=false. Stays at 12. Good.
+
+Hmm wait, actually let me re-examine `move()`:
+
+```js
+function move(dir){
+  if(S.phase!=="running") return;
+  S.pac.next=dir;
+  if(!S.pac.moving) stepPac();
+}
+```
+
+stepPac:
+```js
+function stepPac(){
+  const p=S.pac;
+  if(p.next){
+    const d=DIRS[p.next];
+    if(!isWall(p.x+d.x,p.y+d.y)) p.dir=p.next;
+    p.next=null;
+  }
+  const d=DIRS[p.dir];
+  if(!isWall(p.x+d.x,p.y+d.y)){ p.moving=true; }
+  else p.moving=false;
+}
+```
+
+This looks correct. Hmm.
+
+Wait — maybe the issue is that the harness checks `pacEl.dataset.x`. sync() sets pacEl.dataset.x=S.pac.x. OK.
+
+Let me think about pause_freezes_timers. Harness: start, pause, wait, check score/pellets unchanged. In frame loop, if paused, update not called, draw called. draw uses t=now for animations. Fine.
+
+Resume: harness pauses then resumes, checks game continues. togglePause works.
+
+Hmm, so what's actually broken? Let me look more carefully.
+
+Ah wait — I see a potential bug in update: when pacman is moving and prog>=1, it moves to next cell, eats, then stepPac(). But stepPac sets p.moving=true if next cell walkable. Then `if(!p.moving){ p.prog=0; break; }`. OK.
+
+But here's a subtle issue: `p.prog += dt/150` — pacman moves one cell per 150ms. Ghost speed 300ms. Fine.
+
+Now, the real bug candidates: Let me check `eatAt` — when pellet eaten, if pellets.size===0 → winLevel(). winLevel sets phase="victory". Then in update, after eatAt, `if(S.phase!=="running") return;`. Good.
+
+Hmm, wait. Let me check the fright timer bug more carefully:
+
+```js
+if(S.frightLeft>0){
+  S.frightLeft = Math.max(0, S.frightUntil - S.elapsed);
+}
+```
+
+eatAt sets S.frightUntil = S.elapsed + FRIGHT_MS and S.frightLeft = FRIGHT_MS. Then in update, frightLeft recomputed = frightUntil - elapsed = 8000 - dt. Fine.
+
+But here's the thing: `S.elapsed` only advances in update. When paused, elapsed frozen. Good.
+
+Now, power_pellet_frightened: harness probably moves pacman to a power pellet. Power pellets at [1,1],[13,1],[1,11],[13,11]. Pacman spawns at [2,6]. Harness would navigate. Hmm, but maybe the harness just checks that eating a power pellet sets mode to frightened. That should work...
+
+Unless — wait. Let me check `eatAt` again:
+
+```js
+function eatAt(x,y){
+  const key=x+","+y;
+  const pel=S.pellets.get(key);
+  if(!pel) return;
+  S.pellets.delete(key);
+  if(pel.power){
+    S.score+=50; S.powerLeft--;
+    S.frightUntil=S.elapsed+FRIGHT_MS; S.frightLeft=FRIGHT_MS;
+  }else{
+    S.score+=10;
+  }
+  if(S.pellets.size===0) winLevel();
+}
+```
+
+Fine.
+
+Hmm, let me reconsider. Maybe the actual bug is in the ghost chase: ghosts may not chase because of the `opts` reverse rule. Ghost at [6,7] dir "left": opts = up,down,right. Fine.
+
+Wait, actually — maybe the issue is that ghosts never move because `g.moving` starts false and ghostStep is only called in the else branch... no wait, that's the else branch, it calls ghostStep which sets moving=true.
+
+Hmm, let me look at the ghost update loop again:
+
+```js
+for(const g of S.ghosts){
+  if(g.moving){
+    g.prog += dt/speed;
+    while(g.prog>=1){
+      g.prog-=1;
+      const dd=DIRS[g.dir];
+      g.x+=dd.x; g.y+=dd.y;
+      ghostStep(g);
+      if(!g.moving){ g.prog=0; break; }
+    }
+  }else{
+    ghostStep(g);
+  }
+  ...
+}
+```
+
+ghostStep sets g.moving=true and g.dir. But it doesn't reset g.prog. If g.moving was false, prog stays whatever it was (0 initially). Fine.
+
+Hmm OK. Let me think about what "wall_blocked" means. Maybe the harness: start game, press left (into wall? spawn [2,6], left is [1,6] which is walkable). Hmm.
+
+Actually wait — maybe the bug is that `move()` doesn't work when phase is "welcome" — the harness might press keys before starting. But harness presumably starts first.
+
+Let me reconsider: maybe the bug is that the game never starts because the Start button handler: `if(S.phase==="welcome"){S.phase="running";sync();}`. Fine.
+
+Hmm, let me look at the sync function:
+
+```js
+function sync(){
+  const phase=S.phase;
+  const mode = S.frightLeft>0 ? "frightened" : "normal";
+  ...
+  for(const k in overlays) overlays[k].classList.toggle("show", k===phase);
+}
+```
+
+Overlays: welcome, paused, victory, gameover. phase "running" → no overlay. Good.
+
+Hmm, wait. Let me check the `frame` loop: `if(S.phase==="running") update(dt); draw(now);`. draw calls placeSprites which uses S.pac.fx etc. Fine.
+
+OK here's another thought — maybe the bug is in `layout()`: `TW = Math.max(14, Math.min((r.width-2*padX)/((W+H)/2), ((r.height-2*padY-14)*2)/(W+H)));`. W=13, H=12, so (W+H)/2 = 12.5. Fine.
+
+Let me now think about what the harness checks for "wall_blocked". Probably: start game, move pacman into a wall, verify position unchanged. With the current code, that works... unless the harness presses a direction while pacman is mid-move. move() sets next=dir; stepPac not called (moving). At next cell arrival, stepPac applies next. If next is into wall, dir stays current, next=null, moving stays true (current dir walkable). Fine.
+
+Hmm, wait. Actually maybe the bug is different: maybe the harness checks that pacman does NOT move when pressing a direction into a wall, but the current code... let me trace: pacman at [2,6], press left. move("left"): next="left", not moving → stepPac(). stepPac: next="left", d=DIRS.left, isWall(1,6)? Row 6: "#.............

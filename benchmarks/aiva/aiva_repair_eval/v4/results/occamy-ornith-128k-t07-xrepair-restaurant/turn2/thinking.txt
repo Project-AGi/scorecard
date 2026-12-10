@@ -1,0 +1,339 @@
+Let me analyze this carefully. The model's analysis is going in circles. Let me step back and think about what's actually happening.
+
+The key facts:
+1. `browser_scenario_completed` check tries to click `[data-dish="pasta"]` and times out (30s) because the button is disabled.
+2. All other checks are skipped because the scenario aborted.
+3. The `wrong_dish_rejected` check also failed (no detail shown, but it's listed as failed).
+
+The model's analysis keeps going in circles. Let me think about what the actual scenario script does.
+
+The scenario is a single Playwright script that runs through all the checks. The checks are assertions within it. The script:
+1. Starts day
+2. Waits for customer
+3. Seats customer on a table
+4. Clicks wrong dish → rejected
+5. Clicks pasta → cooking started
+6. ... more steps
+
+The core issue: `[data-dish="pasta"]` is disabled when the scenario tries to click it.
+
+For the pasta button to be enabled, a table must be `ordered`. The scenario seats a customer (table → ordered), then clicks pasta. But the button is disabled.
+
+The model's analysis keeps concluding that the code is correct and the scenario must be doing something wrong. But the task says the CODE is broken and needs fixing. So there must be a bug in the code.
+
+Let me re-read the code very carefully, looking for subtle bugs.
+
+Actually, wait. Let me re-read `selectTable`:
+
+```js
+function selectTable(i){
+    if(state.phase !== "running" && state.phase !== "paused") return;
+    state.selected = i;
+    const t = state.tables[i];
+    if(t.state === "free" && state.waiting.length > 0){
+      const c = state.waiting.shift();
+      removeCustomerEl(c.id);
+      t.state = "ordered";
+      t.customer = c;
+      t.order = c.order;
+      t.dish = null;
+      t.cookLeft = 0;
+      t.eatLeft = 0;
+      t.patience = c.patience;
+      c.patience = c.patience; // keep
+      makeTableCustomer(c, i);
+      showToast(`Seated a guest — wants ${DISHES[c.order].name}.`);
+    } else if(t.state === "free"){
+      showToast("No waiting guests right now.");
+    }
+    render();
+  }
+```
+
+Hmm, this looks correct. If the table is free and there's a waiting customer, it seats them.
+
+Wait, what if `state.waiting` is empty when the scenario clicks? Then `t.state` stays `free`, and `state.selected = i` (pointing to a free table). Dish buttons disabled.
+
+Why would `state.waiting` be empty? `startDay()` calls `spawnCustomer()` which pushes 1 customer. So `state.waiting.length === 1` at the start.
+
+Unless... the customer left before being seated. `PATIENCE = 30`. If the scenario takes >30s to click the table, the customer leaves.
+
+But wait, maybe the issue is different. Let me re-read `startDay()`:
+
+```js
+function startDay(){
+    state = freshState();
+    state.phase = "running";
+    clearCustomerEls();
+    welcomeOverlay.classList.add("hidden");
+    endOverlay.classList.add("hidden");
+    spawnCustomer();
+    state.spawnTimer = 6 + Math.random()*4;
+    showToast("Day 1 — a guest is waiting!");
+    render();
+  }
+```
+
+`freshState()` creates a new state. Let me check what `freshState()` returns:
+
+```js
+function freshState(){
+    return {
+      phase:"welcome",
+      day:1,
+      clock:0,
+      cash:0,
+      reputation:50,
+      lost:0,
+      served:0,
+      selected:null,
+      tables:[0,1,2,3].map(()=>({state:"free",customer:null,order:null,dish:null,cookLeft:0,eatLeft:0,patience:0})),
+      waiting:[],
+      spawnTimer:0,
+      dayTimer:0,
+      customerSeq:0,
+    };
+  }
+```
+
+So `freshState()` sets `phase:"welcome"`, `selected:null`, `tables` all `free`, `waiting:[]`.
+
+Then `startDay()` sets `state.phase = "running"`, calls `spawnCustomer()` (adds 1 to waiting), and renders.
+
+OK so the state looks correct after `startDay()`.
+
+Now, the scenario clicks a table. `selectTable(i)` is called. Let me trace:
+1. `state.phase === "running"` → guard passes
+2. `state.selected = i`
+3. `t = state.tables[i]`, `t.state === "free"` (true), `state.waiting.length > 0` (true, 1 customer)
+4. Seat the customer: `t.state = "ordered"`, `t.customer = c`
+5. `render()` → dish buttons enabled (sel = ordered table)
+
+So the dish buttons should be enabled. The scenario should be able to click pasta.
+
+Unless... the scenario doesn't click a table. OR the scenario clicks a table that's already occupied.
+
+Hmm wait, let me re-read the `wrong_dish_rejected` check. Maybe it does this:
+1. Start day
+2. Wait for customer
+3. Click a table (seat customer)
+4. Click a WRONG dish (e.g., when the order is pasta, click soup)
+5. Assert rejected
+
+But wait, if the scenario clicks a wrong dish, `chooseDish` starts cooking that dish. The "rejection" happens at serve time. So `wrong_dish_rejected` might:
+1. Seat customer (table → ordered)
+2. Click wrong dish (cooking starts)
+3. Wait for cooking to finish (table → ready)
+4. Click serve (wrong dish → rejected, table → ordered)
+5. Assert rejected
+
+After step 4, the table is `ordered` again. So `browser_scenario_completed` clicking pasta should work.
+
+But the model's analysis says the pasta button is disabled. So either:
+- The scenario didn't seat a customer (table not ordered), OR
+- The scenario's wrong-dish flow left the table in a non-ordered state
+
+Hmm, let me think about the `wrong_dish_rejected` flow more carefully. If it clicks a wrong dish and serves it, the table goes back to `ordered`. So the pasta button should be enabled.
+
+Unless `wrong_dish_rejected` does something different. Maybe it:
+1. Start day
+2. Wait for customer
+3. Click a table (seat customer, table → ordered)
+4. Click a WRONG dish (cooking starts, table → cooking)
+5. Assert that the dish was "rejected" — but it wasn't rejected yet, it's just cooking. Maybe the assertion is that the wrong dish does NOT increase reputation/cash.
+
+If `wrong_dish_rejected` just clicks the wrong dish and asserts it doesn't increase reputation, then the table is `cooking` (not `ordered`). So `browser_scenario_completed` clicking pasta would find the button disabled (cooking in progress).
+
+But that doesn't make sense — the scenario would need to serve the wrong dish first (table → ordered), then click the correct dish (pasta).
+
+Hmm, wait. Let me re-read the check list order:
+1. `wrong_dish_rejected`
+2. `browser_scenario_completed`
+3. `cooking_started`
+4. `pause_freezes_timers`
+5. `resume`
+6. `cooking_finishes`
+7. `payment_and_table_freed`
+8. `table_2_seats_customer`
+...
+
+Wait, `cooking_started` is AFTER `browser_scenario_completed`. So the scenario:
+1. `wrong_dish_rejected`: ...
+2. `browser_scenario_completed`: click pasta
+3. `cooking_started`: verify cooking started
+
+So `browser_scenario_completed` clicking pasta STARTS the cooking. Then `cooking_started` verifies it. So the scenario:
+1. Start day
+2. Seat customer (table → ordered)
+3. `wrong_dish_rejected`: click wrong dish, assert rejected (but how?)
+4. `browser_scenario_completed`: click pasta (starts cooking)
+5. `cooking_started`: verify
+
+Hmm, if `wrong_dish_rejected` clicked a wrong dish and started cooking, then the table is `cooking` and pasta is disabled. So `browser_scenario_completed` fails.
+
+But wait, maybe `wrong_dish_rejected` is a SEPARATE scenario run (not part of the same continuous scenario). Let me re-read the check details:
+
+"skipped: scenario aborted before this check (Locator.evaluate: Timeout 30000ms exceeded...)"
+
+So the scenario ABORTED. This means all checks run in a SINGLE scenario. When `browser_scenario_completed` failed (timeout), the scenario aborted, and the rest were skipped.
+
+But `wrong_dish_rejected` ran BEFORE `browser_scenario_completed` and failed (no detail shown). So the scenario continued after `wrong_dish_rejected` failed? That's unusual. Normally a failed assertion aborts the scenario.
+
+Hmm, maybe `wrong_dish_rejected` failed with an assertion error that doesn't abort the scenario (like a Playwright `expect` that's not awaited properly). Then the scenario continued to `browser_scenario_completed`, which failed with a timeout and aborted.
+
+OK so the scenario flow is:
+1. Start day
+2. ... 
+3. `wrong_dish_rejected`: click wrong dish, assert rejected
+4. `browser_scenario_completed`: click pasta, timeout (disabled)
+5. Abort
+
+For step 4 to fail (pasta disabled), the table must not be `ordered`. If `wrong_dish_rejected` started cooking (wrong dish), the table is `cooking`, not `ordered`. So pasta is disabled.
+
+But wait, `wrong_dish_rejected` should REJECT the wrong dish, not just start cooking it. The rejection happens at serve time. So `wrong_dish_rejected` should:
+1. Click wrong dish (cooking starts)
+2. Wait for cooking to finish (table → ready)
+3. Click serve (wrong dish → rejected, table → ordered)
+4. Assert rejected
+
+After step 4, the table is `ordered`. So pasta should be enabled.
+
+Unless `wrong_dish_rejected` doesn't complete step 3 (serve). Maybe it clicks the wrong dish and asserts immediately (before serving), and the assertion fails because the dish is still cooking (not yet rejected). Then the table is `cooking`, and pasta is disabled.
+
+Hmm, this is getting too speculative. Let me take a completely different approach.
+
+Let me re-read the code and look for a BUG that would cause the dish buttons to be disabled when they shouldn't be.
+
+Actually, wait. Let me re-read the `render()` function's dish button logic ONE more time:
+
+```js
+const sel = state.selected !== null ? state.tables[state.selected] : null;
+dishBtns.forEach(b=>{
+  b.disabled = !(state.phase === "running" && sel && sel.state === "ordered");
+});
+```
+
+The condition for enabling: `state.phase === "running" && sel && sel.state === "ordered"`.
+
+What if `state.selected` is `0` (valid index) but `state.tables[0]` is `undefined`? That would happen if `state.tables` is an empty array or `state.selected` is out of range. But `state.tables` always has 4 elements, and `state.selected` is 0-3. So no.
+
+What if `state.selected` is `null`? Then `sel = null`, and dish buttons are disabled. This is the case when no table is selected.
+
+So the bug is: `state.selected` is `null` when the scenario tries to click pasta. This means either:
+- The scenario never clicked a table, OR
+- `state.selected` was reset to `null`
+
+When is `state.selected` reset to `null`? In `freshState()`. So if `startDay()` is called (which calls `freshState()`), `state.selected` is reset to `null`. But then the scenario should click a table to set it.
+
+Wait, what if `startDay()` is called, `freshState()` resets `state.selected = null`, and then... the scenario clicks a table, `selectTable` sets `state.selected = i`. So it should be set.
+
+Unless the scenario doesn't click a table. OR `selectTable` doesn't set `state.selected`.
+
+Wait, `selectTable` sets `state.selected = i` at the top, unconditionally (before the guard check... no, after the guard). Let me re-read:
+
+```js
+function selectTable(i){
+    if(state.phase !== "running" && state.phase !== "paused") return;
+    state.selected = i;
+    ...
+}
+```
+
+So `state.selected = i` is set AFTER the guard. If the guard passes (phase is running or paused), `state.selected` is set. If the guard fails (phase is welcome or ended), `selectTable` returns early without setting `state.selected`.
+
+So if the scenario clicks a table during `welcome` phase, `state.selected` is NOT set, and dish buttons stay disabled.
+
+When would the scenario click a table during `welcome` phase? If the scenario clicks a table BEFORE clicking start day. But that doesn't make sense — the welcome overlay covers the scene.
+
+Hmm, wait. Let me check the welcome overlay. Is it visible at the start? `startDay()` adds `.hidden` to it. Initially (before `startDay()`), the overlay is visible (no `.hidden`). So the scene is covered by the welcome overlay. The scenario can't click tables (they're covered). The scenario must click the start button first.
+
+After clicking start, `startDay()` hides the overlay and sets `state.phase = "running"`. Now the scenario can click tables.
+
+So the scenario should:
+1. Click start day (phase = running, overlay hidden)
+2. Click a table (state.selected = i, table → ordered)
+3. Click pasta (enabled)
+
+If step 2 works, step 3 should work. So the bug must be in step 2.
+
+Wait, what if the scenario clicks the start button, but `startDay()` doesn't set `state.phase = "running"`? Let me re-read:
+
+```js
+function startDay(){
+    state = freshState();
+    state.phase = "running";
+    ...
+}
+```
+
+`state = freshState()` creates a NEW state object with `phase:"welcome"`. Then `state.phase = "running"` sets it. So `state.phase` is `running` after `startDay()`.
+
+But wait, `state = freshState()` REASSIGNS `state` to a new object. The `selectTable`, `update`, `render` functions reference the global `state` variable. After reassignment, they reference the new object. So `state.phase` is `running` in those functions. Good.
+
+Hmm, but what about the event listeners? They were added BEFORE `state = freshState()`. They reference the global `state` variable, which is now the new object. So they read the current value. Good.
+
+OK so the flow should work. Let me think about what else could go wrong.
+
+Actually, wait. Let me re-read the start button click handler:
+
+```js
+startBtn.addEventListener("click", ()=>{
+    if(state.phase === "ended"){ state.day += 1; }
+    startDay();
+    if(state.phase === "running"){ state.day = state.day; }
+  });
+```
+
+`startDay()` is called. Inside `startDay()`, `state = freshState()` reassigns `state`. Then `state.phase = "running"`. Back in the click handler, `if(state.phase === "running"){ state.day = state.day; }` — this is a no-op. Fine.
+
+OK so the start button works. `state.phase` is `running` after clicking start.
+
+Now, the scenario clicks a table. `selectTable(i)` is called. `state.phase === "running"` → guard passes. `state.selected = i`. Table is free, customer waiting → seat them. `render()` → dish buttons enabled.
+
+This all seems correct. So why is the pasta button disabled?
+
+Let me think about the TIMING. Maybe the scenario:
+1. Clicks start day
+2. Immediately clicks pasta (without clicking a table first)
+
+If the scenario skips step "click a table", then `state.selected` is `null`, and pasta is disabled. The scenario waits 30s for pasta to become enabled, but it never does (no table is ordered). Timeout.
+
+But why would the scenario skip clicking a table? Maybe the scenario expects the dish buttons to be enabled immediately after starting the day. OR the scenario clicks a table but it's not registering.
+
+Hmm, wait. Let me re-read the welcome panel. Maybe the welcome panel has instructions that the scenario follows, and the scenario clicks the start button, then follows the instructions (click a table, then click a dish).
+
+Actually, let me reconsider. The welcome panel says:
+```
+<li>Tap a free table to seat the next waiting customer.</li>
+<li>Pick the dish that matches their order bubble.</li>
+```
+
+So the flow is: tap a table, then pick a dish. The scenario should follow this.
+
+But maybe the scenario is automated and just does:
+1. Click start day
+2. Wait for customer to appear (in waiting row)
+3. Click a table (seat customer)
+4. Click pasta
+
+If step 3 works, step 4 should work. So the bug is in step 3.
+
+Let me look at `selectTable` ONE more time, very carefully:
+
+```js
+function selectTable(i){
+    if(state.phase !== "running" && state.phase !== "paused") return;
+    state.selected = i;
+    const t = state.tables[i];
+    if(t.state === "free" && state.waiting.length > 0){
+      const c = state.waiting.shift();
+      removeCustomerEl(c.id);
+      t.state = "ordered";
+      t.customer = c;
+      t.order = c.order;
+      t.dish = null;
+      t.cookLeft = 0;
+      t.eatLeft = 0;
+      t.patience = c.patience;
+      c.patience = c.patience; // keep
+      make

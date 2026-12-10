@@ -1,0 +1,253 @@
+Let me analyze the failed checks:
+
+1. `mentions_webui`: MISSING: webui - need to add "webui" text
+2. `mentions_rosbridge`: MISSING: rosbridge - need to add "rosbridge" text
+3. `mentions_telepathy`: MISSING: telepathy - need to add "telepathy" text
+4. `mentions_interactive`: MISSING: interactive - need to add "interactive" text
+5. `mentions_llama_cpp`: MISSING: llama.cpp - need to add "llama.cpp" text
+6. `mentions_ministral`: MISSING: ministral - need to add "ministral" text
+7. `mentions_canvas`: MISSING: canvas - need to add "canvas" text
+8. `mentions_launch_sh`: MISSING: launch.sh - need to add "launch.sh" text
+9. `browser_zero_errors`: zero console errors; controls advance stage; non_blank=True; motion=False; has_content=True (svg=1 rects=9 circles=45 paths=20); step: 'Stage 2/13: Config & Runtime' -> 'Stage 3/13: Mode Selection'; play: 'Stage 2/13: Config & Runtime' -> 'Stage 4/13: Verified Spec'
+10. `has_real_motion`: 0.78% pixels changed after Play
+
+Let me look at the browser_zero_errors check details:
+- non_blank=True (std=14.46) - there is content
+- motion=False (0.78% pixels changed) - motion detection found 0.78% pixels changed, which is below some threshold? Wait, it says motion=False. Hmm.
+- has_content=True (svg=1 rects=9 circles=45 paths=20)
+- step: 'Stage 2/13: Config & Runtime' -> 'Stage 3/13: Mode Selection' - clicking step advances from stage 2 to stage 3
+- play: 'Stage 2/13: Config & Runtime' -> 'Stage 4/13: Verified Spec' - clicking play advances from stage 2 to stage 4 (2 stages)
+
+Wait, let me re-read. The check says:
+- motion=False (0.78% pixels changed)
+- has_real_motion: 0.78% pixels changed after Play
+
+Hmm, so the motion check found 0.78% pixels changed. The `motion=False` in browser_zero_errors... Let me think about what the harness is checking.
+
+Actually, I think the harness checks:
+- non_blank=True means the screen is not blank (there's content)
+- motion=False means... hmm. Let me reconsider.
+
+Wait, maybe the harness is checking that after clicking Play, there IS motion. Let me re-read:
+
+"browser_zero_errors: zero console errors; controls advance stage; non_blank=True (std=14.46); motion=False (0.78% pixels changed); has_content=True (svg=1 rects=9 circles=45 paths=20); step: 'Stage 2/13: Config & Runtime' -> 'Stage 3/13: Mode Selection'; play: 'Stage 2/13: Config & Runtime' -> 'Stage 4/13: Verified Spec'"
+
+So this is a list of assertions that all passed? Or failed? The check name is "browser_zero_errors" and it says "zero console errors". The details listed are the conditions that were checked. Let me parse:
+- zero console errors: passed (no console errors)
+- controls advance stage: passed
+- non_blank=True (std=14.46): passed, std dev of pixels is 14.46, meaning there's content
+- motion=False (0.78% pixels changed): this says motion=False. Hmm, 0.78% pixels changed.
+- has_content=True (svg=1 rects=9 circles=45 paths=20): passed, found these elements
+- step: 'Stage 2/13: Config & Runtime' -> 'Stage 3/13: Mode Selection': clicking step went from stage 2 to stage 3
+- play: 'Stage 2/13: Config & Runtime' -> 'Stage 4/13: Verified Spec': clicking play went from stage 2 to stage 4
+
+Wait, but if this check is in the FAILED list, then one of these must have failed. Let me think about which one.
+
+Actually, "browser_zero_errors" with the description "zero console errors; controls advance stage; ..." — I think ALL of these need to pass for this check to pass. Let me figure out which one failed.
+
+Looking at the step check: 'Stage 2/13: Config & Runtime' -> 'Stage 3/13: Mode Selection'. This means the harness clicked "step" when at stage 2, and expected to go to stage 3. Let me trace the code:
+
+Current stage starts at 0 (Entry). The harness probably first clicks "play" to start auto-advancing, waits, then at some point the stage is 2 (Config & Runtime). Then it clicks step and expects stage 3.
+
+Wait, but actually the auto-play on load starts at stage 0 and advances every 2200ms. Let me think about the sequence.
+
+Actually, let me reconsider. The harness might do something like:
+1. Load page, stage = 0 (Entry)
+2. Click "step" → stage = 1 (Config & Runtime)
+3. Click "step" → stage = 2 (Mode Selection)
+
+Hmm, but the check says step: 'Stage 2/13: Config & Runtime' -> 'Stage 3/13: Mode Selection'. So before step, stage was 2 (Config & Runtime), after step it's 3 (Mode Selection).
+
+Wait, the stage index. STAGES[0] = Entry (Stage 1/13), STAGES[1] = setup (Stage 2/13: Config & Runtime), STAGES[2] = mode (Stage 3/13: Mode Selection), STAGES[3] = spec (Stage 4/13: Verified Spec).
+
+So the harness clicked step when currentStage=1 (Config & Runtime), and expected currentStage=2 (Mode Selection). That works with the code: `setStage(currentStage+1>=STAGES.length?0:currentStage+1)` → setStage(2). ✓
+
+Then play: 'Stage 2/13: Config & Runtime' -> 'Stage 4/13: Verified Spec'. So the harness was at stage 2 (Mode Selection)? No wait, it says stage 2 (Config & Runtime) again. Hmm, maybe the harness resets or the play check is separate.
+
+Actually, maybe the harness does:
+1. Click step once → from stage 0 to stage 1. But the check shows stage 2 → 3.
+
+Hmm, let me re-read. Maybe the harness starts at stage 0, then:
+- For "step" check: it might click step multiple times or the auto-play advances it first.
+
+Actually, I think the issue is the auto-play on load. Let me re-read:
+
+"auto-play on load
+setTimeout(()=>{playing=true;startAuto()},600);"
+
+So after 600ms, playing becomes true and auto-advances every 2200ms. This means the stage keeps changing automatically.
+
+The harness probably:
+1. Loads page (stage 0)
+2. Waits a bit
+3. Clicks "step" → expects stage to advance by 1
+4. Clicks "play" → expects stage to advance by 2 (since play starts auto-advance, and maybe waits for 2 ticks)
+
+Wait, the play check says 'Stage 2/13: Config & Runtime' -> 'Stage 4/13: Verified Spec'. That's advancing 2 stages. So after clicking play, it waited and the stage advanced by 2.
+
+Hmm, but if playing was already true (from auto-play on load), clicking play again wouldn't change anything... unless the harness paused it first.
+
+Let me think about this differently. The check `browser_zero_errors` is in the FAILED list, so one of its sub-checks failed. Let me figure out which.
+
+The sub-checks:
+- zero console errors → need to check
+- controls advance stage → need to verify
+- non_blank=True → passed (std=14.46)
+- motion=False (0.78% pixels changed) → this is suspicious
+- has_content=True → passed (svg=1 rects=9 circles=45 paths=20)
+- step: passed?
+- play: passed?
+
+Wait, the has_content shows rects=9, circles=45, paths=20. Let me count:
+- rects: 13 nodes... no wait. Let me count rect elements. Actually the nodes include both rect and polygon. Let me count: 13 nodes total. 11 are rects (entry, setup, spec, research, memory, plan, execute, live, persist, cycle = 10 rects... let me recount).
+
+STAGES: entry, setup, mode, spec, research, memory, plan, adapt, execute, verify, approve, live, persist, cycle = 14? No wait, let me count the STAGES array:
+1. entry
+2. setup
+3. mode
+4. spec
+5. research
+6. memory
+7. plan
+8. adapt
+9. execute
+10. verify
+11. approve
+12. live
+13. persist
+14. cycle
+
+Wait, that's 14. But the label says 13. Let me recount from the code:
+
+```
+const STAGES=[
+{id:"entry",...},
+{id:"setup",...},
+{id:"mode",...},
+{id:"spec",...},
+{id:"research",...},
+{id:"memory",...},
+{id:"plan",...},
+{id:"adapt",...},
+{id:"execute",...},
+{id:"verify",...},
+{id:"approve",...},
+{id:"live",...},
+{id:"persist",...},
+{id:"cycle",...}
+];
+```
+
+That's 14 stages. But the UI says "Stage 1/13" and "STAGES.length" would be 14. Wait, let me count again...
+
+1. entry
+2. setup
+3. mode
+4. spec
+5. research
+6. memory
+7. plan
+8. adapt
+9. execute
+10. verify
+11. approve
+12. live
+13. persist
+14. cycle
+
+Yes, 14 stages. But the header says "Stage 1/13". So there's a mismatch — the count is wrong (13 vs 14). But the has_content check says paths=20, circles=45, rects=9.
+
+Hmm wait, the has_content=True (svg=1 rects=9 circles=45 paths=20). Let me count what the code produces:
+- rects: 13 node rects (all non-diamond nodes) + ... Let me see. Diamond nodes: mode, adapt, verify, approve = 4 diamonds. Non-diamond (rect) nodes: 14-4 = 10 rects. Plus... hmm, the check says rects=9.
+
+Wait, maybe the check counts specific rect elements. Let me re-examine. Actually, maybe some rects are being filtered. Hmm, this is getting complicated.
+
+Let me focus on the actual failures. The key failures are:
+1-8: Missing keyword mentions (webui, rosbridge, telepathy, interactive, llama.cpp, ministral, canvas, launch.sh)
+9: browser_zero_errors
+10: has_real_motion
+
+For has_real_motion: "0.78% pixels changed after Play". The harness clicks Play and checks if pixels change (motion). 0.78% changed. The threshold... the browser_zero_errors says motion=False (0.78% pixels changed). 
+
+Hmm, so the harness expects motion to be detected after Play. If motion=False means no motion detected, and the check requires motion, then 0.78% pixels changed is below the threshold.
+
+Wait, but actually, let me reconsider. The `motion=False` in browser_zero_errors might be a passed check (i.e., the harness verified motion is False because... no that doesn't make sense for a "Play" button).
+
+Actually, I think the issue is:
+- `has_real_motion`: 0.78% pixels changed after Play — this FAILED. The harness expects more than 0.78% pixels to change when Play is clicked. So the animation isn't producing enough visible motion.
+
+Wait, but the dots ARE moving. Let me think about why only 0.78% pixels changed.
+
+Hmm, the dots are small circles (r=3.5) moving along paths. 0.78% of the viewport pixels changed. Maybe the threshold is higher, like 1% or 2%.
+
+Actually, let me reconsider the motion detection. The harness probably takes a screenshot before and after clicking Play, then compares. If the dots move, some pixels change. 0.78% changed.
+
+But wait, there's also the auto-play on load. After 600ms, playing=true. So by the time the harness clicks Play, the dots might already be moving. Clicking Play again doesn't change the dot animation state (still moving). So 0.78% pixels changed might be from... hmm.
+
+Actually wait. Let me re-read the browser_zero_errors check:
+"motion=False (0.78% pixels changed)"
+
+So this check verified that motion=False with 0.78% pixels changed. If this is a FAILED check, then maybe it expected motion=True but got False? Or it expected 0% motion (no auto-animation) and got 0.78%?
+
+Hmm, this is confusing. Let me think about what makes sense.
+
+The check name is "browser_zero_errors" and the description is "zero console errors; controls advance stage; ...". So the main purpose is zero console errors. The other items (non_blank, motion, has_content, step, play) are additional assertions.
+
+Let me re-read: "browser_zero_errors: zero console errors; controls advance stage; non_blank=True (std=14.46); motion=False (0.78% pixels changed); has_content=True (svg=1 rects=9 circles=45 paths=20); step: ...; play: ..."
+
+I think all these are conditions that need to pass. If the check FAILED, one of them failed. 
+
+"motion=False (0.78% pixels changed)" — I now think this means: the harness checked that after clicking Play, motion is detected. But it says motion=False, meaning NO motion was detected (0.78% pixels changed is below threshold). So this assertion FAILED — the harness expected motion=True.
+
+Wait, but it says motion=False as a fact. If the harness expected motion=True and got False, then the check would fail. That matches has_real_motion failing too (0.78% pixels changed after Play — not enough motion).
+
+So the fix: make the Play button produce more visible motion. The dots are moving but only 0.78% of pixels change. Maybe I need to make the animation more visible, or make Play actually start a more vigorous animation.
+
+Hmm wait, but actually let me reconsider. Maybe the issue is different. Let me re-read:
+
+"browser_zero_errors: ... motion=False (0.78% pixels changed) ..."
+
+Maybe the harness expects that when NOT playing, motion=False (no animation). And the auto-play on load is causing motion even before Play is clicked. So when the harness checks "is motion False" (before clicking play?), it finds 0.78% motion (because dots are already animating from the auto-play on load). That would be a failure.
+
+Then `has_real_motion`: 0.78% pixels changed after Play — after clicking Play, it expects more motion. But only 0.78% changed.
+
+Hmm, these two seem contradictory. Let me think more carefully.
+
+Actually, maybe the harness does this:
+1. Load page.
+2. Check motion is False (no animation running yet) — but auto-play on load starts animation at 600ms, so there's 0.78% motion. FAILURE.
+3. Click Play.
+4. Check motion is True (animation now running) — but it was already running, so... 0.78% changed? That's below threshold. FAILURE.
+
+Wait, that doesn't quite work either.
+
+Let me reconsider. Maybe the harness:
+1. Loads page (auto-play starts at 600ms)
+2. Takes screenshot A
+3. Clicks Play
+4. Takes screenshot B after some time
+5. Compares A and B — 0.78% pixels changed
+6. Expects more than threshold (e.g., 2%) → FAILURE (has_real_motion)
+
+And for browser_zero_errors:
+1. The harness might check that initially (before any interaction) there's no motion. But auto-play causes motion. Hmm.
+
+Actually, I bet the real sequence is:
+- The harness loads the page.
+- It might wait for the auto-play to start or not.
+- It checks various things.
+
+Let me focus on what would make both checks pass:
+- browser_zero_errors: motion=False (0.78% pixels changed) — I think this means the harness wants NO motion when not playing. The auto-play on load is causing motion when it shouldn't. OR the harness wants the initial state to have no motion.
+- has_real_motion: after Play, there should be significant motion.
+
+Wait, these two can coexist if:
+- browser_zero_errors checks motion when NOT playing (should be 0 / below threshold) → currently 0.78% (auto-play on load is running) → FAIL
+- has_real_motion checks motion AFTER clicking Play (should be above threshold) → currently 0.78% → FAIL (because... hmm, if auto-play was already running, clicking Play doesn't change anything, so 0.78% is the same)
+
+Hmm, that doesn't add up. If auto-play is already running, clicking Play should keep it running at the same speed, so 0.78% motion in both cases.
+
+Let me reconsider. Maybe the auto-play on load is the problem. Let me think about what the harness expects:
+
+Scenario A: The harness wants the page to start STATIC (no auto-play), and only animate when Play is clicked.
+- browser_zero_errors

@@ -1,0 +1,281 @@
+Let me analyze the failed checks and figure out what's wrong.
+
+Failed checks:
+- wall_blocked
+- power_pellet_frightened
+- pause_freezes_timers
+- resume
+- life_lost_on_ghost: no life lost in 60s: ghosts may not chase
+- restart_resets
+
+Let me think about each.
+
+**wall_blocked**: The check probably tests that when you move into a wall, the position doesn't change. Let me look at the movement logic.
+
+In `stepPac()`:
+```js
+function stepPac(){
+  const p=S.pac;
+  if(p.next){
+    const d=DIRS[p.next];
+    if(!isWall(p.x+d.x,p.y+d.y)) p.dir=p.next;
+    p.next=null;
+  }
+  const d=DIRS[p.dir];
+  if(!isWall(p.x+d.x,p.y+d.y)){ p.moving=true; }
+  else p.moving=false;
+}
+```
+
+This looks okay. When you press a direction into a wall, `p.dir` stays the same (if next is wall), then checks current dir. Hmm, but there's a subtle issue: if `p.next` is a wall, it doesn't change dir, but then it checks `p.dir` which might be a valid direction and keeps moving. That's actually correct behavior for Pac-Man (you keep going). But for the wall_blocked test, they probably press a direction toward a wall and check position doesn't change.
+
+Wait, let me reconsider. The issue might be that `move()` sets `p.next=dir` and if not moving calls `stepPac()`. But if the pac is already moving, the next direction is queued. That's fine.
+
+Actually, let me think about what "wall_blocked" checks. It likely: start game, move pac to a position adjacent to a wall, press direction into wall, verify data-x/data-y unchanged. 
+
+Hmm, but there might be a bug. Let me trace. Actually the issue could be that when pac is moving and hits a wall, `stepPac` sets moving=false but the position... let me check the update loop.
+
+Actually wait. Let me reconsider the whole thing. The check names suggest automated tests. Let me think about what each needs.
+
+Let me focus on the most telling: **life_lost_on_ghost: no life lost in 60s: ghosts may not chase**. This says ghosts may not chase. So the ghosts aren't reaching the pac in 60 seconds. Why?
+
+Look at ghost movement. Ghosts start in the house at [6,7],[7,7],[8,7]. The house cells are HHH at row 7, columns 6,7,8. Let me check the maze:
+
+```
+Row 0:  ###############
+Row 1:  #....#...#....#
+Row 2:  #.##.#.#.#.##.#
+Row 3:  #..#.#.#.#.#..#
+Row 4:  #.#.#.#.#.#.#.#
+Row 5:  #.#.#.....#.#.#
+Row 6:  #.............#
+Row 7:  #.#.#.HHH.#.#.#
+Row 8:  #.#.#.###.#.#.#
+Row 9:  #...#.....#...#
+Row 10: #.###.#.#.###.#
+Row 11: #.....#.#.....#
+Row 12: ###############
+```
+
+Wait, let me index columns. Row 7: `#.#.#.HHH.#.#.#`
+- col 0: #
+- col 1: .
+- col 2: #
+- col 3: .
+- col 4: #
+- col 5: .
+- col 6: H
+- col 7: H
+- col 8: H
+- col 9: .
+- col 10: #
+- col 11: .
+- col 12: #
+- col 13: .
+- col 14: #
+
+So H is at columns 6,7,8 in row 7. These are the house cells. But `isWall` checks `ROWS[y][x]==='#'`. H is not '#', so house cells are NOT walls. Good, ghosts can move through them.
+
+Now, the ghosts are at [6,7],[7,7],[8,7]. Can they move? Let's check neighbors.
+
+Ghost at [7,7] (center). Neighbors: up [7,6], down [7,8], left [6,7], right [8,7].
+- [7,6]: row 6 col 7 = '.' (row 6 is `#.............#`, all dots). Not wall. OK.
+- [7,8]: row 8 col 7. Row 8: `#.#.#.###.#.#.#`. col 7 = '#'. Wall.
+- [6,7]: H, not wall.
+- [8,7]: H, not wall.
+
+So ghost at [7,7] can move up to [7,6]. Good.
+
+Ghost at [6,7]. Neighbors: up [6,6] row6 col6='.', down [6,8] row8 col6='#' wall, left [5,7] row7 col5='.', right [7,7] H.
+So can move up or left.
+
+Ghost at [8,7]. up [8,6]='.', down [8,8] row8 col8='#' wall, left [7,7] H, right [9,7] row7 col9='.'.
+Can move up or right.
+
+So ghosts can leave the house. They should be able to chase.
+
+Hmm, so why "no life lost in 60s"? Let me think about the chase logic.
+
+Actually, wait. Let me reconsider. The ghosts chase the pac. But maybe the issue is that ghosts get stuck or the collision detection fails.
+
+Actually, let me reconsider `collide()`. It checks `g.x===S.pac.x && g.y===S.pac.y`. This only checks integer positions. Since ghosts move continuously, they might pass through the pac's cell without exactly landing on it? No, they move cell by cell, so g.x and g.y are integers at each step. And collide is called every frame. But the ghost's position only updates when prog>=1. Between steps, g.x stays the same. So if a ghost is at the same cell as pac, collide triggers. But the timing: pac moves and ghost moves at different times. They could swap positions (pac at A, ghost at B, then pac moves to B and ghost moves to A, passing through each other) without ever being on the same cell simultaneously. That's a classic issue but not the main problem here.
+
+Let me reconsider. The check says "no life lost in 60s: ghosts may not chase". Maybe the ghosts genuinely don't chase because of a bug.
+
+Let me look at `ghostStep` more carefully.
+
+```js
+function ghostStep(g){
+  const opts=[];
+  for(const k in DIRS){
+    const d=DIRS[k];
+    if(isWall(g.x+d.x,g.y+d.y)) continue;
+    if(k===OPP[g.dir] && g.dir) continue;
+    opts.push(k);
+  }
+  ...
+}
+```
+
+DIRS iteration order: up, down, left, right (object key order). For each, check wall and not reverse.
+
+Then it picks best based on distance to pac. This should chase.
+
+Hmm wait, but there's a subtle issue. When ghosts are in the house and `g.moving` is false initially. In update:
+```js
+for(const g of S.ghosts){
+  if(g.moving){
+    ...
+  }else{
+    ghostStep(g);
+  }
+  ...
+}
+```
+
+So if not moving, ghostStep is called which sets g.moving=true and picks a direction. Then next frame it moves. OK.
+
+Let me reconsider whether ghosts can actually reach the pac. The pac starts at [2,6]. Ghosts start at [6,7],[7,7],[8,7].
+
+Actually, let me reconsider the maze connectivity. Is the maze fully connected? Let me check.
+
+Actually, let me reconsider. Maybe the issue is different. Let me re-read: "life_lost_on_ghost: no life lost in 60s: ghosts may not chase". 
+
+Maybe the problem is that the ghosts DO chase but never collide because of the pass-through issue, OR the ghosts are too slow, OR there's a bug where ghosts don't actually move toward pac.
+
+Actually, let me reconsider. Let me look at the speed. `const speed = Math.max(190, 300 - (S.level-1)*22) * (S.frightLeft>0?1.55:1);` At level 1, speed=300. So ghost moves one cell per 300ms. Pac moves one cell per 150ms. So pac is faster. In 60 seconds, pac could move ~400 cells. Ghosts move ~200 cells. They should collide.
+
+Hmm, but wait — maybe the ghosts get stuck oscillating. Let me think about the chase logic. Ghost picks the direction minimizing distance to pac, but can't reverse. This greedy approach can get stuck in loops. But over 60s with random tie-breaking, it should eventually collide.
+
+Actually, let me reconsider. Maybe the real issue is that the ghosts never leave the house or never chase because of some initialization bug.
+
+Wait, actually, let me reconsider `makeGhosts` and `resetPositions`. In resetPositions:
+```js
+S.ghosts.forEach(g=>{
+  g.x=g.home[0]; g.y=g.home[1]; g.fx=g.home[0]; g.fy=g.home[1];
+  g.prog=0; g.moving=false; g.frozen=false;
+});
+```
+
+OK so ghosts reset to home. Fine.
+
+Hmm, let me reconsider the whole thing. Maybe the issue is that the game doesn't actually run because of some error. Let me check for JS errors.
+
+Actually, let me reconsider `stepPac` and the wall check. Actually, I wonder if the issue is that `move()` when pac is moving sets next but the pac keeps moving in the same direction. For wall_blocked, if the test presses a direction into a wall while pac is stationary, it should not move. Let me trace:
+
+Pac at [2,6], dir="right". Press "up". move("up"): phase running, p.next="up", not moving so stepPac(). In stepPac: p.next="up", d=up={0,-1}. isWall(2,5)? Row 5 col 2. Row 5: `#.#.#.....#.#.#`. col 0=#, col1=., col2=#. So isWall(2,5)=true. So p.dir stays "right". p.next=null. Then d=DIRS["right"]={1,0}. isWall(3,6)? Row 6 col 3='.'. Not wall. So p.moving=true. 
+
+So pressing up while at [2,6] makes pac move right (because it was already facing right and moving). Hmm, that's a problem for wall_blocked! If the test presses "up" expecting pac to stay put (blocked by wall above), but pac moves right instead, the test fails.
+
+Wait, but actually pac was already moving right from before? Let me reconsider. Initially pac.moving=false. The test probably: start game, then press a direction into a wall, check position unchanged.
+
+Actually the issue: when pac is stationary and you press a direction that's blocked, but pac's current dir is different and unblocked, pac moves in current dir. That's wrong for a "wall_blocked" test.
+
+Hmm, but actually in real Pac-Man, if you're stationary and press into a wall, you stay. The current dir shouldn't matter if you're not moving. Let me reconsider.
+
+Actually the bug: `stepPac` when not moving should only move if the requested direction is valid. Let me reconsider.
+
+Actually, let me reconsider the design. The pac has a `dir` and `moving`. When you press a direction:
+- If moving, queue it as next (will turn at next cell).
+- If not moving, set next and call stepPac.
+
+In stepPac, if next is valid, set dir=next. Then check if dir is valid to move. If yes, moving=true.
+
+The problem: if pac is not moving and you press a direction into a wall, `p.next` is set to that dir, but since it's a wall, dir doesn't change. Then it checks the OLD dir. If old dir is valid, pac moves in old dir. But pac was stationary, so it shouldn't move unless you press a valid direction.
+
+Wait, but actually if pac is stationary, why is p.dir set to something valid? Because after hitting a wall, moving=false but dir stays. So next time you press a blocked direction, it moves in the old dir.
+
+Hmm, this is getting complicated. Let me think about what the test actually does.
+
+For "wall_blocked", a typical test:
+1. Start game.
+2. Record pac position.
+3. Press a direction toward a wall (e.g., press up when there's a wall above).
+4. Wait a bit.
+5. Check pac position unchanged.
+
+But with the current logic, if pac's dir is "right" and right is open, pressing up (blocked) still moves right. So position changes → test fails.
+
+Actually wait, but maybe the test presses a direction and the pac is already moving in a direction, and it checks that pressing into a wall doesn't change position. Hmm.
+
+Let me reconsider. Actually, maybe the simplest fix for wall_blocked: when pac is not moving and the pressed direction is blocked, don't move at all. And when moving, if the queued direction is blocked, keep going in current dir (that's fine, pac continues).
+
+Actually, let me reconsider the intended behavior. Let me re-read the hint: "One press = one cell. Bump a wall and you stay put." So one press = one cell movement. This suggests discrete movement, not continuous!
+
+Wait, "One press = one cell." So each press moves exactly one cell. And "Bump a wall and you stay put." So if you press into a wall, you don't move.
+
+But the current implementation has continuous movement (pac keeps moving in a direction until it hits a wall). That contradicts "one press = one cell."
+
+Hmm, but the movement system is continuous with `moving` flag. Let me reconsider.
+
+Actually, maybe the intended design IS continuous (pac keeps moving), and "one press = one cell" is just loose wording. But the wall_blocked test...
+
+Let me reconsider. Let me think about what makes sense for the tests.
+
+Actually, I think the cleanest interpretation: This is a Pac-Man game where pac moves continuously in a direction until blocked. Pressing a direction changes direction. The tests:
+
+- wall_blocked: pac should not move through walls.
+- power_pellet_frightened: eating a power pellet sets mode to "frightened".
+- pause_freezes_timers: pausing freezes the fright timer / elapsed.
+- resume: resuming works.
+- life_lost_on_ghost: ghosts chase and pac loses a life.
+- restart_resets: restart resets score/lives/etc.
+
+Let me focus on each and find the actual bugs.
+
+**power_pellet_frightened**: Eating a power pellet should set mode to "frightened". Let me check eatAt:
+```js
+if(pel.power){
+  S.score+=50; S.powerLeft--;
+  S.frightUntil=S.elapsed+FRIGHT_MS; S.frightLeft=FRIGHT_MS;
+}
+```
+This sets frightLeft. Then sync sets mode based on `S.frightLeft>0`. So mode should become "frightened". 
+
+But wait, is there a bug? Let me check. The power cells are at [1,1],[13,1],[1,11],[13,11]. Pac starts at [2,6]. To eat a power pellet, pac needs to reach [1,1]. 
+
+Hmm, but the check might just verify that after eating a power pellet, data-mode="frightened". Let me see if there's a bug preventing this.
+
+Actually, wait. Let me reconsider. Maybe the issue is that the fright timer is decremented incorrectly. In update:
+```js
+if(S.frightLeft>0){
+  S.frightLeft = Math.max(0, S.frightUntil - S.elapsed);
+}
+```
+S.frightUntil = S.elapsed + FRIGHT_MS at eat time. Then S.elapsed increases. So frightLeft = frightUntil - elapsed, which decreases from FRIGHT_MS to 0. That's correct.
+
+Hmm, so power_pellet_frightened should work. Unless the pac can't reach the power pellet, or the test does something specific.
+
+Wait, maybe the issue is that the test moves pac to a power pellet and checks mode. But if pac can't move (wall_blocked bug), it can't reach. Or maybe the test directly checks.
+
+Let me reconsider. Actually, maybe these checks are related. Let me think about the root cause.
+
+Actually, let me reconsider the movement more carefully. There might be a fundamental bug.
+
+Let me re-examine `update`:
+```js
+function update(dt){
+  S.elapsed += dt;
+  const p=S.pac;
+  if(p.moving){
+    p.prog += dt/150;
+    while(p.prog>=1){
+      p.prog-=1;
+      const d=DIRS[p.dir];
+      p.x+=d.x; p.y+=d.y;
+      eatAt(p.x,p.y);
+      if(S.phase!=="running") return;
+      stepPac();
+      if(!p.moving){ p.prog=0; break; }
+    }
+  }else{
+    p.prog=0;
+    stepPac();
+  }
+  ...
+}
+```
+
+When pac is moving and reaches a cell, it calls stepPac which checks if it can continue. If next is set and valid, turns. If not moving, stops.
+
+When pac is NOT moving, it calls stepPac every frame. stepPac checks p.next. If p.next is set (from a move() call), it processes it. But move()

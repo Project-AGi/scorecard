@@ -14,6 +14,39 @@ See `README.md` and `sources/MANIFEST.json`.
 
 | Model | Temp | Source | Orig | Final | Recovered | Turns |
 |---|---:|---|---:|---:|---:|---:|
+| `agents-a1-128k-t07-xrepair-hero` | t0.7 | hero | 9/18 | 18/18 | True | 1 |
+| `agents-a1-128k-t07-xrepair-m4` | t0.7 | m4 | 20/25 | 23/25 | False | 2 |
+| `agents-a1-128k-t07-xrepair-pacman` | t0.7 | pacman | 12/18 | 12/18 | False | 2 |
+| `agents-a1-128k-t07-xrepair-restaurant` | t0.7 | restaurant | 22/24 | 9/24 | False | 2 |
+| `agents-a1-apex-128k-t00-xrepair-hero` | t0.0 | hero | 9/18 | 9/18 | False | 2 |
+| `agents-a1-apex-128k-t00-xrepair-m4` | t0.0 | m4 | 20/25 | 23/25 | False | 2 |
+| `agents-a1-apex-128k-t00-xrepair-pacman` | t0.0 | pacman | 12/18 | 12/18 | False | 2 |
+| `agents-a1-apex-128k-t00-xrepair-restaurant` | t0.0 | restaurant | 22/24 | 9/24 | False | 2 |
+| `caveling-gsq-128k-t07-xrepair-hero` | t0.7 | hero | 9/18 | 18/18 | True | 1 |
+| `caveling-gsq-128k-t07-xrepair-m4` | t0.7 | m4 | 20/25 | 23/25 | False | 2 |
+| `caveling-gsq-128k-t07-xrepair-pacman` | t0.7 | pacman | 12/18 | 12/18 | False | 2 |
+| `caveling-gsq-128k-t07-xrepair-restaurant` | t0.7 | restaurant | 22/24 | 13/24 | False | 2 |
+| `cyber-tiel-128k-t00-xrepair-hero` | t0.0 | hero | 9/18 | 18/18 | True | 1 |
+| `cyber-tiel-128k-t00-xrepair-m4` | t0.0 | m4 | 20/25 | 22/25 | False | 2 |
+| `cyber-tiel-128k-t00-xrepair-pacman` | t0.0 | pacman | 12/18 | 12/18 | False | 2 |
+| `cyber-tiel-128k-t00-xrepair-restaurant` | t0.0 | restaurant | 22/24 | 9/24 | False | 2 |
+| `inkling-gsq-iq3s-128k-t00-xrepair-hero` | t0.0 | hero | 9/18 | 18/18 | True | 1 |
+| `inkling-gsq-iq3s-128k-t00-xrepair-m4` | t0.0 | m4 | 20/25 | 23/25 | False | 2 |
+| `inkling-gsq-iq3s-128k-t00-xrepair-pacman` | t0.0 | pacman | 12/18 | 13/18 | False | 2 |
+| `inkling-gsq-iq3s-128k-t00-xrepair-restaurant` | t0.0 | restaurant | 22/24 | 13/24 | False | 2 |
+| `occamy-1.0-apex-128k-t00-xrepair-hero` | t0.0 | hero | 9/18 | 18/18 | True | 1 |
+| `occamy-1.0-apex-128k-t00-xrepair-m4` | t0.0 | m4 | 20/25 | 23/25 | False | 2 |
+| `occamy-1.0-apex-128k-t00-xrepair-pacman` | t0.0 | pacman | 12/18 | 12/18 | False | 2 |
+| `occamy-1.0-apex-128k-t00-xrepair-restaurant` | t0.0 | restaurant | 22/24 | 9/24 | False | 2 |
+| `occamy-ornith-128k-t07-xrepair-hero` | t0.7 | hero | 9/18 | 17/18 | False | 2 |
+| `occamy-ornith-128k-t07-xrepair-m4` | t0.7 | m4 | 20/25 | 23/25 | False | 2 |
+| `occamy-ornith-128k-t07-xrepair-pacman` | t0.7 | pacman | 12/18 | 12/18 | False | 2 |
+| `occamy-ornith-128k-t07-xrepair-restaurant` | t0.7 | restaurant | 22/24 | 9/24 | False | 2 |
+| `qwen4-35b-gsq-iq3xxs-128k-t00-xrepair-hero` | t0.0 | hero | 9/18 | 18/18 | True | 1 |
+| `qwen4-35b-gsq-iq3xxs-128k-t00-xrepair-m4` | t0.0 | m4 | 20/25 | 25/25 | True | 1 |
+| `qwen4-35b-gsq-iq3xxs-128k-t00-xrepair-pacman` | t0.0 | pacman | 12/18 | 12/18 | False | 2 |
+| `qwen4-35b-gsq-iq3xxs-128k-t00-xrepair-restaurant` | t0.0 | restaurant | 22/24 | 13/24 | False | 2 |
+
 
 ## Verdict
 

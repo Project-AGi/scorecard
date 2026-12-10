@@ -1,0 +1,360 @@
+Let me analyze the failed checks and the broken HTML to figure out what's wrong.
+
+The failed checks are:
+1. welcome_state
+2. strong_enemy_blocks
+3. hero_moves
+4. chest_opens
+5. dpad_moves_hero
+6. attack_works
+7. boss_or_win
+8. restart_resets
+9. zero_browser_errors
+
+The errors mention "Cannot read properties of null (reading 'dataset')" and "Cannot read properties of null (reading 'querySelector')".
+
+Let me look at the code carefully.
+
+The main issue seems to be with `buildEntities()` and how entities are being queried. Let me trace through the code.
+
+In `buildEntities()`:
+```javascript
+function buildEntities(){
+  arena.innerHTML=""; fx.innerHTML="";
+  // hero
+  const h=document.createElement("div");
+  h.className="cell"; h.id="hero";
+  h.innerHTML=`<div class="unit">${SVG.hero}<div class="badge" id="hero-badge">10</div></div>`;
+  arena.appendChild(h);
+  ...
+}
+```
+
+Wait, the hero cell has `id="hero"`. But in `syncDOM()`:
+```javascript
+heroEl=$("#hero");
+```
+
+And later:
+```javascript
+heroEl.dataset.x=S.hx; heroEl.dataset.y=S.hy; heroEl.dataset.power=S.power;
+```
+
+The issue is that `heroEl` is selected once at init time. But `buildEntities()` recreates the hero element with `id="hero"`. So `heroEl` should still work since it's a live reference... Actually no, `$("#hero")` returns the element at that moment. After `buildEntities()` is called (which happens in `restart()`), the old `heroEl` reference might be stale because `arena.innerHTML=""` removes the old hero element from the DOM, but the `heroEl` variable still holds a reference to the removed DOM node.
+
+Wait, let me re-read. `heroEl` is set at the top:
+```javascript
+const $ = s=>document.querySelector(s);
+const arena=$("#arena"), fx=$("#fx"), shakeEl=$("#shake"), wrap=$("#stage-wrap"),
+      cv=$("#bg"), ctx=cv.getContext("2d"), status=$("#game-status"),
+      heroEl=$("#hero"), banner=$("#banner"), bannerTitle=$("#banner-title"), bannerSub=$("#banner-sub");
+```
+
+So `heroEl` is queried once. Then in `buildEntities()`, the hero element is recreated with `id="hero"`. But `heroEl` still points to the old (now removed) element.
+
+Wait, but `buildEntities()` is only called in `restart()`. At boot time, `buildEntities()` is called, and `heroEl` was already set before `buildEntities()` ran. So at boot, `heroEl` would be null because the hero element doesn't exist yet when `heroEl=$("#hero")` runs!
+
+That's the bug! The order in the script:
+```javascript
+const heroEl=$("#hero"), ...
+```
+runs BEFORE:
+```javascript
+S=freshState();
+buildEntities();
+layout();
+syncDOM();
+```
+
+So `heroEl` is null at init because `#hero` doesn't exist in the DOM yet.
+
+The fix: either move the `heroEl` selection to after `buildEntities()`, or use a function to query it when needed.
+
+Actually, let me think about the cleanest fix. The simplest approach: make `heroEl` a function or re-query it.
+
+Actually, the simplest fix is to just move the `heroEl` declaration to after `buildEntities()` is called at boot. But `heroEl` is used in many places. Let me think.
+
+Actually, the cleanest fix: change `heroEl` to be queried lazily. But that would require changing many references.
+
+Alternatively, I could just re-order things. Let me see what references `heroEl`:
+- `syncDOM()`: `heroEl.dataset.x=...`, `heroEl.style.left=...`, `pulse(heroEl.querySelector(".unit"),"bump")`
+- `attack()`: `pulse(heroEl.querySelector(".unit"),"hurt")`
+- `attackAdjacent()`: `pulse(heroEl.querySelector(".unit"),"bump")`
+
+The simplest fix: define `heroEl` after `buildEntities()` at boot time. But `buildEntities()` is called inside `restart()` too, which would make `heroEl` stale again.
+
+Hmm, let me think about the best approach. I could make `heroEl` a getter function:
+```javascript
+const heroEl = () => $("#hero");
+```
+But then all the usages like `heroEl.dataset.x` would need to be `heroEl().dataset.x`.
+
+Actually, the simplest and most robust fix: just re-query `heroEl` in `buildEntities()` after creating the hero:
+```javascript
+function buildEntities(){
+  arena.innerHTML=""; fx.innerHTML="";
+  // hero
+  const h=document.createElement("div");
+  h.className="cell"; h.id="hero";
+  h.innerHTML=`<div class="unit">${SVG.hero}<div class="badge" id="hero-badge">10</div></div>`;
+  arena.appendChild(h);
+  heroEl = h;  // update reference
+  ...
+}
+```
+
+Wait, but `heroEl` is declared with `const`. I'd need to change it to `let`.
+
+Let me change:
+```javascript
+let heroEl = null;
+```
+and then in `buildEntities()`, set `heroEl = h;` after appending.
+
+Actually, even simpler: at boot, call `buildEntities()` first, then set `heroEl`. But `buildEntities()` is also called in `restart()`.
+
+Let me restructure: make `heroEl` a `let` and update it in `buildEntities()`.
+
+```javascript
+let heroEl;
+...
+function buildEntities(){
+  arena.innerHTML=""; fx.innerHTML="";
+  // hero
+  const h=document.createElement("div");
+  h.className="cell"; h.id="hero";
+  h.innerHTML=`<div class="unit">${SVG.hero}<div class="badge" id="hero-badge">10</div></div>`;
+  arena.appendChild(h);
+  heroEl=h;
+  ...
+}
+```
+
+And at boot:
+```javascript
+S=freshState();
+buildEntities();
+layout();
+syncDOM();
+requestAnimationFrame(loop);
+```
+
+This way, `heroEl` is set after the element is created. And in `restart()`, `buildEntities()` recreates it and updates `heroEl`.
+
+Wait, but there's another issue. In `restart()`:
+```javascript
+function restart(){
+  S=freshState(); buildEntities(); hideBanner(); layout();
+}
+```
+
+`layout()` calls `syncDOM()` at the end. And `syncDOM()` uses `heroEl`. Since `buildEntities()` set `heroEl`, this should work.
+
+Let me also check: is `heroEl` used anywhere before `buildEntities()` is called? At boot, `buildEntities()` is called before `layout()` and `syncDOM()`, so `heroEl` would be set. Good.
+
+Now let me also check the other potential null issues. The errors mention "Cannot read properties of null (reading 'querySelector')". Where could `querySelector` be called on null?
+
+In `syncDOM()`:
+```javascript
+const el=arena.querySelector(`[data-enemy="${e.id}"]`);
+```
+`arena` is queried at init and should be present. That's fine.
+
+```javascript
+const el=arena.querySelector(`[data-chest="${c.id}"]`);
+```
+Same, fine.
+
+```javascript
+arena.querySelector(`[data-chest="${ch.id}"]`).appendChild(sp);
+```
+This is in `moveHero()`. `arena` is fine.
+
+Hmm, where else? Let me check `pulse`:
+```javascript
+function pulse(el,cls){ if(!el) return; ... }
+```
+This guards against null.
+
+Let me look at `attack()`:
+```javascript
+const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);
+```
+This should find the unit. Wait, in `buildEntities()`:
+```javascript
+d.innerHTML=`<div class="unit" data-unit="${e.id}">${art}<div class="badge ${bc}">${bc}">${e.level}</div></div>`;
+```
+So `[data-unit="${e.id}"]` should match. Then ` .unit` is a descendant. That should work.
+
+Wait, let me re-check the `buildEntities` for enemies:
+```javascript
+S.enemies.forEach(e=>{
+  const d=document.createElement("div");
+  d.className="cell"; d.dataset.enemy=e.id;
+  const art = e.kind==="boss"?SVG.boss : e.kind==="mage"?SVG.mage : e.kind==="gate"?SVG.gate : SVG.skeleton;
+  const bc = e.kind==="boss"?"boss": e.kind==="mage"?"mage": e.kind==="gate"?"gate":"";
+  d.innerHTML=`<div class="unit" data-unit="${e.id}">${art}<div class="badge ${bc}">${e.level}</div></div>`;
+  arena.appendChild(d);
+});
+```
+
+OK so `d.dataset.enemy=e.id` and inside there's `<div class="unit" data-unit="${e.id}">`.
+
+In `syncDOM()`:
+```javascript
+S.enemies.forEach(e=>{
+  const el=arena.querySelector(`[data-enemy="${e.id}"]`);
+  el.dataset.level=e.level; el.dataset.hp=Math.max(0,e.hp);
+  el.style.left=(e.x*100/N)+"%"; el.style.top=(e.y*100/N)+"%";
+  el.style.display=e.alive?"flex":"none";
+});
+```
+
+This should work since `arena` is a stable reference.
+
+Now, the `#hero-badge` in `syncDOM()`:
+```javascript
+$("#hero-badge").textContent=S.power;
+```
+This is queried each time from the DOM, so it's fine even after rebuild.
+
+OK so the main issue is `heroEl` being null. Let me also check if there are other `const` DOM references that could go stale.
+
+```javascript
+const arena=$("#arena"), fx=$("#fx"), shakeEl=$("#shake"), wrap=$("#stage-wrap"),
+      cv=$("#bg"), ctx=cv.getContext("2d"), status=$("#game-status"),
+      heroEl=$("#hero"), banner=$("#banner"), bannerTitle=$("#banner-title"), bannerSub=$("#banner-sub");
+```
+
+- `arena`, `fx`, `shakeEl`, `wrap`, `cv`, `status`, `banner`, `bannerTitle`, `bannerSub` - these are all top-level elements that are never removed from DOM. So their references stay valid.
+- `heroEl` - this is the hero cell which IS removed and recreated in `buildEntities()`. So it goes stale.
+
+So the fix is to make `heroEl` a `let` and update it in `buildEntities()`.
+
+Let me also double check: in `buildEntities()`, after `arena.innerHTML=""`, the old `heroEl` (which was the reference to the old hero cell) gets removed from DOM. Then a new hero cell is created and appended. If we set `heroEl = h`, the reference is updated.
+
+Let me write the fix.
+
+Change:
+```javascript
+      heroEl=$("#hero"), banner=$("#banner"), ...
+```
+to:
+```javascript
+      banner=$("#banner"), ...
+```
+and add `let heroEl;` somewhere, then in `buildEntities()` set `heroEl = h;`.
+
+Actually, let me just change the declaration. Let me look at the exact lines.
+
+```javascript
+const $ = s=>document.querySelector(s);
+const arena=$("#arena"), fx=$("#fx"), shakeEl=$("#shake"), wrap=$("#stage-wrap"),
+      cv=$("#bg"), ctx=cv.getContext("2d"), status=$("#game-status"),
+      heroEl=$("#hero"), banner=$("#banner"), bannerTitle=$("#banner-title"), bannerSub=$("#banner-sub");
+let rect = {x:0,y:0,size:0};
+```
+
+I'll change to:
+```javascript
+const $ = s=>document.querySelector(s);
+const arena=$("#arena"), fx=$("#fx"), shakeEl=$("#shake"), wrap=$("#stage-wrap"),
+      cv=$("#bg"), ctx=cv.getContext("2d"), status=$("#game-status"),
+      banner=$("#banner"), bannerTitle=$("#banner-title"), bannerSub=$("#banner-sub");
+let heroEl = null;
+let rect = {x:0,y:0,size:0};
+```
+
+And in `buildEntities()`, after creating the hero:
+```javascript
+  const h=document.createElement("div");
+  h.className="cell"; h.id="hero";
+  h.innerHTML=`<div class="unit">${SVG.hero}<div class="badge" id="hero-badge">10</div></div>`;
+  arena.appendChild(h);
+  heroEl=h;
+```
+
+Wait, but I need to double-check: is `heroEl` used anywhere that would break if it's `let`? No, `let` works the same for property access.
+
+Let me also verify the `restart()` function calls `buildEntities()` which sets `heroEl`. Yes.
+
+Now, let me also think about whether there are other issues causing the failures. Let me re-read the error list:
+
+"Cannot read properties of null (reading 'dataset')" - this is the `heroEl.dataset.x` etc. in `syncDOM()` when `heroEl` is null.
+
+"Cannot read properties of null (reading 'querySelector')" - hmm, where? Let me look again.
+
+Actually wait, maybe `arena` could be null? No, `#arena` is in the HTML statically. Let me check... yes, `<div id="arena"></div>` is in the HTML. So `arena` is never null.
+
+Hmm, where would `querySelector` be called on null? Let me search for `.querySelector(` in the code.
+
+In `syncDOM()`:
+```javascript
+const el=arena.querySelector(`[data-enemy="${e.id}"]`);
+```
+```javascript
+const el=arena.querySelector(`[data-chest="${c.id}"]`);
+```
+
+In `moveHero()`:
+```javascript
+arena.querySelector(`[data-chest="${ch.id}"]`).appendChild(sp);
+```
+
+In `attack()`:
+```javascript
+const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);
+```
+
+All on `arena` which is stable.
+
+Hmm, wait. Let me re-check. Maybe the `querySelector` error is from `heroEl.querySelector(".unit")` in `pulse()` calls? No wait, `pulse(heroEl.querySelector(".unit"), "bump")` - if `heroEl` is null, then `heroEl.querySelector` would throw "Cannot read properties of null (reading 'querySelector')". Yes! That's it.
+
+So `heroEl.querySelector(".unit")` in:
+- `attackAdjacent()`: `pulse(heroEl.querySelector(".unit"),"bump")`
+- `attack()`: `pulse(heroEl.querySelector(".unit"),"hurt")`
+- `moveHero()`: `pulse(heroEl.querySelector(".unit"),"bump")` (actually this is `heroEl.querySelector`... let me check)
+
+In `moveHero()`:
+```javascript
+if(blocked(nx,ny)){ pulse(heroEl.querySelector(".unit"),"bump"); addShake(2); syncDOM(); return; }
+```
+
+Yes, `heroEl.querySelector(".unit")` when `heroEl` is null → "Cannot read properties of null (reading 'querySelector')".
+
+And `heroEl.dataset.x` → "Cannot read properties of null (reading 'dataset')".
+
+So fixing `heroEl` to be properly set after `buildEntities()` should fix all these errors.
+
+Let me make sure there aren't other issues. Let me trace through the test scenarios mentally.
+
+**welcome_state**: The game starts with phase "welcome". The welcome overlay should be visible. `syncDOM()` sets `$("#welcome").classList.toggle("hide", S.phase!=="welcome")`. Since phase is "welcome", it won't be hidden. Good. The `#game-status` has `data-phase="welcome"`. Good.
+
+**strong_enemy_blocks**: Hero (power 10) attacks an enemy with level > 10 (e.g., skeleton level 12). In `attack()`, `S.power > en.level` is `10 > 12` = false, so it goes to else branch: `S.hp -= 10`, `floatText(en.x, en.y, "BLOCKED", ...)`. Good. The hero should take 10 damage and the enemy is not defeated.
+
+Wait, but the check is "strong_enemy_blocks". Hmm, maybe it means the hero is STRONGER than the enemy? Or the enemy is strong (blocks the hero)? Let me re-read the rules: "You only hurt an enemy whose level is below your power. Otherwise you take 10 damage."
+
+So "strong_enemy_blocks" probably means: hero attacks an enemy stronger than themselves (enemy level > hero power), and the enemy blocks (hero takes 10 damage, enemy not harmed). Let me verify the attack logic:
+
+```javascript
+if(S.power > en.level){
+  // defeat enemy
+} else {
+  S.hp-=10;
+  ...
+  floatText(en.x,en.y,"BLOCKED","#cfd6e4");
+  ...
+}
+```
+
+Wait, `S.power > en.level`. If hero power is 10 and enemy level is 5, then `10 > 5` = true, hero defeats enemy. If hero power is 10 and enemy level is 12, `10 > 12` = false, blocked. Good.
+
+But wait, what about the gatekeeper (level 50) and bone king (level 100)? The hero starts with power 10. Attacking them would result in blocked.
+
+Hmm, but actually the check name "strong_enemy_blocks" - maybe it's testing that when the enemy is strong (higher level), it blocks. That's what the code does. Good.
+
+Actually wait, let me re-read: "You only hurt an enemy whose level is below your power." So if enemy level < power, you hurt them. `S.power > en.level` means power > level, i.e., level < power. Yes, that matches. Good.
+
+**hero_moves**: Moving the hero with arrow keys. `moveHero(0, -1)` etc. updates `S.hx, S.hy` and calls `syncDOM()`. The hero element's style.left/top are updated. Good.
+
+**chest_opens**: Moving

@@ -1,0 +1,270 @@
+Let me analyze the failed checks:
+
+1. `browser_zero_errors`: zero console errors; controls advance stage; non_blank=True (std=14.77); motion=False (0.84% pixels changed); has_content=True (svg=1 rects=9 circles=61 paths=20); step: 'Stage 2/13: Config & Runtime' -> 'Stage 3/13: Mode Selection'; play: 'Stage 2/13: Config & Runtime' -> 'Stage 4/13: Verified Spec'
+
+2. `has_real_motion`: 0.84% pixels changed after Play
+
+The key issue seems to be about motion. The check `has_real_motion` says 0.84% pixels changed after Play. This is very low motion. The harness expects more motion.
+
+Wait, let me re-read. The first check says `motion=False (0.84% pixels changed)`. So the harness is checking that motion is True, but it's False because only 0.84% pixels changed.
+
+The issue: when Play is pressed, the auto-timer advances stages every 2200ms. But the check `has_real_motion` measures pixel change after Play. The problem might be that the dot animation is running but the harness expects more visible motion.
+
+Wait, let me think about this more carefully. The harness detail says:
+- `motion=False (0.84% pixels changed)` - this is from the browser_zero_errors check
+- `has_real_motion: 0.84% pixels changed after Play`
+
+So the harness is checking that when Play is pressed, there's real motion (more than some threshold of pixel change). Currently only 0.84% pixels change, which is too low.
+
+The dot animation is running via `requestAnimationFrame` continuously. But the dots are small circles (r=5) moving along paths. The motion detection might not be picking it up well.
+
+Wait, but the dots ARE moving. Let me think about why motion would be low...
+
+Actually, the issue might be that the dots are already animated before Play (the `rafId=requestAnimationFrame(animateDots)` runs at init). When Play is pressed, `playing=true` is set, and the dots get `opacity:0.9` instead of `0.3`. But the main visible change is the stage advancing.
+
+Hmm, let me reconsider. The harness checks:
+1. `browser_zero_errors`: controls advance stage (step and play should advance stages), non_blank, has_content with specific counts, and stage transitions.
+2. `has_real_motion`: 0.84% pixels changed after Play - this is the measured value, and it's too low (motion=False).
+
+The 0.84% pixel change is probably from the dots moving slightly or the stage highlight changing. The harness wants more motion.
+
+Wait, let me re-read the first check more carefully:
+- `step: 'Stage 2/13: Config & Runtime' -> 'Stage 3/13: Mode Selection'` - this means when Step is pressed, stage goes from 2 to 3. Currently the step button does `setStage(currentStage+1)`. But wait, it starts at stage 0 (Entry). After the auto-play timeout (600ms), playing=true and auto starts. The auto timer advances every 2200ms. So by the time the harness presses step, the stage might be at 2 (Config & Runtime) already.
+
+Actually, the harness detail shows what the harness observed:
+- step: 'Stage 2/13: Config & Runtime' -> 'Stage 3/13: Mode Selection' - this is the observed transition, which is correct (advancing).
+- play: 'Stage 2/13: Config & Runtime' -> 'Stage 4/13: Verified Spec' - this is the observed transition after play, advancing 2 stages (since play starts auto-advancing).
+
+Wait, but the check FAILED. So something is wrong. Let me re-read...
+
+"FAILED CHECKS: browser_zero_errors: zero console errors; controls advance stage; non_blank=True (std=14.77); motion=False (0.84% pixels changed); has_content=True (svg=1 rects=9 circles=61 paths=20); step: 'Stage 2/13: Config & Runtime' -> 'Stage 3/13: Mode Selection'; play: 'Stage 2/13: Config & Runtime' -> 'Stage 4/13: Verified Spec'"
+
+Hmm, so the check name is `browser_zero_errors` and the details list all the things it checked. The `motion=False (0.84% pixels changed)` is part of the details. And `has_real_motion: 0.84% pixels changed after Play` is a separate failed check.
+
+So the failures are:
+1. `browser_zero_errors` - this check includes multiple sub-checks. The `motion=False` part failed.
+2. `has_real_motion` - 0.84% pixels changed after Play (too low).
+
+So the core issue is: not enough motion detected when Play is pressed.
+
+The dots are moving via rAF, but they're small (r=5) and there are only 3 per edge. The stage highlighting changes opacity/stroke which also causes pixel changes. But 0.84% is low.
+
+Wait, actually let me reconsider. The `motion=False` might be because the harness checks motion during a specific window. Let me think about what causes the most pixel change...
+
+Actually, I think the real issue is that the dot animation is running continuously (even when not playing), and when Play is pressed, the main change is the stage advancing (highlighting a new node). The dots are already moving.
+
+Hmm, but 0.84% pixels changed IS motion. The threshold for `has_real_motion` might be something like >5% or >10%. Let me think about how to increase motion.
+
+Options:
+1. Make the dots larger or add more dots.
+2. Add a more dramatic visual change when Play is pressed.
+3. Make the stage transition more animated.
+
+Actually, wait. Let me re-read the check. The harness probably:
+1. Takes a screenshot before Play.
+2. Presses Play.
+3. Waits some time.
+4. Takes a screenshot after.
+5. Compares pixel difference.
+
+The 0.84% pixel change is the difference. The harness expects more.
+
+The problem might be that the dot animation is already running at init (the `rafId=requestAnimationFrame(animateDots)` at the bottom). So the dots are moving even before Play. When Play is pressed, `playing=true` changes dot opacity from 0.3 to 0.9, and the auto-timer starts advancing stages.
+
+Actually, I think the real issue is different. Let me look at the dot animation more carefully.
+
+```js
+function animateDots(ts){
+  if(!lastTs)lastTs=ts;
+  const dt=(ts-lastTs)/1000;
+  lastTs=ts;
+  if(playing)dotTime+=dt;
+  ...
+}
+```
+
+When `playing` is false, `dotTime` doesn't increase, so dots don't move. They just sit there with opacity 0.3. When Play is pressed, `playing=true`, `dotTime` starts increasing, and dots start moving. This should cause motion.
+
+But wait, the auto-timer also starts, which advances stages every 2200ms. Each stage advance changes the highlight (opacity/stroke/filter) of nodes and edges. This also causes pixel changes.
+
+Hmm, 0.84% seems low but not zero. The issue might be that the harness expects a certain threshold.
+
+Let me think about what the harness actually checks. The `has_real_motion` check probably:
+1. Presses Play.
+2. Waits ~1-2 seconds.
+3. Compares frames.
+4. Expects > some threshold (maybe 1-5%) pixel change.
+
+0.84% is below the threshold. To fix, I need to make the motion more pronounced.
+
+One approach: make the dots bigger, or add a traveling wave of light along the edges when playing. Or make the stage transition more dramatic (e.g., a flash or pulse).
+
+Actually, let me reconsider. Maybe the issue is that the dot animation isn't actually moving the dots because of a bug. Let me check...
+
+```js
+function getPointOnPath(pathEl,t){
+  const len=pathEl.getTotalLength();
+  const pt=pathEl.getPointAtLength(t*len);
+  return pt;
+}
+```
+
+This function is defined but never used! The `animateDots` function uses `pathEl.getPointAtLength(t*len)` directly. That's fine, it's just an unused helper.
+
+Wait, let me look at `animateDots` again:
+```js
+function animateDots(ts){
+  if(!lastTs)lastTs=ts;
+  const dt=(ts-lastTs)/1000;
+  lastTs=ts;
+  if(playing)dotTime+=dt;
+  const speed=0.2;
+  edgePaths.forEach((ep,i)=>{
+    const pathEl=ep.el;
+    const len=pathEl.getTotalLength();
+    dotEls.forEach(d=>{
+      if(d.edgeIdx!==i)return;
+      let t=(dotTime*speed+d.offset)%1;
+      const pt=pathEl.getPointAtLength(t*len);
+      d.el.setAttribute("cx",pt.x);
+      d.el.setAttribute("cy",pt.y);
+      d.el.setAttribute("opacity",playing?"0.9":"0.3");
+    });
+  });
+  rafId=requestAnimationFrame(animateDots);
+}
+```
+
+This looks correct. The dots should move when playing.
+
+Hmm, but maybe the issue is that `pathEl.getTotalLength()` is being called every frame on all paths, which is expensive but should work.
+
+Let me think about the actual pixel change. When Play is pressed:
+1. `playing=true` - dots change opacity from 0.3 to 0.9 (subtle).
+2. Auto-timer starts - stages advance every 2200ms.
+3. Each stage advance changes node/edge highlighting.
+
+The 0.84% might be from the first stage advance (after 2.2s). But the harness might check motion within a shorter window (e.g., 1s), during which the dots move but the stage hasn't advanced yet.
+
+Actually, I bet the harness checks motion over a ~1-2 second window after pressing Play. The dots moving would cause some pixel change, but 0.84% is low.
+
+To increase motion, I could:
+1. Make dots larger (r=8 instead of r=5).
+2. Add a glow effect to dots.
+3. Make the stage transition more dramatic (e.g., a pulse animation on the new node).
+4. Add a "flow" effect along edges.
+
+Actually, let me reconsider the whole thing. The check `browser_zero_errors` has `motion=False (0.84% pixels changed)` as a sub-failure. And `has_real_motion` is a separate check with the same 0.84% value. So both checks are failing because of insufficient motion.
+
+The simplest fix: make the dot animation more visible (larger dots, brighter, more of them) and/or add a more dramatic visual change when Play is pressed.
+
+But wait, I need to be careful. The `browser_zero_errors` check also verifies:
+- zero console errors
+- controls advance stage
+- non_blank=True
+- has_content=True with specific counts (svg=1, rects=9, circles=61, paths=20)
+
+Let me count the elements in the current HTML:
+- svg: 1 ✓
+- rects: Let me count... The node rects. There are 13 stages, but some are diamonds. Let me check: entry, setup, spec, research, memory, plan, execute, live, persist, cycle = 10 rects. But the check says rects=9. Hmm.
+
+Wait, the check says `rects=9`. Let me count the rect elements in the SVG:
+- 10 node rects (entry, setup, spec, research, memory, plan, execute, live, persist, cycle)
+- Plus... hmm, that's 10. But the check expects 9.
+
+Wait, maybe I'm miscounting. Let me recheck the nodes:
+```
+rect("entry",...)
+rect("setup",...)
+dmd("mode",...)  // diamond
+rect("spec",...)
+rect("research",...)
+rect("memory",...)
+rect("plan",...)
+dmd("adapt",...)  // diamond
+rect("execute",...)
+dmd("verify",...)  // diamond
+dmd("approve",...)  // diamond
+rect("live",...)
+rect("persist",...)
+rect("cycle",...)
+```
+
+Rects: entry, setup, spec, research, memory, plan, execute, live, persist, cycle = 10 rects.
+Diamonds (polygons): mode, adapt, verify, approve = 4 polygons.
+
+But the check says `rects=9`. So there's a mismatch. The harness counted 9 rects but there are 10.
+
+Hmm wait, maybe the harness is counting differently. Let me re-read: `has_content=True (svg=1 rects=9 circles=61 paths=20)`.
+
+Actually, maybe the harness is checking the EXPECTED content, and the current HTML has different counts. Let me count circles:
+- Each node has an icon dot (circle, r=4) = 13 circles
+- Each dot animation circle = 3 dots × 15 edges = 45 circles... wait, there are 15 edges in the edges array. Let me count: 15 edges. 3 dots each = 45 circles.
+- Plus 13 icon dots = 58 circles.
+
+Hmm, but the check says 61. Let me recount edges:
+```
+{from:"entry",to:"setup"},
+{from:"setup",to:"mode"},
+{from:"mode",to:"spec"},
+{from:"spec",to:"research"},
+{from:"spec",to:"memory"},
+{from:"research",to:"plan"},
+{from:"memory",to:"plan"},
+{from:"plan",to:"adapt"},
+{from:"adapt",to:"execute"},
+{from:"execute",to:"verify"},
+{from:"verify",to:"execute",loop:true},
+{from:"verify",to:"approve"},
+{from:"approve",to:"plan",loop:true},
+{from:"approve",to:"live"},
+{from:"live",to:"persist"},
+{from:"persist",to:"cycle"}
+```
+That's 16 edges. 3 dots each = 48 circles. Plus 13 icon dots = 61 circles. ✓
+
+Paths: 16 edge paths + 16 arrow markers (each has a path) = 32 paths. But the check says 20.
+
+Hmm, wait. The arrow markers are in `<defs>` and might not be counted as regular paths. Let me think about how the harness counts.
+
+Actually, the harness probably counts top-level SVG elements or elements matching certain selectors. Let me reconsider.
+
+Actually, I think the `has_content=True` check is just verifying that the SVG has content (not blank), and the numbers (rects=9, circles=61, paths=20) are the EXPECTED counts that the harness found in the reference/expected output. The current broken HTML might have different counts.
+
+Wait, but the check says `has_content=True`. So it PASSED the has_content check. The failures are `motion=False` and `has_real_motion`.
+
+Let me re-read the failed checks section:
+```
+FAILED CHECKS:
+- browser_zero_errors: zero console errors; controls advance stage; non_blank=True (std=14.77); motion=False (0.84% pixels changed); has_content=True (svg=1 rects=9 circles=61 paths=20); step: 'Stage 2/13: Config & Runtime' -> 'Stage 3/13: Mode Selection'; play: 'Stage 2/13: Config & Runtime' -> 'Stage 4/13: Verified Spec'
+- has_real_motion: 0.84% pixels changed after Play
+```
+
+So the `browser_zero_errors` check has multiple sub-items. The ones that FAILED are:
+- `motion=False (0.84% pixels changed)` - this failed because motion should be True
+- `has_real_motion: 0.84% pixels changed after Play` - this is a separate check that failed
+
+The other sub-items (zero console errors, controls advance stage, non_blank, has_content, step transition, play transition) all PASSED (they're listed as passing conditions).
+
+Wait, but `step: 'Stage 2/13: Config & Runtime' -> 'Stage 3/13: Mode Selection'` and `play: 'Stage 2/13: Config & Runtime' -> 'Stage 4/13: Verified Spec'` - these show the observed transitions. Are these passing or failing?
+
+Hmm, the format is a bit ambiguous. Let me re-read the original prompt:
+
+"Below is the list of failed checks (check name + harness detail)"
+
+So each line is a failed check. The `browser_zero_errors` check failed, and its detail includes all those sub-items. The sub-items that are listed are probably the ones that were checked, and the ones without "False" or failure indicators passed.
+
+Actually, I think the format is: the check name is `browser_zero_errors`, and the harness detail lists what it verified. The `motion=False (0.84% pixels changed)` is the part that failed within this check. The rest passed.
+
+So the two actual failures are:
+1. `motion=False` within `browser_zero_errors`
+2. `has_real_motion: 0.84% pixels changed after Play`
+
+Both are about insufficient motion. The fix is to increase the visible motion when Play is pressed.
+
+Now, let me think about how to fix this with the smallest change.
+
+The dot animation is already running. The issue is that 0.84% pixel change is too low. To increase it:
+1. Make dots larger (more pixels change as they move).
+2. Add a glow/bloom effect to dots.
+3. Make the stage transition more dramatic (e.g., a pulse

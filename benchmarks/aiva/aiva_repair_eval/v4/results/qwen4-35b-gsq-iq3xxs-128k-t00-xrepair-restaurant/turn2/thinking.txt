@@ -1,0 +1,345 @@
+Let me analyze the failed checks. The main failure is `browser_scenario_completed` — a `Page.wait_for_function` timeout of 15000ms. This means the automated test is waiting for some condition that never becomes true.
+
+Let me think about what the scenario likely does. The checks are:
+- wrong_dish_rejected
+- browser_scenario_completed
+- payment_and_table_freed
+- table_2_seats_customer
+- table_3_seats_customer
+- table_4_seats_customer
+- new_customers_arrive
+- patience_and_reputation
+- day_ends
+- restart_resets
+- mobile_no_horizontal_overflow
+
+The scenario probably:
+1. Starts the day
+2. Seats customers at tables
+3. Cooks dishes
+4. Serves them
+5. Checks payment and table freed
+6. Checks new customers arrive
+7. Checks patience and reputation
+8. Day ends
+9. Restart resets
+
+The `browser_scenario_completed` timeout suggests the scenario can't complete. Let me think about what could block it.
+
+The scenario likely uses `wait_for_function` to wait for certain states. Let me think about the flow.
+
+One issue: `wrong_dish_rejected` failed. Let me look at the serve logic. When you serve a wrong dish, it sets `t.state = "ordered"` and `t.dish = null`. But the check `wrong_dish_rejected` — maybe it expects that serving a wrong dish doesn't give money and the table goes back to ordered. Actually the logic seems fine.
+
+Wait, but there's a subtle bug. Let me think about the scenario. The scenario probably:
+- Clicks start
+- Clicks a table to seat
+- Clicks a dish to cook
+- Waits for ready
+- Clicks serve
+
+Let me think about `findCookTarget`. When a table is selected and has a customer in "ordered" state, it returns that index. Good.
+
+Actually, let me reconsider. The scenario might be automated by clicking buttons and waiting for functions. The timeout suggests something never completes.
+
+Let me think about the day length. DAY_LENGTH = 90 seconds. The scenario has a 15000ms (15s) timeout for `browser_scenario_completed`. If the scenario waits for the day to end (90 seconds), that would exceed 15s. Hmm, but `day_ends` is a separate check.
+
+Actually `browser_scenario_completed` is probably the overall scenario that must complete within 15s. Let me think about what it does.
+
+Actually, the issue might be that the scenario waits for a specific condition. Let me think about what conditions could be checked.
+
+Let me reconsider the whole thing. The checks are named in a way that suggests a test harness that:
+1. Runs a scenario (browser_scenario_completed)
+2. Then checks various things
+
+The scenario probably needs to complete. If it times out, everything after is skipped.
+
+Let me think about what could make the scenario hang. Perhaps the scenario does:
+- Start day
+- Seat customer at table 1
+- Cook the right dish
+- Serve
+- Wait for payment (cash increases)
+
+If the dish cooking takes time and the scenario waits for `data-state` to be "ready" then serves... 
+
+Hmm, let me think about a potential bug. When you seat a customer via `selectTable`, it calls `seatAt`. Then to cook, you click a dish. `chooseDish` finds the cook target. If selected is set to the table with an ordered customer, it cooks.
+
+Wait, there might be an issue with the scenario. Let me think about how the automated test interacts. It probably:
+1. Clicks `#start-day`
+2. Clicks a table button
+3. Clicks a dish button
+4. Waits for the dish to be ready
+5. Clicks serve
+6. Waits for cash to increase
+
+Let me look for bugs that would prevent completion.
+
+Actually, one big issue: the `serve` function. Let me re-read:
+
+```js
+function serve(){
+    if(state.phase !== "running"){ showToast("Game is not running."); return; }
+    let i = state.selected;
+    if(i === null || !state.tables[i] || state.tables[i].state !== "ready"){
+      for(let k=0;k<state.tables.length;k++){
+        if(state.tables[k].state === "ready"){ i = k; break; }
+      }
+    }
+    ...
+```
+
+This seems fine.
+
+Let me think about `wrong_dish_rejected`. The check probably:
+- Seats a customer
+- Cooks a WRONG dish
+- Serves
+- Verifies cash didn't increase and the guest is unhappy
+
+Hmm, but with the current logic, when you cook a wrong dish, it becomes "ready" with the wrong dish. Then serving it sets state back to "ordered". That's "rejected". But maybe the check expects something specific.
+
+Actually wait — let me reconsider. Maybe the issue is that the scenario is a scripted sequence and one of the steps fails, causing a wait_for_function to time out.
+
+Let me think about the most likely scenario. Given the check names:
+- table_2_seats_customer, table_3_seats_customer, table_4_seats_customer — these check that tables 2, 3, 4 can seat customers
+- payment_and_table_freed — after serving, payment happens and table freed
+- new_customers_arrive — customers spawn over time
+- patience_and_reputation — patience drains, reputation changes
+- day_ends — after 90s, day ends
+- restart_resets — restart resets state
+
+The `browser_scenario_completed` is probably a comprehensive scenario. Let me think about what it does and why it times out.
+
+Hmm, actually maybe the scenario is:
+1. Start
+2. Seat at table 1
+3. Cook correct dish
+4. Wait for ready
+5. Serve
+6. Wait for cash increase (payment)
+7. Then more...
+
+If the scenario waits for the day to end (90s) but the timeout is 15s, it would fail. But `day_ends` is separate.
+
+Let me reconsider. Maybe the scenario completes quickly but something in it fails.
+
+Actually, let me reconsider the `wait_for_function` timeout. The scenario probably has multiple `wait_for_function` calls. The FIRST one that times out aborts everything. Since `browser_scenario_completed` is the one that timed out (not the others which are "skipped"), the scenario itself is what timed out.
+
+Wait, actually re-reading: "browser_scenario_completed: Page.wait_for_function: Timeout 15000ms exceeded." and then all others are "skipped: scenario aborted before this check". So the scenario is a single thing that runs and then checks are evaluated. The scenario timed out.
+
+So the scenario is probably a sequence of actions ending with a wait_for_function that never resolves.
+
+Let me think about what the scenario does. It's likely:
+- Start the day
+- Perform a full gameplay loop
+- Wait for some final condition
+
+Given the checks that follow (payment_and_table_freed, etc.), the scenario probably sets up a state where those can be checked.
+
+Hmm, let me think differently. Maybe the scenario is:
+1. Start day
+2. Seat customers at all 4 tables
+3. Cook and serve
+4. Wait for something
+
+Actually, let me focus on finding actual bugs.
+
+Bug 1: In `startDay`, when called from the start button after ending, `state.day += 1` then `startDay()` which calls `freshState()` resetting day to 1! Let me check:
+
+```js
+startBtn.addEventListener("click", ()=>{
+    if(state.phase === "ended"){ state.day += 1; }
+    startDay();
+});
+```
+
+But `startDay` does `state = freshState();` which resets day to 1. So the `state.day += 1` is lost. That's a bug but maybe not the main one.
+
+Actually wait, `startBtn2` (Start Next Day) does `state.day += 1; startDay();` — same issue, freshState resets day to 1.
+
+Hmm, but that's about day progression, not the scenario timeout.
+
+Let me think about the scenario more carefully. Let me consider that the scenario might be checking `data-phase` transitions or specific DOM states.
+
+Actually, I bet the issue is with how the scenario interacts. Let me think about a common pattern: the test might click the start button, then try to seat a customer, cook, and serve, waiting for cash to increase.
+
+Let me trace through a potential issue. When the test clicks a table to seat, `selectTable` is called. If the table is free, `seatAt` seats a customer. Good. Then the test clicks a dish. `chooseDish` cooks. Then waits for ready. Then serves.
+
+Wait, but there's a subtle issue. After seating, `state.selected = i` is set in `selectTable`. Then `chooseDish` uses `findCookTarget` which returns the selected table if it has an ordered customer. Good.
+
+Hmm, let me think about whether the dish buttons are enabled. In `render`:
+```js
+const hasTarget = running && findCookTarget() !== null;
+dishBtns.forEach(b=>{ b.disabled = !hasTarget; });
+```
+
+After seating, `findCookTarget` returns the selected table (ordered). So dish buttons enabled. Good.
+
+Let me think about the serve button:
+```js
+const anyReady = running && state.tables.some(t=>t.state === "ready");
+serveBtn.disabled = !anyReady;
+```
+
+OK.
+
+Let me reconsider. Maybe the scenario is more complex and involves waiting for the day to end. Let me reconsider the timeout. 15000ms = 15s. If the scenario needs to wait for the day to end at 90s, it would time out. But maybe the scenario accelerates time or the day is shorter.
+
+Actually, maybe the scenario does something like: play until day ends, but the day is 90s which is too long for 15s timeout. Hmm.
+
+Wait, but `day_ends` is a separate check that's skipped. So the scenario isn't about day ending necessarily.
+
+Let me reconsider. Let me think about what "browser_scenario_completed" means. It's probably a check that runs a full scenario and verifies it completes. The scenario might be:
+
+```
+await page.click('#start-day');
+// seat customers, cook, serve
+await page.waitForFunction(() => someCondition);
+```
+
+If the condition never becomes true, it times out.
+
+Let me think about what condition. Given the subsequent checks, maybe the scenario sets up a state and the check verifies the scenario ran to completion (e.g., served at least one customer, or reached a certain state).
+
+Hmm, I'm speculating. Let me look for concrete bugs.
+
+Let me re-examine `chooseDish`:
+```js
+function chooseDish(dish){
+    if(state.phase !== "running"){ showToast("Game is not running."); return; }
+    let i = findCookTarget();
+    if(i === null){ showToast("No guest to cook for right now."); return; }
+    state.selected = i;
+    const t = state.tables[i];
+    if(!t.customer){
+      if(!seatAt(i)){ showToast("No guest to cook for right now."); render(); return; }
+    }
+    if(t.state !== "ordered"){ showToast("Dish already cooking or served."); render(); return; }
+    t.state = "cooking";
+    ...
+```
+
+Wait, there's a bug here. After `seatAt(i)`, `t` still refers to the old table object? No, `t = state.tables[i]` and `seatAt` modifies `state.tables[i]` in place (it does `const t = state.tables[i]` inside seatAt and modifies it). Actually `seatAt` does:
+```js
+function seatAt(i){
+    const t = state.tables[i];
+    ...
+    t.state = "ordered";
+    t.customer = c;
+    ...
+}
+```
+It modifies the same object. So `t` in `chooseDish` still points to the same object. After `seatAt`, `t.state` is "ordered". Good.
+
+But wait, in `chooseDish`, after `findCookTarget` returns `i`, if `t.customer` exists and state is "ordered", it proceeds. But `findCookTarget` already ensures the target has a customer in "ordered" state (or falls back to free table). Let me re-read `findCookTarget`:
+
+```js
+function findCookTarget(){
+    if(state.selected !== null){
+      const t = state.tables[state.selected];
+      if(t.customer && t.state === "ordered") return state.selected;
+    }
+    for(let i=0;i<state.tables.length;i++){
+      const t = state.tables[i];
+      if(t.customer && t.state === "ordered") return i;
+    }
+    for(let i=0;i<state.tables.length;i++){
+      if(state.tables[i].state === "free") return i;
+    }
+    return null;
+}
+```
+
+So it returns a table with an ordered customer, or a free table. If it returns a free table, then in `chooseDish`, `t.customer` is null, so it calls `seatAt(i)`. Good.
+
+OK this logic seems fine.
+
+Let me think about the scenario differently. Maybe the problem is that the scenario expects certain data attributes or specific behavior that's broken.
+
+Let me reconsider `wrong_dish_rejected`. This check failed (not skipped). So it ran but failed. The others were skipped because the scenario aborted.
+
+Wait, actually the order: `wrong_dish_rejected` is listed first and it "failed" (not skipped). Then `browser_scenario_completed` failed with timeout. Then the rest skipped.
+
+Hmm, so `wrong_dish_rejected` ran and failed. Then `browser_scenario_completed` timed out. So these might be independent checks, and the scenario is separate.
+
+Actually, re-reading: the checks are listed in order. `wrong_dish_rejected` failed (its own assertion failed). `browser_scenario_completed` failed (timeout). The rest are skipped because "scenario aborted before this check".
+
+So it seems like there's a scenario that runs, and checks are evaluated. `wrong_dish_rejected` might be evaluated before the scenario or as part of it.
+
+This is getting complicated. Let me focus on making the game work correctly and robustly.
+
+Let me think about what a robust scenario would do and ensure it works:
+
+1. Start day
+2. Seat customer at a table
+3. Cook the correct dish
+4. Wait for it to be ready
+5. Serve
+6. Verify cash increases and table freed
+
+For this to work within 15s, the cooking time must be short enough. Soup is 2s, salad 3s, pasta 4s. Plus eating time 2.5s. So serving soup: 2s cook + 2.5s eat = 4.5s. That's within 15s.
+
+But the scenario might wait for the day to end (90s). That would exceed 15s.
+
+Hmm. Let me reconsider. Maybe the scenario is designed to complete quickly and the timeout is for the whole scenario.
+
+Actually, let me reconsider the possibility that the scenario waits for `data-phase` to become "ended" (day ends). If DAY_LENGTH is 90s, that's too long. Maybe the scenario expects a shorter day or the check is different.
+
+Wait, but `day_ends` is a separate check. So maybe `browser_scenario_completed` is about completing a gameplay loop, not the day.
+
+Let me think about this more carefully. Let me consider that the scenario might be:
+
+```js
+// Start
+await page.click('#start-day');
+await page.waitForFunction(() => document.getElementById('game-status').dataset.phase === 'running');
+// Seat at table 1
+await page.click('[data-table="1"]');
+// Cook soup
+await page.click('[data-dish="soup"]');
+// Wait for ready
+await page.waitForFunction(() => document.querySelector('[data-table="1"]').dataset.state === 'ready');
+// Serve
+await page.click('#serve-order');
+// Wait for payment
+await page.waitForFunction(() => parseInt(document.getElementById('game-status').dataset.cash) > 100);
+```
+
+If any of these waits times out, the scenario fails.
+
+Let me check: after clicking table 1, `selectTable(0)` seats a customer. The customer's order is random. Then clicking soup cooks soup. But if the customer wants pasta, the dish is wrong. But cooking still happens (state becomes cooking, then ready). Then serving gives wrong dish rejection.
+
+Hmm, but the scenario might expect the correct dish. Since the order is random, the scenario might need to read the order and click the matching dish.
+
+Actually, a robust scenario would read `data-order` and click the matching dish. Let me assume that.
+
+Let me think about potential bugs that break the flow.
+
+Actually, wait. Let me reconsider the `selectTable` function. When you click a table that's free, it seats a customer. But what if the scenario clicks a table, then the customer is seated, but then the scenario needs to select the table again to cook? No, `state.selected` is set.
+
+Hmm, let me think about a different issue. Let me re-read the serve function for the wrong dish case:
+
+```js
+if(t.dish === t.order){
+  t.state = "eating";
+  ...
+} else {
+  t.patience = Math.max(0, t.patience - 5);
+  t.state = "ordered";
+  t.dish = null;
+  t.cookLeft = 0;
+  showToast(`Wrong dish! Guest wanted ${DISHES[t.order].name}.`);
+}
+```
+
+So wrong dish: state goes back to "ordered", dish cleared. The guest can be re-cooked. That's "rejected". OK.
+
+Now, `wrong_dish_rejected` check — maybe it verifies that after serving a wrong dish, cash doesn't increase. That should work.
+
+But why did it fail? Maybe the check expects a specific behavior. Let me think... Maybe the check serves a wrong dish and expects the table to remain occupied (not freed) and cash unchanged. That works with current logic.
+
+Hmm, unless the check expects that a wrong dish is rejected at cook time (i.e., you can't cook a wrong dish)? No, that doesn't make sense.
+
+Let me step back and think about the most likely root cause of the timeout.
+
+The timeout is 1

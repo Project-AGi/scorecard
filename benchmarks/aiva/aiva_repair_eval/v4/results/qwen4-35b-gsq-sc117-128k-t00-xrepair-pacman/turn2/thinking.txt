@@ -1,0 +1,139 @@
+Let me analyze the failed checks:
+
+1. wall_blocked: Pacman should stay put when bumping a wall. In `stepPac`, if next dir is blocked, it sets p.dir=p.next only if not wall; else p.next=null. Then checks if current dir is wall → moving=false. That seems okay. But wait — the issue: `move()` sets `S.pac.next=dir` and if not moving, calls stepPac. stepPac: if p.next, check if next dir is free; if free, p.dir=p.next; p.next=null. Then check if current dir free → moving=true. Hmm, that seems fine.
+
+Wait, but the issue might be that when pacman is moving and next is blocked, p.next=null and dir stays. Fine.
+
+Actually the bug: in `stepPac`, when p.next is set and blocked, p.next=null, but p.dir remains old dir. Then `const d=DIRS[p.dir]; if(!isWall(...)) p.moving=true; else p.moving=false;`. OK.
+
+Hmm, but the check "wall_blocked" — maybe the harness presses a direction into a wall and expects pacman to stay. Let's check: SPAWN = {x:2,y:6}. Row 6 is "#.............#" — all open. Row 5 is "#.#.#.....#.#.#" — x=2 is '.'? Row 5: index 0 '#', 1 '.', 2 '#', 3 '.', 4 '#', 5 '.', 6 '.', 7 '.', 8 '.', 9 '.', 10 '#', 11 '.', 12 '#', 13 '.', 14 '#'. So x=2,y=5 is '#'. Pacman at (2,6) moving up → blocked. Good.
+
+But wait — the bug might be in `move()`: if phase is "running" and pacman is moving, next is set. In update, stepPac is called after each cell. Hmm.
+
+Actually let me think about the real bug: In `update`, when p.moving and prog>=1, it moves, eats, then calls stepPac() which sets p.moving based on current dir. But stepPac also consumes p.next. Fine.
+
+Hmm, wall_blocked failing... Let me check `move()`: `if(!S.pac.moving) stepPac();` — stepPac sets moving=true if dir free. OK.
+
+Wait, maybe the issue is that the harness checks that pacman doesn't move into a wall — but the pacman might move into a wall because... Actually let me check `isWall` — ROWS[y][x]==='#'. Row 6: "#.............#" — index 0 '#', 1-13 '.', 14 '#'. OK.
+
+Hmm, maybe the bug is elsewhere. Let's look at power_pellet_frightened: power pellets at [[1,1],[13,1],[1,11],[13,11]]. Row 1: "#....#...#....#" — index 1 '.', index 13 '.'. OK. Row 11: "#.....#.#.....#" — index 1 '.', index 13 '.'. OK.
+
+Power pellet: eatAt sets frightUntil=elapsed+8000, frightLeft=8000. In update, frightLeft = max(0, frightUntil - elapsed). That works. But wait — `S.elapsed` only increments when running. OK.
+
+Hmm, but the check "power_pellet_frightened" fails. Maybe the harness moves pacman to a power pellet and checks mode becomes "frightened". Let's trace: eatAt is called when pacman moves into the cell. That sets frightLeft=8000. sync() sets mode. Should work... unless the pacman never reaches the power pellet because of a bug.
+
+Wait — maybe the bug is in `stepPac`: when p.next is set and the next direction is free, p.dir=p.next. But then `const d=DIRS[p.dir]; if(!isWall(p.x+d.x,p.y+d.y)) p.moving=true;`. Fine.
+
+Hmm, let me look at the ghost stepping and collide. Actually, let me focus on the specific failures:
+
+- wall_blocked
+- power_pellet_frightened
+- pause_freezes_timers
+- resume
+- life_lost_on_ghost: no life lost in 60s: ghosts may not chase
+- restart_resets
+
+"life_lost_on_ghost: no life lost in 60s: ghosts may not chase" — ghosts may not chase. In ghostStep, scoring: `sc = -dist + Math.random()*1.6`. dist = manhattan distance to pacman. Lower dist → higher sc. So ghosts move toward pacman. That seems right. But wait — ghosts start in the house at (6,7),(7,7),(8,7). House cells are open ('.'). Ghosts move out. Hmm.
+
+But wait — ghosts start frozen? `frozen:false`. In update, ghosts move. Ghost speed = max(190, 300-(level-1)*22) = 300ms per cell at level 1. Pacman moves at 150ms per cell. So pacman is faster. Ghosts chase.
+
+Hmm, but the issue: ghostStep's `opts` excludes reverse direction. Ghosts in house: home cells (6,7),(7,7),(8,7). Row 7: "#.#.#.HHH.#.#.#" — index 6 'H', 7 'H', 8 'H'. Wait, ROWS[7] = "#.#.#.HHH.#.#.#". Let me index: 0 '#', 1 '.', 2 '#', 3 '.', 4 '#', 5 '.', 6 'H', 7 'H', 8 'H', 9 '.', 10 '#', 11 '.', 12 '#', 13 '.', 14 '#'. So house cells are 'H', not '#'. isWall checks '#' only, so 'H' is open. Good.
+
+Ghost at (6,7): neighbors: (5,7) '.', (7,7) 'H', (6,6) '.', (6,8) '#'? Row 8: "#.#.#.###.#.#.#" — index 6 '#'. Yes. So opts: left (5,7), right (7,7), up (6,6). Reverse of dir... ghosts[0].dir="left" initially. Reverse is "right". So opts exclude right. opts = left, up. Scoring toward pacman at (2,6). left → (5,7) dist to (2,6) = 3+1=4; up → (6,6) dist = 4+0=4. Random. OK.
+
+Hmm, so why would life not be lost in 60s? Maybe ghosts never reach pacman because... Actually wait, maybe the issue is that ghosts move but pacman also moves; the harness probably just waits 60s without moving pacman? Pacman at spawn (2,6). Ghosts chase. Ghost speed 300ms/cell, pacman stationary. Ghosts should reach (2,6) eventually. Unless ghosts get stuck.
+
+Wait — actually, maybe the bug is in the ghost movement loop: `while(g.prog>=1){ g.prog-=1; const dd=DIRS[g.dir]; g.x+=dd.x; g.y+=dd.y; ghostStep(g); ...}`. ghostStep sets g.dir and g.moving=true. But if ghostStep sets moving=false (no opts and blocked), then prog=0. OK.
+
+Hmm wait, there's a subtle bug: in ghostStep, when opts is empty, it checks if current dir is free; if free, moving=true. But if opts is empty because all neighbors are walls or reverse... Actually opts excludes reverse direction. If all other directions are walls, opts empty. Then it checks current dir free → moving=true. OK.
+
+Let me think about pause_freezes_timers and resume. togglePause: running→paused, paused→running. sync() shows overlay. In frame loop, if phase==="running" update(dt). When paused, update skipped, but draw(now) still runs. Timers: frightLeft computed in update only. So pause freezes. Resume: phase="running". Should work.
+
+Hmm, but wait — the pause button text: `$("pause-game").textContent = (phase==="paused") ? "Resume" : "Pause";`. Fine.
+
+restart_resets: newGame() sets phase="welcome", score=0, lives=3, level=1, pellets rebuilt. sync(). Should reset. But wait — newGame calls buildPellets, makeGhosts, resetPositions. resetPositions sets pac position and ghost positions. But it doesn't reset S.elapsed=0? Actually newGame sets S.elapsed=0. OK.
+
+Hmm, but there's a subtle bug: `lastSync` is not reset in newGame. If the state key is identical to before, sync() returns early and doesn't update DOM. E.g., restart after game over: phase="welcome", score=0, lives=3, pellets=total, level=1, mode=normal. If the previous state was also welcome with same values... Actually after game over, phase="gameover", so key differs. But restart from welcome: key same as before → sync returns early, but DOM already shows welcome. Fine.
+
+Hmm, wait. Let me reconsider. The checks failing: wall_blocked, power_pellet_frightened, pause_freezes_timers, resume, life_lost_on_ghost, restart_resets. That's a lot. Maybe there's a systemic bug. Let me look at the update loop more carefully.
+
+```js
+function update(dt){
+  S.elapsed += dt;
+  const p=S.pac;
+  if(p.moving){
+    p.prog += dt/150;
+    while(p.prog>=1){
+      p.prog-=1;
+      const d=DIRS[p.dir];
+      p.x+=d.x; p.y+=d.y;
+      eatAt(p.x,p.y);
+      if(S.phase!=="running") return;
+      stepPac();
+      if(!p.moving){ p.prog=0; break; }
+    }
+  }else{
+    p.prog=0;
+    stepPac();
+  }
+  ...
+}
+```
+
+Wait — there's a bug: when p.moving and prog>=1, after moving and stepPac, if p.moving is false, prog=0 and break. But if p.moving is true, loop continues. Fine.
+
+But here's the thing: `stepPac` sets p.moving=true if current dir is free. So pacman keeps moving indefinitely in the current direction. That's the design (pacman keeps moving). OK.
+
+Now `move(dir)`: sets next=dir; if not moving, stepPac(). stepPac: if next, check free → dir=next; next=null. Then check current dir free → moving=true. OK.
+
+Hmm, so wall_blocked: pacman at (2,6), press up. next="up". stepPac: next="up", check (2,5) is wall → dir stays "right", next=null. Then check (3,6) free → moving=true. Pacman moves right. That's correct behavior — bumping a wall doesn't stop pacman if current direction is free. Hmm, but the check "wall_blocked" might expect that pressing into a wall keeps pacman in place. But pacman is moving right...
+
+Wait, actually maybe the harness expects: pacman at spawn, press up (into wall), pacman should stay at (2,6). But with the current design, pacman moves right (default dir). Hmm. Actually the default dir is "right" and pacman auto-moves. So pressing up into a wall: next="up", blocked, dir stays right, moving=true. Pacman moves right. The check might fail because pacman moved.
+
+Hmm, but that's the design. Let me reconsider — maybe the harness checks that pacman doesn't move into a wall. With auto-move, pacman moves right along row 6 which is open. So it moves. The check "wall_blocked" — maybe it presses up and expects pacman to stay at (2,6)? That would fail because pacman auto-moves right.
+
+Hmm, but actually maybe the intended behavior: pacman should only move when a direction is pressed? The hint says "One press = one cell". So pacman should move one cell per press, not auto-move. Let me re-read: "Arrow keys / WASD or the on-screen pad move one cell. Bump a wall and you stay put."
+
+So the design intent: one press = one cell. The current code auto-moves continuously. That's the bug! The harness probably presses a direction and expects pacman to move exactly one cell. With auto-move, pacman moves continuously, so after a press it may have moved multiple cells or moved in the wrong direction.
+
+Hmm, but the code has `p.moving` and prog — it moves continuously. The hint says one press = one cell. So the fix: pacman should move one cell per press. Let me redesign: on move(dir), set dir=dir, and if free, move one cell (with animation). Actually simpler: on move, if next dir free, set dir and move one cell immediately (or animate).
+
+But the harness checks: wall_blocked (press into wall → stay), power_pellet_frightened (navigate to power pellet → mode frightened), pause_freezes_timers (pause → timers frozen), resume (resume → timers run), life_lost_on_ghost (ghosts chase → life lost), restart_resets (restart → state reset).
+
+Let me think about what the harness likely does:
+- wall_blocked: press up at spawn (2,6) → expect pacman stays at (2,6).
+- power_pellet_frightened: navigate pacman to a power pellet → expect mode frightened.
+- pause_freezes_timers: start game, pause, wait, check score/pellets/elapsed frozen.
+- resume: pause then resume → timers run again.
+- life_lost_on_ghost: start game, wait 60s → expect lives < 3.
+- restart_resets: play, then restart → expect score=0, lives=3, level=1, pellets=total.
+
+Given "one press = one cell", the pacman should move one cell per press. Let me restructure:
+
+- move(dir): if phase!=="running" return. Set pac.dir=dir. If target cell free, move pacman one cell (animate over ~150ms). If blocked, stay.
+
+Actually, to keep animation simple, I can do: on move, if free, set dir, moving=true, prog=0. In update, prog advances; when prog>=1, x+=d.x, y+=d.y, eatAt, moving=false (stop after one cell). That gives one cell per press.
+
+But then ghosts: they move continuously. Ghost speed 300ms/cell. Pacman 150ms/cell. Ghosts chase.
+
+Hmm wait, but if pacman only moves on press, then in 60s with no input, pacman stays at spawn. Ghosts chase and reach spawn → life lost. Good.
+
+But wait — ghosts chase pacman; pacman stationary at (2,6). Ghosts will reach it. life lost. Good.
+
+Now wall_blocked: press up at (2,6) → blocked → stay. Good.
+
+power_pellet_frightened: harness navigates pacman to a power pellet. With one-cell-per-press, harness presses keys to navigate. Pacman moves one cell per press. Eats power pellet → frightened. Good.
+
+But hold on — with one-cell-per-press, does the harness navigate by pressing keys? Probably. Let's keep it.
+
+Now, the auto-move design: pacman moves continuously in current dir. The hint says one press = one cell. So change to one-cell-per-press.
+
+Let me also check: `move()` sets next=dir; if not moving, stepPac(). With new design, move() should directly attempt one cell.
+
+Let me rewrite the movement:
+
+```js
+function move(dir){
+  if(S.phase!=="running") return;
+  const p=S.pac;
+  p.

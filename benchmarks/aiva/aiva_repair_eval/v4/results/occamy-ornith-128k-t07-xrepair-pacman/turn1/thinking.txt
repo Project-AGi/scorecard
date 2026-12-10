@@ -1,0 +1,293 @@
+Let me analyze the broken HTML and the failed checks to understand what needs to be fixed.
+
+Failed checks:
+1. `wall_blocked` - No specific detail given
+2. `power_pellet_frightened` - No specific detail
+3. `pause_freezes_timers` - No specific detail
+4. `resume` - No specific detail
+5. `life_lost_on_ghost` - "no life lost in 60s: ghosts may not chase"
+6. `restart_resets` - No specific detail
+
+Let me analyze the code carefully.
+
+First, let me understand the game mechanics:
+
+1. **Movement**: Both Pac-Man and ghosts move using a `moving` flag and `prog` (progress) value. The `update` function increments `prog` by `dt/speed`. When `prog >= 1`, the entity advances to the next cell.
+
+2. **Pac-Man movement**: 
+   - `stepPac()` checks if there's a wall ahead. If not, sets `moving=true`.
+   - In `update()`, if `moving`, increments `prog`. When `prog >= 1`, advances position, eats at new cell, calls `stepPac()` again.
+   - The issue: `stepPac()` is called at the END of the movement, after reaching the next cell. But what about continuing to move in the same direction? Let me trace through.
+
+Let me trace `update()` for Pac-Man:
+```js
+const p=S.pac;
+if(p.moving){
+  p.prog += dt/150;
+  while(p.prog>=1){
+    p.prog-=1;
+    const d=DIRS[p.dir];
+    p.x+=d.x; p.y+=d.y;
+    eatAt(p.x,p.y);
+    if(S.phase!=="running") return;
+    stepPac();
+    if(!p.moving){ p.prog=0; break; }
+  }
+}else{
+  p.prog=0;
+  stepPac();
+}
+```
+
+So when `p.moving` is true, `prog` increases. When it reaches 1, we advance one cell and call `stepPac()` which re-checks if we can continue. If we can, `moving` stays true and we continue. If not, `moving=false` and `prog=0`.
+
+Wait, but `stepPac()` is:
+```js
+function stepPac(){
+  const p=S.pac;
+  if(p.next){
+    const d=DIRS[p.next];
+    if(!isWall(p.x+d.x,p.y+d.y)) p.dir=p.next;
+    p.next=null;
+  }
+  const d=DIRS[p.dir];
+  if(!isWall(p.x+d.x,p.y+d.y)){ p.moving=true; }
+  else p.moving=false;
+}
+```
+
+OK so `stepPac()` sets `moving` based on whether there's a wall ahead. This looks fine for continuous movement.
+
+Now the issue is: `prog += dt/150`. At 60fps, dt≈16.67, so prog increases by ~0.11 per frame. After ~9 frames, prog reaches 1, and we advance. So movement happens every ~150ms per cell. That's the intended speed.
+
+3. **Ghost movement**:
+```js
+const speed = Math.max(190, 300 - (S.level-1)*22) * (S.frightLeft>0?1.55:1);
+for(const g of S.ghosts){
+  if(g.moving){
+    g.prog += dt/speed;
+    while(g.prog>=1){
+      g.prog-=1;
+      const dd=DIRS[g.dir];
+      g.x+=dd.x; g.y+=dd.y;
+      ghostStep(g);
+      if(!g.moving){ g.prog=0; break; }
+    }
+  }else{
+    ghostStep(g);
+  }
+  ...
+}
+```
+
+Hmm, the speed for ghosts is `Math.max(190, 300 - (S.level-1)*22)`. At level 1, that's 300. So ghosts move slower than Pac-Man (150ms per cell vs 300ms per cell). Wait, higher speed = faster. Pac-Man's speed is 150, ghosts' speed is 300. So Pac-Man moves faster (150ms per cell) than ghosts (300ms per cell). That means ghosts are slower.
+
+Actually wait, that might be intentional - Pac-Man is faster but ghosts chase. Let me think about the `life_lost_on_ghost` check: "no life lost in 60s: ghosts may not chase". This suggests that in 60 seconds, the player didn't lose a life, and the hypothesis is that ghosts aren't chasing (maybe they're not moving, or not leaving their house, or too slow).
+
+Let me look at the ghost AI more carefully.
+
+`ghostStep(g)`:
+```js
+function ghostStep(g){
+  const opts=[];
+  for(const k in DIRS){
+    const d=DIRS[k];
+    if(isWall(g.x+d.x,g.y+d.y)) continue;
+    if(k===OPP[g.dir] && g.dir) continue;
+    opts.push(k);
+  }
+  if(!opts.length){
+    const d=DIRS[g.dir];
+    if(!isWall(g.x+d.x,g.y+d.y)) g.moving=true;
+    else g.moving=false;
+    return;
+  }
+  const fright = S.frightLeft>0;
+  let best=opts[0], bestScore=-1e9;
+  for(const k of opts){
+    const d=DIRS[k], nx=g.x+d.x, ny=g.y+d.y;
+    let sc;
+    if(fright){
+      sc = -Math.abs(nx-SPAWN.x)-Math.abs(ny-SPAWN.y) + Math.random()*4;
+      if(HOUSE_SET.has(nx+","+ny)) sc -= 6;
+    }else{
+      const dist=Math.abs(nx-S.pac.x)+Math.abs(ny-S.pac.y);
+      sc = -dist + Math.random()*1.6;
+      if(g.idx===3 && Math.random()<0.45) sc += Math.random()*7;
+      if(g.idx===1) sc += (Math.random()<0.5?1.2:0);
+    }
+    if(sc>bestScore){bestScore=sc;best=k;}
+  }
+  g.dir=best; g.moving=true;
+}
+```
+
+So ghosts pick the direction that minimizes distance to Pac-Man (with some randomness). This is chase AI.
+
+Wait, there's a subtle issue. Let me look at the ghost house. The house cells are `[[6,7],[7,7],[8,7]]`. The ghosts spawn at home positions.
+
+For the ghosts in the house, let me check `isWall` for their possible moves. The house is at rows 7-8, columns 6-8.
+
+Let me look at the maze:
+```
+Row 6: "#.............#"
+Row 7: "#.#.#.HHH.#.#.#"
+Row 8: "#.#.#.###.#.#.#"
+```
+
+So row 6 is open (dots), row 7 has `HHH` at cols 6,7,8, and row 8 has `###` at cols 6,7,8.
+
+The house cells (6,7), (7,7), (8,7) are where H is. Wait, but H is a placeholder. Let me check - in `buildPellets`, cells with `#` are skipped. So `H` cells are treated as walkable (since they're not `#`). And `HOUSE_SET` includes (6,7), (7,7), (8,7).
+
+Wait, but the house in the maze is represented by `H` characters. Let me re-read ROWS:
+```
+"#.#.#.HHH.#.#.#",  // row 7
+"#.#.#.###.#.#.#",  // row 8
+```
+
+So at row 7, cols 6,7,8 are `H`. At row 8, cols 6,7,8 are `#`.
+
+So the house is a 3-cell room at (6,7), (7,7), (8,7). The bottom (row 8) is walls. The sides: (5,7) is `.`, (9,7) is `.`. So ghosts can enter/exit the house through (5,7) or (9,7)? Wait, but (6,7) connects to (5,7) which is `.`. And (8,7) connects to (9,7) which is `.`.
+
+Hmm wait, let me re-examine. Row 7 is `#.#.#.HHH.#.#.#`. Let me index:
+- col 0: `#`
+- col 1: `.`
+- col 2: `#`
+- col 3: `.`
+- col 4: `#`
+- col 5: `.`
+- col 6: `H`
+- col 7: `H`
+- col 8: `H`
+- col 9: `.`
+- col 10: `#`
+- col 11: `.`
+- col 12: `#`
+- col 13: `.`
+- col 14: `#`
+
+So (5,7) is `.`, (6,7) is `H` (house), (7,7) is `H`, (8,7) is `H`, (9,7) is `.`.
+
+So the house room is 3 cells wide (cols 6-8), and opens to the left at (5,7) and right at (9,7). But wait, the bottom row 8 has `###` at cols 6-8, so no exit at the bottom.
+
+Hmm, but typically in Pac-Man, the ghost house has a door that only ghosts can pass. Here it seems ghosts can wander in and out through the side openings (5,7) and (9,7).
+
+Actually, let me reconsider. The ghosts spawn at home positions:
+- blinky: home [6,7]
+- pinky: home [7,7]
+- inky: home [8,7]
+- clyde: home [7,7]
+
+So pinky and clyde both start at (7,7).
+
+Now, the ghost house is surrounded by walls except for the openings at (5,7) and (9,7). Let me check what's around.
+
+Actually, let me reconsider the layout. The `H` cells are inside the house. Let me check what walls surround them.
+
+Row 6: `#...#...#...#` wait no. Row 6 is `#.............#` - all open (except the border walls at col 0 and 14).
+
+Hmm wait, that means above the house (row 6) is completely open. So the house is like a room at row 7 with the ceiling at row 6 being open.
+
+Let me re-examine. Row 6: `#.............#`. That's col 0 `#`, cols 1-13 `.`, col 14 `#`. So row 6 is fully open (the corridor above the house).
+
+Row 7: `#.#.#.HHH.#.#.#`. So at row 7, we have walls at cols 0,2,4, then open at 1,3,5, then house at 6,7,8, then open at 9, then walls at 10,12, then open at 11,13, then wall at 14.
+
+So the house (cols 6-8, row 7) opens to the left into (5,7) which is part of the corridor, and to the right into (9,7).
+
+Wait, so the house isn't really enclosed. The ghosts can just walk out through (5,7) or (9,7) into the main maze. OK.
+
+Actually, I realize the house cells are `H` which are treated as walkable floor. So ghosts at (6,7), (7,7), (8,7) can move to adjacent cells if they're not walls.
+
+From (7,7) [pinky/clyde home]:
+- up: (7,6) - row 6 col 7 is `.` (open). So can move up.
+- down: (7,8) - row 8 col 7 is `#` (wall). Blocked.
+- left: (6,7) - house cell, walkable.
+- right: (8,7) - house cell, walkable.
+
+From (6,7) [blinky home]:
+- up: (6,6) - row 6 col 6 is `.` (open). Can move up.
+- down: (6,8) - row 8 col 6 is `#`. Blocked.
+- left: (5,7) - row 7 col 5 is `.`. Can move left.
+- right: (7,7) - house. Can move.
+
+From (8,7) [inky home]:
+- up: (8,6) - row 6 col 8 is `.`. Can move up.
+- down: (8,8) - row 8 col 8 is `#`. Blocked.
+- left: (7,7) - house. Can move.
+- right: (9,7) - row 7 col 9 is `.`. Can move right.
+
+So all three house cells connect upward to row 6 (the main corridor). So ghosts can leave the house by moving up.
+
+Now, here's a potential issue: When the game starts, are the ghosts actually leaving the house? Let me trace.
+
+At game start, `makeGhosts()` sets ghosts at home positions with `moving=false`. Then in `update()`, since `moving=false`, it calls `ghostStep(g)`. `ghostStep` finds options and picks the best one based on distance to Pac-Man. So the ghost will pick a direction and set `moving=true`.
+
+Wait, but actually there's a subtle issue. Let me re-read `update()`:
+
+```js
+for(const g of S.ghosts){
+  if(g.moving){
+    g.prog += dt/speed;
+    while(g.prog>=1){
+      g.prog-=1;
+      const dd=DIRS[g.dir];
+      g.x+=dd.x; g.y+=dd.y;
+      ghostStep(g);
+      if(!g.moving){ g.prog=0; break; }
+    }
+  }else{
+    ghostStep(g);
+  }
+  const gd=DIRS[g.dir];
+  g.fx = g.x + (g.moving? gd.x*g.prog : 0);
+  g.fy = g.y + (g.moving? gd.y*g.prog : 0);
+}
+```
+
+So when `moving=false`, `ghostStep(g)` is called, which sets `g.dir` and `g.moving=true` (if there's a valid move). Then `g.prog` is 0. Next frame, `moving` is true, so `prog` increments.
+
+OK so ghosts do start moving. Good.
+
+Now, the speed. Ghost speed at level 1 is 300ms per cell. Pac-Man speed is 150ms per cell. So Pac-Man is 2x faster. 
+
+Hmm, but the check says "no life lost in 60s: ghosts may not chase". Let me think about why 60 seconds would pass without losing a life.
+
+Actually, wait. Let me reconsider. Maybe the issue is that ghosts don't actually leave the house, or they're too slow, or there's some other issue.
+
+Let me think about the ghost AI. The ghost picks the direction that minimizes Manhattan distance to Pac-Man. But there's the `OPP` check: `if(k===OPP[g.dir] && g.dir) continue;`. This prevents the ghost from reversing direction. That's standard Pac-Man AI.
+
+Hmm, let me think about whether ghosts can get stuck. Actually, let me think about a specific scenario.
+
+Actually, let me reconsider the whole thing. Let me think about what could cause "no life lost in 60s".
+
+Possibility 1: Ghosts don't leave the house.
+Possibility 2: Ghosts are too slow.
+Possibility 3: Ghosts can't reach Pac-Man due to maze layout.
+Possibility 4: There's a bug in the movement logic.
+
+Let me look at the movement logic more carefully. 
+
+Actually, wait. Let me re-read `update()` for Pac-Man:
+
+```js
+const p=S.pac;
+if(p.moving){
+  p.prog += dt/150;
+  while(p.prog>=1){
+    p.prog-=1;
+    const d=DIRS[p.dir];
+    p.x+=d.x; p.y+=d.y;
+    eatAt(p.x,p.y);
+    if(S.phase!=="running") return;
+    stepPac();
+    if(!p.moving){ p.prog=0; break; }
+  }
+}else{
+  p.prog=0;
+  stepPac();
+}
+```
+
+Wait, there's a subtle issue here. When `p.moving` is true and `prog` reaches 1, we advance and call `stepPac()`. `stepPac()` checks if there's a wall ahead and sets `moving` accordingly. If there's no wall, `moving` stays true, and we loop back to check `while(p.prog>=1)`. But `prog` was reset to 0 (we subtracted 1). So `prog` is 0, which is < 1, so the while loop exits. Then we continue to the next iteration of `update()`, where `prog` increments again.
+
+Hmm wait, that means after advancing one cell, `prog` is 0, and we need to wait until `prog` reaches 1 again (another 150ms) before advancing the next cell. So the movement is: advance one cell every

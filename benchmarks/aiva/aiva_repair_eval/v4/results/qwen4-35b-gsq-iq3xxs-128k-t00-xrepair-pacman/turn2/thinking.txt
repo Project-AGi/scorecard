@@ -1,0 +1,240 @@
+Let me analyze the failed checks and figure out what's wrong.
+
+Failed checks:
+- wall_blocked
+- power_pellet_frightened
+- pause_freezes_timers
+- resume
+- life_lost_on_ghost: no life lost in 60s: ghosts may not chase
+- restart_resets
+
+Let me think about each.
+
+The game is a Pac-Man style game. Let me understand the mechanics.
+
+The movement: `move(dir)` sets `S.pac.next=dir` and if not moving, calls `stepPac()`. `stepPac()` checks if next direction is not a wall, sets dir. Then checks if current dir is not wall, sets moving=true.
+
+Wait, there's a bug. Let me trace.
+
+`stepPac()`:
+```
+function stepPac(){
+  const p=S.pac;
+  if(p.next){
+    const d=DIRS[p.next];
+    if(!isWall(p.x+d.x,p.y+d.y)) p.dir=p.next;
+    p.next=null;
+  }
+  const d=DIRS[p.dir];
+  if(!isWall(p.x+d.x,p.y+d.y)){ p.moving=true; }
+  else p.moving=false;
+}
+```
+
+So when you press a direction, if it's not a wall, dir changes and moving=true. Then in update, pac moves.
+
+wall_blocked: The check probably tests that when you press a direction into a wall, the pac doesn't move. Let me think about how the harness tests this. It probably sets data-x/data-y and checks. Hmm.
+
+Actually, let me think about what the automated checks likely do. They probably interact with the DOM: click start, then press arrow keys or dpad buttons, and check positions.
+
+Let me think about each failure:
+
+1. **wall_blocked**: When pac is against a wall and you press into the wall, pac should not move. Let me check the logic. If pac is at some position and presses a direction that's a wall, `stepPac` sets moving=false. But wait — there might be an issue. Let me think about the initial state.
+
+Actually, let me reconsider. The issue might be that `move()` sets `p.next=dir` but if pac is already moving, the next direction is applied at the next cell. But if pac is NOT moving and you press a wall direction, `stepPac` is called, next is set, then in stepPac, `p.next` is checked: `if(!isWall(p.x+d.x,p.y+d.y)) p.dir=p.next;` — so if wall, dir stays. Then `p.next=null`. Then checks current dir. If current dir is also a wall... moving=false. OK that seems fine.
+
+Hmm, but wait. Let me reconsider. Maybe the issue is that the harness checks `data-x` and `data-y` on the pac element. Let me check `sync()`: `pacEl.dataset.x=S.pac.x; pacEl.dataset.y=S.pac.y;`. But sync only updates when key changes. The key includes `S.pac.x,S.pac.y`. OK.
+
+Actually, let me reconsider the whole thing. The checks are failing, which suggests the game logic has bugs. Let me think about what "wall_blocked" test does.
+
+Maybe the test: Start game, move pac to a position adjacent to a wall, press the direction toward the wall, verify pac.x/pac.y unchanged.
+
+Let me think about a subtle bug. When `move(dir)` is called and pac is not moving:
+```
+function move(dir){
+  if(S.phase!=="running") return;
+  S.pac.next=dir;
+  if(!S.pac.moving) stepPac();
+}
+```
+stepPac sets p.next handling. If dir is wall, p.dir unchanged, p.next=null, then check current dir. If current dir is open, moving=true. So pac continues in current direction even though we pressed a wall direction. That's actually correct-ish (pac keeps going). But if pac was stopped (moving=false) and we press a wall direction, then current dir is checked. If current dir is a wall too, moving stays false. Good.
+
+Hmm, wait. Actually there's a subtle issue: if pac is stopped against a wall (moving=false because current dir is wall), and you press a perpendicular open direction, stepPac sets p.dir=perp, moving=true. Good.
+
+Let me reconsider. Maybe wall_blocked fails because of the initial direction. At start, pac.dir="right", pac at (2,6). Row 6 is "#.............#" so (2,6) moving right is fine.
+
+Actually, let me step back and think about the harness. These are automated checks with names. Let me guess what each does based on the name and detail.
+
+- **wall_blocked**: no detail. Probably: pac should not pass through walls.
+- **power_pellet_frightened**: no detail. Probably: eating a power pellet sets mode to "frightened".
+- **pause_freezes_timers**: no detail. Pause should freeze timers (fright timer, elapsed).
+- **resume**: no detail. Resume should work.
+- **life_lost_on_ghost**: "no life lost in 60s: ghosts may not chase". So the test runs for 60s and expects a life to be lost (ghost catches pac). But ghosts may not chase — meaning ghosts aren't moving toward pac, so pac never gets caught. So the fix is to make ghosts chase.
+- **restart_resets**: no detail. Restart should reset the game.
+
+Let me focus on the ones with clear issues.
+
+**life_lost_on_ghost**: "no life lost in 60s: ghosts may not chase". The ghosts need to actually chase pac so that within 60s a life is lost. Currently ghosts move randomly-ish. Let me look at ghostStep.
+
+```
+function ghostStep(g){
+  const opts=[];
+  for(const k in DIRS){
+    const d=DIRS[k];
+    if(isWall(g.x+d.x,g.y+d.y)) continue;
+    if(k===OPP[g.dir] && g.dir) continue;
+    opts.push(k);
+  }
+  ...
+  const fright = S.frightLeft>0;
+  let best=opts[0], bestScore=-1e9;
+  for(const k of opts){
+    const d=DIRS[k], nx=g.x+d.x, ny=g.y+d.y;
+    let sc;
+    if(fright){
+      sc = -Math.abs(nx-SPAWN.x)-Math.abs(ny-SPAWN.y) + Math.random()*4;
+      if(HOUSE_SET.has(nx+","+ny)) sc -= 6;
+    }else{
+      const dist=Math.abs(nx-S.pac.x)+Math.abs(ny-S.pac.y);
+      sc = -dist + Math.random()*1.6;
+      if(g.idx===3 && Math.random()<0.45) sc += Math.random()*7;
+      if(g.idx===1) sc += (Math.random()<0.5?1.2:0);
+    }
+    if(sc>bestScore){bestScore=sc;best=k;}
+  }
+  g.dir=best; g.moving=true;
+}
+```
+
+This looks like it does chase (dist to pac). But the issue: ghosts start in the house (HOUSE cells). Are they able to leave? The house cells are (6,7),(7,7),(8,7). Let me check the maze around there.
+
+Row 7: "#.#.#.HHH.#.#.#" — positions: 0=#,1=.,2=#,3=.,4=#,5=.,6=H,7=H,8=H,9=.,10=#,11=.,12=#,13=.,14=#.
+
+So (5,7) is '.', (9,7) is '.'. The house is at 6,7,8. Ghosts at (6,7),(7,7),(8,7).
+
+For a ghost at (7,7): neighbors (6,7)=H (not wall, it's in house), (8,7)=H, (7,6)=? Row 6: "#.............#" all dots. So (7,6) is '.'. (7,8)=? Row 8: "#.#.#.###.#.#.#" positions: 0=#,1=.,2=#,3=.,4=#,5=.,6=#,7=#,8=#,9=.,10=#,11=.,12=#,13=.,14=#. So (7,8)='#'. 
+
+So ghost at (7,7) can go up to (7,6). Good, it can leave.
+
+But wait, `isWall` only checks '#'. House cells 'H' are not walls. So ghosts can move within house and out.
+
+Hmm, so why don't ghosts chase? Let me reconsider. Maybe the issue is that ghosts don't move at all because `g.moving` starts false and... let me check.
+
+In `resetPositions`, ghosts have `moving=false`. In update:
+```
+for(const g of S.ghosts){
+  if(g.moving){
+    ...
+  }else{
+    ghostStep(g);
+  }
+  ...
+}
+```
+So if not moving, ghostStep is called which sets moving=true and picks a direction. So ghosts should move.
+
+Wait, but there's a subtle issue. Let me re-examine. Actually the ghosts DO move and chase. So why "no life lost in 60s"?
+
+Hmm, maybe the issue is that pac doesn't move either (if the harness doesn't move pac, pac stays at spawn). Ghosts chase toward pac's spawn. They'd reach it. Unless... the collision detection fails.
+
+Let me check `collide()`:
+```
+function collide(){
+  for(const g of S.ghosts){
+    if(g.x===S.pac.x && g.y===S.pac.y){
+      ...
+    }
+  }
+}
+```
+This checks integer positions. But ghosts move smoothly with prog. When g.x===S.pac.x and g.y===S.pac.y, collision. But since both move continuously, they might pass through each other without being on the same cell at the same time? Actually since they move cell by cell (integer positions), they should collide when on the same cell. But there's a subtlety: they could swap positions (pac at A, ghost at B, then pac moves to B and ghost moves to A) and never be on the same cell simultaneously. That's the classic "pass-through" problem. But over 60s with multiple ghosts, likely one collides.
+
+Hmm, let me reconsider. Maybe the real issue is different. Let me re-read: "life_lost_on_ghost: no life lost in 60s: ghosts may not chase". 
+
+Maybe the ghosts genuinely don't chase because of a bug. Let me look again very carefully.
+
+Actually wait. Let me reconsider `ghostStep`. The `opts` excludes reverse direction. But if a ghost is in a dead-end or the only option is reverse... Actually the issue: `if(k===OPP[g.dir] && g.dir) continue;`. Initially g.dir is set. For ghost idx 0, dir="left". At (6,7), neighbors: (5,7)='.', (7,7)=H, (6,6)='.', (6,8)='#'. Excluding reverse (right): so left (5,7), up (6,6). Both valid. It picks based on score.
+
+Hmm, this seems to work. Let me think differently.
+
+Maybe the problem is that the harness moves pac toward ghosts, but the collision requires exact cell match, and with smooth movement they pass through. Let me think about whether to add a check for swapping.
+
+Actually, let me reconsider the whole approach. The task says "The controls must actually act (buttons advance state, timers run, scenes change) — not just render." This suggests maybe the original had issues where buttons didn't work. But looking at the code, buttons seem wired.
+
+Wait, let me re-read the failed checks. They're all failing. That's a lot. Let me think about whether there's a fundamental issue like the game not starting.
+
+Let me check: `$("start-game").addEventListener("click",()=>{ if(S.phase==="welcome"){S.phase="running";sync();} });`. So clicking Start sets phase to running. Good.
+
+Hmm, but maybe the harness uses keyboard to start? Or maybe it expects the game to auto-start? Let me think.
+
+Actually, let me reconsider. The checks might be testing specific behaviors via the DOM data attributes. Let me think about what data attributes the harness reads.
+
+`statusEl.dataset.phase`, `.score`, `.lives`, `.pellets`, `.level`, `.mode`. And `pacEl.dataset.x/y`, `canvas.dataset.ghosts`, `canvas.dataset.power`.
+
+Let me reconsider each check:
+
+**wall_blocked**: The harness probably moves pac into a wall and checks that data-x/data-y don't change. Let me think about a scenario. Actually, maybe the issue is that when pac is moving and hits a wall, it should stop. Let me check `stepPac` again... it sets moving=false when wall. Then in update, `p.fx = p.x + (p.moving? d.x*p.prog : 0)`. So pac stops at p.x. Good.
+
+Hmm wait, but there's a bug in the movement. Let me trace carefully.
+
+When pac is moving and reaches the next cell:
+```
+if(p.moving){
+  p.prog += dt/150;
+  while(p.prog>=1){
+    p.prog-=1;
+    const d=DIRS[p.dir];
+    p.x+=d.x; p.y+=d.y;
+    eatAt(p.x,p.y);
+    if(S.phase!=="running") return;
+    stepPac();
+    if(!p.moving){ p.prog=0; break; }
+  }
+}
+```
+So pac moves to next cell, then stepPac checks if can continue. If wall, moving=false, prog=0, break. Then `p.fx = p.x` (since not moving). Good.
+
+But here's a subtle issue: when pac is stopped (moving=false) and NOT pressing anything, `stepPac()` is called every frame:
+```
+}else{
+  p.prog=0;
+  stepPac();
+}
+```
+stepPac with p.next=null: skips the next block. Then checks current dir. If current dir is open (not wall), moving=true! So pac would start moving again even without input. That's a bug — pac should stop at walls and stay stopped until input.
+
+Wait, let me re-read. If pac is stopped because it hit a wall (current dir is wall), then stepPac checks current dir = wall, so moving stays false. Good, pac stays stopped.
+
+But if pac is stopped for another reason... Actually pac only stops when hitting a wall. So current dir is a wall. stepPac keeps moving=false. OK.
+
+But what if pac is at spawn and moving=false initially, dir="right", and (3,6) is open? Then stepPac sets moving=true, and pac starts moving right automatically! So pac auto-moves at start. Is that intended? In the original Pac-Man, pac doesn't auto-move. But here it does. Hmm, that might be fine or might cause issues.
+
+Actually wait, this could be the wall_blocked issue. Let me think. If the harness starts the game and immediately checks that pac doesn't move (because no input), but pac auto-moves... Hmm.
+
+Actually, let me reconsider. Let me focus on making the checks pass with minimal changes.
+
+Let me reconsider each check and think about what minimal change fixes it.
+
+Given the difficulty of guessing the exact harness, let me think about the most likely issues:
+
+1. **life_lost_on_ghost**: ghosts may not chase. Fix: ensure ghosts actively chase pac. The current code seems to chase, but maybe there's a bug preventing movement. Let me look very carefully...
+
+Oh wait. I see a potential issue. In `update`, ghosts move with `g.prog += dt/speed`. speed is ~300. dt is up to 60. So prog increases by 0.2 per frame. After 5 frames, prog>=1, ghost moves one cell. That's fine.
+
+But `collide()` is called once per frame after movement. If pac and ghost are on the same cell, collision. But the smooth movement means they might not align. Let me think... Actually both pac and ghosts move cell-to-cell. When a ghost completes a step (prog>=1), g.x updates to integer. Similarly pac. Collision checks integer positions. So if at any frame g.x===pac.x && g.y===pac.y, collision triggers. Since they move on a grid, and chase, they should eventually occupy the same cell. Unless they keep swapping.
+
+Hmm, but the check says "no life lost in 60s". So over 60 seconds, no collision. That's suspicious. Let me think about why.
+
+Oh! Maybe the issue is that pac doesn't move (harness doesn't move it, or pac is stuck), and ghosts chase toward pac's spawn but... they should still reach it. Unless ghosts are stuck in the house.
+
+Wait, let me check if ghosts can actually leave the house. Ghost at (7,7) (pinky). Neighbors: up (7,6)='.', down (7,8)='#', left (6,7)=H, right (8,7)=H. So it can go up. Good.
+
+Ghost at (6,7) (blinky). Neighbors: up (6,6)='.', down (6,8)='#', left (5,7)='.', right (7,7)=H. Can go up or left. Good.
+
+Ghost at (8,7) (inky). Neighbors: up (8,6)='.', down (8,8)='#', left (7,7)=H, right (9,7)='.'. Can go up or right. Good.
+
+So ghosts can leave. They chase pac. Should collide.
+
+Hmm, let me reconsider. Maybe the issue is the collision detection with smooth movement. Let me think about pac at (2,6) not moving. Ghosts chase toward (2,6). A ghost reaches (2,6) and collide triggers. So life lost. Unless...
+
+Wait, maybe the problem is that `collide()` is only called when `S.phase==="running"` (inside update). And update is only called when phase is running
