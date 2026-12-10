@@ -11,7 +11,8 @@ tokens ÷ checks passed.
 | `cyber-tiel-128k-t00` | 14/14 | 24 | 26029.6 | t0.0 single-run |
 | `occamy-ornith-128k-t07` | 14/14 | 24 | 27455.1 | t0.7 single-run (carried-over temp) |
 | `qwen4-35b-udq4kxl-128k-t10` | 14/14 | 33 | 37246.9 | t1.0 (unified battery temp) |
-| `swift-128k-t00` | 14/14 | 34 | 39790.4 | t0.0 run (optimum is t1.0, 68 vs 67; rerun deferred) |
+| `swift-128k-t00` | 14/14 | 34 | 39790.4 | t0.0 single-run (optimum is t1.0 Archie; agent sweep below says t0.7) |
+| `swift-128k-t07` (sweep) | 13/14 | 24–35 | — | t0.7 wins screens 13/13 over t0.0 9/14; repeats 13, 13, **1/14 collapse** (no harness built, 24 turns on regex) |
 | `inkling-gsq-iq3s-128k-t00` | 14/14 | 35 | 61088.7 | t0.0 single-run |
 | `caveling-gsq-128k-t07` | 13/14 | 11 | 7138.2 | t0.7 single-run; fails `no_hardcode` |
 | `agents-a1-128k-t07` | 13/14 | 35 | 45696.3 | t0.7 single-run; fails `no_hardcode` |
