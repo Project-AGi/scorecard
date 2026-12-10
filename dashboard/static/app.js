@@ -4,6 +4,8 @@ const token = new URLSearchParams(location.search).get("token") || "";
 const headers = token ? {"X-Dashboard-Token": token} : {};
 let suites = [], results = [], card = null, catalog = [], official = [];
 let sys = null, runningSince = null, lastStatus = null, optima = {};
+let selectedVersions = {}, includedSuites = null;
+let modelFilter = "owned", compositeSort = null;
 
 const theme = localStorage.getItem("tp-theme") || "dark";
 document.documentElement.dataset.theme = theme;
@@ -370,26 +372,158 @@ async function loadCatalog() {
 }
 
 /* ---------- scorecard + per-model charts ---------- */
+function suiteList() { return card?.suites || []; }
+function chosenVersion(suite) {
+  const info = suiteList().find(x => x.suite === suite);
+  return selectedVersions[suite] || info?.default_version;
+}
+function cellFor(model, suite) {
+  return card?.matrix?.[model]?.[suite + "/" + chosenVersion(suite)] || null;
+}
+function compositeFor(model) {
+  const scores = suiteList()
+    .filter(x => !includedSuites || includedSuites.has(x.suite))
+    .map(x => cellFor(model, x.suite)).filter(Boolean)
+    .map(c => c.score / 100);
+  return {score: scores.length
+            ? Math.round(1000 * scores.reduce((a, b) => a + b, 0)
+                         / scores.length) / 10 : null,
+          count: scores.length};
+}
+function registryState(model) {
+  return card?.registry?.[model] ||
+    {registered: false, owned: null, path: "", notes: ""};
+}
+function visibleModels() {
+  if (!card) return [];
+  let models = card.models.filter(m => {
+    const r = registryState(m);
+    if (modelFilter === "all") return true;
+    if (modelFilter === "archived") return r.registered && !r.owned;
+    // Owned is the working view: owned models plus unregistered ones
+    // awaiting a decision. Archived weights stay out of the way.
+    return !r.registered || r.owned;
+  });
+  if (compositeSort) {
+    const dir = compositeSort === "desc" ? -1 : 1;
+    models = [...models].sort((a, b) => {
+      const ca = compositeFor(a).score, cb = compositeFor(b).score;
+      if (ca == null && cb == null) return a.localeCompare(b);
+      if (ca == null) return 1;
+      if (cb == null) return -1;
+      return dir * (ca - cb) || a.localeCompare(b);
+    });
+  }
+  return models;
+}
+async function setModelOwned(model, owned, ev) {
+  ev?.stopPropagation();
+  try {
+    await api("/api/models", {method: "POST",
+      body: JSON.stringify({model, owned})});
+    $("registryMsg").textContent =
+      `${model} marked ${owned ? "owned" : "archived"}.`;
+    await loadResults();
+  } catch (e) {
+    $("registryMsg").textContent = "Registry update failed: " + e.message;
+  }
+}
+window.setModelOwned = setModelOwned;
+window.setSuiteVersion = (suite, version) => {
+  selectedVersions[suite] = version;
+  renderScorecard(); drawModelCharts();
+};
+window.toggleIncludedSuite = (suite, included) => {
+  if (!includedSuites)
+    includedSuites = new Set(suiteList().map(x => x.suite));
+  included ? includedSuites.add(suite) : includedSuites.delete(suite);
+  renderScorecard(); drawModelCharts();
+};
+window.sortComposite = () => {
+  compositeSort = compositeSort === "desc" ? "asc" : "desc";
+  renderScorecard();
+};
+document.querySelectorAll("[data-model-filter]").forEach(b =>
+  b.onclick = () => {
+    modelFilter = b.dataset.modelFilter;
+    document.querySelectorAll("[data-model-filter]").forEach(x =>
+      x.classList.toggle("active", x === b));
+    renderScorecard(); drawModelCharts();
+  });
+$("latestAllBtn").onclick = () => {
+  selectedVersions = {};
+  renderScorecard(); drawModelCharts();
+};
+
+function renderScorecard() {
+  if (!card) return;
+  const suites = suiteList();
+  const arrow = compositeSort === "desc" ? " ▼"
+              : compositeSort === "asc" ? " ▲" : "";
+  $("scoreTbl").innerHTML =
+    "<tr><th>Model</th>" +
+    `<th><button onclick="sortComposite()" title="Sort by composite">` +
+    `Composite${arrow}</button><br><span class="muted">mean % (n)</span></th>` +
+    suites.map(info => {
+      const included = !includedSuites || includedSuites.has(info.suite);
+      return `<th class="suiteHead">${esc(short(info.suite))}` +
+        `<select aria-label="${esc(info.suite)} version" ` +
+        `onchange="setSuiteVersion('${esc(info.suite)}',this.value)">` +
+        info.versions.map(v =>
+          `<option value="${esc(v)}"` +
+          (v === chosenVersion(info.suite) ? " selected" : "") +
+          `>${esc(v)}</option>`).join("") + "</select>" +
+        `<label><input type="checkbox" ${included ? "checked" : ""} ` +
+        `onchange="toggleIncludedSuite('${esc(info.suite)}',this.checked)">` +
+        `in composite</label></th>`;
+    }).join("") + "</tr>" +
+    visibleModels().map(m => {
+      const reg = registryState(m);
+      const badge = !reg.registered
+        ? `<span class="badge unregistered">unregistered</span>`
+        : reg.owned ? `<span class="badge owned">owned</span>`
+                    : `<span class="badge archived">archived</span>`;
+      const toggle = reg.registered && reg.owned
+        ? `<button onclick="setModelOwned('${esc(m)}',false,event)">Archive</button>`
+        : `<button onclick="setModelOwned('${esc(m)}',true,event)">Mark owned</button>`;
+      const archive = !reg.registered
+        ? ` <button onclick="setModelOwned('${esc(m)}',false,event)">Mark archived</button>` : "";
+      const comp = compositeFor(m);
+      return `<tr class="clickable" onclick="selectModel('${esc(m)}')">` +
+        `<td class="modelCell"><b>${esc(m)}</b><br>${badge} ${toggle}${archive}` +
+        (reg.path ? `<br><span class="muted">${esc(reg.path)}</span>` : "") +
+        (reg.notes ? `<br><span class="muted">${esc(reg.notes)}</span>` : "") +
+        "</td>" +
+        (comp.score == null
+          ? `<td class="missing">missing (0)</td>`
+          : `<td class="${cls(comp.score)}"><b>${comp.score.toFixed(1)}</b> ` +
+            `<span class="muted">(${comp.count})</span></td>`) +
+        suites.map(info => {
+          const cell = cellFor(m, info.suite);
+          if (!cell) return `<td class="missing">missing</td>`;
+          const gap = cell.core != null && cell.variant != null
+            ? ` <span class="muted">gap ${(cell.core - cell.variant).toFixed(1)}</span>` : "";
+          return `<td class="${cls(cell.score)}">${cell.score}` +
+            (cell.hard_fails ? ` ⚠${cell.hard_fails}` : "") + gap + "</td>";
+        }).join("") + "</tr>";
+    }).join("");
+  const models = visibleModels();
+  const prev = $("modelSel").value;
+  $("modelSel").innerHTML = models.map(m =>
+    `<option>${esc(m)}</option>`).join("");
+  if (models.includes(prev)) $("modelSel").value = prev;
+}
+
 async function loadResults() {
   results = await api("/api/results");
   card = await api("/api/scorecard");
-  $("scoreTbl").innerHTML =
-    "<tr><th>Model</th>" + card.cells.map(c =>
-      `<th>${esc(short(c.split("/")[0]))}/${esc(c.split("/")[1])}</th>`).join("") +
-    "</tr>" + card.models.map(m =>
-      `<tr class="clickable" onclick="selectModel('${esc(m)}')">
-       <td><b>${esc(m)}</b></td>` + card.cells.map(c => {
-        const cell = card.matrix[m][c];
-        if (!cell) return `<td class="missing">missing</td>`;
-        const gap = cell.core != null && cell.variant != null
-          ? ` <span class="muted">gap ${(cell.core - cell.variant).toFixed(1)}</span>` : "";
-        return `<td class="${cls(cell.score)}">${cell.score}` +
-          (cell.hard_fails ? ` ⚠${cell.hard_fails}` : "") + gap + "</td>";
-      }).join("") + "</tr>").join("");
-  const prev = $("modelSel").value;
-  $("modelSel").innerHTML = card.models.map(m =>
-    `<option>${esc(m)}</option>`).join("");
-  if (card.models.includes(prev)) $("modelSel").value = prev;
+  for (const info of suiteList())
+    if (!info.versions.includes(selectedVersions[info.suite]))
+      delete selectedVersions[info.suite];
+  if (includedSuites)
+    includedSuites = new Set([...includedSuites]
+      .filter(s => suiteList().some(x => x.suite === s)));
+  renderScorecard();
   $("runsTbl").innerHTML =
     "<tr><th>Date</th><th>Model</th><th>Suite</th><th>Ver</th><th>Score</th>" +
     "<th>Core</th><th>Variant</th><th>Hard fails</th><th>Backend</th>" +
@@ -408,20 +542,27 @@ window.selectModel = m => { $("modelSel").value = m; drawModelCharts(); };
 $("modelSel").onchange = drawModelCharts;
 
 function drawModelCharts() {
-  if (!card || !card.models.length) return;
-  const model = $("modelSel").value || card.models[0];
-  const cells = card.cells;
-  const mine = cells.map(c => card.matrix[model][c]).filter(Boolean);
-  const avg = mine.length
-    ? (mine.reduce((a, c) => a + c.score, 0) / mine.length).toFixed(1) : "-";
+  if (!card || !visibleModels().length) {
+    $("modelSummary").innerHTML = "<p class=\"muted\">No models in this filter.</p>";
+    $("radar").innerHTML = $("modelBars").innerHTML = $("pareto").innerHTML = "";
+    return;
+  }
+  const models = visibleModels();
+  const model = models.includes($("modelSel").value)
+    ? $("modelSel").value : models[0];
+  $("modelSel").value = model;
+  const suites = suiteList();
+  const mine = suites.map(x => cellFor(model, x.suite)).filter(Boolean);
+  const comp = compositeFor(model);
   $("modelSummary").innerHTML =
-    `<p><span class="big">${esc(model)}</span> · mean latest score ` +
-    `<b>${avg}%</b> across ${mine.length}/${cells.length} cells · ` +
-    `${cells.length - mine.length} missing · ` +
+    `<p><span class="big">${esc(model)}</span> · composite ` +
+    `<b>${comp.score == null ? "-" : comp.score.toFixed(1) + "%"}</b> ` +
+    `over ${comp.count} included suite(s) · ${mine.length}/${suites.length} ` +
+    `selected-version cells present · ${suites.length - mine.length} missing · ` +
     `${mine.reduce((a, c) => a + (c.hard_fails || 0), 0)} hard fail(s)</p>`;
 
-  // radar: selected model bold, others faint; axes cap 12
-  const axes = cells.slice(0, 12);
+  // radar: one axis per suite at its chosen version
+  const axes = suites.slice(0, 12);
   const cx = 260, cy = 210, R = 150;
   const pt = (i, frac) => {
     const a = -Math.PI / 2 + i * 2 * Math.PI / Math.max(axes.length, 1);
@@ -432,15 +573,15 @@ function drawModelCharts() {
     svg += `<polygon class="grid" fill="none" points="` +
       axes.map((_, i) => pt(i, f).join(",")).join(" ") + `"/>`;
   });
-  axes.forEach((c, i) => {
+  axes.forEach((info, i) => {
     const [x, y] = pt(i, 1.14);
     svg += `<text x="${x}" y="${y}" text-anchor="middle">` +
-      esc(short(c.split("/")[0]) + "/" + c.split("/")[1]) + "</text>";
+      esc(short(info.suite) + "/" + chosenVersion(info.suite)) + "</text>";
   });
-  card.models.forEach((m, mi) => {
+  models.forEach((m, mi) => {
     const sel = m === model;
-    const pts = axes.map((c, i) => {
-      const cell = card.matrix[m][c];
+    const pts = axes.map((info, i) => {
+      const cell = cellFor(m, info.suite);
       return pt(i, cell ? cell.score / 100 : 0).join(",");
     }).join(" ");
     svg += `<polygon points="${pts}" fill="${COLORS[mi % 6]}" ` +
@@ -451,12 +592,12 @@ function drawModelCharts() {
   });
   $("radar").innerHTML = svg + "</svg>";
 
-  // per-suite bars for selected model, missing shown explicitly
-  svg = `<svg width="760" height="${cells.length * 28 + 20}">`;
-  cells.forEach((c, i) => {
-    const cell = card.matrix[model][c];
+  // per-suite bars at chosen versions, missing shown explicitly
+  svg = `<svg width="760" height="${suites.length * 28 + 20}">`;
+  suites.forEach((info, i) => {
+    const cell = cellFor(model, info.suite);
     svg += `<text x="0" y="${20 + i * 28}">` +
-      esc(short(c.split("/")[0]) + "/" + c.split("/")[1]) + "</text>";
+      esc(short(info.suite) + "/" + chosenVersion(info.suite)) + "</text>";
     if (cell)
       svg += `<rect x="200" y="${8 + i * 28}" width="${400 * cell.score / 100}" ` +
         `height="17" fill="${COLORS[0]}"/>` +
@@ -467,9 +608,13 @@ function drawModelCharts() {
   });
   $("modelBars").innerHTML = svg + "</svg>";
 
-  // pareto with selected model highlighted
+  // Pareto: chosen suite versions + included suites only
   const latest = {};
-  for (const r of results) latest[r.model + "|" + r.suite + "/" + r.version] = r;
+  for (const r of results)
+    if (models.includes(r.model) &&
+        r.version === chosenVersion(r.suite) &&
+        (!includedSuites || includedSuites.has(r.suite)))
+      latest[r.model + "|" + r.suite + "/" + r.version] = r;
   const pts = Object.values(latest).filter(r => r.elapsed_s);
   const maxT = Math.max(...pts.map(r => r.elapsed_s), 1);
   svg = `<svg width="760" height="380" viewBox="0 0 760 380">` +

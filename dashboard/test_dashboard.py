@@ -422,5 +422,121 @@ class TestCancelConfirmation(unittest.TestCase):
                         cancel_block.index('control("cancel")'))
 
 
+class TestModelRegistryScorecard(unittest.TestCase):
+    def results(self):
+        def r(model, suite, version, score):
+            return {"model": model, "suite": suite, "version": version,
+                    "score": score, "core_score": None,
+                    "variant_score": None, "hard_fails": 0,
+                    "elapsed_s": 10, "date": "2026-12-09"}
+        return [
+            r("model-a", "aiva_demo_eval", "v1", 80),
+            r("model-a", "aiva_demo_eval", "v2", 90),
+            r("model-a", "aiva_demo_eval", "v10", 100),
+            r("model-a", "aiva_other_eval", "v1", 70),
+            r("model-b", "aiva_demo_eval", "v10", 60),
+        ]
+
+    def test_registry_round_trip_and_unregistered(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "models.json"
+            self.assertEqual(server.load_model_registry(path), {})
+            entry = server.set_model_owned(
+                "model-a", True, path, "/models/a.gguf", "on disk")
+            self.assertTrue(entry["owned"])
+            registry = server.load_model_registry(path)
+            self.assertEqual(registry["model-a"]["path"], "/models/a.gguf")
+            card = server.scorecard(self.results(), registry)
+            self.assertTrue(card["registry"]["model-a"]["registered"])
+            self.assertTrue(card["registry"]["model-a"]["owned"])
+            self.assertFalse(card["registry"]["model-b"]["registered"])
+            self.assertIsNone(card["registry"]["model-b"]["owned"])
+            server.set_model_owned("model-a", False, path)
+            self.assertFalse(
+                server.load_model_registry(path)["model-a"]["owned"])
+            with self.assertRaises(ValueError):
+                server.set_model_owned("bad;id", True, path)
+            with self.assertRaises(ValueError):
+                server.set_model_owned("model-a", "yes", path)
+
+    def test_one_suite_entry_and_latest_version_default(self):
+        card = server.scorecard(self.results())
+        demo = next(x for x in card["suites"]
+                    if x["suite"] == "aiva_demo_eval")
+        self.assertEqual(demo["versions"], ["v1", "v2", "v10"])
+        self.assertEqual(demo["default_version"], "v10")
+        self.assertEqual(
+            len([x for x in card["suites"]
+                 if x["suite"] == "aiva_demo_eval"]), 1)
+
+    def test_composite_selected_versions_include_and_missing(self):
+        comp = server.composite_scores(self.results())
+        # model-a: demo v10 100 + other v1 70 -> 85 over 2
+        self.assertEqual(comp["model-a"], {
+            "score": 85.0, "count": 2,
+            "suites": ["aiva_demo_eval", "aiva_other_eval"]})
+        # model-b missing other: excluded, count says so
+        self.assertEqual(comp["model-b"]["score"], 60.0)
+        self.assertEqual(comp["model-b"]["count"], 1)
+        comp = server.composite_scores(
+            self.results(), versions={"aiva_demo_eval": "v1"},
+            included=["aiva_demo_eval"])
+        self.assertEqual(comp["model-a"]["score"], 80.0)
+        self.assertEqual(comp["model-a"]["count"], 1)
+        self.assertIsNone(comp["model-b"]["score"])
+        self.assertEqual(comp["model-b"]["count"], 0)
+
+    def test_models_api_persists_and_scorecard_reads_it(self):
+        from http.server import ThreadingHTTPServer
+        with tempfile.TemporaryDirectory() as tmp:
+            registry_path = Path(tmp) / "models.json"
+            app = server.App(registry_path=registry_path)
+            app.queue = server.Queue(
+                state_path=Path(tmp) / "state.json")
+            srv = ThreadingHTTPServer(("127.0.0.1", 0),
+                                      server.make_handler(app))
+            port = srv.server_address[1]
+            threading.Thread(target=srv.serve_forever,
+                             daemon=True).start()
+            try:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/models",
+                    data=json.dumps({"model": "model-a", "owned": True,
+                                     "notes": "weights kept"}).encode(),
+                    headers={"Content-Type": "application/json"},
+                    method="POST")
+                out = json.loads(urllib.request.urlopen(req).read())
+                self.assertTrue(out["model"]["owned"])
+                self.assertTrue(registry_path.is_file())
+                got = json.loads(urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/api/models").read())
+                self.assertEqual(
+                    got["models"]["model-a"]["notes"], "weights kept")
+                bad = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/models",
+                    data=json.dumps({"model": "x;rm", "owned": True}).encode(),
+                    headers={"Content-Type": "application/json"},
+                    method="POST")
+                with self.assertRaises(urllib.error.HTTPError) as cm:
+                    urllib.request.urlopen(bad)
+                self.assertEqual(cm.exception.code, 400)
+            finally:
+                srv.shutdown()
+
+    def test_scorecard_ui_controls_present(self):
+        root = Path(__file__).resolve().parent
+        html = (root / "static/index.html").read_text()
+        js = (root / "static/app.js").read_text()
+        for text in ('data-model-filter="owned"',
+                     'data-model-filter="archived"',
+                     'id="latestAllBtn"',
+                     "does\n  not normalize difficulty"):
+            self.assertIn(text, html)
+        for text in ("Mark owned", "Mark archived", "sortComposite",
+                     "toggleIncludedSuite", "setSuiteVersion",
+                     "unregistered"):
+            self.assertIn(text, js)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

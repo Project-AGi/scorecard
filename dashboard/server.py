@@ -16,6 +16,7 @@ from urllib.parse import urlparse, parse_qs
 ROOT = Path(__file__).resolve().parent.parent
 DASH = Path(__file__).resolve().parent
 STATE_PATH = DASH / "state.json"
+MODELS_PATH = DASH / "models.json"
 LOG_DIR = DASH / "logs"
 MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 BACKENDS = {"llamacpp", "rustingstrata"}
@@ -1037,14 +1038,132 @@ def summarize_resources(samples):
         "last": samples[-1],
     }
 
-# ---------- scorecard ----------
-def scorecard(results):
-    """Latest run per (model, suite, version); matrix + missing cells."""
+# ---------- model registry + scorecard ----------
+def _registry_entry(raw):
+    if not isinstance(raw, dict):
+        return None
+    model = raw.get("id") or raw.get("model")
+    if not isinstance(model, str) or not MODEL_RE.fullmatch(model):
+        return None
+    owned = raw.get("owned")
+    if not isinstance(owned, bool):
+        return None
+    return {"id": model, "owned": owned,
+            "path": str(raw.get("path") or "")[:512],
+            "notes": str(raw.get("notes") or "")[:512]}
+
+
+def load_model_registry(path=MODELS_PATH):
+    """Local owned-weights registry -> {model_id: entry}.
+
+    Accepts {"models": [entry, ...]} (the documented/template shape)
+    or a {model_id: entry} mapping. Missing/corrupt file = empty;
+    discovered models then surface as unregistered, never guessed.
+    """
+    try:
+        data = json.loads(Path(path).read_text(errors="ignore"))
+    except Exception:
+        return {}
+    rows = data.get("models") if isinstance(data, dict) else data
+    if isinstance(rows, dict):
+        rows = [{"id": k, **(v if isinstance(v, dict) else {})}
+                for k, v in rows.items()]
+    out = {}
+    if isinstance(rows, list):
+        for raw in rows:
+            entry = _registry_entry(raw)
+            if entry:
+                out[entry["id"]] = entry
+    return out
+
+
+def save_model_registry(registry, path=MODELS_PATH):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"models": [registry[k] for k in sorted(registry)]}
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=2) + "\n")
+    tmp.replace(path)
+    return registry
+
+
+def set_model_owned(model, owned, path=MODELS_PATH, path_value=None,
+                    notes=None):
+    """Persist one owned/archived decision; returns the entry."""
+    if not isinstance(model, str) or not MODEL_RE.fullmatch(model):
+        raise ValueError("invalid model id")
+    if not isinstance(owned, bool):
+        raise ValueError("owned must be true or false")
+    registry = load_model_registry(path)
+    entry = registry.get(model, {"id": model, "owned": owned,
+                                  "path": "", "notes": ""})
+    entry["owned"] = owned
+    if path_value is not None:
+        entry["path"] = str(path_value)[:512]
+    if notes is not None:
+        entry["notes"] = str(notes)[:512]
+    registry[model] = entry
+    save_model_registry(registry, path)
+    return entry
+
+
+def _version_key(version):
+    """Sort v2 < v10; sub-runners (v2/hero) after their base version."""
+    parts = str(version).split("/")
+    m = re.fullmatch(r"v(\d+)", parts[0])
+    return (int(m.group(1)) if m else -1, len(parts), str(version))
+
+
+def composite_scores(results, versions=None, included=None):
+    """Mean per-suite fraction over selected suites, per model.
+
+    versions: {suite: version}; missing entries use the latest
+    recorded version. included: iterable of suites (default all).
+    Missing suite scores are excluded from the mean; the count used
+    is reported beside it. Scores are percentages within each suite;
+    this does not normalize difficulty across suites.
+    """
+    latest = {}
+    suite_versions = {}
+    for r in results:
+        latest[(r["model"], r["suite"], r["version"])] = r
+        suite_versions.setdefault(r["suite"], set()).add(r["version"])
+    selected = {}
+    for suite, vers in suite_versions.items():
+        wanted = (versions or {}).get(suite)
+        selected[suite] = wanted if wanted in vers else max(
+            vers, key=_version_key)
+    include = set(included) if included is not None else set(selected)
+    out = {}
+    for model in sorted({k[0] for k in latest}):
+        scores = []
+        for suite in sorted(include):
+            r = latest.get((model, suite, selected.get(suite)))
+            if r:
+                scores.append(r["score"] / 100.0)
+        out[model] = {
+            "score": round(100.0 * sum(scores) / len(scores), 1)
+                     if scores else None,
+            "count": len(scores),
+            "suites": sorted(include),
+        }
+    return out
+
+
+def scorecard(results, registry=None):
+    """Latest run per (model, suite, version); matrix + missing cells.
+
+    Also returns one entry per suite with its recorded versions and
+    default (latest recorded) version, plus registry state for every
+    discovered or registered model. Legacy cells/matrix shape kept.
+    """
+    registry = registry or {}
     latest = {}
     for r in results:
         latest[(r["model"], r["suite"], r["version"])] = r
-    models = sorted({k[0] for k in latest})
-    cells = sorted({(k[1], k[2]) for k in latest})
+    models = sorted({k[0] for k in latest} | set(registry))
+    cells = sorted({(k[1], k[2]) for k in latest},
+                   key=lambda c: (c[0], _version_key(c[1])))
     matrix = {}
     for m in models:
         matrix[m] = {}
@@ -1056,15 +1175,33 @@ def scorecard(results):
                  "hard_fails": r["hard_fails"],
                  "elapsed_s": r["elapsed_s"], "date": r["date"]}
                 if r else None)
+    suites = []
+    for suite in sorted({c[0] for c in cells}):
+        vers = sorted({c[1] for c in cells if c[0] == suite},
+                      key=_version_key)
+        suites.append({"suite": suite, "versions": vers,
+                       "default_version": vers[-1]})
+    reg = {}
+    for m in models:
+        entry = registry.get(m)
+        reg[m] = ({"registered": True, "owned": entry["owned"],
+                   "path": entry.get("path", ""),
+                   "notes": entry.get("notes", "")}
+                  if entry else
+                  {"registered": False, "owned": None,
+                   "path": "", "notes": ""})
     return {"models": models,
             "cells": [f"{s}/{v}" for s, v in cells],
+            "suites": suites, "registry": reg,
+            "composite": composite_scores(results),
             "matrix": matrix}
 
 
 # ---------- HTTP ----------
 class App:
-    def __init__(self, token=None):
+    def __init__(self, token=None, registry_path=MODELS_PATH):
         self.token = token or os.environ.get("DASHBOARD_TOKEN") or None
+        self.registry_path = Path(registry_path)
         self.monitor = SystemMonitor()
         self.queue = Queue(
             sampler=lambda: resource_sample(self.monitor))
@@ -1131,7 +1268,24 @@ def make_handler(app):
             if u.path == "/api/results":
                 return self._send(200, scan_results())
             if u.path == "/api/scorecard":
-                return self._send(200, scorecard(scan_results()))
+                results = scan_results()
+                card = scorecard(results,
+                                 load_model_registry(app.registry_path))
+                versions = {}
+                for pair in (q.get("versions") or [""])[0].split(","):
+                    if ":" in pair:
+                        suite, version = pair.split(":", 1)
+                        versions[suite] = version
+                included = [x for x in
+                            (q.get("include") or [""])[0].split(",") if x]
+                if versions or included:
+                    card["composite"] = composite_scores(
+                        results, versions or None,
+                        included or None)
+                return self._send(200, card)
+            if u.path == "/api/models":
+                return self._send(200, {
+                    "models": load_model_registry(app.registry_path)})
             if u.path == "/api/status":
                 st = app.queue.status()
                 return self._send(200, enrich_status(
@@ -1201,6 +1355,12 @@ def make_handler(app):
                           if m.group(2) == "move"
                           else app.queue.remove(m.group(1)))
                     return self._send(200 if ok else 404, {"ok": ok})
+                if u.path == "/api/models":
+                    entry = set_model_owned(
+                        body.get("model"), body.get("owned"),
+                        app.registry_path, body.get("path"),
+                        body.get("notes"))
+                    return self._send(200, {"model": entry})
                 if u.path == "/api/control":
                     ok = app.queue.control(body.get("action", ""))
                     return self._send(200 if ok else 400, {"ok": ok})

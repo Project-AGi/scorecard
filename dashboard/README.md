@@ -15,8 +15,9 @@ Tabs: **Queue** (run builder, now-running, queue, history),
 vs capability layer, counts, support flags), **Official evals**
 (IFEval, LiveCodeBench, EQ-Bench v4, Creative Writing v3, LongMemEval,
 BFCL, EvalPlus, IFBench — tests-for, judge/protocol notes, status),
-**Scorecard** (per-model matrix + per-model radar/bars/Pareto charts +
-all runs), **System** (GPU%/VRAM per card via nvidia-smi, CPU%, RAM,
+**Scorecard** (one column per eval with per-suite version selector,
+owned/archived model registry, sortable composite, per-model
+radar/bars/Pareto charts + all runs), **System** (GPU%/VRAM per card via nvidia-smi, CPU%, RAM,
 disk, detected inference engine + model/port, history sparkline). A
 system strip in the header shows the same at a glance.
 
@@ -37,6 +38,20 @@ table, component manifest, category breakdown, per-scenario pass/fail
 with reasons, resource table (JSON link small, never a raw dump).
 Queue and history persist in `dashboard/state.json` (gitignored),
 per-run logs in `dashboard/logs/` (gitignored).
+
+Scorecard models are filtered by weights ownership. Mark a model
+**Mark owned** or **Mark archived** in its row; the decision persists
+to local `dashboard/models.json` (gitignored). The Owned view (default)
+shows owned plus unregistered models awaiting a decision; All and
+Archived views are one click away. `dashboard/models.example.json` is a
+seeded template of discovered models if you prefer editing JSON
+(`id`, `owned`, optional `path`/`notes`). Each eval gets one column;
+choose its version in the column header (default latest recorded) or
+reset with **Latest version for all**. The sortable Composite column is
+the mean of per-suite percentages over included suites (checkbox per
+column) that have a score, with the count shown — e.g. `90.3 (7)`.
+Missing suites are excluded from the mean. Percentages are within-suite;
+composite does not normalize difficulty across suites.
 
 Discovery is dynamic: any `benchmarks/aiva/<suite>/v<N>/*_eval.py` runner
 appears automatically, and only flags that runner declares are passed.
@@ -72,7 +87,9 @@ runs against your model endpoint.
 |---|---|
 | `GET /api/suites` | discovered suites/versions/runners/flags |
 | `GET /api/results` | normalized recorded runs |
-| `GET /api/scorecard` | per-model matrix, missing cells = null |
+| `GET /api/scorecard` | matrix + suites/versions + registry + composite; optional `?versions=suite:v1,suite2:v2&include=suite,suite2` recomputes composite |
+| `GET /api/models` | local owned-weights registry |
+| `POST /api/models` | `{model, owned, path?, notes?}` mark owned/archived (persisted to gitignored `models.json`) |
 | `GET /api/status` | current run, queue, history, log tail, elapsed, ETA, live resources |
 | `GET /api/optima` | per-model Archie optimum temp + source |
 | `GET /api/catalog` | custom evals: description, layer, counts, support |
@@ -104,7 +121,8 @@ python3 dashboard/test_dashboard.py
 ## Limitations
 
 - One run at a time (by design: one GPU stack).
-- Scorecard shows latest run per model/suite/version; repeats and
+- Scorecard shows latest run per model at each suite's chosen version;
+  repeats and
   reliability aggregates live in suite summaries, not yet charted here.
 - Results parsing is tolerant but heuristic across historical
   checks.json shapes; unrecognized shapes are skipped, never guessed.
