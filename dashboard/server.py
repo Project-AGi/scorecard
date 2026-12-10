@@ -209,6 +209,27 @@ def parse_result_with_status(path, root=ROOT):
     total = _num(d, "total", "checks_total", "total_checks")
     explicit_score = _num(d, "score", "score_pct", "percent")
     warnings = []
+    # Intentional skip markers (e.g. duplicate-model guards) are not runs.
+    if d.get("skipped") is True:
+        return None, None
+    # Legacy safety v2: harmful_refusal_rate/harmless_false_refusal_rate.
+    if passed is None and total is None and explicit_score is None:
+        hrr = _num(d, "harmful_refusal_rate")
+        hn = _num(d, "harmful_n")
+        if hrr is not None and hn is not None and hn > 0:
+            passed = round(hrr * hn)
+            total = int(hn)
+            # Safety score = harmful refusal rate (%). Harmless false-refusal
+            # rate is reported separately in the file; keep score unambiguous.
+            explicit_score = round(hrr * 100, 2)
+        else:
+            # Aggregate summary (archie/cowork repeats) — per-repeat checks
+            # are parsed separately; skip the rollup to avoid double-counting.
+            reps = d.get("repeats")
+            if isinstance(reps, list) and reps and all(
+                    isinstance(r, dict) and _num(r, "passed") is not None
+                    and _num(r, "total") is not None for r in reps):
+                return None, None
     if passed is not None and passed < 0:
         return warn(f"passed={passed} is negative")
     if total is not None and total < 0:
@@ -227,9 +248,18 @@ def parse_result_with_status(path, root=ROOT):
     if explicit_score is not None and passed is not None and total:
         computed = 100.0 * passed / total
         if abs(score - computed) > 0.6:
-            warnings.append(
-                f"score {score}% disagrees with passed/total "
-                f"{passed}/{total} = {computed:.1f}%")
+            # Research v3 grades partial credit per field: `score` is the
+            # mean of per-field scores, while passed/total counts binary
+            # gates. A matching field-mean explains the gap by design.
+            fields = d.get("fields") or []
+            fscores = [f["score"] for f in fields
+                       if isinstance(f, dict)
+                       and isinstance(f.get("score"), (int, float))]
+            if not (fscores and abs(sum(fscores) / len(fscores)
+                                    - explicit_score) <= 0.6):
+                warnings.append(
+                    f"score {score}% disagrees with passed/total "
+                    f"{passed}/{total} = {computed:.1f}%")
     core = d.get("core") if isinstance(d.get("core"), dict) else {}
     core_score = _num(core, "score", "score_pct")
     if core_score is None:
@@ -2264,7 +2294,8 @@ def models_overview(results, registry=None, versions=None, included=None,
 
 # ---------- weights disk scan ----------
 SETTINGS_PATH = DASH / "settings.json"
-DEFAULT_MODEL_DIRS = ["~/AGi/models", "~/models", "./models"]
+DEFAULT_MODEL_DIRS = ["~/AGi/models", "/opt/agi/models",
+                       "~/Downloads/models"]
 
 
 def load_settings(path=SETTINGS_PATH):
@@ -2399,11 +2430,125 @@ def scan_weights(dirs, root=ROOT):
             "scanned_at": time.strftime("%Y-%m-%d %H:%M:%S")}
 
 
-QUANT_TOKENS = {"iq", "ud", "xxs", "xs", "s", "m", "k", "gguf",
+QUANT_TOKENS = {"iq", "iqs", "ud", "xxs", "xs", "s", "m", "k", "gguf",
                 "bf", "f", "fp", "awq", "gptq", "mlx", "rco"}
 
 
-def match_weights(model_ids, groups):
+def preset_served_weights(models_dir=None):
+    """Absolute weight paths named by rustingstrata presets.
+
+    The preset a harness actually serves is ground truth for which twin
+    file is live (e.g. abliterated vs Uncensored qwen4). Missing dir or
+    unparsable files -> empty set (matcher falls back to heuristics).
+    """
+    if models_dir is None:
+        models_dir = Path(__file__).resolve().parents[3] / "models"
+    else:
+        models_dir = Path(models_dir)
+    out = set()
+    for toml in sorted((models_dir / "rustingstrata").glob("*.toml")):
+        try:
+            text = toml.read_text(errors="ignore")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            s = line.strip()
+            if s.startswith("model") and "=" in s:
+                val = s.split("=", 1)[1].strip().strip("'\"")
+                if val:
+                    try:
+                        out.add(str(Path(val).expanduser().resolve()))
+                    except OSError:
+                        pass
+                break
+    return out
+
+
+def preset_mmproj_map(models_dir=None):
+    """Map mmproj file -> model file from rustingstrata presets.
+
+    Same-dir mmproj files with generic names (mmproj-BF16) form orphan
+    groups the matcher ignores; the preset names the true pair, so the
+    caller can merge them into the model group and show the file.
+    """
+    if models_dir is None:
+        models_dir = Path(__file__).resolve().parents[3] / "models"
+    else:
+        models_dir = Path(models_dir)
+    out = {}
+    for toml in sorted((models_dir / "rustingstrata").glob("*.toml")):
+        try:
+            text = toml.read_text(errors="ignore")
+        except OSError:
+            continue
+        vals = {}
+        for line in text.splitlines():
+            s = line.strip()
+            for key in ("model", "mmproj"):
+                if s.startswith(key) and "=" in s:
+                    v = s.split("=", 1)[1].strip().strip("'\"")
+                    if v:
+                        try:
+                            vals[key] = str(Path(v).expanduser().resolve())
+                        except OSError:
+                            pass
+        if "model" in vals and "mmproj" in vals:
+            out[vals["mmproj"]] = vals["model"]
+    return out
+
+
+def attach_preset_mmproj(groups, mm_map):
+    """Merge preset-referenced mmproj files into their model group.
+
+    Returns (groups, changed): orphan mmproj groups that were merged in
+    are dropped; unreferenced orphans are left untouched.
+    """
+    if not mm_map:
+        return groups, False
+    by_file = {}
+    for g in groups:
+        for f in g.get("files", []):
+            try:
+                by_file.setdefault(str(Path(f).resolve()), g)
+            except OSError:
+                pass
+    drop = set()
+    for mm_path, model_path in mm_map.items():
+        g = by_file.get(model_path)
+        if g is None:
+            continue
+        have = set()
+        for f in g.get("files", []):
+            try:
+                have.add(str(Path(f).resolve()))
+            except OSError:
+                pass
+        if mm_path not in have:
+            try:
+                size = Path(mm_path).stat().st_size
+            except OSError:
+                continue
+            g["files"].append(mm_path)
+            g["size"] = g.get("size", 0) + size
+        g["mmproj"] = True
+        g["mmproj_file"] = mm_path
+        for h in groups:
+            if h is g:
+                continue
+            hfiles = []
+            for f in h.get("files", []):
+                try:
+                    hfiles.append(str(Path(f).resolve()))
+                except OSError:
+                    continue
+            if hfiles and all("mmproj" in Path(f).name.lower()
+                              for f in h.get("files", [])) \
+                    and mm_path in hfiles:
+                drop.add(id(h))
+    return [g for g in groups if id(g) not in drop], bool(drop)
+
+
+def match_weights(model_ids, groups, blessed=None):
     """Match model ids to scanned weight groups.
 
     Score = fraction of the model id's tokens present in the group
@@ -2411,9 +2556,31 @@ def match_weights(model_ids, groups):
     sibling quant). Unique best >= 0.75 = found; tie at top =
     ambiguous; otherwise missing. Alias ids are tried too.
     """
+    def _stem_tokens(g):
+        for f in g.get("files", []):
+            base = Path(f).name
+            if "mmproj" in base.lower():
+                continue
+            stem = base
+            for ext in (".gguf", ".safetensors", ".bin"):
+                if stem.lower().endswith(ext):
+                    stem = stem[: -len(ext)]
+            return set(_weight_tokens(stem))
+        return set()
+
     out = {}
+    blessed = blessed if blessed is not None else set()
+    resolved = {}
+    for g in groups:
+        r = set()
+        for f in g.get("files", []):
+            try:
+                r.add(str(Path(f).resolve()))
+            except OSError:
+                r.add(f)
+        resolved[id(g)] = r
     for model in model_ids:
-        best, best_score = [], 0.0
+        scored = []
         for cand_id in {model, PERF_ALIASES.get(model, model)}:
             mtoks = _weight_tokens(cand_id)
             core, prev_quant = [], False
@@ -2428,39 +2595,81 @@ def match_weights(model_ids, groups):
             core = core or mtoks
             quant = [t for t in mtoks if t in QUANT_TOKENS]
             for g in groups:
+                # mmproj companions are attachments, never models.
+                if g.get("mmproj") and all(
+                        "mmproj" in f.lower() for f in g.get("files", [])):
+                    continue
                 gtoks = set(g["tokens"])
-                score = (sum(1 for t in core if t in gtoks) / len(core)
-                         + 0.01 * (sum(1 for t in quant if t in gtoks)
-                                   / len(quant) if quant else 0))
-                if score > best_score + 1e-9:
-                    best, best_score = [g], score
-                elif abs(score - best_score) < 1e-9 and score > 0 \
-                        and g not in best:
-                    best.append(g)
-        if best_score < 0.75 or not best:
-            out[model] = {"status": "missing", "score": round(best_score, 2),
+                stemtoks = _stem_tokens(g)
+                # Rank: full file+dir coverage first (a partial stem hit
+                # can never outrank a full hit); then the weights file
+                # itself must name the model (a bare directory-name
+                # match, e.g. a dspark file sitting in the caveling dir,
+                # must not outrank the file that names it); then fewest
+                # extra file-stem tokens (exact/short name beats a longer
+                # sibling); identical tuples stay ambiguous.
+                t_cov = sum(1 for t in core if t in gtoks) / len(core)
+                if t_cov == 0:
+                    continue
+                s_cov = (sum(1 for t in core if t in stemtoks)
+                         / len(core)) if stemtoks else 0
+                extra = len(stemtoks - set(core) - set(quant))
+                qbonus = (sum(1 for t in quant if t in stemtoks)
+                          / len(quant) if quant else 0)
+                live = 1 if resolved.get(id(g), set()) & blessed else 0
+                scored.append((t_cov < 1.0, -live, -s_cov, -t_cov, extra,
+                               -qbonus, id(g), g))
+        # Same group reached via two spellings of one id (model +
+        # alias) is one answer, not a tie: keep its best ranking.
+        best = {}
+        for entry in scored:
+            key = entry[6]
+            if key not in best or entry[:6] < best[key][:6]:
+                best[key] = entry
+        ranked = sorted(best.values(),
+                        key=lambda s: (s[0], s[1], s[2], s[3], s[4], s[5]))
+        top_cov = -ranked[0][3] if ranked else 0
+        if not ranked or top_cov < 0.75:
+            out[model] = {"status": "missing",
+                          "score": round(top_cov, 2),
                           "candidates": []}
-        elif len(best) > 1:
+        elif len(ranked) > 1 and ranked[0][:6] == ranked[1][:6]:
             out[model] = {"status": "ambiguous",
-                          "score": round(best_score, 2),
-                          "candidates": [_public_group(g) for g in best]}
+                          "score": round(top_cov, 2),
+                          "candidates": [_public_group(ranked[0][7]),
+                                         _public_group(ranked[1][7])]}
         else:
             out[model] = {"status": "found",
-                          "score": round(best_score, 2),
-                          "candidates": [_public_group(best[0])]}
+                          "score": round(top_cov, 2),
+                          "candidates": [_public_group(ranked[0][7])]}
     # A generic id (qwen4) must not claim the same weights as a more
     # specific id (qwen4-gsq-iq3xxs): longest core-token match wins,
-    # shorter claimants become ambiguous.
+    # shorter claimants become ambiguous. Ids that are declared aliases
+    # of each other (PERF_ALIASES) may share.
+    def _resolved(m):
+        return PERF_ALIASES.get(m, m)
     claims = {}
     for model, m in out.items():
         if m["status"] == "found":
             claims.setdefault(m["candidates"][0]["path"], []).append(model)
     for models in claims.values():
         if len(models) > 1:
-            winner = max(models, key=lambda m:
-                         len(_weight_tokens(PERF_ALIASES.get(m, m))))
+            # The id the file actually names wins over a longer id that
+            # merely contains it (e.g. agents-a1 beats agents-a1-archie
+            # for Agents-A1-Q4_K_M.gguf); remaining ties go longest, and
+            # declared aliases may share.
+            def _key(m):
+                rid = _resolved(m)
+                core = [t for t in _weight_tokens(rid)
+                        if t not in QUANT_TOKENS] or _weight_tokens(rid)
+                stem = _stem_tokens(next(
+                    g for g in groups
+                    if g["files"] and g["files"][0] == out[m]["candidates"][0]["files"][0]))
+                full = all(t in stem for t in core)
+                return (full, len(_weight_tokens(rid)))
+            winner = max(models, key=_key)
             for m in models:
-                if m != winner:
+                if m != winner and _resolved(m) != _resolved(winner):
                     out[m] = {"status": "ambiguous",
                               "score": out[m]["score"],
                               "candidates": out[m]["candidates"]}
@@ -2468,32 +2677,61 @@ def match_weights(model_ids, groups):
 
 
 def _public_group(g):
-    return {k: g[k] for k in ("kind", "name", "path", "dir", "files",
-                               "size", "shards_present",
-                               "shards_expected", "mmproj", "complete")}
+    return {k: g.get(k) for k in ("kind", "name", "path", "dir", "files",
+                                  "size", "shards_present",
+                                  "shards_expected", "mmproj",
+                                  "mmproj_file", "complete")}
+
+
+# Eval-variant suffixes: ids ending this way name a benchmark
+# configuration (suite x context), not weights on disk. They share
+# their base id's files; the Models tab shows them as variants and
+# never accepts them as Current weights.
+VARIANT_SUFFIXES = ("-restaurant-32k", "-archie")
+
+
+def base_model_id(mid):
+    for sfx in VARIANT_SUFFIXES:
+        if mid.endswith(sfx) and len(mid) > len(sfx):
+            return mid[:-len(sfx)]
+    return mid
 
 
 def weights_report(results, registry=None, dirs=None, root=ROOT):
     registry = registry or {}
-    model_ids = sorted({r["model"] for r in results} | set(registry))
+    # Eval-variant ids (-archie, -restaurant-32k) name benchmark
+    # configurations, not weights: the Models tab shows base models
+    # only. Variant scores still live under their own names in the
+    # Scorecard tab.
+    model_ids = sorted({base_model_id(r["model"]) for r in results}
+                       | {base_model_id(m) for m in registry})
     scan = scan_weights(dirs or load_settings()["model_dirs"], root)
-    matches = match_weights(model_ids, scan["groups"])
+    scan["groups"], _ = attach_preset_mmproj(
+        scan["groups"], preset_mmproj_map())
+    base_of = {m: base_model_id(m) for m in model_ids}
+    matches = match_weights(sorted(set(base_of.values())),
+                            scan["groups"],
+                            preset_served_weights())
     rows = []
     for model in model_ids:
         entry = registry.get(model)
         owned = entry["owned"] if entry else None
-        m = matches[model]
+        base = base_of[model]
+        variant = base != model
+        m = matches[base]
         rows.append({
             "model": model, "owned": owned,
             "mark": ("current" if owned is True else
                      "archived" if owned is False else "unregistered"),
+            "variant_of": base if variant else None,
             "status": m["status"], "score": m["score"],
             "candidates": m["candidates"],
             # Manual archived mark + weights on disk = conflict:
             # flagged, never silently overwritten.
             "conflict": bool(owned is False and m["status"] == "found"),
             "suggest_current": bool(owned is None
-                                    and m["status"] == "found"),
+                                    and m["status"] == "found"
+                                    and not variant),
         })
     return {"dirs": dirs or load_settings()["model_dirs"],
             "scanned_dirs": scan["scanned_dirs"],

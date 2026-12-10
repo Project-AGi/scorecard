@@ -742,6 +742,29 @@ class TestWeightsScan(unittest.TestCase):
             # symlink loop not followed: no duplicated groups
             self.assertEqual(len(scan["groups"]), 5)
 
+    def test_preset_mmproj_attach(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "w"
+            (d / "m").mkdir(parents=True)
+            (d / "m" / "Model-Q4.gguf").write_bytes(b"x" * 10)
+            (d / "m" / "mmproj-BF16.gguf").write_bytes(b"y" * 10)
+            scan = server.scan_weights([str(d)])
+            orphans = [g for g in scan["groups"]
+                       if g.get("mmproj") and all(
+                           "mmproj" in f.lower() for f in g["files"])]
+            self.assertEqual(len(orphans), 1)  # generic name: no attach
+            mm = {str(d / "m" / "mmproj-BF16.gguf"):
+                  str(d / "m" / "Model-Q4.gguf")}
+            groups, changed = server.attach_preset_mmproj(
+                scan["groups"], mm)
+            self.assertTrue(changed)
+            model = next(g for g in groups if "Model-Q" in g["name"])
+            self.assertTrue(model["mmproj"])
+            self.assertEqual(model["mmproj_file"],
+                             str(d / "m" / "mmproj-BF16.gguf"))
+            # orphan merged away, model group kept
+            self.assertEqual(len(groups), len(scan["groups"]) - 1)
+
     def test_matching_found_ambiguous_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             scan = server.scan_weights([str(self.fixture(tmp))])

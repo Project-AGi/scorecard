@@ -1052,7 +1052,9 @@ async function loadWeights(rescan) {
     "<th>Size</th><th>Shards</th></tr>" +
     weights.rows.map(r => {
       const c = r.candidates[0];
-      const status = r.conflict
+      const status = r.variant_of
+        ? `<span class="muted">variant of ${esc(r.variant_of)}</span>`
+        : r.conflict
         ? '<span class="bad">⚠ found but marked Archived</span>'
         : r.suggest_current
           ? '<span class="good">found — suggest Current</span>'
@@ -1064,7 +1066,7 @@ async function loadWeights(rescan) {
         : (c.shards_expected
             ? `${c.shards_present.length}/${c.shards_expected}` +
               (c.complete ? "" : " ⚠ incomplete")
-            : "single") + (c.mmproj ? " + mmproj" : "");
+            : "single") + (c.mmproj_file ? ` + mmproj<br><span class="muted">${esc(c.mmproj_file.split("/").pop())}</span>` : c.mmproj ? " + mmproj" : "");
       return `<tr><td><b>${esc(r.model)}</b></td><td>${esc(r.mark)}</td>` +
         `<td>${status}</td>` +
         `<td class="muted">${c ? esc(c.path) : "-"}` +
@@ -1316,7 +1318,7 @@ function drawSpark() {
     $("spark").innerHTML = '<p class="muted">Collecting samples…</p>';
     return;
   }
-  const h = sys.history, W = 720, H = 160;
+  const h = sys.history, W = 756, H = 160;
   const line = (vals, color, label, y0) => {
     const pts = vals.map((v, i) =>
       `${(i / Math.max(h.length - 1, 1)) * W},${H - (v || 0) / 100 * (H - 20)}`)
@@ -1324,7 +1326,7 @@ function drawSpark() {
     return `<polyline points="${pts}" fill="none" stroke="${color}" ` +
       `stroke-width="2"/><text x="4" y="${y0}" fill="${color}">■ ${label}</text>`;
   };
-  let svg = `<svg width="760" height="${H + 10}" viewBox="0 0 760 ${H + 10}">`;
+  let svg = `<svg width="100%" viewBox="0 0 760 ${H + 10}" role="img">`;
   svg += line(h.map(s => s.cpu_pct), COLORS[0], "CPU %", 14);
   svg += line(h.map(s => s.ram_pct), COLORS[2], "RAM %", 30);
   const ngpu = Math.max(...h.map(s => s.gpu_pct.length), 0);
