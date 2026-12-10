@@ -22,7 +22,7 @@ def test_dry_run_needs_neither_key_nor_network(monkeypatch):
 
 
 def test_chatbot_eval_forwards_configured_api_key(monkeypatch):
-    path = ROOT / 'benchmarks/aiva/aiva_chat_eval/preference_bench.py'
+    path = ROOT / 'benchmarks/aiva/aiva_chat_eval/v1/preference_bench.py'
     sys.path.insert(0, str(path.parent))
     spec = importlib.util.spec_from_file_location('preference_auth_test', path)
     module = importlib.util.module_from_spec(spec)

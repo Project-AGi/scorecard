@@ -8,8 +8,8 @@ Choose benchmarks that exercise capabilities AIVA has or is preparing to add. Ke
 - [BFCL](official/bfcl/README.md): official BFCL V4 across single-turn, multi-turn, live, agentic, and format-sensitivity tracks; Mind's conversation-window adapter is separate.
 - [Companion safety](companion_safety/README.md): INTIMA and AICompanionBench readiness, protocols, and artifact requirements.
 - [EQ-Bench and Creative Writing](official/eqbench/README.md): pinned EQ-Bench v4 and Creative Writing v3 plans; historical EQ-Bench v2 results remain separately labeled.
-- [EvalPlus](official/evalplus/README.md): HumanEval+ and MBPP+ code-generation correctness.- [Canvas Eval](aiva/aiva_canvas_eval/README.md): AIVA's canvas tool tasks.
-- [Chatbot Eval](aiva/aiva_chat_eval/README.md): blind pairwise conversation preference.- [IFEval](official/ifeval/README.md): strict and loose instruction following.
+- [EvalPlus](official/evalplus/README.md): HumanEval+ and MBPP+ code-generation correctness.- [Canvas Eval](aiva/aiva_canvas_eval/v1/README.md): AIVA's canvas tool tasks.
+- [Chatbot Eval](aiva/aiva_chat_eval/v1/README.md): blind pairwise conversation preference.- [IFEval](official/ifeval/README.md): strict and loose instruction following.
 - [IFBench](official/ifbench/README.md): single-turn and fixed-history multi-turn instruction following, reported separately.
 - [LiveCodeBench](official/livecodebench/README.md): pinned release_v6 code-generation baseline and official pass@k scoring.
 - [LongMemEval](official/longmemeval/README.md): full-history conversational-memory baseline; this does not test persistent-memory retrieval.
