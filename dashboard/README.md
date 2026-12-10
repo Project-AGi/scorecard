@@ -16,10 +16,15 @@ vs capability layer, counts, support flags), **Official evals**
 (IFEval, LiveCodeBench, EQ-Bench v4, Creative Writing v3, LongMemEval,
 BFCL, EvalPlus, IFBench — tests-for, judge/protocol notes, status),
 **Scorecard** (one column per eval with per-suite version selector,
-owned/archived model registry, sortable composite, per-model
-radar/bars/Pareto charts + all runs), **System** (GPU%/VRAM per card via nvidia-smi, CPU%, RAM,
+Current/archived model registry, sortable composite, per-model
+radar/bars/Pareto charts + all runs), **Models** (Current-weights
+model cards with inference perf and per-category scores, capability
+polygon overlaying all listed models, Pareto comparison), **System** (GPU%/VRAM per card via nvidia-smi, CPU%, RAM,
 disk, detected inference engine + model/port, history sparkline). A
-system strip in the header shows the same at a glance.
+system strip in the header shows the same at a glance. The header
+**Refresh** button (or `R` key) rescans results, weights, system
+and queue in place without a page reload and shows the
+last-refreshed time.
 
 Pick suite / version / model / endpoint / backend / harness / env-backend /
 temperature preset (suite default / Archie optimum looked up per model from the Archie v3 optimum table or derived from recorded sweep results, with source shown, disabled when none recorded / fixed 0, 0.7, 1.0 / custom / sweep 0+0.7+1.0 expanding into three queued runs) / variants / seed, add to queue, reorder with ↑↓, Start.
@@ -40,18 +45,50 @@ Queue and history persist in `dashboard/state.json` (gitignored),
 per-run logs in `dashboard/logs/` (gitignored).
 
 Scorecard models are filtered by weights ownership. Mark a model
-**Mark owned** or **Mark archived** in its row; the decision persists
-to local `dashboard/models.json` (gitignored). The Owned view (default)
-shows owned plus unregistered models awaiting a decision; All and
-Archived views are one click away. `dashboard/models.example.json` is a
+**Mark Current** or **Mark archived** in its row (or bulk-mark every
+visible row under All/Unregistered); the decision persists
+to local `dashboard/models.json` (gitignored). The Current view
+(default) shows strictly models marked as weights still on disk —
+unregistered models are hidden there and nothing is guessed current;
+All, Unregistered and Archived views are one click away for marking.
+With zero marked Current, both Scorecard and Models show an empty
+state with a button to the All view. `dashboard/models.example.json` is a
 seeded template of discovered models if you prefer editing JSON
-(`id`, `owned`, optional `path`/`notes`). Each eval gets one column;
+(`id`, `owned` — `null` = unregistered, the seeded default —
+optional `path`/`notes`). Each eval gets one column;
 choose its version in the column header (default latest recorded) or
 reset with **Latest version for all**. The sortable Composite column is
 the mean of per-suite percentages over included suites (checkbox per
 column) that have a score, with the count shown — e.g. `90.3 (7)`.
 Missing suites are excluded from the mean. Percentages are within-suite;
 composite does not normalize difficulty across suites.
+
+The **Models** tab lists strictly Current-marked models (tick *include
+unregistered* to preview before marking; with none marked Current it
+says so and lists the unregistered instead of showing an empty tab).
+Each card shows path/notes, composite, per-suite scores at the
+Scorecard tab's chosen versions, median elapsed, missing suites,
+hard fails, and inference perf parsed from
+`benchmarks/inference_perf/RESULTS.md` (TTFT / prefill / decode per
+context, peak VRAM; known id aliases mapped, unknown models say no
+roster row). Below the cards: a capability polygon (agentic, tool
+calls, coding, research, safety, … — category = mean of its suites,
+missing = 0, legend click toggles a model) and a Pareto graph over
+listed models (score = composite or a chosen suite; x = total
+elapsed, peak VRAM, or decode @8K; frontier starred/dashed, models
+missing either value omitted, never zero).
+
+The Models tab also scans disk for weights: configurable model dirs
+(default `~/AGi/models`, `~/models`, `./models`; `DASHBOARD_MODEL_DIRS` env, or the UI field persisted to gitignored
+`dashboard/settings.json`), read-only, symlinked dirs not followed.
+`.gguf` files are grouped by shard set with mmproj companions;
+safetensors dirs count as one model. Filenames match model ids by
+normalized tokens (case/punctuation-insensitive, quant-aware) with
+found / missing / ambiguous status, path, size and shard
+completeness. Found + unregistered suggests Current; **Accept all
+found as Current** applies it, but manual Archived marks always win
+and conflicts are flagged, never overwritten. Rescan button +
+last-scan time shown.
 
 Discovery is dynamic: any `benchmarks/aiva/<suite>/v<N>/*_eval.py` runner
 appears automatically, and only flags that runner declares are passed.
@@ -88,8 +125,11 @@ runs against your model endpoint.
 | `GET /api/suites` | discovered suites/versions/runners/flags |
 | `GET /api/results` | normalized recorded runs |
 | `GET /api/scorecard` | matrix + suites/versions + registry + composite; optional `?versions=suite:v1,suite2:v2&include=suite,suite2` recomputes composite |
-| `GET /api/models` | local owned-weights registry |
-| `POST /api/models` | `{model, owned, path?, notes?}` mark owned/archived (persisted to gitignored `models.json`) |
+| `GET /api/weights` · `POST /api/weights/rescan` · `POST /api/weights/accept` | disk scan report / rescan / accept found as Current |
+| `GET/POST /api/settings` | model dirs setting |
+| `GET /api/models-overview` | Current cards + radar axes + pareto metrics; `?versions=&include=&unregistered=1` |
+| `GET /api/models` | local Current-weights registry |
+| `POST /api/models` | `{model, owned, path?, notes?}` mark Current/archived (persisted to gitignored `models.json`) |
 | `GET /api/status` | current run, queue, history, log tail, elapsed, ETA, live resources |
 | `GET /api/optima` | per-model Archie optimum temp + source |
 | `GET /api/catalog` | custom evals: description, layer, counts, support |

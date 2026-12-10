@@ -5,7 +5,8 @@ const headers = token ? {"X-Dashboard-Token": token} : {};
 let suites = [], results = [], card = null, catalog = [], official = [];
 let sys = null, runningSince = null, lastStatus = null, optima = {};
 let selectedVersions = {}, includedSuites = null;
-let modelFilter = "owned", compositeSort = null;
+let modelFilter = "current", compositeSort = null;
+let overview = null, radarHidden = new Set();
 
 const theme = localStorage.getItem("tp-theme") || "dark";
 document.documentElement.dataset.theme = theme;
@@ -13,14 +14,15 @@ $("themeBtn").onclick = () => {
   const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   document.documentElement.dataset.theme = t;
   localStorage.setItem("tp-theme", t);
-  drawModelCharts(); drawSpark();
+  drawModelCharts(); drawSpark(); renderModels();
 };
-const VIEWS = ["queue", "custom", "official", "scorecard", "system"];
+const VIEWS = ["queue", "custom", "official", "scorecard", "models", "system"];
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
   document.querySelectorAll("nav button").forEach(x => x.classList.remove("active"));
   b.classList.add("active");
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== b.dataset.view));
   if (b.dataset.view === "scorecard") drawModelCharts();
+  if (b.dataset.view === "models") { loadModels(); loadWeights(false); }
   if (b.dataset.view === "system") refreshSystem();
 });
 
@@ -399,10 +401,12 @@ function visibleModels() {
   let models = card.models.filter(m => {
     const r = registryState(m);
     if (modelFilter === "all") return true;
-    if (modelFilter === "archived") return r.registered && !r.owned;
-    // Owned is the working view: owned models plus unregistered ones
-    // awaiting a decision. Archived weights stay out of the way.
-    return !r.registered || r.owned;
+    if (modelFilter === "archived")
+      return r.registered && r.owned === false;
+    if (modelFilter === "unregistered") return r.owned == null;
+    // Current (default): strictly weights he still has. Unregistered
+    // and archived stay hidden until marked under All/Unregistered.
+    return r.registered && r.owned === true;
   });
   if (compositeSort) {
     const dir = compositeSort === "desc" ? -1 : 1;
@@ -422,22 +426,47 @@ async function setModelOwned(model, owned, ev) {
     await api("/api/models", {method: "POST",
       body: JSON.stringify({model, owned})});
     $("registryMsg").textContent =
-      `${model} marked ${owned ? "owned" : "archived"}.`;
-    await loadResults();
+      `${model} marked ${owned ? "Current" : "archived"}.`;
+    await loadResults(); loadModels();
   } catch (e) {
     $("registryMsg").textContent = "Registry update failed: " + e.message;
   }
 }
 window.setModelOwned = setModelOwned;
+window.bulkMarkVisible = async owned => {
+  const models = visibleModels();
+  if (!confirm(`Mark ${models.length} visible model(s) ` +
+               `${owned ? "Current" : "Archived"}?`)) return;
+  try {
+    for (const m of models)
+      await api("/api/models", {method: "POST",
+        body: JSON.stringify({model: m, owned})});
+    $("registryMsg").textContent =
+      `${models.length} model(s) marked ${owned ? "Current" : "archived"}.`;
+    await loadResults(); loadModels();
+  } catch (e) {
+    $("registryMsg").textContent = "Bulk mark failed: " + e.message;
+  }
+};
+window.showModelFilter = filter => {
+  modelFilter = filter;
+  document.querySelectorAll("[data-model-filter]").forEach(x =>
+    x.classList.toggle("active", x.dataset.modelFilter === filter));
+  renderScorecard(); drawModelCharts();
+};
+window.gotoMarkModels = () => {
+  document.querySelector('[data-view="scorecard"]').click();
+  showModelFilter("all");
+};
 window.setSuiteVersion = (suite, version) => {
   selectedVersions[suite] = version;
-  renderScorecard(); drawModelCharts();
+  renderScorecard(); drawModelCharts(); loadModels();
 };
 window.toggleIncludedSuite = (suite, included) => {
   if (!includedSuites)
     includedSuites = new Set(suiteList().map(x => x.suite));
   included ? includedSuites.add(suite) : includedSuites.delete(suite);
-  renderScorecard(); drawModelCharts();
+  renderScorecard(); drawModelCharts(); loadModels();
 };
 window.sortComposite = () => {
   compositeSort = compositeSort === "desc" ? "asc" : "desc";
@@ -445,10 +474,7 @@ window.sortComposite = () => {
 };
 document.querySelectorAll("[data-model-filter]").forEach(b =>
   b.onclick = () => {
-    modelFilter = b.dataset.modelFilter;
-    document.querySelectorAll("[data-model-filter]").forEach(x =>
-      x.classList.toggle("active", x === b));
-    renderScorecard(); drawModelCharts();
+    showModelFilter(b.dataset.modelFilter);
   });
 $("latestAllBtn").onclick = () => {
   selectedVersions = {};
@@ -457,6 +483,17 @@ $("latestAllBtn").onclick = () => {
 
 function renderScorecard() {
   if (!card) return;
+  $("bulkMark").classList.toggle("hidden",
+    !(modelFilter === "all" || modelFilter === "unregistered"));
+  const anyCurrent = card.models.some(m =>
+    registryState(m).owned === true);
+  $("scoreEmpty").innerHTML =
+    modelFilter === "current" && !anyCurrent
+      ? '<div class="card"><h4>No models marked Current yet</h4>' +
+        '<p class="muted">Current shows strictly weights you still ' +
+        'have, and nothing is guessed. Mark them under All.</p>' +
+        '<button class="primary" onclick="showModelFilter(\'all\')">' +
+        'Go to All view to mark</button></div>' : "";
   const suites = suiteList();
   const arrow = compositeSort === "desc" ? " ▼"
               : compositeSort === "asc" ? " ▲" : "";
@@ -479,14 +516,14 @@ function renderScorecard() {
     }).join("") + "</tr>" +
     visibleModels().map(m => {
       const reg = registryState(m);
-      const badge = !reg.registered
+      const badge = reg.owned == null
         ? `<span class="badge unregistered">unregistered</span>`
-        : reg.owned ? `<span class="badge owned">owned</span>`
+        : reg.owned ? `<span class="badge owned">current</span>`
                     : `<span class="badge archived">archived</span>`;
       const toggle = reg.registered && reg.owned
         ? `<button onclick="setModelOwned('${esc(m)}',false,event)">Archive</button>`
-        : `<button onclick="setModelOwned('${esc(m)}',true,event)">Mark owned</button>`;
-      const archive = !reg.registered
+        : `<button onclick="setModelOwned('${esc(m)}',true,event)">Mark Current</button>`;
+      const archive = reg.owned == null
         ? ` <button onclick="setModelOwned('${esc(m)}',false,event)">Mark archived</button>` : "";
       const comp = compositeFor(m);
       return `<tr class="clickable" onclick="selectModel('${esc(m)}')">` +
@@ -639,6 +676,304 @@ function drawModelCharts() {
   $("pareto").innerHTML = svg + "</svg>";
 }
 
+/* ---------- models tab ---------- */
+async function loadModels() {
+  const versions = Object.entries(selectedVersions)
+    .map(([s, v]) => `${s}:${v}`).join(",");
+  const include = includedSuites ? [...includedSuites].join(",") : "";
+  const unreg = $("modelsUnreg")?.checked ? "&unregistered=1" : "";
+  try {
+    overview = await api(`/api/models-overview?versions=${versions}` +
+                         `&include=${include}${unreg}`);
+  } catch (e) {
+    $("modelsMsg").textContent = "Models load failed: " + e.message;
+    return;
+  }
+  renderModels();
+}
+$("modelsUnreg").onchange = loadModels;
+$("paretoScore").onchange = drawModelsPareto;
+$("paretoX").onchange = drawModelsPareto;
+window.toggleRadarModel = m => {
+  radarHidden.has(m) ? radarHidden.delete(m) : radarHidden.add(m);
+  drawModelsRadar();
+};
+
+function perfHtml(p) {
+  if (!p) return '<p class="muted">No inference-perf roster row ' +
+    'recorded for this model.</p>';
+  const ctx = ["512", "2K", "8K", "129K", "256K"].filter(c => p.contexts[c]);
+  return `<p><b>Inference perf</b> <span class="muted">(${esc(p.perf_id)} · ` +
+    `${esc(p.quant)} · engine ${esc(p.engine)} · peak VRAM ` +
+    `${p.peak_vram_gb ?? "-"} GB · ${esc(p.gpus)} GPU(s)` +
+    `${p.opt_temp ? " · opt " + esc(p.opt_temp) : ""})</span></p>` +
+    '<div class="scroll"><table><tr><th>Ctx</th><th>TTFT s</th>' +
+    '<th>Prefill tok/s</th><th>Decode tok/s</th></tr>' +
+    ctx.map(c => { const v = p.contexts[c];
+      return `<tr><td>${c}</td><td>${v.ttft_s}</td>` +
+        `<td>${v.prefill_tok_s}</td><td><b>${v.decode_tok_s}</b></td></tr>`;
+    }).join("") + "</table></div>";
+}
+
+function renderModels() {
+  if (!overview) return;
+  const prompt = $("modelsPrompt");
+  if (overview.state === "none_owned" && !overview.cards.length) {
+    prompt.innerHTML = '<div class="card"><h4>No models marked Current yet</h4>' +
+      '<p class="muted">This tab shows strictly Current weights. ' +
+      'Nothing is guessed current — mark models under All in the ' +
+      'Scorecard tab (or tick "include unregistered" to preview). ' +
+      'Unregistered: ' +
+      esc(overview.unregistered.join(", ") || "none") + "</p>" +
+      '<button class="primary" onclick="gotoMarkModels()">' +
+      'Go to All view to mark</button></div>';
+  } else if (overview.state === "none_owned") {
+    prompt.innerHTML = '<p class="muted">None marked Current yet — showing ' +
+      'unregistered preview. <button onclick="gotoMarkModels()">' +
+      'Go to All view to mark</button></p>';
+  } else prompt.innerHTML = "";
+  $("modelsMsg").textContent =
+    `${overview.cards.length} model(s) listed · ` +
+    `${overview.owned.length} current · ` +
+    `${overview.unregistered.length} unregistered`;
+  $("modelCards").innerHTML = overview.cards.map(c => {
+    const comp = c.composite || {};
+    const rows = Object.entries(c.suites).map(([suite, v]) =>
+      `<tr><td>${esc(short(suite))}/${esc(v.version)}</td>` +
+      `<td class="${cls(v.score)}"><b>${v.score}</b>` +
+      `${v.hard_fails ? " ⚠" + v.hard_fails : ""}</td>` +
+      `<td>${c.elapsed_median_s[suite] != null
+              ? fmtDur(c.elapsed_median_s[suite]) : "-"}</td></tr>`).join("");
+    const cats = Object.entries(c.categories).map(([k, v]) =>
+      `<span class="badge">${esc(k)} <b class="${cls(v)}">${v}</b></span>`)
+      .join(" ");
+    return `<div class="card"><h3 style="margin:0">${esc(c.model)} ` +
+      (c.registered
+        ? '<span class="badge owned">current</span>'
+        : '<span class="badge unregistered">unregistered</span>') + "</h3>" +
+      (c.path ? `<p class="muted">${esc(c.path)}</p>` : "") +
+      (c.notes ? `<p class="muted">${esc(c.notes)}</p>` : "") +
+      `<p>Composite <span class="big ${cls(comp.score)}">` +
+      `${comp.score == null ? "-" : comp.score.toFixed(1)}</span> ` +
+      `<span class="muted">over ${comp.count ?? 0} suite(s) · ` +
+      `${c.hard_fails} hard fail(s)</span></p>` +
+      `<p>${cats || '<span class="muted">no category scores</span>'}</p>` +
+      '<div class="scroll"><table><tr><th>Suite</th><th>Score</th>' +
+      `<th>Median elapsed</th></tr>${rows}</table></div>` +
+      (c.missing.length
+        ? `<p class="muted">Missing: ${c.missing.map(s =>
+            esc(short(s))).join(", ")}</p>` : "") +
+      perfHtml(c.perf) + "</div>";
+  }).join("");
+  const sel = $("paretoScore"), prev = sel.value;
+  sel.innerHTML = '<option value="composite">composite</option>' +
+    Object.keys(overview.versions).map(s =>
+      `<option value="${esc(s)}">${esc(short(s))} score</option>`).join("");
+  if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+  drawModelsRadar();
+  drawModelsPareto();
+}
+
+function drawModelsRadar() {
+  const el = $("modelsRadar");
+  if (!overview || !overview.cards.length) {
+    el.innerHTML = '<p class="muted">No listed models.</p>'; return;
+  }
+  const axes = overview.radar_axes;
+  const cx = 300, cy = 240, R = 165;
+  const pt = (i, frac) => {
+    const a = -Math.PI / 2 + i * 2 * Math.PI / Math.max(axes.length, 1);
+    return [cx + R * frac * Math.cos(a), cy + R * frac * Math.sin(a)];
+  };
+  let svg = '<svg width="820" height="490" viewBox="0 0 820 490">';
+  [0.25, 0.5, 0.75, 1].forEach(f => {
+    svg += '<polygon class="grid" fill="none" points="' +
+      axes.map((_, i) => pt(i, f).join(",")).join(" ") + '"/>';
+  });
+  axes.forEach((cat, i) => {
+    const [x, y] = pt(i, 1.16);
+    svg += `<text x="${x}" y="${y}" text-anchor="middle">${esc(cat)}</text>`;
+  });
+  overview.cards.forEach((c, mi) => {
+    const color = COLORS[mi % 6];
+    const hidden = radarHidden.has(c.model);
+    if (!hidden) {
+      const pts = axes.map((cat, i) =>
+        pt(i, (c.categories[cat] ?? 0) / 100).join(",")).join(" ");
+      svg += `<polygon points="${pts}" fill="${color}" fill-opacity="0.14" ` +
+        `stroke="${color}" stroke-width="2.5"><title>${esc(c.model)}</title></polygon>`;
+    }
+    svg += `<text x="620" y="${44 + mi * 22}" fill="${color}" ` +
+      `style="cursor:pointer" opacity="${hidden ? 0.35 : 1}" ` +
+      `onclick="toggleRadarModel('${esc(c.model)}')">` +
+      `${hidden ? "○" : "■"} ${esc(c.model)}</text>`;
+  });
+  el.innerHTML = svg + "</svg>";
+}
+
+function paretoFrontierJs(points, higherBetterX) {
+  // Non-dominated: higher score wins; x lower wins unless decode.
+  return new Set(points.filter(p => !points.some(q => q !== p &&
+    (higherBetterX ? q.x >= p.x : q.x <= p.x) && q.y >= p.y &&
+    ((higherBetterX ? q.x > p.x : q.x < p.x) || q.y > p.y)))
+    .map(p => p.model));
+}
+
+function drawModelsPareto() {
+  const el = $("modelsPareto");
+  if (!overview || !overview.cards.length) {
+    el.innerHTML = '<p class="muted">No listed models.</p>'; return;
+  }
+  const scoreKey = $("paretoScore").value || "composite";
+  const xKey = $("paretoX").value;
+  const higherBetterX = xKey === "decode_8k";
+  const pts = overview.cards.map((c, mi) => ({
+    model: c.model, mi,
+    y: scoreKey === "composite" ? c.metrics.composite
+                                : c.suites[scoreKey]?.score,
+    x: c.metrics[xKey],
+  })).filter(p => p.x != null && p.y != null);
+  if (!pts.length) {
+    el.innerHTML = '<p class="muted">No listed model has both values ' +
+      'recorded for this axis pair.</p>'; return;
+  }
+  const frontier = paretoFrontierJs(pts, higherBetterX);
+  const maxX = Math.max(...pts.map(p => p.x)) * 1.08;
+  const minY = Math.max(0, Math.min(...pts.map(p => p.y)) - 8);
+  const X = x => 70 + 680 * x / maxX;
+  const Y = y => 350 - 300 * (y - minY) / (100 - minY);
+  const xLabel = {elapsed_total_s: "total elapsed s → (lower better)",
+                  peak_vram_gb: "peak VRAM GB → (lower better)",
+                  decode_8k: "decode tok/s @8K → (higher better)"}[xKey];
+  let svg = '<svg width="820" height="400" viewBox="0 0 820 400">' +
+    '<line class="axis" x1="70" y1="350" x2="770" y2="350"/>' +
+    '<line class="axis" x1="70" y1="40" x2="70" y2="350"/>' +
+    `<text x="520" y="378">${esc(xLabel)}</text>` +
+    `<text x="5" y="50">${esc(scoreKey === "composite"
+        ? "composite" : short(scoreKey))} %</text>`;
+  const fpts = pts.filter(p => frontier.has(p.model))
+    .sort((a, b) => a.x - b.x);
+  if (fpts.length > 1)
+    svg += '<polyline points="' +
+      fpts.map(p => `${X(p.x)},${Y(p.y)}`).join(" ") +
+      '" fill="none" stroke="var(--tp-accent)" stroke-width="2" ' +
+      'stroke-dasharray="6 4"/>';
+  pts.forEach(p => {
+    const on = frontier.has(p.model);
+    svg += `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="${on ? 8 : 5}" ` +
+      `fill="${COLORS[p.mi % 6]}" opacity="${on ? 1 : 0.45}"` +
+      (on ? ' stroke="var(--tp-text)" stroke-width="1.5"' : "") +
+      `><title>${esc(p.model)} ${p.y}% · ${p.x}</title></circle>` +
+      `<text x="${X(p.x) + 11}" y="${Y(p.y) + 4}" ` +
+      `${on ? 'font-weight="bold"' : ""}>${esc(p.model)}` +
+      `${on ? " ★" : ""}</text>`;
+  });
+  el.innerHTML = svg + "</svg>" +
+    '<p class="muted">★ = Pareto frontier (dashed). Models missing ' +
+    'either value are omitted, never plotted as zero.</p>';
+}
+
+/* ---------- weights disk scan + refresh ---------- */
+let weights = null;
+async function loadWeights(rescan) {
+  try {
+    weights = await api(rescan ? "/api/weights/rescan" : "/api/weights",
+                        rescan ? {method: "POST", body: "{}"} : undefined);
+  } catch (e) {
+    $("weightsMsg").textContent = "Weights scan failed: " + e.message;
+    return;
+  }
+  $("modelDirs").value = weights.dirs.join(", ");
+  const found = weights.rows.filter(r => r.suggest_current).length;
+  const conflicts = weights.rows.filter(r => r.conflict).length;
+  $("weightsMsg").textContent =
+    `scanned ${weights.scanned_at} · ${weights.groups_found} weight ` +
+    `group(s) in ${weights.scanned_dirs.length} dir(s)` +
+    (weights.errors.length
+      ? ` · skipped: ${weights.errors.map(e => e.dir).join(", ")}` : "") +
+    ` · ${found} found unregistered` +
+    (conflicts ? ` · ⚠ ${conflicts} conflict(s) with Archived marks` : "");
+  $("weightsTbl").innerHTML =
+    "<tr><th>Model</th><th>Mark</th><th>On disk</th><th>Path</th>" +
+    "<th>Size</th><th>Shards</th></tr>" +
+    weights.rows.map(r => {
+      const c = r.candidates[0];
+      const status = r.conflict
+        ? '<span class="bad">⚠ found but marked Archived</span>'
+        : r.suggest_current
+          ? '<span class="good">found — suggest Current</span>'
+          : r.status === "found" ? '<span class="good">found</span>'
+          : r.status === "ambiguous"
+            ? `<span class="mid">ambiguous (${r.candidates.length})</span>`
+            : '<span class="muted">missing</span>';
+      const shards = !c ? "-" : c.kind === "safetensors" ? "safetensors"
+        : (c.shards_expected
+            ? `${c.shards_present.length}/${c.shards_expected}` +
+              (c.complete ? "" : " ⚠ incomplete")
+            : "single") + (c.mmproj ? " + mmproj" : "");
+      return `<tr><td><b>${esc(r.model)}</b></td><td>${esc(r.mark)}</td>` +
+        `<td>${status}</td>` +
+        `<td class="muted">${c ? esc(c.path) : "-"}` +
+        (r.candidates.length > 1
+          ? "<br>" + r.candidates.slice(1).map(x => esc(x.path)).join("<br>")
+          : "") + "</td>" +
+        `<td>${c ? fmtBytes(c.size) : "-"}</td><td>${shards}</td></tr>`;
+    }).join("");
+}
+$("rescanBtn").onclick = () => loadWeights(true);
+$("saveDirsBtn").onclick = async () => {
+  const dirs = $("modelDirs").value.split(/[,\n]/)
+    .map(x => x.trim()).filter(Boolean);
+  try {
+    await api("/api/settings", {method: "POST",
+      body: JSON.stringify({model_dirs: dirs})});
+    await loadWeights(true);
+  } catch (e) {
+    $("weightsMsg").textContent = "Save dirs failed: " + e.message;
+  }
+};
+$("acceptFoundBtn").onclick = async () => {
+  const n = weights ? weights.rows.filter(r => r.suggest_current).length : 0;
+  if (!confirm(`Accept ${n} found unregistered model(s) as Current? ` +
+               "Manual Archived marks are kept and flagged.")) return;
+  try {
+    const out = await api("/api/weights/accept",
+                          {method: "POST", body: "{}"});
+    $("weightsMsg").textContent =
+      `Accepted as Current: ${out.accepted.join(", ") || "none"}` +
+      (out.conflicts.length
+        ? ` · conflicts kept Archived: ${out.conflicts.join(", ")}` : "");
+    await loadResults(); await loadModels(); await loadWeights(false);
+  } catch (e) {
+    $("weightsMsg").textContent = "Accept failed: " + e.message;
+  }
+};
+
+async function refreshAll() {
+  const btn = $("refreshBtn");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  const label = btn.textContent;
+  btn.textContent = "↻ Refreshing…";
+  try {
+    await Promise.allSettled([loadResults(), refreshStatus(),
+                              refreshSystem(), loadCatalog()]);
+    await loadModels();
+    await loadWeights(true);
+    $("refreshedAt").textContent =
+      "refreshed " + new Date().toLocaleTimeString();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+$("refreshBtn").onclick = refreshAll;
+document.addEventListener("keydown", e => {
+  if ((e.key === "r" || e.key === "R") && !e.metaKey && !e.ctrlKey &&
+      !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))
+    refreshAll();
+});
+
 /* ---------- system monitor ---------- */
 function bar(pct) {
   const p = pct == null ? 0 : Math.max(0, Math.min(100, pct));
@@ -724,6 +1059,7 @@ loadSuites().then(refreshStatus);
 loadOptima();
 loadCatalog();
 loadResults();
+loadWeights(false);
 refreshSystem();
 setInterval(refreshStatus, 3000);
 setInterval(refreshSystem, 2000);

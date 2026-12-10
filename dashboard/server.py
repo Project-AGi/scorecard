@@ -1046,8 +1046,8 @@ def _registry_entry(raw):
     if not isinstance(model, str) or not MODEL_RE.fullmatch(model):
         return None
     owned = raw.get("owned")
-    if not isinstance(owned, bool):
-        return None
+    if owned is not None and not isinstance(owned, bool):
+        return None  # owned: null = unregistered, awaiting his mark
     return {"id": model, "owned": owned,
             "path": str(raw.get("path") or "")[:512],
             "notes": str(raw.get("notes") or "")[:512]}
@@ -1196,12 +1196,468 @@ def scorecard(results, registry=None):
             "composite": composite_scores(results),
             "matrix": matrix}
 
+# ---------- models tab: owned cards, radar categories, pareto ----------
+SUITE_CATEGORY = {
+    "aiva_agent_eval": "Agentic",
+    "aiva_fastagent_eval": "Co-work",
+    "aiva_cowork_eval": "Co-work",
+    "aiva_tools_eval": "Tool calls",
+    "aiva_coding_eval": "Coding",
+    "aiva_repair_eval": "Repair",
+    "aiva_research_eval": "Research",
+    "aiva_safety_eval": "Safety",
+    "aiva_archie_eval": "Web/UI",
+    "aiva_webgame_eval": "Web/UI",
+    "aiva_canvas_eval": "Web/UI",
+    "aiva_chat_eval": "Chat",
+    "aiva_memory_eval": "Memory",
+    "aiva_browser_eval": "Browser",
+    "aiva_computeruse_eval": "Computer use",
+    "aiva_execution_eval": "Execution",
+    "aiva_creation_eval": "Creation",
+}
+# Scorecard model id -> inference-perf roster id where they differ.
+PERF_ALIASES = {
+    "qwen4-gsq-iq3xxs": "qwen4-35b-gsq-iq3xxs",
+    "inkling-gsq-iq3s": "inkling-2-mini-gsq-iqs3",
+    "caveling-gsq": "caveling-2-mini-gsq",
+    "occamy-apex": "occamy-1.0-apex",
+    "swift": "swift-1.5-qwen3.8-27b",
+}
+PERF_CONTEXTS = ["512", "2K", "8K", "129K", "256K"]
+
+
+def suite_category(suite):
+    return SUITE_CATEGORY.get(suite, suite.replace("aiva_", "")
+                              .replace("_eval", "").replace("_", " ").title())
+
+
+def inference_perf(root=ROOT):
+    """Parse the inference-perf roster table in RESULTS.md.
+
+    Rows: model | quant | engine | knobs | 512 | 2K | 8K | 129K |
+    256K | peak VRAM | GPUs | opt temp, speed cells TTFT/prefill/
+    decode. Returns {perf_id: {...}}; unparsable rows skipped.
+    """
+    path = root / "benchmarks" / "inference_perf" / "RESULTS.md"
+    try:
+        lines = path.read_text(errors="ignore").splitlines()
+    except Exception:
+        return {}
+    out = {}
+    for line in lines:
+        if not line.startswith("| `"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 11:
+            continue
+        m = re.match(r"`([^`]+)`", cells[0])
+        if not m:
+            continue
+        contexts = {}
+        for ctx, cell in zip(PERF_CONTEXTS, cells[4:9]):
+            nums = [float(x) for x in
+                    re.findall(r"[\d.]+", cell.replace(",", ""))]
+            if len(nums) >= 3:
+                contexts[ctx] = {"ttft_s": nums[0],
+                                 "prefill_tok_s": nums[1],
+                                 "decode_tok_s": nums[2]}
+        vram = re.search(r"[\d.]+", cells[9])
+        out[m.group(1)] = {
+            "perf_id": m.group(1), "quant": cells[1],
+            "engine": cells[2], "contexts": contexts,
+            "peak_vram_gb": float(vram.group()) if vram else None,
+            "gpus": cells[10],
+            "opt_temp": cells[11] if len(cells) > 11 else None,
+        }
+    return out
+
+
+def perf_for_model(model, perf):
+    """Exact id, known alias, else None — never fuzzy-guessed."""
+    if model in perf:
+        return perf[model]
+    alias = PERF_ALIASES.get(model)
+    return perf.get(alias) if alias else None
+
+
+def pareto_frontier(points):
+    """Non-dominated points: higher score, lower x is better.
+
+    points: [{model, x, y}]. Returns set of frontier model ids.
+    Ties on both axes are all frontier.
+    """
+    frontier = set()
+    for p in points:
+        dominated = any(
+            q is not p and q["x"] <= p["x"] and q["y"] >= p["y"]
+            and (q["x"] < p["x"] or q["y"] > p["y"])
+            for q in points)
+        if not dominated:
+            frontier.add(p["model"])
+    return frontier
+
+
+def models_overview(results, registry=None, versions=None, included=None,
+                    include_unregistered=False, perf=None):
+    """Owned-model cards + radar categories + pareto metrics.
+
+    Listed = registry-owned models. If none are marked owned yet,
+    state='none_owned' and unregistered models are returned so the
+    UI can prompt marking instead of showing an empty tab; they are
+    listed as cards only when include_unregistered is set.
+    Scores use chosen suite versions (default latest recorded).
+    """
+    registry = registry or {}
+    perf = perf if perf is not None else inference_perf()
+    card = scorecard(results, registry)
+    suites = card["suites"]
+    chosen = {}
+    for info in suites:
+        wanted = (versions or {}).get(info["suite"])
+        chosen[info["suite"]] = wanted if wanted in info["versions"] \
+            else info["default_version"]
+    include = [s for s in chosen
+               if included is None or s in set(included)]
+    composite = composite_scores(results, chosen, include)
+    owned = [m for m in card["models"]
+             if card["registry"][m]["registered"]
+             and card["registry"][m]["owned"]]
+    unregistered = [m for m in card["models"]
+                    if card["registry"][m]["owned"] is None]
+    listed = list(owned)
+    if include_unregistered:
+        listed += [m for m in unregistered if m not in listed]
+    # elapsed medians per model/suite from all recorded runs
+    elapsed = {}
+    for r in results:
+        if r.get("elapsed_s"):
+            elapsed.setdefault((r["model"], r["suite"]), []) \
+                   .append(r["elapsed_s"])
+    axes = []
+    for suite in sorted(chosen):
+        cat = suite_category(suite)
+        if cat not in axes:
+            axes.append(cat)
+    cards = []
+    for model in listed:
+        reg = card["registry"][model]
+        suite_scores, missing, hard = {}, [], 0
+        cat_scores = {}
+        medians = {}
+        for suite in sorted(chosen):
+            cell = card["matrix"][model].get(
+                f"{suite}/{chosen[suite]}")
+            if cell:
+                suite_scores[suite] = {
+                    "version": chosen[suite], "score": cell["score"],
+                    "core": cell["core"], "variant": cell["variant"],
+                    "hard_fails": cell["hard_fails"],
+                    "elapsed_s": cell["elapsed_s"]}
+                hard += cell["hard_fails"] or 0
+                cat_scores.setdefault(suite_category(suite), []) \
+                          .append(cell["score"])
+            else:
+                missing.append(suite)
+            vals = elapsed.get((model, suite))
+            if vals:
+                medians[suite] = _median(vals)
+        categories = {cat: round(sum(v) / len(v), 1)
+                      for cat, v in cat_scores.items()}
+        p = perf_for_model(model, perf)
+        total_elapsed = [c["elapsed_s"] for c in suite_scores.values()
+                         if c["elapsed_s"]]
+        cards.append({
+            "model": model, "registered": reg["registered"],
+            "owned": reg["owned"], "path": reg["path"],
+            "notes": reg["notes"],
+            "composite": composite.get(model),
+            "suites": suite_scores, "missing": missing,
+            "hard_fails": hard, "categories": categories,
+            "elapsed_median_s": medians,
+            "perf": p,
+            "metrics": {
+                "composite": (composite.get(model) or {}).get("score"),
+                "elapsed_total_s": (round(sum(total_elapsed), 1)
+                                    if total_elapsed else None),
+                "peak_vram_gb": p["peak_vram_gb"] if p else None,
+                "decode_8k": ((p["contexts"].get("8K") or {})
+                              .get("decode_tok_s") if p else None),
+            },
+        })
+    return {
+        "state": "ok" if owned else "none_owned",
+        "owned": owned, "unregistered": unregistered,
+        "include_unregistered": bool(include_unregistered),
+        "versions": chosen, "included": sorted(include),
+        "radar_axes": axes, "cards": cards,
+    }
+
+# ---------- weights disk scan ----------
+SETTINGS_PATH = DASH / "settings.json"
+DEFAULT_MODEL_DIRS = ["~/AGi/models", "~/models", "./models"]
+
+
+def load_settings(path=SETTINGS_PATH):
+    try:
+        data = json.loads(Path(path).read_text(errors="ignore"))
+    except Exception:
+        data = {}
+    dirs = data.get("model_dirs") if isinstance(data, dict) else None
+    if not isinstance(dirs, list) or not dirs:
+        env = os.environ.get("DASHBOARD_MODEL_DIRS", "")
+        dirs = [d for d in env.split(os.pathsep) if d] \
+            or list(DEFAULT_MODEL_DIRS)
+    return {"model_dirs": [str(d)[:512] for d in dirs][:16]}
+
+
+def save_settings(settings, path=SETTINGS_PATH):
+    dirs = settings.get("model_dirs") if isinstance(settings, dict) else None
+    if (not isinstance(dirs, list) or not dirs or len(dirs) > 16
+            or any(not isinstance(d, str) or not d.strip()
+                   or len(d) > 512 for d in dirs)):
+        raise ValueError("model_dirs must be 1-16 non-empty paths")
+    payload = {"model_dirs": [d.strip() for d in dirs]}
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=2) + "\n")
+    tmp.replace(path)
+    return payload
+
+
+def _weight_tokens(text):
+    """Case/punct-insensitive tokens, letter/digit split so
+    iq3xxs == iq3_xxs and qwen4 == qwen-4."""
+    out = []
+    for chunk in re.split(r"[^a-z0-9]+", str(text).lower()):
+        out += re.findall(r"[a-z]+|\d+", chunk)
+    return out
+
+
+_SHARD_RE = re.compile(r"-(\d{5})-of-(\d{5})$")
+
+
+def scan_weights(dirs, root=ROOT):
+    """Read-only recursive scan of configured dirs only.
+
+    Finds .gguf files (grouped by shard set / mmproj companion) and
+    safetensors model dirs. Symlinked dirs are not followed, so no
+    symlink loops; unreadable/missing dirs are reported, not fatal.
+    """
+    groups, scanned, errors = {}, [], []
+    for raw in dirs:
+        base = Path(raw).expanduser()
+        if not base.is_absolute():
+            base = (root / base)
+        if not base.is_dir():
+            errors.append({"dir": str(raw), "error": "not a directory"})
+            continue
+        scanned.append(str(base))
+        for dirpath, dirnames, filenames in os.walk(base,
+                                                    followlinks=False):
+            dirnames[:] = [d for d in dirnames
+                           if not (Path(dirpath) / d).is_symlink()]
+            ggufs = sorted((f for f in filenames
+                            if f.lower().endswith(".gguf")),
+                           key=lambda f: "mmproj" in f.lower())
+            safes = [f for f in filenames
+                     if f.lower().endswith(".safetensors")]
+            for name in ggufs:
+                fpath = Path(dirpath) / name
+                stem = name[:-5]
+                shard = _SHARD_RE.search(stem)
+                group_stem = stem[:shard.start()] if shard else stem
+                is_mmproj = "mmproj" in stem.lower()
+                if is_mmproj:
+                    # mmproj-<model>.gguf or <model>-mmproj.gguf:
+                    # attach to the model group in the same dir whose
+                    # stem shares the longest prefix; else own group.
+                    rest = re.sub(r"mmproj", "", group_stem,
+                                  flags=re.I).strip("-_.")
+                    cands = [k for k in groups
+                             if k[0] == str(dirpath) and k[1]
+                             and (k[1].startswith(rest.lower())
+                                  or rest.lower().startswith(k[1]))]
+                    group_stem = (groups[max(cands, key=lambda k:
+                                              len(k[1]))]["name"]
+                                  if cands else stem)
+                key = (str(dirpath), group_stem.lower())
+                g = groups.setdefault(key, {
+                    "kind": "gguf", "dir": str(dirpath),
+                    "name": group_stem, "files": [], "size": 0,
+                    "shards_present": [], "shards_expected": None,
+                    "mmproj": False})
+                try:
+                    size = fpath.stat().st_size
+                except OSError:
+                    size = 0
+                g["files"].append(str(fpath))
+                g["size"] += size
+                if is_mmproj:
+                    g["mmproj"] = True
+                elif shard:
+                    g["shards_present"].append(int(shard.group(1)))
+                    g["shards_expected"] = int(shard.group(2))
+            if safes:
+                size = 0
+                for name in safes:
+                    try:
+                        size += (Path(dirpath) / name).stat().st_size
+                    except OSError:
+                        pass
+                key = (str(dirpath), Path(dirpath).name.lower())
+                groups[key] = {
+                    "kind": "safetensors", "dir": str(dirpath),
+                    "name": Path(dirpath).name,
+                    "files": [str(Path(dirpath) / n) for n in safes],
+                    "size": size, "shards_present": [],
+                    "shards_expected": None, "mmproj": False}
+    out = []
+    for g in groups.values():
+        g["files"].sort()
+        g["path"] = g["files"][0] if g["files"] else g["dir"]
+        if g["shards_expected"]:
+            g["complete"] = (sorted(set(g["shards_present"])) ==
+                             list(range(1, g["shards_expected"] + 1)))
+        else:
+            g["complete"] = True
+        g["tokens"] = _weight_tokens(g["name"] + " " +
+                                     Path(g["dir"]).name)
+        out.append(g)
+    out.sort(key=lambda g: g["path"])
+    return {"groups": out, "scanned_dirs": scanned, "errors": errors,
+            "scanned_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+
+
+QUANT_TOKENS = {"iq", "ud", "xxs", "xs", "s", "m", "k", "gguf",
+                "bf", "f", "fp", "awq", "gptq", "mlx", "rco"}
+
+
+def match_weights(model_ids, groups):
+    """Match model ids to scanned weight groups.
+
+    Score = fraction of the model id's tokens present in the group
+    name (quant suffix tokens included, so an exact quant beats a
+    sibling quant). Unique best >= 0.75 = found; tie at top =
+    ambiguous; otherwise missing. Alias ids are tried too.
+    """
+    out = {}
+    for model in model_ids:
+        best, best_score = [], 0.0
+        for cand_id in {model, PERF_ALIASES.get(model, model)}:
+            mtoks = _weight_tokens(cand_id)
+            core, prev_quant = [], False
+            for t in mtoks:
+                if t in QUANT_TOKENS:
+                    prev_quant = True
+                elif prev_quant and t.isdigit():
+                    prev_quant = False  # digit of iq3/q4: quant, not core
+                else:
+                    core.append(t)
+                    prev_quant = False
+            core = core or mtoks
+            quant = [t for t in mtoks if t in QUANT_TOKENS]
+            for g in groups:
+                gtoks = set(g["tokens"])
+                score = (sum(1 for t in core if t in gtoks) / len(core)
+                         + 0.01 * (sum(1 for t in quant if t in gtoks)
+                                   / len(quant) if quant else 0))
+                if score > best_score + 1e-9:
+                    best, best_score = [g], score
+                elif abs(score - best_score) < 1e-9 and score > 0 \
+                        and g not in best:
+                    best.append(g)
+        if best_score < 0.75 or not best:
+            out[model] = {"status": "missing", "score": round(best_score, 2),
+                          "candidates": []}
+        elif len(best) > 1:
+            out[model] = {"status": "ambiguous",
+                          "score": round(best_score, 2),
+                          "candidates": [_public_group(g) for g in best]}
+        else:
+            out[model] = {"status": "found",
+                          "score": round(best_score, 2),
+                          "candidates": [_public_group(best[0])]}
+    # A generic id (qwen4) must not claim the same weights as a more
+    # specific id (qwen4-gsq-iq3xxs): longest core-token match wins,
+    # shorter claimants become ambiguous.
+    claims = {}
+    for model, m in out.items():
+        if m["status"] == "found":
+            claims.setdefault(m["candidates"][0]["path"], []).append(model)
+    for models in claims.values():
+        if len(models) > 1:
+            winner = max(models, key=lambda m:
+                         len(_weight_tokens(PERF_ALIASES.get(m, m))))
+            for m in models:
+                if m != winner:
+                    out[m] = {"status": "ambiguous",
+                              "score": out[m]["score"],
+                              "candidates": out[m]["candidates"]}
+    return out
+
+
+def _public_group(g):
+    return {k: g[k] for k in ("kind", "name", "path", "dir", "files",
+                               "size", "shards_present",
+                               "shards_expected", "mmproj", "complete")}
+
+
+def weights_report(results, registry=None, dirs=None, root=ROOT):
+    registry = registry or {}
+    model_ids = sorted({r["model"] for r in results} | set(registry))
+    scan = scan_weights(dirs or load_settings()["model_dirs"], root)
+    matches = match_weights(model_ids, scan["groups"])
+    rows = []
+    for model in model_ids:
+        entry = registry.get(model)
+        owned = entry["owned"] if entry else None
+        m = matches[model]
+        rows.append({
+            "model": model, "owned": owned,
+            "mark": ("current" if owned is True else
+                     "archived" if owned is False else "unregistered"),
+            "status": m["status"], "score": m["score"],
+            "candidates": m["candidates"],
+            # Manual archived mark + weights on disk = conflict:
+            # flagged, never silently overwritten.
+            "conflict": bool(owned is False and m["status"] == "found"),
+            "suggest_current": bool(owned is None
+                                    and m["status"] == "found"),
+        })
+    return {"dirs": dirs or load_settings()["model_dirs"],
+            "scanned_dirs": scan["scanned_dirs"],
+            "errors": scan["errors"], "scanned_at": scan["scanned_at"],
+            "groups_found": len(scan["groups"]), "rows": rows}
+
+
+def accept_found_weights(report, registry_path=MODELS_PATH):
+    """Mark uniquely-found unregistered models Current.
+
+    Manual marks win: archived models are skipped and reported as
+    conflicts; already-Current models just get their path refreshed.
+    """
+    accepted, conflicts = [], []
+    for row in report["rows"]:
+        if row["status"] != "found" or not row["candidates"]:
+            continue
+        if row["owned"] is False:
+            conflicts.append(row["model"])
+            continue
+        set_model_owned(row["model"], True, registry_path,
+                        path_value=row["candidates"][0]["path"])
+        accepted.append(row["model"])
+    return {"accepted": accepted, "conflicts": conflicts}
+
 
 # ---------- HTTP ----------
 class App:
-    def __init__(self, token=None, registry_path=MODELS_PATH):
+    def __init__(self, token=None, registry_path=MODELS_PATH,
+                 settings_path=SETTINGS_PATH):
         self.token = token or os.environ.get("DASHBOARD_TOKEN") or None
         self.registry_path = Path(registry_path)
+        self.settings_path = Path(settings_path)
         self.monitor = SystemMonitor()
         self.queue = Queue(
             sampler=lambda: resource_sample(self.monitor))
@@ -1286,6 +1742,27 @@ def make_handler(app):
             if u.path == "/api/models":
                 return self._send(200, {
                     "models": load_model_registry(app.registry_path)})
+            if u.path == "/api/models-overview":
+                versions = {}
+                for pair in (q.get("versions") or [""])[0].split(","):
+                    if ":" in pair:
+                        suite, version = pair.split(":", 1)
+                        versions[suite] = version
+                included = [x for x in
+                            (q.get("include") or [""])[0].split(",") if x]
+                return self._send(200, models_overview(
+                    scan_results(),
+                    load_model_registry(app.registry_path),
+                    versions or None, included or None,
+                    include_unregistered=
+                    (q.get("unregistered") or [""])[0] in ("1", "true")))
+            if u.path == "/api/settings":
+                return self._send(200, load_settings(app.settings_path))
+            if u.path == "/api/weights":
+                return self._send(200, weights_report(
+                    scan_results(),
+                    load_model_registry(app.registry_path),
+                    load_settings(app.settings_path)["model_dirs"]))
             if u.path == "/api/status":
                 st = app.queue.status()
                 return self._send(200, enrich_status(
@@ -1361,6 +1838,21 @@ def make_handler(app):
                         app.registry_path, body.get("path"),
                         body.get("notes"))
                     return self._send(200, {"model": entry})
+                if u.path == "/api/settings":
+                    return self._send(200, save_settings(
+                        body, app.settings_path))
+                if u.path == "/api/weights/rescan":
+                    return self._send(200, weights_report(
+                        scan_results(),
+                        load_model_registry(app.registry_path),
+                        load_settings(app.settings_path)["model_dirs"]))
+                if u.path == "/api/weights/accept":
+                    report = weights_report(
+                        scan_results(),
+                        load_model_registry(app.registry_path),
+                        load_settings(app.settings_path)["model_dirs"])
+                    return self._send(200, accept_found_weights(
+                        report, app.registry_path))
                 if u.path == "/api/control":
                     ok = app.queue.control(body.get("action", ""))
                     return self._send(200 if ok else 400, {"ok": ok})

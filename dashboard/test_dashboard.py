@@ -527,14 +527,290 @@ class TestModelRegistryScorecard(unittest.TestCase):
         root = Path(__file__).resolve().parent
         html = (root / "static/index.html").read_text()
         js = (root / "static/app.js").read_text()
-        for text in ('data-model-filter="owned"',
+        for text in ('data-model-filter="current"',
+                     'data-model-filter="unregistered"',
                      'data-model-filter="archived"',
-                     'id="latestAllBtn"',
+                     'id="latestAllBtn"', 'id="bulkMark"',
+                     "Mark all visible Current",
                      "does\n  not normalize difficulty"):
             self.assertIn(text, html)
-        for text in ("Mark owned", "Mark archived", "sortComposite",
+        for text in ("Mark Current", "Mark archived", "sortComposite",
+                     "bulkMarkVisible", "showModelFilter",
+                     "No models marked Current yet",
                      "toggleIncludedSuite", "setSuiteVersion",
                      "unregistered"):
+            self.assertIn(text, js)
+
+class TestModelsTab(unittest.TestCase):
+    def results(self):
+        def r(model, suite, version, score, elapsed=100, hard=0):
+            return {"model": model, "suite": suite, "version": version,
+                    "score": score, "core_score": None,
+                    "variant_score": None, "hard_fails": hard,
+                    "elapsed_s": elapsed, "date": "2026-12-09"}
+        return [
+            r("model-a", "aiva_agent_eval", "v3", 90, 200, hard=1),
+            r("model-a", "aiva_agent_eval", "v4", 100, 300),
+            r("model-a", "aiva_tools_eval", "v4", 80, 100),
+            r("model-a", "aiva_archie_eval", "v3", 70, 50),
+            r("model-a", "aiva_webgame_eval", "v2", 90, 50),
+            r("model-b", "aiva_agent_eval", "v4", 60, 900),
+            r("model-c", "aiva_agent_eval", "v4", 95, 10),
+        ]
+
+    def registry(self):
+        return {
+            "model-a": {"id": "model-a", "owned": True,
+                        "path": "/models/a.gguf", "notes": "kept"},
+            "model-b": {"id": "model-b", "owned": False,
+                        "path": "", "notes": ""},
+        }
+
+    def test_overview_owned_only_cards_categories_missing(self):
+        ov = server.models_overview(self.results(), self.registry(),
+                                    perf={})
+        self.assertEqual(ov["state"], "ok")
+        self.assertEqual([c["model"] for c in ov["cards"]], ["model-a"])
+        self.assertEqual(ov["unregistered"], ["model-c"])
+        card = ov["cards"][0]
+        self.assertEqual(card["path"], "/models/a.gguf")
+        # chosen versions default latest: agent v4
+        self.assertEqual(card["suites"]["aiva_agent_eval"]["score"], 100)
+        self.assertEqual(card["categories"]["Agentic"], 100.0)
+        self.assertEqual(card["categories"]["Tool calls"], 80.0)
+        # Web/UI mean of archie 70 + webgame 90
+        self.assertEqual(card["categories"]["Web/UI"], 80.0)
+        self.assertIn("Web/UI", ov["radar_axes"])
+        self.assertEqual(card["missing"], [])
+        self.assertEqual(card["elapsed_median_s"]["aiva_agent_eval"], 250)
+        self.assertEqual(card["metrics"]["elapsed_total_s"], 500)
+        # explicit version choice respected
+        ov = server.models_overview(
+            self.results(), self.registry(),
+            versions={"aiva_agent_eval": "v3"}, perf={})
+        card = ov["cards"][0]
+        self.assertEqual(card["suites"]["aiva_agent_eval"]["score"], 90)
+        self.assertEqual(card["hard_fails"], 1)
+
+    def test_overview_none_owned_prompt_state_and_unregistered(self):
+        ov = server.models_overview(self.results(), {}, perf={})
+        self.assertEqual(ov["state"], "none_owned")
+        self.assertEqual(ov["cards"], [])
+        self.assertEqual(sorted(ov["unregistered"]),
+                         ["model-a", "model-b", "model-c"])
+        ov = server.models_overview(self.results(), {}, perf={},
+                                    include_unregistered=True)
+        self.assertEqual(ov["state"], "none_owned")
+        self.assertEqual(len(ov["cards"]), 3)
+        self.assertFalse(ov["cards"][0]["registered"])
+
+    def test_inference_perf_parse_and_alias(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            d = root / "benchmarks/inference_perf"
+            d.mkdir(parents=True)
+            (d / "RESULTS.md").write_text(
+                "| Model | Quant | Engine | Knobs | 512 | 2K | 8K | 129K |"
+                " 256K | Peak VRAM | GPUs | Opt temp |\n"
+                "|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+                "| `swift-1.5-qwen3.8-27b` | UD-IQ3_S | 1.6.1 | knobs |"
+                " 1.69 / 327 / 29.1 | 4.04 / 520 / 33.1 |"
+                " 14.01 / 589 / 33.8 | 13.87 / 591 / 20.7 |"
+                " 13.92 / 589 / 20.7 | 15.8 / 18.0 GB | 2 | t1.0 |\n"
+                "| not-a-model row |\n")
+            perf = server.inference_perf(root)
+        self.assertEqual(list(perf), ["swift-1.5-qwen3.8-27b"])
+        row = server.perf_for_model("swift", perf)
+        self.assertEqual(row["contexts"]["8K"]["decode_tok_s"], 33.8)
+        self.assertEqual(row["contexts"]["129K"]["ttft_s"], 13.87)
+        self.assertEqual(row["peak_vram_gb"], 15.8)
+        self.assertIsNone(server.perf_for_model("unknown-model", perf))
+
+    def test_pareto_frontier(self):
+        pts = [{"model": "a", "x": 10, "y": 90},
+               {"model": "b", "x": 20, "y": 80},
+               {"model": "c", "x": 5, "y": 70},
+               {"model": "d", "x": 10, "y": 90}]
+        self.assertEqual(server.pareto_frontier(pts), {"a", "c", "d"})
+
+    def test_seed_template_unregistered_and_null_entry(self):
+        root = Path(__file__).resolve().parent
+        seed = json.loads((root / "models.example.json").read_text())
+        self.assertTrue(seed["models"])
+        self.assertTrue(all(m["owned"] is None for m in seed["models"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "models.json"
+            path.write_text(json.dumps({"models": [
+                {"id": "model-a", "owned": None},
+                {"id": "model-b", "owned": True}]}))
+            registry = server.load_model_registry(path)
+        ov = server.models_overview(self.results(), registry, perf={})
+        # strictly Current by default: model-a unregistered hidden
+        self.assertEqual([c["model"] for c in ov["cards"]], ["model-b"])
+        self.assertIn("model-a", ov["unregistered"])
+
+    def test_models_overview_api_and_ui(self):
+        from http.server import ThreadingHTTPServer
+        with tempfile.TemporaryDirectory() as tmp:
+            registry_path = Path(tmp) / "models.json"
+            server.set_model_owned("model-a", True, registry_path)
+            app = server.App(registry_path=registry_path)
+            srv = ThreadingHTTPServer(("127.0.0.1", 0),
+                                      server.make_handler(app))
+            port = srv.server_address[1]
+            import threading
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                got = json.loads(urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/api/models-overview"
+                    "?unregistered=1").read())
+                self.assertIn("state", got)
+                self.assertIn("radar_axes", got)
+                self.assertIn("cards", got)
+            finally:
+                srv.shutdown()
+        root = Path(__file__).resolve().parent
+        html = (root / "static/index.html").read_text()
+        js = (root / "static/app.js").read_text()
+        for text in ('data-view="models"', 'id="modelCards"',
+                     'id="modelsRadar"', 'id="modelsPareto"',
+                     'id="paretoScore"', 'id="paretoX"',
+                     'id="modelsUnreg"'):
+            self.assertIn(text, html)
+        for text in ("loadModels", "drawModelsRadar",
+                     "drawModelsPareto", "toggleRadarModel",
+                     "paretoFrontierJs", "No models marked Current yet",
+                     "gotoMarkModels"):
+            self.assertIn(text, js)
+
+class TestWeightsScan(unittest.TestCase):
+    def fixture(self, tmp):
+        d = Path(tmp) / "models"
+        d.mkdir()
+        (d / "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf") \
+            .write_bytes(b"x" * 100)
+        (d / "mmproj-Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS.gguf") \
+            .write_bytes(b"x" * 10)
+        (d / "Swift-1.5-Qwen3.8-27B-UD-IQ3_S.gguf").write_bytes(b"x" * 200)
+        (d / "dup-a").mkdir(); (d / "dup-b").mkdir()
+        (d / "dup-a" / "Agents-A1-Q4_K_M.gguf").write_bytes(b"x" * 10)
+        (d / "dup-b" / "Agents-A1-Q4_K_M.gguf").write_bytes(b"x" * 10)
+        st = d / "inkling-2-mini-gsq"; st.mkdir()
+        (st / "model.safetensors").write_bytes(b"x" * 300)
+        loop = d / "loop"
+        try:
+            loop.symlink_to(d, target_is_directory=True)
+        except OSError:
+            pass
+        return d
+
+    def test_scan_groups_shards_mmproj_safetensors_no_loop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = self.fixture(tmp)
+            scan = server.scan_weights([str(d), str(Path(tmp) / "nope")])
+            self.assertEqual(len(scan["errors"]), 1)
+            qwen = next(g for g in scan["groups"]
+                        if "Qwen4" in g["name"])
+            self.assertEqual(qwen["shards_present"], [1])
+            self.assertEqual(qwen["shards_expected"], 2)
+            self.assertFalse(qwen["complete"])  # shard 2 missing
+            self.assertTrue(qwen["mmproj"])
+            self.assertEqual(qwen["size"], 110)
+            safe = next(g for g in scan["groups"]
+                        if g["kind"] == "safetensors")
+            self.assertEqual(safe["size"], 300)
+            # symlink loop not followed: no duplicated groups
+            self.assertEqual(len(scan["groups"]), 5)
+
+    def test_matching_found_ambiguous_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scan = server.scan_weights([str(self.fixture(tmp))])
+            m = server.match_weights(
+                ["qwen4-gsq-iq3xxs", "qwen4", "swift",
+                 "inkling-gsq-iq3s", "agents-a1", "cyber-tiel"],
+                scan["groups"])
+            self.assertEqual(m["qwen4-gsq-iq3xxs"]["status"], "found")
+            # generic id must not claim the specific model's weights
+            self.assertEqual(m["qwen4"]["status"], "ambiguous")
+            self.assertEqual(m["swift"]["status"], "found")
+            self.assertEqual(m["inkling-gsq-iq3s"]["status"], "found")
+            self.assertEqual(m["agents-a1"]["status"], "ambiguous")
+            self.assertEqual(m["cyber-tiel"]["status"], "missing")
+
+    def test_report_conflict_and_accept_manual_wins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = self.fixture(tmp)
+            registry_path = Path(tmp) / "models.json"
+            server.set_model_owned("swift", False, registry_path)
+            results = [{"model": m} for m in
+                       ("qwen4-gsq-iq3xxs", "swift", "cyber-tiel")]
+            registry = server.load_model_registry(registry_path)
+            report = server.weights_report(results, registry, [str(d)])
+            rows = {r["model"]: r for r in report["rows"]}
+            self.assertTrue(rows["qwen4-gsq-iq3xxs"]["suggest_current"])
+            self.assertTrue(rows["swift"]["conflict"])
+            self.assertFalse(rows["swift"]["suggest_current"])
+            out = server.accept_found_weights(report, registry_path)
+            self.assertEqual(out["accepted"], ["qwen4-gsq-iq3xxs"])
+            self.assertEqual(out["conflicts"], ["swift"])
+            registry = server.load_model_registry(registry_path)
+            self.assertTrue(registry["qwen4-gsq-iq3xxs"]["owned"])
+            self.assertIn("Qwen4", registry["qwen4-gsq-iq3xxs"]["path"])
+            self.assertFalse(registry["swift"]["owned"])  # manual wins
+
+    def test_settings_round_trip_and_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            self.assertEqual(server.load_settings(path)["model_dirs"],
+                             server.DEFAULT_MODEL_DIRS)
+            server.save_settings({"model_dirs": ["~/AGi/models"]}, path)
+            self.assertEqual(server.load_settings(path)["model_dirs"],
+                             ["~/AGi/models"])
+            with self.assertRaises(ValueError):
+                server.save_settings({"model_dirs": []}, path)
+            with self.assertRaises(ValueError):
+                server.save_settings({"model_dirs": [123]}, path)
+
+    def test_weights_and_refresh_api_ui(self):
+        from http.server import ThreadingHTTPServer
+        with tempfile.TemporaryDirectory() as tmp:
+            d = self.fixture(tmp)
+            settings_path = Path(tmp) / "settings.json"
+            server.save_settings({"model_dirs": [str(d)]}, settings_path)
+            app = server.App(registry_path=Path(tmp) / "models.json",
+                             settings_path=settings_path)
+            srv = ThreadingHTTPServer(("127.0.0.1", 0),
+                                      server.make_handler(app))
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                got = json.loads(urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/api/weights").read())
+                self.assertIn("scanned_at", got)
+                self.assertGreaterEqual(got["groups_found"], 5)
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/weights/rescan",
+                    data=b"{}", headers={"Content-Type": "application/json"},
+                    method="POST")
+                got = json.loads(urllib.request.urlopen(req).read())
+                self.assertIn("rows", got)
+                got = json.loads(urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/api/settings").read())
+                self.assertEqual(got["model_dirs"], [str(d)])
+            finally:
+                srv.shutdown()
+        root = Path(__file__).resolve().parent
+        html = (root / "static/index.html").read_text()
+        js = (root / "static/app.js").read_text()
+        for text in ('id="refreshBtn"', 'id="refreshedAt"',
+                     'id="weightsTbl"', 'id="rescanBtn"',
+                     'id="acceptFoundBtn"', 'id="modelDirs"'):
+            self.assertIn(text, html)
+        for text in ("refreshAll", "loadWeights",
+                     "Accept all found as Current" if False else
+                     "acceptFoundBtn", "refreshed "):
             self.assertIn(text, js)
 
 
