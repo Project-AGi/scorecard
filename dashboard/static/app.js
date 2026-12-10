@@ -14,6 +14,7 @@ const token = (() => {
 const headers = token ? {"X-Dashboard-Token": token} : {};
 let suites = [], results = [], card = null, catalog = [], official = [];
 let sys = null, runningSince = null, lastStatus = null, optima = {};
+let staleSince = null;
 let selectedVersions = {}, includedSuites = null;
 let modelFilter = "current", compositeSort = null;
 let overview = null, radarHidden = new Set();
@@ -181,16 +182,41 @@ async function queueAction(id, action, delta, ev) {
 }
 window.queueAction = queueAction;
 
+function heartbeatHtml(st) {
+  if (!st.current) return "";
+  const last = st.current.last_output_at || st.last_output_at;
+  if (!last) return "";
+  const ago = Math.max(0, Date.now() / 1000 - last);
+  const warn = ago > 120;
+  return ` · <span id="heartbeatTick" class="${warn ? "bad" : "muted"}">` +
+    `last output ${fmtDur(ago)} ago${warn ? " (silent >120s)" : ""}</span>`;
+}
 async function refreshStatus() {
   let st;
-  try { st = await api("/api/status"); } catch (e) { return; }
+  try {
+    st = await api("/api/status");
+  } catch (e) {
+    if (!staleSince) staleSince = new Date();
+    const b = $("disconnectBanner");
+    b.textContent = "⚠ dashboard unreachable, showing stale state since " +
+      staleSince.toLocaleTimeString("en-GB");
+    b.classList.remove("hidden");
+    return;
+  }
+  staleSince = null;
+  $("disconnectBanner").classList.add("hidden");
   lastStatus = st;
+  const lw = $("loadWarning");
+  if (st.load_warning) {
+    lw.textContent = "⚠ " + st.load_warning;
+    lw.classList.remove("hidden");
+  } else lw.classList.add("hidden");
   runningSince = st.current && st.current.started ? st.current.started : null;
   $("runningCard").classList.toggle("running", !!st.current);
   $("current").innerHTML = st.current
     ? `<span class="big">${esc(short(st.current.suite))} ${esc(st.current.version)}</span>
        · <b>${esc(st.current.model)}</b> · elapsed <b id="elapsedTick">${fmtDur(st.elapsed_s)}</b>` +
-      etaText(st.current) +
+      etaText(st.current) + heartbeatHtml(st) +
       (st.paused ? " · (queue paused after this)" : "") +
       ` · <a href="#" onclick="showRun('${st.current.id}');return false">detail</a>`
     : (st.paused ? "Paused." : "Idle — nothing running.");
@@ -207,7 +233,7 @@ async function refreshStatus() {
   $("log").scrollTop = $("log").scrollHeight;
   const runRow = (r, i, hist) =>
     `<tr class="clickable" onclick="showRun('${r.id}')">` +
-    (hist ? "" : `<td>${i + 1}</td>`) +
+    (hist ? "" : `<td>${i + 1}</td><td>${esc(r.status || "queued")}</td>`) +
     `<td>${esc(short(r.suite))}</td><td>${esc(r.version)}</td>` +
     `<td>${esc(r.model)}</td><td>${esc(r.backend)}</td>` +
     `<td>${esc(r.harness)}</td><td>${esc(r.env_backend || "-")}</td>` +
@@ -220,17 +246,17 @@ async function refreshStatus() {
           ` <span class="muted">(${esc(r.estimate.basis)}, n=${r.estimate.samples})</span>`
         : '<span class="muted">no history</span>'}</td>`) +
     (hist
-      ? `<td class="${r.status === "done" ? "good" : "bad"}">${esc(r.status)}</td>
+      ? `<td class="${r.status === "done" && !r.identity_mismatch ? "good" : "bad"}">${esc(r.status)}${r.identity_mismatch ? " ⚠ identity mismatch" : ""}</td>
          <td>${r.finished && r.started ? fmtDur(r.finished - r.started) : "-"}</td>`
       : `<td><button onclick="queueAction('${r.id}','move',-1,event)">↑</button>
          <button onclick="queueAction('${r.id}','move',1,event)">↓</button>
          <button onclick="queueAction('${r.id}','remove',0,event)">✕</button></td>`) +
     "</tr>";
   $("queueTbl").innerHTML =
-    "<tr><th>#</th><th>Suite</th><th>Ver</th><th>Model</th><th>Backend</th>" +
+    "<tr><th>#</th><th>Status</th><th>Suite</th><th>Ver</th><th>Model</th><th>Backend</th>" +
     "<th>Harness</th><th>Env</th><th>Temp</th><th>Var</th><th>Est. duration</th><th></th></tr>" +
     (st.queue.map((r, i) => runRow(r, i, false)).join("") ||
-     '<tr><td colspan="11" class="muted">Queue empty.</td></tr>');
+     '<tr><td colspan="12" class="muted">Queue empty.</td></tr>');
   $("histTbl").innerHTML =
     "<tr><th>Suite</th><th>Ver</th><th>Model</th><th>Backend</th>" +
     "<th>Harness</th><th>Env</th><th>Temp</th><th>Var</th><th>Status</th>" +
@@ -291,6 +317,15 @@ setInterval(() => {
   const el = $("elapsedTick");
   if (el && runningSince)
     el.textContent = fmtDur(Date.now() / 1000 - runningSince);
+  const hb = $("heartbeatTick");
+  const last = lastStatus && lastStatus.current &&
+    (lastStatus.current.last_output_at || lastStatus.last_output_at);
+  if (hb && last) {
+    const ago = Math.max(0, Date.now() / 1000 - last);
+    hb.textContent = `last output ${fmtDur(ago)} ago` +
+      (ago > 120 ? " (silent >120s)" : "");
+    hb.className = ago > 120 ? "bad" : "muted";
+  }
 }, 1000);
 
 /* ---------- readable result view ---------- */
@@ -388,6 +423,10 @@ window.showRun = async id => {
       ? ` · took ${fmtDur(r.finished - r.started)}` : "") +
     (r.profile_id ? ` · AIVA profile ${esc(r.profile_id)} v${r.profile_version ?? "?"}` : "") +
     (r.actual_config ? ` · actual config captured ${esc(r.actual_config.captured_at || "")}` : "") +
+    (r.actual_config && r.actual_config.served_models
+      ? ` · served ${esc(r.actual_config.served_models.join(", "))}` : "") +
+    (r.identity_mismatch ? ` · <span class="bad">⚠ identity mismatch</span>` : "") +
+    (r.error ? ` · <span class="bad">${esc(r.error)}</span>` : "") +
     (d.estimate ? (d.estimate.seconds != null
       ? ` · est. ${fmtDur(d.estimate.seconds)} (${esc(d.estimate.basis)}, n=${d.estimate.samples})`
       : " · estimate: no history") : "") + "</p>" +

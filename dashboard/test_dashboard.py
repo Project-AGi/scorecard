@@ -8,6 +8,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import server
 
 
+def ok_probe(endpoint, model):
+    return {"ok": True, "reachable": True, "served_models": [model],
+            "match": True, "warning": None, "error": None,
+            "probed_at": "2026-12-09T00:00:00Z"}
+
+
 def fixture_root(tmp):
     root = Path(tmp)
     v = root / "benchmarks/aiva/aiva_demo_eval/v1"
@@ -336,7 +342,8 @@ class TestResources(unittest.TestCase):
             samples = iter(self.fixture_samples() * 10)
             q = server.Queue(
                 state_path=Path(tmp) / "state.json", root=root,
-                sampler=lambda: next(samples), sample_interval=0.05)
+                sampler=lambda: next(samples), sample_interval=0.05,
+                probe=ok_probe)
             q.add({"suite": "aiva_demo_eval", "version": "v1",
                    "model": "model-a",
                    "endpoint": "http://127.0.0.1:8080/v1"}, suites)
@@ -997,7 +1004,7 @@ class TestQueueSafeguards(unittest.TestCase):
                 "time.sleep(60)\n")
             suites = server.discover_suites(root)
             q = server.Queue(state_path=Path(tmp) / "state.json",
-                             root=root, cancel_wait=1.0)
+                             root=root, cancel_wait=1.0, probe=ok_probe)
             q.add({"suite": "aiva_demo_eval", "version": "v1",
                    "model": "model-a",
                    "endpoint": "http://127.0.0.1:8080/v1"}, suites)
@@ -1244,6 +1251,124 @@ class TestBrowserUi(unittest.TestCase):
             self.assertTrue(data.startswith(b"\x89PNG"))
             self.assertGreater(len(data), 10000,
                                "screenshot looks blank")
+
+
+class TestIdentityProbe(unittest.TestCase):
+    def fake_opener(self, payload=None, exc=None):
+        import io
+        def opener(req, timeout=None):
+            if exc:
+                raise exc
+            body = payload if isinstance(payload, bytes) else \
+                json.dumps(payload).encode()
+            return io.BytesIO(body)
+        return opener
+
+    def test_model_id_matches_fuzzy(self):
+        m = server.model_id_matches
+        self.assertTrue(m("qwen4-35b-gsq-sc117", "qwen4-35b-gsq-sc117"))
+        self.assertTrue(m("qwen4-35b-gsq",
+                          "Qwen4-35B-A3B-GSQ-IQ3_XXS.gguf"))
+        self.assertTrue(m("inkling-gsq-iq3s", "inkling-2-mini-gsq-iq3s"))
+        self.assertFalse(m("qwen4-35b-gsq-sc117", "caveling-gsq"))
+        self.assertFalse(m("qwen4-35b-gsq-sc117", "cyber-tiel"))
+        self.assertFalse(m("model-a", "model-b"))
+
+    def test_probe_match_and_mismatch(self):
+        ok = server.probe_endpoint(
+            "http://127.0.0.1:8080/v1", "qwen4-35b-gsq-sc117",
+            opener=self.fake_opener(
+                {"data": [{"id": "qwen4-35b-gsq-sc117"}]}))
+        self.assertTrue(ok["ok"] and ok["match"] and ok["reachable"])
+        bad = server.probe_endpoint(
+            "http://127.0.0.1:8080/v1", "qwen4-35b-gsq-sc117",
+            opener=self.fake_opener({"data": [{"id": "caveling-gsq"}]}))
+        self.assertFalse(bad["ok"])
+        self.assertIn("mismatch", bad["error"])
+        self.assertEqual(bad["served_models"], ["caveling-gsq"])
+
+    def test_probe_unreachable_fails_no_models_warns(self):
+        import urllib.error
+        down = server.probe_endpoint(
+            "http://127.0.0.1:8080/v1", "model-a",
+            opener=self.fake_opener(
+                exc=urllib.error.URLError("connection refused")))
+        self.assertFalse(down["ok"] or down["reachable"])
+        self.assertIn("unreachable", down["error"])
+        no_models = server.probe_endpoint(
+            "http://127.0.0.1:8080/v1", "model-a",
+            opener=self.fake_opener(exc=urllib.error.HTTPError(
+                "http://127.0.0.1:8080/v1/models", 404, "nf", {}, None)))
+        self.assertTrue(no_models["ok"] and no_models["reachable"])
+        self.assertIn("without identity", no_models["warning"])
+        garbage = server.probe_endpoint(
+            "http://127.0.0.1:8080/v1", "model-a",
+            opener=self.fake_opener(payload=b"<html>hi</html>"))
+        self.assertTrue(garbage["ok"] and garbage["warning"])
+        empty = server.probe_endpoint(
+            "http://127.0.0.1:8080/v1", "model-a",
+            opener=self.fake_opener({"data": []}))
+        self.assertFalse(empty["ok"])
+
+    def _run_queue(self, tmp, probe):
+        import time as _time
+        root = fixture_root(tmp)
+        suites = server.discover_suites(root)
+        q = server.Queue(state_path=Path(tmp) / "state.json", root=root,
+                         probe=probe)
+        q.add({"suite": "aiva_demo_eval", "version": "v1",
+               "model": "model-a",
+               "endpoint": "http://127.0.0.1:8080/v1"}, suites)
+        deadline = _time.time() + 10
+        while not q.history and _time.time() < deadline:
+            _time.sleep(0.05)
+        self.assertEqual(len(q.history), 1)
+        return q
+
+    def test_queue_aborts_on_identity_mismatch(self):
+        def bad_probe(endpoint, model):
+            return {"ok": False, "reachable": True,
+                    "served_models": ["caveling-gsq"], "match": False,
+                    "warning": None,
+                    "error": "served model mismatch: queued 'model-a', "
+                             "endpoint serves ['caveling-gsq']",
+                    "probed_at": "2026-12-09T00:00:00Z"}
+        with tempfile.TemporaryDirectory() as tmp:
+            q = self._run_queue(tmp, bad_probe)
+            run = q.history[0]
+            self.assertEqual(run["status"], "failed")
+            self.assertIn("mismatch", run["error"])
+            self.assertEqual(
+                run["actual_config"]["served_models"], ["caveling-gsq"])
+            self.assertTrue(any("identity probe failed" in line
+                                for line in q.log_tail))
+
+    def test_queue_records_served_identity_and_heartbeat(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            q = self._run_queue(tmp, ok_probe)
+            run = q.history[0]
+            self.assertEqual(run["status"], "done")
+            self.assertEqual(run["served_identity"]["pre"]
+                             ["served_models"], ["model-a"])
+            self.assertIn("post", run["served_identity"])
+            self.assertIsNotNone(run["last_output_at"])
+            self.assertIsNotNone(q.status()["last_output_at"])
+
+    def test_queue_lock_contention_fails_run(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_path = Path(tmp) / "queue.lock"
+            holder = open(lock_path, "a+")
+            fcntl.flock(holder.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                q = self._run_queue(tmp, ok_probe)
+            finally:
+                fcntl.flock(holder.fileno(), fcntl.LOCK_UN)
+                holder.close()
+            run = q.history[0]
+            self.assertEqual(run["status"], "failed")
+            self.assertIn("queue lock", run["error"])
+
 
 
 class TestDefaultPort(unittest.TestCase):

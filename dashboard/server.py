@@ -8,6 +8,11 @@ Security: run execution builds argv only from validated values against
 discovered suite runners (allowlist). No shell strings from user input.
 """
 import argparse, datetime, hashlib, hmac, json, math, os, re, shutil, signal, subprocess, sys, threading, time
+import urllib.error, urllib.request
+try:
+    import fcntl
+except ImportError:  # non-POSIX: lock becomes best-effort no-op
+    fcntl = None
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -489,9 +494,122 @@ def build_argv(run, root=ROOT):
     return argv
 
 
+# ---------- served-identity probe ----------
+def _model_tokens(value):
+    return [t for t in re.split(r"[^a-z0-9]+", str(value).lower()) if t]
+
+def model_id_matches(queued, served):
+    """Fuzzy match: exact, compact substring, or token overlap.
+
+    Queued labels are short (qwen4-35b-gsq-sc117); served ids may be
+    file names or longer variant names. Token overlap uses the smaller
+    token set, so qwen4-35b-gsq matches qwen4-35b-a3b-gsq-iq3xxs,
+    while model-a does not match model-b (1/2 < 0.6).
+    """
+    q, v = _model_tokens(queued), _model_tokens(served)
+    if not q or not v:
+        return False
+    qc, vc = "".join(q), "".join(v)
+    if qc == vc or qc in vc or vc in qc:
+        return True
+    overlap = len(set(q) & set(v))
+    return overlap >= 2 and overlap / min(len(set(q)), len(set(v))) >= 0.6
+
+def _served_model_ids(payload):
+    ids = []
+    if isinstance(payload, dict):
+        items = payload.get("data") or payload.get("models") or []
+        if isinstance(items, list):
+            for item in items:
+                if isinstance(item, dict):
+                    mid = item.get("id") or item.get("name") or item.get("model")
+                    if mid:
+                        ids.append(str(mid))
+                elif isinstance(item, str):
+                    ids.append(item)
+        if not ids and (payload.get("id") or payload.get("model")):
+            ids.append(str(payload.get("id") or payload.get("model")))
+    elif isinstance(payload, list):
+        ids = [str(x.get("id")) for x in payload
+               if isinstance(x, dict) and x.get("id")]
+    return ids
+
+def probe_endpoint(endpoint, model, timeout=5.0, opener=None):
+    """GET <endpoint>/models; verify the served model is the queued one.
+
+    Returns dict: ok (proceed?), reachable, served_models, match,
+    warning, error, probed_at, engine. Unreachable endpoint or a
+    served-model mismatch is ok=False. A reachable endpoint without
+    an OpenAI-style /models is warning + ok=True (non-OpenAI backend).
+    """
+    base = str(endpoint).rstrip("/")
+    url = base if base.endswith("/models") else base + "/models"
+    result = {"ok": False, "reachable": False, "served_models": [],
+              "match": False, "warning": None, "error": None,
+              "url": url,
+              "probed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                                         time.gmtime())}
+    # engine process on the endpoint port, when visible in /proc
+    try:
+        port = urlparse(endpoint).port
+        if port:
+            for eng in detect_engines():
+                if eng.get("port") == port:
+                    result["engine"] = eng
+                    break
+    except Exception:
+        pass
+    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    open_fn = opener or urllib.request.urlopen
+    try:
+        with open_fn(req, timeout=timeout) as resp:
+            body = resp.read()
+    except urllib.error.HTTPError as e:
+        result["reachable"] = True
+        result["warning"] = (f"endpoint returned HTTP {e.code} for "
+                             f"/models; proceeding without identity "
+                             f"verification")
+        result["ok"] = True
+        return result
+    except Exception as e:  # URLError, timeout, connection refused...
+        result["error"] = f"endpoint unreachable: {e}"
+        return result
+    result["reachable"] = True
+    try:
+        payload = json.loads(body.decode("utf-8", "replace")
+                             if isinstance(body, (bytes, bytearray))
+                             else body)
+    except (ValueError, AttributeError):
+        result["warning"] = ("/models did not return JSON; proceeding "
+                             "without identity verification")
+        result["ok"] = True
+        return result
+    served = _served_model_ids(payload)
+    result["served_models"] = served
+    if not served:
+        result["error"] = (f"endpoint /models lists no models; queued "
+                           f"model {model!r} is not being served")
+        return result
+    result["match"] = any(model_id_matches(model, sid) for sid in served)
+    if result["match"]:
+        result["ok"] = True
+    else:
+        result["error"] = (f"served model mismatch: queued {model!r}, "
+                           f"endpoint serves {served!r}")
+    return result
+
+
 class Queue:
     def __init__(self, state_path=STATE_PATH, root=ROOT,
-                 sampler=None, sample_interval=2.0, cancel_wait=3.0):
+                 sampler=None, sample_interval=2.0, cancel_wait=3.0,
+                 probe=None, lock_path=None):
+        # probe(endpoint, model) -> probe_endpoint-shaped dict;
+        # injectable for tests. lock_path defaults beside the state
+        # file, i.e. dashboard/queue.lock in production.
+        self.probe = probe or probe_endpoint
+        self.lock_path = (Path(lock_path) if lock_path
+                          else Path(state_path).parent / "queue.lock")
+        self.last_output_at = None
         self.cancel_wait = cancel_wait
         self.load_warning = None
         self._cancel_requested = False
@@ -637,6 +755,7 @@ class Queue:
                 "history": list(reversed(self.history[-30:])),
                 "log_tail": self.log_tail[-200:],
                 "load_warning": self.load_warning,
+                "last_output_at": self.last_output_at,
                 "elapsed_s": (round(time.time() - self.current["started"], 1)
                               if self.current and self.current.get("started")
                               else None),
@@ -683,6 +802,37 @@ class Queue:
                 self._samples.append(sample)
                 self._samples = self._samples[-3600:]
 
+    def _acquire_queue_lock(self, run):
+        """Non-blocking cross-process flock held for the whole run.
+
+        Returns (file_handle, None) on success or (None, reason).
+        A second dashboard instance (or cooperating script) holding
+        queue.lock makes this run fail loudly instead of racing the
+        inference server.
+        """
+        if fcntl is None:
+            return None, None  # no flock on this platform; proceed
+        try:
+            self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+            fh = open(self.lock_path, "a+")
+        except OSError as e:
+            return None, f"cannot open queue lock {self.lock_path}: {e}"
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            fh.close()
+            return None, (f"queue lock {self.lock_path} is held by "
+                          f"another dashboard/script; refusing to run "
+                          f"concurrently")
+        try:
+            fh.seek(0); fh.truncate()
+            fh.write(f"pid={os.getpid()} run={run.get('id')} "
+                     f"model={run.get('model')}\n")
+            fh.flush()
+        except OSError:
+            pass
+        return fh, None
+
     def _execute(self, run):
         argv = build_argv(run, self.root)
         self._samples = []
@@ -699,25 +849,85 @@ class Queue:
         LOG_DIR.mkdir(exist_ok=True)
         log_path = LOG_DIR / f"{run['id']}.log"
         code = -1
+        lock_fh = None
+        with self.lock:
+            self.last_output_at = time.time()
+            run["last_output_at"] = self.last_output_at
         try:
             with open(log_path, "w") as lf:
-                lf.write("$ " + " ".join(argv) + "\n")
-                lf.flush()
-                self._cancel_requested = False
-                self.proc = subprocess.Popen(
-                    argv, cwd=str(self.root), stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT, text=True,
-                    start_new_session=True)
-                for line in self.proc.stdout:
-                    lf.write(line)
-                    lf.flush()
+                def log(line):
+                    lf.write(line + "\n"); lf.flush()
                     with self.lock:
-                        self.log_tail.append(line.rstrip())
+                        self.log_tail.append(line)
                         self.log_tail = self.log_tail[-500:]
-                code = self.proc.wait()
+                log("$ " + " ".join(argv))
+                lock_fh, lock_err = self._acquire_queue_lock(run)
+                if lock_err:
+                    log(f"dashboard: {lock_err}")
+                    run["error"] = lock_err
+                else:
+                    pre = self.probe(run["endpoint"], run["model"])
+                    run["served_identity"] = {"pre": pre}
+                    with self.lock:
+                        cfg = run.setdefault("actual_config", {})
+                        cfg["served_models"] = pre.get("served_models")
+                        cfg["identity_probed_at"] = pre.get("probed_at")
+                        if pre.get("engine"):
+                            cfg["engine"] = pre["engine"]
+                        self._save()
+                    if pre.get("warning"):
+                        log(f"dashboard: identity probe warning: "
+                            f"{pre['warning']}")
+                    if not pre.get("ok"):
+                        log(f"dashboard: identity probe failed: "
+                            f"{pre.get('error')}; aborting run "
+                            f"(queued model {run['model']!r}, endpoint "
+                            f"{run['endpoint']})")
+                        run["error"] = pre.get("error")
+                    else:
+                        if pre.get("served_models"):
+                            log(f"dashboard: identity probe ok: queued "
+                                f"{run['model']!r}, served "
+                                f"{pre['served_models']!r}")
+                        self._cancel_requested = False
+                        self.proc = subprocess.Popen(
+                            argv, cwd=str(self.root),
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True,
+                            start_new_session=True)
+                        for line in self.proc.stdout:
+                            lf.write(line); lf.flush()
+                            with self.lock:
+                                self.log_tail.append(line.rstrip())
+                                self.log_tail = self.log_tail[-500:]
+                                self.last_output_at = time.time()
+                                run["last_output_at"] = \
+                                    self.last_output_at
+                        code = self.proc.wait()
+                        post = self.probe(run["endpoint"], run["model"])
+                        run["served_identity"]["post"] = post
+                        if post.get("served_models") and \
+                                not post.get("match"):
+                            run["identity_mismatch"] = True
+                            log(f"dashboard: identity mismatch at run "
+                                f"end: queued {run['model']!r}, endpoint "
+                                f"now serves "
+                                f"{post['served_models']!r}; results may "
+                                f"be contaminated")
+                        elif post.get("error"):
+                            log(f"dashboard: identity re-probe at run "
+                                f"end: {post['error']}")
         except Exception as e:  # spawn failure etc.
             with self.lock:
                 self.log_tail.append(f"dashboard: failed to run: {e}")
+            run["error"] = str(e)
+        finally:
+            if lock_fh is not None:
+                try:
+                    fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+                except Exception:
+                    pass
+                lock_fh.close()
         stop.set()
         if sampler_thread:
             sampler_thread.join(timeout=3)
