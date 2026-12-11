@@ -1,0 +1,285 @@
+
+Let me analyze the failed checks:
+
+1. **wall_blocked**: The player should be blocked by walls. Looking at the code, `stepPac` checks `isWall` before moving. But the issue is that the game uses a grid-based movement system where the player moves continuously. The `stepPac` function sets `p.moving=true` if the next cell in the current direction is not a wall, but it doesn't actually block the player at walls properly in all cases. Let me look more carefully...
+
+Actually, looking at the movement code more carefully:
+- `stepPac()` checks if the next cell in `p.next` direction is a wall, and if so, doesn't change direction. Then it checks if the next cell in `p.dir` is a wall. If not, `p.moving=true`. If yes, `p.moving=false`.
+- In `update()`, if `p.moving` is true, it increments `p.prog` and when `p.prog >= 1`, it moves to the next cell and calls `stepPac()` again.
+
+The issue with "wall_blocked" might be that the test expects that when you press a direction into a wall, the player stays put. Let me trace through:
+- Player is at some position, presses "right" into a wall
+- `move("right")` sets `S.pac.next = "right"`
+- If `!S.pac.moving`, calls `stepPac()`
+- In `stepPac()`: `p.next` is "right", checks `isWall(p.x+1, p.y)` - if wall, doesn't change `p.dir`
+- Then checks `isWall(p.x + DIRS[p.dir].x, p.y + DIRS[p.dir].y)` - if the current direction leads to a wall, sets `p.moving=false`
+
+This seems correct. But wait - the test might be checking that when the player is moving and reaches a wall, they stop. Let me check: when `p.prog >= 1`, we move to the next cell, then call `stepPac()`. If the new cell's next in the same direction is a wall, `p.moving=false` and the while loop breaks. That seems fine.
+
+Actually, I think the problem might be more subtle. The test says "wall_blocked" failed. Maybe the issue is that the player can move into a wall cell because the movement is continuous and the check only happens at cell boundaries. Let me re-examine...
+
+Wait, I think the real issue might be simpler. Let me look at the `update` function more carefully:
+
+```javascript
+function update(dt){
+  S.elapsed += dt;
+  const p=S.pac;
+  if(p.moving){
+    p.prog += dt/150;
+    while(p.prog>=1){
+      p.prog-=1;
+      const d=DIRS[p.dir];
+      p.x+=d.x; p.y+=d.y;
+      eatAt(p.x,p.y);
+      if(S.phase!=="running") return;
+      stepPac();
+      if(!p.moving){ p.prog=0; break; }
+    }
+  }else{
+    p.prog=0;
+    stepPac();
+  }
+  ...
+}
+```
+
+When `p.moving` is false, it calls `stepPac()` every frame. In `stepPac()`:
+- If `p.next` is set and the cell in that direction is not a wall, it changes `p.dir` to `p.next`
+- Then checks if the cell in `p.dir` direction is not a wall → `p.moving=true`
+- Otherwise `p.moving=false`
+
+This looks correct. The player should be blocked by walls.
+
+Hmm, let me think about what the automated check might be testing. Maybe it's checking that `data-x` and `data-y` on the pacman element don't change when pressing into a wall. Or maybe it's checking that the player can't move past the boundary.
+
+Wait, I think I see a potential issue. The `move` function:
+```javascript
+function move(dir){
+  if(S.phase!=="running") return;
+  S.pac.next=dir;
+  if(!S.pac.moving) stepPac();
+  sync();
+}
+```
+
+If the player is NOT moving and presses a direction into a wall:
+- `p.next = dir`
+- `stepPac()` is called
+- In `stepPac`: `p.next` is set, checks if `isWall(p.x+d.x, p.y+d.y)` - it IS a wall, so `p.dir` stays the same
+- Then checks if `isWall(p.x + DIRS[p.dir].x, p.y + DIRS[p.dir].y)` - if current dir also leads to wall, `p.moving=false`
+- Player stays put ✓
+
+If the player IS moving and the next cell in their direction is a wall:
+- In the while loop, after moving to the new cell, `stepPac()` is called
+- `p.next` might be null (no new input), so dir stays
+- Checks if next cell in current dir is wall → `p.moving=false`
+- Player stops at the wall ✓
+
+This all seems correct to me. Let me look at what else could be wrong...
+
+Actually wait - maybe the issue is that the test is checking specific data attributes or DOM state. Let me look at what the test harness might check:
+
+The checks are:
+1. `wall_blocked` - player can't move through walls
+2. `power_pellet_frightened` - eating a power pellet makes ghosts frightened
+3. `pause_freezes_timers` - pausing freezes all timers
+4. `resume` - resuming unpauses
+5. `life_lost_on_ghost` - hitting a ghost loses a life
+6. `restart_resets` - restart resets the game
+
+Let me think about what could be wrong with each:
+
+**wall_blocked**: Maybe the issue is that the test moves the player and checks that `data-x`/`data-y` don't go out of bounds or into wall cells. The current system seems to handle this. But wait - maybe the test is checking that when you press a direction and the player is already moving in a different direction, and the new direction leads to a wall, the player continues in the original direction until they hit a wall, then stops. Let me trace:
+- Player moving right, presses up, up leads to a wall
+- `move("up")`: `p.next = "up"`, player is moving so `stepPac()` not called immediately
+- Next time `stepPac()` is called (at cell boundary): `p.next="up"`, `isWall(p.x, p.y-1)` is true, so `p.dir` stays "right"
+- `p.next` is set to null
+- Then checks if `isWall(p.x+1, p.y)` - if not wall, `p.moving=true`
+- Player continues right ✓
+
+OK so the movement logic seems fine. Let me think about what else could fail...
+
+**power_pellet_frightened**: When a power pellet is eaten, `S.frightLeft` should be set to > 0, and the mode should change to "frightened". Looking at the code:
+```javascript
+if(pel.power){
+    S.score+=50;
+    S.powerLeft=Math.max(0,S.powerLeft-1);
+    S.frightUntil=S.elapsed+FRIGHT_MS;
+    S.frightLeft=FRIGHT_MS;
+}
+```
+And in `sync()`:
+```javascript
+const mode = S.frightLeft>0 ? "frightened" : "normal";
+```
+
+This seems correct. But wait - in `update()`:
+```javascript
+if(S.frightLeft>0){
+    S.frightLeft = Math.max(0, S.frightUntil - S.elapsed);
+}
+```
+
+This updates `frightLeft` based on `frightUntil - elapsed`. Since `frightUntil = S.elapsed + FRIGHT_MS`, this should work. But there's a subtlety: if `S.elapsed` jumps past `frightUntil`, `frightLeft` becomes 0. That's fine.
+
+But the test might check immediately after eating the pellet. If the test eats the pellet and then immediately checks `data-mode`, it should be "frightened" because `frightLeft` was just set to 8000. The `sync()` call in `eatAt()` should update the DOM. This seems fine.
+
+Wait, but there's a timing issue. The `update` function runs on each frame. If the test eats a pellet by moving the player into a power cell, the `eatAt` is called in the `update` loop. Then `sync()` is called. Then `update` continues and calls `sync()` again. The `frightLeft` should be > 0 at that point.
+
+Hmm, let me look at the `sync` function more carefully:
+```javascript
+function sync(force){
+  const phase=S.phase;
+  const mode = S.frightLeft>0 ? "frightened" : "normal";
+  ...
+  statusEl.dataset.mode=mode;
+  ...
+}
+```
+
+And the status element has `data-mode` attribute. The test probably checks `document.querySelector('#game-status').dataset.mode === 'frightened'`.
+
+I think this should work. Let me look for other issues...
+
+**pause_freezes_timers**: When paused, `S.phase = "paused"`. In the `frame` function:
+```javascript
+function frame(now){
+  const dt=Math.min(60, now-last);
+  last=now;
+  if(S.phase==="running") update(dt);
+  draw(now);
+  requestAnimationFrame(frame);
+}
+```
+
+So when paused, `update(dt)` is not called, which means `S.elapsed` doesn't increment, ghosts don't move, pellets aren't eaten, etc. This seems correct.
+
+But wait - the test might check that the `data-mode` or some timer value doesn't change. Since `update` isn't called, `S.frightLeft` won't change, `S.elapsed` won't change, positions won't change. The `sync` function isn't called either (it's only called in `update` and in event handlers). So the DOM state should be frozen. This seems correct.
+
+**resume**: When you click resume, `togglePause()` is called, which sets `S.phase = "running"`. Then `update` starts running again. This seems correct.
+
+**life_lost_on_ghost**: When a ghost and pacman are on the same cell and `frightLeft <= 0`, `loseLife()` is called. This decrements `S.lives` and resets positions. The test says "no life lost in 60s: ghosts may not chase". This means the ghosts aren't moving toward the player!
+
+Let me look at ghost movement:
+```javascript
+for(const g of S.ghosts){
+    if(g.moving){
+      g.prog += dt/speed;
+      while(g.prog>=1){
+        g.prog-=1;
+        const dd=DIRS[g.dir];
+        g.x+=dd.x; g.y+=dd.y;
+        ghostStep(g);
+        if(!g.moving){ g.prog=0; break; }
+      }
+    }else{
+      ghostStep(g);
+    }
+```
+
+Initially, all ghosts have `moving: false`. So `ghostStep(g)` is called. Let me look at `ghostStep`:
+```javascript
+function ghostStep(g){
+  let opts=[];
+  for(const k in DIRS){
+    const d=DIRS[k];
+    if(isWall(g.x+d.x,g.y+d.y)) continue;
+    if(k===OPP[g.dir] && g.dir) continue;
+    opts.push(k);
+  }
+  ...
+}
+```
+
+Wait! The ghosts start in the house. Let me check the house cells: `HOUSE = [[6,7],[7,7],[8,7]]`. The maze row 7 is `#.#.#.HHH.#.#.#`. So:
+- (6,7) is 'H' - not a wall
+- (7,7) is 'H' - not a wall
+- (8,7) is 'H' - not a wall
+
+Now, `isWall(6,7)` checks `ROWS[7][6]` which is 'H', not '#', so it returns false. Good.
+
+But the ghosts are at (6,7), (7,7), (8,7), (7,7). Let me check what directions are available:
+- From (6,7): up=(6,6)='.'? Row 6 is `#.............#`, so (6,6) is '.'. down=(6,8), row 8 is `#.#.#.###.#.#.#`, so (6,8) is '#'. left=(5,7), row 7 is `#.#.#.HHH.#.#.#`, so (5,7) is '#'. right=(7,7)='H'.
+
+Wait, row 7: `#.#.#.HHH.#.#.#`
+Index:  0123456789...
+So (0,7)='#', (1,7)='.', (2,7)='#', (3,7)='.', (4,7)='#', (5,7)='.', (6,7)='H', (7,7)='H', (8,7)='H', (9,7)='.', (10,7)='#', (11,7)='.', (12,7)='#', (13,7)='.', (14,7)='#'
+
+Wait let me recount. `#.#.#.HHH.#.#.#` has 15 characters:
+0: #
+1: .
+2: #
+3: .
+4: #
+5: .
+6: H
+7: H
+8: H
+9: .
+10: #
+11: .
+12: #
+13: .
+14: #
+
+So from (6,7):
+- up: (6,6) → row 6 is `#.............#`, index 6 is '.' → not wall
+- down: (6,8) → row 8 is `#.#.#.###.#.#.#`, index 6 is '#' → wall
+- left: (5,7) → '.' → not wall
+- right: (7,7) → 'H' → not wall
+
+From (7,7):
+- up: (7,6) → row 6, index 7 is '.' → not wall
+- down: (7,8) → row 8, index 7 is '#' → wall
+- left: (6,7) → 'H' → not wall
+- right: (8,7) → 'H' → not wall
+
+From (8,7):
+- up: (8,6) → row 6, index 8 is '.' → not wall
+- down: (8,8) → row 8, index 8 is '#' → wall
+- left: (7,7) → 'H' → not wall
+- right: (9,7) → '.' → not wall
+
+OK so ghosts have valid directions. The initial directions are:
+- ghost 0 (blinky) at (6,7), dir="left"
+- ghost 1 (pinky) at (7,7), dir="right"
+- ghost 2 (inky) at (8,7), dir="up"
+- ghost 3 (clyde) at (7,7), dir="down"
+
+For ghost 3 at (7,7) with dir="down":
+- So it won't go "up" (opposite of "down")
+- Available: up is opposite of down, so excluded. down: (7,8) is wall. left: (6,7) is not wall. right: (8,7) is not wall.
+- Wait, `OPP["down"]` is "up", so "up" is excluded.
+- down: (7,8) → row 8 index 7 is '#' → wall, excluded
+- left: (6,7) → 'H' → not wall → valid
+- right: (8,7) → 'H' → not wall → valid
+- So opts = ["left", "right"] (in the order they appear in DIRS)
+
+Actually wait, `for(const k in DIRS)` iterates over the keys of the DIRS object. The DIRS object is:
+```javascript
+const DIRS = {up:{x:0,y:-1},down:{x:0,y:1},left:{x:-1,y:0},right:{x:1,y:0}};
+```
+
+So iteration order is: up, down, left, right.
+
+For ghost 3 at (7,7) dir="down":
+- up: not wall, but OPP["down"]="up", so excluded
+- down: (7,8) is wall, excluded
+- left: (6,7) not wall, not opposite → included
+- right: (8,7) not wall, not opposite → included
+- opts = ["left", "right"]
+
+This should work. The ghost should start moving.
+
+Hmm, but the test says "no life lost in 60s: ghosts may not chase". This means the ghosts aren't reaching the player. Let me think about why...
+
+The player starts at (2,6). The ghosts start at (6,7), (7,7), (8,7), (7,7). The ghosts need to navigate to the player. With the simple AI (minimize distance to player), they should eventually get there in 60 seconds.
+
+Wait, but there's a speed issue. The ghost speed is:
+```javascript
+const speed = Math.max(190, 300 - (S.level-1)*22) * (S.frightLeft>0?1.55:1);
+```
+
+At level 1, speed = 300ms per cell (since frightLeft is 0, no multiplier). The player speed is 150ms per cell. So the player is faster than the ghosts! The ghosts take 300ms per cell, the player takes 150ms per cell. That means the player can outrun the ghosts.
+
+But the test

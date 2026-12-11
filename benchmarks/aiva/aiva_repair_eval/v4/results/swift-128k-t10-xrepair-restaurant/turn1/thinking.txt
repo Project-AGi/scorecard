@@ -1,0 +1,345 @@
+
+Let me analyze the failures:
+
+1. **wrong_dish_rejected**: The test expects that when a wrong dish is served, it gets rejected. Looking at the code, the `serve()` function checks `if(t.dish === t.order)` - if correct, it serves; if wrong, it resets to "ordered" state and reduces patience. This logic seems correct, but the issue might be that the dish buttons are disabled when they shouldn't be, or the state transitions aren't working properly.
+
+2. **browser_scenario_completed**: The main issue - the test tries to click `[data-dish="salad"]` but the button is **disabled**. Looking at the render function:
+```js
+dishBtns.forEach(b=>{
+  b.disabled = !(state.phase === "running" && sel && sel.state === "ordered");
+});
+```
+
+The dish buttons are only enabled when:
+- `state.phase === "running"` 
+- `state.selected` is not null (a table is selected)
+- The selected table's state is "ordered"
+
+The problem is: the test flow likely:
+1. Clicks "Start Day 1"
+2. Clicks a table to seat a customer
+3. Tries to click a dish button
+
+But the issue is that **`selectTable` requires the phase to be "running" AND there must be a waiting customer**. Let me trace through:
+
+- `startDay()` sets phase to "running", spawns a customer, calls `render()`
+- The test clicks a table button → `selectTable(i)` is called
+- In `selectTable`, it checks `state.phase !== "running" && state.phase !== "paused"` - this is fine
+- It checks `t.state === "free" && state.waiting.length > 0` - this should be true after startDay spawns a customer
+- It sets `t.state = "ordered"` and calls `makeTableCustomer(c, i)`
+- Then `render()` is called
+- In `render()`, the dish buttons check `sel.state === "ordered"` - this should be true
+
+Wait, but the test log shows the button IS disabled. Let me look more carefully...
+
+The test is waiting for `[data-dish="salad"]` to be enabled. The button is resolved but disabled. This means the render() is running in the animation loop and keeps setting `b.disabled = true`.
+
+The issue: `render()` is called every frame via `requestAnimationFrame(loop)`. In the loop, `update(dt)` is called first, then `render()`. 
+
+But wait - when the user clicks a table, `selectTable` is called, which sets `t.state = "ordered"` and calls `render()`. Then the next frame, `update(dt)` runs, and then `render()` runs again. 
+
+The problem might be that `update()` is modifying the table state before `render()` gets to check it. Let me look at `update()`:
+
+In `update()`, for tables:
+```js
+if(t.state === "ordered" || t.state === "cooking" || t.state === "ready"){
+  t.patience -= dt;
+  t.customer.patience = t.patience;
+  if(t.patience <= 0){ ... }
+}
+```
+
+This just drains patience. It shouldn't change the state from "ordered" to something else (unless patience hits 0).
+
+Hmm, but wait. Let me re-read the test flow. The test:
+1. Clicks Start Day 1
+2. Clicks a table (to seat customer)
+3. Tries to click `[data-dish="salad"]`
+
+The button is disabled. Why?
+
+Looking at the initial state: `state.selected = null`. After `selectTable(i)` is called, `state.selected = i` and the table state becomes "ordered". Then `render()` should enable the dish buttons.
+
+But wait - there's a subtlety. The `loop` function runs continuously. If the test clicks the table button, `selectTable` runs synchronously, sets the state, calls `render()`. Then the next animation frame runs `update()` and `render()` again. This should be fine.
+
+Unless... the issue is that the test clicks the table button, but the table button click handler is `selectTable(i)`, and inside that, it checks:
+```js
+if(state.phase !== "running" && state.phase !== "paused") return;
+```
+
+If the phase is "running", this passes. Then:
+```js
+if(t.state === "free" && state.waiting.length > 0){
+```
+
+After `startDay()`, a customer is spawned, so `state.waiting.length > 0` should be true. And the table state should be "free" initially.
+
+Wait, I think I see the issue! Look at `startDay()`:
+```js
+function startDay(){
+  state = freshState();
+  state.phase = "running";
+  ...
+}
+```
+
+And `freshState()` creates tables with `state: "free"`. So after startDay, tables are free and there's one waiting customer.
+
+Then the test clicks table 1. `selectTable(0)` is called. Phase is "running", table state is "free", waiting length is 1. So it should work.
+
+Let me think about what else could go wrong... 
+
+Oh wait! I think I see it. The `loop` function:
+```js
+function loop(ts){
+  if(lastTs === null) lastTs = ts;
+  const dt = Math.min(0.05, (ts - lastTs) / 1000);
+  lastTs = ts;
+  update(dt);
+  render();
+  requestAnimationFrame(loop);
+}
+```
+
+The `render()` function disables dish buttons based on current state. But the `update()` function also runs. If the customer's patience runs out during the 30 seconds the test is waiting for the button to be enabled... no, that's 30 seconds of patience, and the test timeout is 30000ms (30 seconds). So patience could run out right at the timeout!
+
+Actually wait, the real issue might be simpler. Let me re-read the error:
+
+```
+locator resolved to <button disabled class="dish-btn" data-dish="salad" aria-label="Cook garden salad, 7 coins, 3 seconds">…</button>
+```
+
+The button is disabled. The test is waiting for it to become enabled. It never does within 30 seconds.
+
+The most likely cause: The test clicks the table, which calls `selectTable`. But maybe the table click isn't registering because the table button is covered by something, or the click event isn't being handled properly.
+
+Actually, I think the real issue is more fundamental. Let me look at the test scenario name: `browser_scenario_completed`. The test likely:
+1. Clicks Start Day 1
+2. Waits for a table to be clickable
+3. Clicks a table
+4. Waits for `[data-dish="salad"]` to be enabled
+5. Clicks it
+
+The problem: after clicking a table, the customer's order is RANDOM. It might not be "salad". The test specifically looks for `[data-dish="salad"]` to be enabled, but the dish buttons are enabled regardless of which dish the customer wants - they're all enabled when the table is in "ordered" state.
+
+Wait, re-reading the render:
+```js
+dishBtns.forEach(b=>{
+  b.disabled = !(state.phase === "running" && sel && sel.state === "ordered");
+});
+```
+
+All dish buttons are enabled/disabled together. They don't depend on which dish the customer wants. So if the table is in "ordered" state and phase is "running", ALL dish buttons should be enabled.
+
+So the question is: why isn't the table in "ordered" state after the test clicks it?
+
+OH WAIT. I think I see the problem now. Let me look at the `selectTable` function more carefully:
+
+```js
+function selectTable(i){
+  if(state.phase !== "running" && state.phase !== "paused") return;
+  state.selected = i;
+  const t = state.tables[i];
+  if(t.state === "free" && state.waiting.length > 0){
+    const c = state.waiting.shift();
+    removeCustomerEl(c.id);
+    t.state = "ordered";
+    ...
+    makeTableCustomer(c, i);
+    showToast(...);
+  } else if(t.state === "free"){
+    showToast("No waiting guests right now.");
+  }
+  render();
+}
+```
+
+This looks correct. After this, `t.state` is "ordered" and `state.selected` is `i`.
+
+Hmm, let me think about this differently. Maybe the issue is that the test doesn't click a table first. Maybe the test expects the dish buttons to be enabled as soon as the day starts (without needing to select a table first). 
+
+Looking at the check names:
+- `browser_scenario_completed` - the main scenario
+- `cooking_started` - after clicking a dish
+- `pause_freezes_timers` - pause functionality
+- `resume` - resume functionality
+- `cooking_finishes` - dish finishes cooking
+- `payment_and_table_freed` - after serving
+- `table_2_seats_customer` - seating at table 2
+- `table_3_seats_customer` - seating at table 3
+- `table_4_seats_customer` - seating at table 4
+- `new_customers_arrive` - more customers spawn
+- `patience_and_reputation` - patience mechanics
+- `day_ends` - day timer
+- `restart_resets` - restart button
+- `mobile_no_horizontal_overflow` - responsive check
+
+The scenario likely:
+1. Starts the day
+2. Clicks a table to seat a customer
+3. Clicks a dish (salad)
+4. Verifies cooking started
+5. Pauses
+6. Resumes
+7. Waits for cooking to finish
+8. Serves
+9. Verifies payment
+10. Seats more customers at tables 2, 3, 4
+11. etc.
+
+The key issue: the test clicks `[data-dish="salad"]` and expects it to be enabled. For it to be enabled, a table must be selected AND in "ordered" state.
+
+But here's the thing - the test might click the table button with `data-table="1"` and expect that to seat a customer. Let me check if the table buttons have click handlers... Yes they do:
+```js
+tableBtns.forEach((btn, i)=> btn.addEventListener("click", ()=> selectTable(i)));
+```
+
+So the flow should work. Unless there's a timing issue where the animation loop's `render()` call overwrites the state before the test can interact.
+
+Actually, I wonder if the issue is that `render()` is called in the animation loop, and it's always running. When the test clicks the table, `selectTable` runs, sets state, calls `render()`. Then the next frame, `update()` and `render()` run again. This should be fine because the state is persistent.
+
+Let me look at this from a different angle. What if the problem is that the initial `state` is set to `freshState()` at the bottom:
+```js
+state = freshState();
+render();
+requestAnimationFrame(loop);
+```
+
+And `freshState()` has `phase: "welcome"`. So initially, dish buttons are disabled (phase is "welcome", not "running"). That's correct.
+
+After clicking "Start Day 1", `startDay()` is called, which sets `phase: "running"`. Then dish buttons should be enabled IF a table is selected and in "ordered" state.
+
+I think the fundamental issue is: **the test expects to click a dish button after seating a customer, but the dish buttons require BOTH a selected table AND that table being in "ordered" state**. The test probably does click a table first, so this should work.
+
+Wait, let me re-read the error more carefully. The test is:
+```
+waiting for locator("[data-dish=\"salad\"]")
+locator resolved to <button disabled class="dish-btn" data-dish="salad" ...>
+```
+
+The button EXISTS and is resolved, but it's disabled. The test is waiting for it to become enabled. It never does.
+
+What if the issue is that the test clicks the table, but the table click doesn't actually seat a customer because `state.waiting.length` is 0?
+
+After `startDay()`:
+```js
+spawnCustomer();
+state.spawnTimer = 6 + Math.random()*4;
+```
+
+So there IS one waiting customer. Then the test clicks a table. `selectTable` should seat them.
+
+Unless... the `spawnCustomer()` call in `startDay()` creates the customer in `state.waiting`, but the `makeWaitingChip` is never called for it! Let me check:
+
+In `startDay()`:
+```js
+function startDay(){
+  state = freshState();
+  state.phase = "running";
+  clearCustomerEls();
+  welcomeOverlay.classList.add("hidden");
+  endOverlay.classList.add("hidden");
+  spawnCustomer();
+  state.spawnTimer = 6 + Math.random()*4;
+  showToast("Day 1 — a guest is waiting!");
+  render();
+}
+```
+
+`spawnCustomer()` pushes to `state.waiting` but does NOT create a DOM element for the waiting chip! The `makeWaitingChip(c)` function is never called in `startDay()`.
+
+But more importantly, in `update()`:
+```js
+if(state.spawnTimer <= 0 && state.waiting.length < 4){
+  spawnCustomer();
+  state.spawnTimer = 7 + Math.random()*5;
+}
+```
+
+Again, `spawnCustomer()` is called but `makeWaitingChip(c)` is never called!
+
+And in `selectTable`:
+```js
+const c = state.waiting.shift();
+removeCustomerEl(c.id);
+```
+
+`removeCustomerEl(c.id)` looks up `customerEls[c.id]`, but since `makeWaitingChip` was never called, `customerEls[c.id]` is undefined. So `removeCustomerEl` does nothing (the `if(e)` check fails).
+
+This is a bug but it shouldn't prevent the table from being seated. The `state.waiting.shift()` still works, and `t.state = "ordered"` is still set.
+
+So the seating should work. Let me think about what else could be wrong...
+
+OH! I think I finally see it. Look at the `render()` function:
+
+```js
+dishBtns.forEach(b=>{
+  b.disabled = !(state.phase === "running" && sel && sel.state === "ordered");
+});
+```
+
+`sel` is:
+```js
+const sel = state.selected !== null ? state.tables[state.selected] : null;
+```
+
+After `selectTable(0)`, `state.selected = 0` and `state.tables[0].state = "ordered"`. So `sel` should be the table object with state "ordered". The condition should be true.
+
+BUT WAIT - what if the animation loop's `update()` changes the state BEFORE `render()` checks it? In `update()`:
+```js
+if(t.state === "ordered" || t.state === "cooking" || t.state === "ready"){
+  t.patience -= dt;
+  t.customer.patience = t.patience;
+  if(t.patience <= 0){
+    ...
+    t.state = "free";
+    ...
+  }
+}
+```
+
+If patience runs out, the state changes to "free". But patience starts at 30 seconds, and the test timeout is 30 seconds. So it's possible that by the time the test tries to click the dish button, the customer has already left!
+
+But that seems unlikely for a well-designed test. The test should be able to click within 30 seconds.
+
+Let me reconsider. Maybe the issue is simpler than I think. What if the test flow is:
+1. Click Start Day 1
+2. Click table 1 (seats customer)
+3. Click `[data-dish="salad"]`
+
+And the issue is that step 2 doesn't work because the table button is somehow not clickable or the event doesn't fire?
+
+Actually, you know what, let me look at this from the test's perspective. The test uses Playwright. It clicks `[data-dish="salad"]` and waits for it to be enabled. The button is `disabled` in the DOM.
+
+For the button to NOT be disabled, `render()` must run with the correct state. `render()` is called:
+1. Explicitly in event handlers
+2. Every animation frame in `loop()`
+
+So even if the explicit `render()` in `selectTable` sets the button to enabled, the next animation frame should keep it enabled (as long as the state doesn't change).
+
+I'm going to take a different approach. Let me look at what the `wrong_dish_rejected` check expects and work backwards.
+
+The `wrong_dish_rejected` check: The test probably:
+1. Seats a customer who wants, say, "soup"
+2. Clicks the "salad" dish button (wrong dish)
+3. Expects the dish to be rejected (state goes back to "ordered", not served)
+
+For this to work, the dish button must be clickable. And the serve button must show that the wrong dish was rejected.
+
+I think the core issue might be that the test expects a specific flow that the code doesn't support. Let me look at what changes would make the most sense:
+
+1. The dish buttons should be enabled when phase is "running" AND a table is selected with a customer (in "ordered" state). This is what the code does.
+
+2. BUT - what if the test doesn't select a table first? What if it expects dish buttons to be always enabled during "running" phase?
+
+Actually, re-reading the test name `browser_scenario_completed` and the locator `[data-dish="salad"]` - the test IS trying to click the salad dish button. If the test first seats a customer at a table, then the dish buttons should be enabled.
+
+Let me look at this from yet another angle. What if the problem is that `selectTable` is called but the table is NOT in "free" state? 
+
+After `startDay()`, `freshState()` creates tables with `state: "free"`. So they should be free.
+
+OK wait, I just realized something. Let me look at the `startBtn` event listener:
+
+```js
+startBtn.addEventListener("click", ()=>{
+  if(state.phase === "ended"){ state.day += 1; }

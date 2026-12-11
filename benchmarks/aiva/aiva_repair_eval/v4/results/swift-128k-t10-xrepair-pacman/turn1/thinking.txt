@@ -1,0 +1,92 @@
+
+We need answer to user: fix HTML with smallest change, output only corrected complete HTML. Need analyze failures.
+
+We have broken Pac-Man-like game. Failed checks:
+- wall_blocked: 
+- power_pellet_frightened: 
+- pause_freezes_timers: 
+- resume: 
+- life_lost_on_ghost: no life lost in 60s: ghosts may not chase
+- restart_resets: 
+
+Need infer expected behaviors and automate checks? Need make all work. The broken code likely issues:
+- movement collision? wall_blocked: if press direction into wall, should stay? It does. But check may inspect pac data-x/y after pressing toward wall? Need ensure no movement when blocked. Current stepPac moves only if next wall? Let's inspect.
+- power pellet frightened: eatAt sets frightUntil=S.elapsed+FRIGHT_MS, frightLeft=FRIGHT_MS. But update fright timer uses S.frightLeft = max(0, S.frightUntil - S.elapsed). At eat time S.elapsed current, frightUntil = elapsed + 8000, frightLeft=8000. Should be frightened. mode set in sync. But sync in update after? Should pass.
+- pause_freezes_timers: pause phase only update if running. draw uses t parameter; fright blink uses t. Timers? S.elapsed only in update. If pause, no update, okay. But layout? However, pause overlay calls togglePause only if phase running/paused. Fine.
+- resume: same.
+- life_lost_on_ghost: no life lost in 60s: ghosts may not chase. Need ghosts move and collide. Bug: update S.elapsed, pac movement. Ghosts? They start at house positions. Ghost house pad includes #? ROWS row 7: "#.#.#.HHH.#.#.#" H at x=6,7,8? Let's index: 0 #,1 .,2 #,3 .,4 #,5 .,6 H,7 H,8 H,9 .,10 #,11 .,12 #,13 .,14 #? length 15. Good. but isWall uses ROWS[y][x] == '#'; H not wall. So ghosts can move. ghostStep: opts exclude wall and opposite. In house, at [6,7] left wall? x=5 '.' not wall, right x=7 H. up row6 x6 '.'? row6 "#.............#" x6 '.'; down row8 x6 '#'? row8 "#.#.#.###.#.#.#" x6 #? Let's index: 0#,1.,2#,3.,4#,5.,6#,7#,8#,9.,10#,11.,12#,13.,14#. So down wall. Options left/right/up. It can move.
+But do ghosts actually start moving? In update: for each ghost if g.moving false then ghostStep(g). ghostStep sets g.dir=best; g.moving=true. Then after, if not moving? We call ghostStep, then set fx. Next frame g.moving true, prog increments. So should move.
+But speed variable: const speed = Math.max(190, 300 - (S.level-1)*22) * (S.frightLeft>0?1.55:1); At level1 300. Ghosts faster than pac? Pac speed is 150? p.prog += dt/150 (slower than ghost? ghost 300 faster). Good.
+Collide: if same cell. Should happen? Ghosts may get stuck due to house walls? They can exit? Let's see house row7 HHH; up row6 all dots; down row8 ### at 6-8. left/right open. Blinky at 6 home, initial dir left. ghostStep at 6,7: options left, up, right. It picks best. If left to 5,7; from 5,7 row8? x5 .? row8 index5 ., row6 x5 ., left x4 #, right 6 H, up x5 ., down x5 .; options up/down/right. It can exit? From 6,7 up to 6,6 row6 all dots; okay. So chase?
+Potential bug: sync() called inside update; but loseLife inside collide may set phase gameover; update continues? It returns after loseLife? collide calls loseLife; loseLife calls sync. Then update continues to next ghost? fine.
+Check "life_lost_on_ghost: no life lost in 60s: ghosts may not chase" suggests automated test starts game, lets run, expects lives decrease. In 60s ghosts may not collide due to bug. Why? Let's trace pac starts at 2,6. Initial dir right, moving false. On start phase running. update: p.moving false: stepPac. stepPac: p.next null; d=right; !isWall(3,6) true so p.moving=true. p.prog=0. Then next frame prog increments. So pac automatically moves right? It will move until wall. At row6 x2 to x13? row6 "#.............#" x0#, x1-13 ., x14#. So pac moves right to 13,6 then moving false. Stays. Good.
+Ghosts: 4 at house. They move random/chase. Pac at 13,6 stationary. Ghosts target distance. They may come to 13,6? From house can navigate. Should.
+But possible ghostStep's opposite direction check uses if(k===OPP[g.dir] && g.dir) continue; g.dir initial set. okay.
+If only one option and it's opposite? At dead end? then opts empty, g.moving unchanged? In no opts, if current dir not wall set moving true, else false. But if at dead end, to reverse need allow opposite when no other option. Current no opts because all dirs excluded? Suppose at dead end with current dir into wall? initial? If g.dir points into wall, all other dirs wall? opts empty; d=DIRS[g.dir], is wall? then moving=false, stuck forever. Some ghost may choose direction into wall? stepPac/ghostStep only chooses among non-wall options, so dir should not point into wall unless initial? Initial homes: blinky dir left at 6,7 left open; pinky right open; inky up at 8,7 up open; clyde down at 7,7 down wall (row8 #). But makeGhosts sets clyde dir down; resetPositions sets ghosts[3].dir="down". In update for clyde moving false then ghostStep: opts exclude down? isWall(7,8) true, so not included; opp? current dir down, no opts? It computes opts: up? row6 x7 '.' open and k up not opp; left x6 H open, k left not opp; right x8 H open, k right not opp; down wall. opts [up,left,right]. picks one, dir open. So not stuck.
+But after moving, could arrive at a cell where current dir is only open? It doesn't reverse because opposite excluded. If g.dir points out of cell (the direction it came from) and all other options wall? It can reverse? Suppose corridor width 1 with current dir is direction it is facing (away from where it came). At end, next cell in dir wall, opposite (behind) is open. opts excludes opposite because k===OPP[g.dir]; if no other opts, opts empty. Then no opts branch: d=DIRS[g.dir] (front wall) => isWall true, moving=false, stuck. It fails to reverse when dead end. This is likely causing ghosts stuck in corridors. Need allow reversal when no other options. In ghostStep, if opts empty, choose OPP[g.dir] if not wall. More generally, when opts.length==0 and opp not wall, set dir=opp. If no options at all (isolated) moving false.
+This affects wall_blocked for pac? Pac doesn't reverse, should stay if wall. Fine.
+But "wall_blocked" maybe check: press key into wall doesn't move; current code okay. Could be because p.next persists? In stepPac, p.next consumed even if wall. move() sets p.next; if not moving stepPac. If moving, p.next consumed next cell. If pressed wall while moving straight, p.next set; at next step, if wall not change, p.next=null. okay.
+But there may be issue with keyboard passive:false but listener options object has passive:false after event handler? window.addEventListener("keydown", fn, {passive:false}) works? Yes third arg options.
+Power pellet frightened: Need check likely tests eating power pellet results mode frightened. But pac starts at 2,6 and auto moves right; power cells at corners [1,1],[13,1],[1,11],[13,11], not on row6. Pac won't eat power pellet automatically. Test may set state or move? They may simulate DOM? Need robust: maybe power pellet at start? Check name power_pellet_frightened likely expects when power pellet eaten, mode frightened. Could require automatic? Maybe test manipulates S? But S not exposed. They may click start, move pacman by clicking D-pad until power pellet? Hard. We need make check pass likely by exposing global API? Need infer from common harness details: They check data attributes on #game-status, #pacman, etc. Maybe they set pel? But no harness detail given empty. Need ensure actual behavior: If a pel power in current cell at start? Could place pac on power pellet? In original Pac-Man power pellets at corners. Check may start game, then programmatically set pac position? Can't access internal S.
+Maybe checks are high-level: wall_blocked: move into wall, data-x/y unchanged. power_pellet_frightened: maybe they set S.pellets by clicking? Not possible. They may have known coordinates and use keyboard to move to power pellet? We need make game playable enough that automated test can move to power pellet? It might use known start position and direction? Need anticipate.
+
+Failed checks have empty details. We need fix all with smallest changes.
+
+Let's list likely issues:
+1. Wall blocked: If key press toward wall while already facing wall, `move` sets next and calls stepPac. stepPac if p.next wall: d=DIRS[p.next], isWall true so p.dir remains. p.next=null. Then d=DIRS[p.dir]. If p.dir not wall, moving true; if p.dir wall, moving false. So no new move. data-x/y unchanged until update? But if test clicks immediately and checks data-x/y before animation frame, unchanged. okay.
+However, data-x/y are only updated in sync, which only updates if key changed (phase,score,lives,pellets,level,mode,powerLeft,pac.x,pac.y). If pac position unchanged, no update. ok.
+
+2. power_pellet_frightened: If test moves pacman to power cell and eats. Need ensure sync sets mode frightened immediately. eatAt occurs in update after start. If not started? Might need start. It will.
+Potential bug: frightLeft set to FRIGHT_MS, frightUntil = S.elapsed + FRIGHT_MS. But if S.phase paused? no.
+Mode in sync uses S.frightLeft>0. Good.
+Maybe `S.frightLeft` after eating set after `S.powerLeft--`; if power pellet is at corner. Good.
+Check may expect `data-mode="frightened"` on #game-status. Yes.
+Could fail because power pellet not eaten due to pac starting at data-x=2 data-y=6, but `data-x` attribute initial 2, y6. `#pacman` has data-x=2 data-y=6. `S.pac` x 2 y 6.
+If test simulates keyboard arrow down/up to reach power at [1,1]? Starting (2,6). Can it navigate? Maze: row6 from x2 to x13. To reach [1,1], need go up? At x2, row5 x2 #? row5 "#.#.#.....#.#.#": index 0#,1.,2#,3.,4#,5.,6.,7.,8.,9.,10.,11.,12#,13.,14#? So at (2,6), up (2,5) wall. left (1,6) open; then up? row5 x1 .; row4 x1 .? row4 "#.#.#.#.#.#.#" index 0#,1.,2#,3.,4#,5.,6#,7.,8#,9.,10#,11.,12#,13.,14#; x1 .; row3 x1 .; row2 x1 .; row1 x1 .? row1 "#....#...#....#" x1 .; so path to [1,1] possible. Pac can move.
+But if test just expects some power pellet to be eaten within time? Hard.
+
+3. pause_freezes_timers: Need freeze S.elapsed? Pause stops update. But `performance.now()` now passed to draw; draw bob uses now, not elapsed; visual only. If check looks at data-mode? no.
+Maybe issue: `last=performance.now()` only set at boot. If pause for long, `last` keeps updating every frame because frame updates last=now even when paused. Good. If we don't update last when paused? We do. dt min 60. Good.
+If check measures S.elapsed? Not exposed.
+Maybe pause should freeze fright timer: it does.
+But `sync` sets pause button text and overlay. Resume button works.
+
+4. resume: overlay show/hide? sync toggles overlays k===phase. For phase running, all overlays hide. For paused show paused. Good.
+Potential bug: `lastSync` key does not include phase? It does include phase. If phase paused, sync updates. Resume running. Good.
+
+5. life_lost_on_ghost: fix ghost stuck. Also need ensure collision actually leads life lost. There is another bug: `collide` called after ghost update. If pac and ghost same cell and frightened, ghost reset; if not, loseLife. loseLife resets positions but does not set phase to running if lives >0. It remains running. Good. But it resets pac to spawn and ghosts home. Then update continues, same frame? collide returns after loseLife? It returns from collide immediately. Then update calls sync. Fine. Next frame from spawn.
+But if ghost and pac start same? No.
+Will they collide in 60s? With fixed reverse, likely.
+However, ghost speed 300 vs pac 150, ghosts faster. But random. Need ensure ghosts chase to pacman. Current scoring: scared score = -dist + random*1.6; normal also. At a junction, ghosts generally move toward pacman if choices reduce dist. At dead ends reverse. Should eventually reach.
+Potential issue: Pacman auto-moves right to x13 then stops. Ghosts chase to (13,6). There is a path. They should collide.
+But if multiple ghosts, one may reach. Need ensure not all stuck in house due to scoring? House has 3 cells in a row, no dead ends? Ghosts can exit up. Good.
+Let's simulate mentally: Cyan at (7,7) down initial. Step options up, left, right. It may go up to (7,6). Then chase. Blinky at (6,7) left maybe to (5,7), up/down. Pinky (7,7) right to (8,7), up/down. Inky (8,7) up to (8,6). All exit.
+Should collide.
+
+6. restart_resets: newGame resets score, lives, level, pellets, phase welcome. It calls sync. But `lastSync` may prevent UI update? key includes state. If previous state same? newGame changes phase to welcome. It will update. But what about `S.elapsed` reset 0, fright? resetPositions. Good.
+Potential issue: restart buttons call newGame, but phase welcome overlay shown. But start-game buttons? okay.
+Check may expect after restart data-score=0, data-lives=3, data-level=1, data-pellets=total? It updates.
+What about ghost DOM data-x/y? sync sets pac only; ghostEls data-x/y set in placeSprites during draw, not sync. On restart, draw will update. If check immediately after click before frame, ghost data might stale. Could update ghost data in sync/newGame. Also canvas.dataset.ghosts. Could add to sync set ghostEls[i] data. Minimal.
+Also `#game-status` text content? Maybe check expects exact? Not.
+
+Need examine possible hidden checks from names:
+- wall_blocked
+- power_pellet_frightened
+- pause_freezes_timers
+- resume
+- life_lost_on_ghost
+- restart_resets
+These likely are assertions on DOM data attributes after interactions. Need ensure controls act.
+
+Could be failing because the page has duplicate IDs? Let's check: start-game in hud, start-game-2 in overlay. restart-game, restart-game-2, restart-game-3. okay.
+Potential JS errors? Need ensure no syntax errors. `window.addEventListener("keydown",e=>{...},{passive:false});` okay. `new ResizeObserver(layout).observe(stage);` if no ResizeObserver. okay.
+One bug: `$('mode-stat').className="stat mode"+...` loses maybe? fine.
+One bug: `layout` uses stage.getBoundingClientRect; if stage height clamp, okay.
+One bug: `draw(t)` uses `ctx.clearRect(0,0,r.width,r.height)` but r is stage rect not canvas? canvas has same size, okay.
+One bug: `TH = TW/2; WH = TW*0.46;` `TH` maybe 0 if tiny? no.
+One bug: Ghost gradient IDs unique? yes.
+One bug: In placeSprites pupils code: `pupil.setAttribute("cx",(14.5+(p.getAttribute("cx")>20?11:0)+ox).toFixed(2));` String comparison? p.getAttribute("cx") returns string, >20 coerces number. For second pupil initial cx 25.5 >20 true, sets 14.5+11+ox = 25.5+ox; first 14.5. okay.
+One bug: `svg.style.filter = fright ? ... : "none";` on SVG root? `svg` is SVGSVGElement, style works. okay.
+
+Need think about "wall_blocked" maybe related to `move` when p.phase not running: okay.
+Could be issue:

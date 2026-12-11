@@ -1,0 +1,189 @@
+
+Let me analyze the failures. The key error is "Cannot read properties of null (reading 'dataset')" repeated many times, plus "Cannot read properties of null (reading 'querySelector')". 
+
+Looking at the code, the problem is in `syncDOM()`:
+
+```javascript
+function syncDOM(){
+  const st=status;
+  st.dataset.phase=S.phase; st.dataset.power=S.power; st.dataset.hp=S.hp;
+  st.dataset.gold=S.gold; st.dataset.enemies=enemiesRemaining(); st.dataset.stage=S.stage;
+  heroEl.dataset.x=S.hx; heroEl.dataset.y=S.hy; heroEl.dataset.power=S.power;
+  $("#hero-badge").textContent=S.power;
+  S.enemies.forEach(e=>{
+    const el=arena.querySelector(`[data-enemy="${e.id}"]`);
+    el.dataset.level=e.level; el.dataset.hp=Math.max(0,e.hp);
+    ...
+  });
+  S.chests.forEach(c=>{
+    const el=arena.querySelector(`[data-chest="${c.id}"]`);
+    ...
+  });
+  ...
+}
+```
+
+The `heroEl` is captured at module load time:
+```javascript
+const arena=$("#arena"), fx=$("#fx"), shakeEl=$("#shake"), wrap=$("#stage-wrap"),
+      cv=$("#bg"), ctx=cv.getContext("2d"), status=$("#game-status"),
+      heroEl=$("#hero"), banner=$("#banner"), bannerTitle=$("#banner-title"), bannerSub=$("#banner-sub");
+```
+
+But `heroEl` is `#hero` which is created in `buildEntities()`. At the time the module loads, `#hero` doesn't exist yet because `buildEntities()` is called later in BOOT. So `heroEl` is `null`.
+
+Wait, but `status` is `#game-status` which IS in the initial HTML. Let me check... Yes, `#game-status` is in the HTML body. So `status` is fine.
+
+But `heroEl=$("#hero")` — the `#hero` element is created dynamically in `buildEntities()`. At script parse time, `#hero` doesn't exist. So `heroEl` is `null`.
+
+Then in `syncDOM()`, `heroEl.dataset.x=...` would throw "Cannot read properties of null (reading 'dataset')".
+
+Also `$("#hero-badge")` — the `#hero-badge` is created inside `buildEntities()` as part of the hero's innerHTML. So at the time `syncDOM` runs (which is called from BOOT after `buildEntities()`), `#hero-badge` should exist. But `heroEl` was captured at load time as null.
+
+So the fix is: don't capture `heroEl` at load time. Instead, get it after `buildEntities()` runs, or re-query it each time in `syncDOM()`.
+
+The simplest fix: change `heroEl` from a const to a function that queries, OR set it after buildEntities.
+
+Let me look at where `heroEl` is used:
+- In `syncDOM()`: `heroEl.dataset.x`, `heroEl.dataset.y`, `heroEl.dataset.power`, `heroEl.style.left`, `heroEl.style.top`
+- In `moveHero()`: `pulse(heroEl.querySelector(".unit"),"bump")`
+- In `attack()`: `pulse(heroEl.querySelector(".unit"),"hurt")`
+- In `attackAdjacent()`: `pulse(heroEl.querySelector(".unit"),"bump")`
+
+The cleanest fix: make `heroEl` a `let` variable, initialize it to `null`, and set it in `buildEntities()` after creating the hero element.
+
+Let me trace through the code:
+
+1. Module loads, `heroEl = $("#hero")` → null (hero doesn't exist yet)
+2. BOOT: `S=freshState(); buildEntities(); layout(); syncDOM(); requestAnimationFrame(loop);`
+3. `buildEntities()` creates the hero with `id="hero"`
+4. `layout()` calls `syncDOM()`
+5. `syncDOM()` tries `heroEl.dataset.x` → null.dataset → ERROR
+
+So the fix is to reassign `heroEl` after building entities. Let me change:
+
+```javascript
+const heroEl = $("#hero");
+```
+to
+```javascript
+let heroEl = null;
+```
+
+And in `buildEntities()`, after creating the hero:
+```javascript
+heroEl = document.getElementById("hero");
+```
+
+Wait, but `heroEl` is declared with `const` in the original. Let me change it to `let`.
+
+Actually, looking more carefully at the declaration:
+```javascript
+const arena=$("#arena"), fx=$("#fx"), shakeEl=$("#shake"), wrap=$("#stage-wrap"),
+      cv=$("#bg"), ctx=cv.getContext("2d"), status=$("#game-status"),
+      heroEl=$("#hero"), banner=$("#banner"), bannerTitle=$("#banner-title"), bannerSub=$("#banner");
+```
+
+I need to change `heroEl` to `let` and initialize it differently. But since it's in a multi-const declaration, I'll need to separate it out.
+
+Let me write the fix:
+
+Change:
+```javascript
+const arena=$("#arena"), fx=$("#fx"), shakeEl=$("#shake"), wrap=$("#stage-wrap"),
+      cv=$("#bg"), ctx=cv.getContext("2d"), status=$("#game-status"),
+      heroEl=$("#hero"), banner=$("#banner"), bannerTitle=$("#banner-title"), bannerSub=$("#banner-sub");
+```
+
+To:
+```javascript
+const arena=$("#arena"), fx=$("#fx"), shakeEl=$("#shake"), wrap=$("#stage-wrap"),
+      cv=$("#bg"), ctx=cv.getContext("2d"), status=$("#game-status"),
+      banner=$("#banner"), bannerTitle=$("#banner-title"), bannerSub=$("#banner-sub");
+let heroEl=null;
+```
+
+And in `buildEntities()`, after creating the hero element, add:
+```javascript
+heroEl = h;
+```
+
+This should fix the null reference errors. Let me also check if there are other issues.
+
+Looking at the `syncDOM` function more carefully:
+```javascript
+S.enemies.forEach(e=>{
+    const el=arena.querySelector(`[data-enemy="${e.id}"]`);
+    el.dataset.level=e.level; el.dataset.hp=Math.max(0,e.hp);
+```
+
+After `buildEntities()` runs, the enemies exist in the arena, so `arena.querySelector(...)` should find them. That should be fine.
+
+```javascript
+S.chests.forEach(c=>{
+    const el=arena.querySelector(`[data-chest="${c.id}"]`);
+```
+
+Same, should be fine after buildEntities.
+
+Let me also check: is there a `#game-status` element? Yes:
+```html
+<div id="game-status" data-phase="welcome" data-power="10" data-hp="100" data-gold="0" data-enemies="7" data-stage="1"
+     style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)"></div>
+```
+
+Yes, it's there. Good.
+
+Now let me also check the `banner.querySelector(".band")` call in `showBanner`:
+```javascript
+banner.querySelector(".band").className="band "+(cls||"");
+```
+
+The banner HTML is:
+```html
+<div id="banner"><div class="band"><h2 id="banner-title">BONE KING</h2><p id="banner-sub"></p></div></div>
+```
+
+So `.band` exists. Good.
+
+Let me also verify the `pulse` function handles null:
+```javascript
+function pulse(el,cls){ if(!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+```
+
+Yes, it checks for null. But `heroEl.querySelector(".unit")` would throw if `heroEl` is null. After our fix, `heroEl` won't be null once `buildEntities()` has run.
+
+But wait — in the BOOT sequence:
+```javascript
+S=freshState();
+buildEntities();  // sets heroEl
+layout();         // calls syncDOM()
+syncDOM();
+requestAnimationFrame(loop);
+```
+
+After `buildEntities()`, `heroEl` is set. So `layout()` → `syncDOM()` should work. Good.
+
+But what about the `loop` function? It doesn't directly use `heroEl`, it calls `drawScene(S.t)` which uses canvas. No issue there.
+
+What about `moveHero`? It's called from event handlers, which can only fire after the DOM is ready and the user interacts. By that time, `heroEl` is set. Good.
+
+I think the single fix of making `heroEl` a `let` and setting it in `buildEntities()` should resolve all the "Cannot read properties of null (reading 'dataset')" errors.
+
+Let me also check if there's a `#hero-badge` issue. In `syncDOM`:
+```javascript
+$("#hero-badge").textContent=S.power;
+```
+
+The `#hero-badge` is created in `buildEntities()`:
+```javascript
+h.innerHTML=`<div class="unit">${SVG.hero}<div class="badge" id="hero-badge">10</div></div>`;
+```
+
+So after `buildEntities()`, `#hero-badge` exists. By the time `syncDOM()` is called (from `layout()` in BOOT), it should be found. Good.
+
+Let me write the complete fixed HTML. The changes are minimal:
+1. Change `heroEl` from const to let, initialize to null
+2. Set `heroEl = h` in `buildEntities()` after creating the hero element
+
+Let me write the full corrected file.
