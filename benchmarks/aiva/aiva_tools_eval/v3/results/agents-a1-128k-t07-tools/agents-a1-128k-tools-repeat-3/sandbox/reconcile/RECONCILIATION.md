@@ -1,0 +1,19 @@
+# Expense Reconciliation Report
+
+## Matches
+
+| Date | Vendor | Amount | Category |
+|------|--------|--------|----------|
+| 2026-11-02 | Office Supply Co | $45.00 | Office |
+| 2026-11-05 | Corner Market | $11.61 | Groceries |
+
+## Discrepancies
+
+### Amount Differences
+- **CloudHost** (2026-11-08): Expense shows $29.00, receipt shows $39.00.
+
+### Expenses Without Receipts
+- **Taxi Fare** (2026-11-12): $18.50, Travel category.
+
+### Receipts Without Expenses
+- **City Parking** (2026-11-10): $7.00.
