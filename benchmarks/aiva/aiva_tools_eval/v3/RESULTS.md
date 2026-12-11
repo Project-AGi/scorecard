@@ -18,7 +18,7 @@ verified by actually importing and running the agent's code.
 | `agents-a1-128k-t07` | 27/35 | 148s | 0 | t0.7 |
 | `agents-a1-apex-128k-t00` (uncensored SC117) | 26/35 | 166s | 0 | t0.0; repeats 25, 24, 24 |
 | `qwen4-35b-udq4kxl-128k-t10` | 26/35 | 261s | 2 | t1.0 (unified battery temp) |
-| `swift-128k-t00` | 26/35 | 459s | 0 | t0.0 run (optimum t1.0; rerun deferred) |
+| `swift-128k-t00` | 26/35 | 564s | 0 | t0.0 confirmed by 12-10 sweep (26/22/24; repeats 26, 26, 26); t1.0 screen only 24 |
 
 > 128K finals after the `write_file`/`read_image` subpath fix, re-swept
 > 2026-12-10 (t0.0/t0.7/t1.0 screens + 3 repeats at winner; filed by
