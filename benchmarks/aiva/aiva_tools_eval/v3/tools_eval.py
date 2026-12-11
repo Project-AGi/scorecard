@@ -78,6 +78,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import io
 import json
 import os
 import re
@@ -1099,11 +1100,34 @@ def run_tool(root: Path, name: str, args: dict, images: list) -> dict:
                 return {"ok": False, "error": "not an image file"}
             data = p.read_bytes()
             mime = "image/png" if p.suffix.lower() == ".png" else "image/jpeg"
+            scaled = False
+            # Large photos (the photo_grade track ships multi-MB user
+            # photos) break the chat transport as raw base64: nine of
+            # them in one request dies with a broken pipe before the
+            # model ever answers. Downscale anything over 512KB to a
+            # 1280px max edge (JPEG q82) — grading criteria and text
+            # stay legible, the payload drops ~50x. Small fixtures
+            # (receipt, whiteboard, charts) pass through untouched.
+            if len(data) > 512 * 1024:
+                try:
+                    from PIL import Image
+                    img = Image.open(io.BytesIO(data))
+                    img.draft("RGB", (1280, 1280))
+                    img = img.convert("RGB")
+                    img.thumbnail((1280, 1280), Image.LANCZOS)
+                    buf = io.BytesIO()
+                    img.save(buf, format="JPEG", quality=82)
+                    data = buf.getvalue()
+                    mime = "image/jpeg"
+                    scaled = True
+                except Exception as exc:
+                    return {"ok": False,
+                            "error": f"unreadable image: {exc}"}
             images.append((str(p.relative_to(root)), mime,
                            base64.b64encode(data).decode()))
             return {"ok": True, "image_attached": True,
                     "path": str(p.relative_to(root)),
-                    "bytes": len(data)}
+                    "bytes": len(data), "downscaled": scaled}
         return {"ok": False, "error": f"unknown tool {name}"}
     except Exception as exc:
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}

@@ -8,6 +8,8 @@ discrepancy detection, constrained choice, vision, autonomous builds,
 photo grading, image understanding).
 """
 import contextlib
+import base64
+import io
 import json
 import os
 import sys
@@ -982,6 +984,39 @@ class TestStructure(unittest.TestCase):
             # the tool result itself must not contain the base64
             self.assertNotIn("base64", json.dumps(res))
             self.assertGreater(len(images[0][2]), 1000)
+
+    def test_read_image_downscales_large_photos(self):
+        # Regression: nine full-size user photos as raw base64 broke
+        # the chat transport (broken pipe) before the model answered,
+        # so photo_grade never scored. Large images must shrink.
+        from PIL import Image
+        import random
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            rnd = random.Random(7)
+            big = Image.new("RGB", (4000, 3000))
+            big.putdata([(rnd.randrange(256), rnd.randrange(256),
+                          rnd.randrange(256)) for _ in range(4000 * 3000)])
+            big.save(root / "big.jpg", quality=95)
+            self.assertGreater((root / "big.jpg").stat().st_size, 512 * 1024)
+            images = []
+            res = te.run_tool(root, "read_image", {"path": "big.jpg"}, images)
+            self.assertTrue(res["ok"])
+            self.assertTrue(res["downscaled"])
+            self.assertLess(res["bytes"], 512 * 1024)
+            got = Image.open(io.BytesIO(base64.b64decode(images[0][2])))
+            self.assertLessEqual(max(got.size), 1280)
+
+    def test_read_image_keeps_small_fixtures_untouched(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            te.make_receipt_image(root / "receipt.png")
+            raw = (root / "receipt.png").read_bytes()
+            images = []
+            res = te.run_tool(root, "read_image", {"path": "receipt.png"}, images)
+            self.assertTrue(res["ok"])
+            self.assertFalse(res["downscaled"])
+            self.assertEqual(res["bytes"], len(raw))
 
     def test_relative_root_write_and_image(self):
         # Regression: production passes a *relative* sandbox root. Absolute
