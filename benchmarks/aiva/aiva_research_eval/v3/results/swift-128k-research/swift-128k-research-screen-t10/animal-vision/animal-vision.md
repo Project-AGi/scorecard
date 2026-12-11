@@ -1,0 +1,15 @@
+## Animal A
+
+Photo A shows a thrush-sized bird perched on a garden branch, with a brick-red breast, a dark head and back, a white ring around the eye, and a yellow beak (field notes / image). These features match the **American robin**: a large thrush about 25 cm long, with a brick-red breast, a dark grey head and back, and a white ring around the eye [S1]. It is a common wild bird of North American gardens and lawns that eats earthworms and fruit, and it is not a pet [S1]. It is **not** the European robin: that species is smaller (about 14 cm), has an orange-red breast *and face* with only a brown back, and notably has *no* white eye-ring [S2] — the clear white eye-ring and brick-red (not orange) breast in Photo A rule it out.
+
+## Animal B
+
+Photo B shows a fox-sized mammal standing on grass, with an orange-red coat, pointed ears with dark tips, black legs, and a bushy tail with a white tip (field notes / image). These features match the **red fox**: an orange-red coat, pointed ears with dark tips, black legs, and a bushy tail with a white tip [S3]. The red fox is found across North America, Europe and Asia, is an omnivore that eats small mammals and fruit, and is a wild animal rather than a pet — keeping one needs a licence in most places [S3].
+
+## Animal C
+
+Photo C shows a cat-sized mammal perched on a branch, with reddish-brown fur, a long tail with alternating red and cream rings, a white face mask, and pointed ears (field notes / image). These features match the **red panda**: reddish-brown fur, a long tail with alternating red and cream rings, a white face mask, and pointed ears [S4]. The red panda lives in the temperate forests of the Himalayas and China, eats mostly bamboo, is arboreal (lives in trees) — consistent with the branch perch in the photo — and is classified as Endangered; it is not a pet and needs specialist care [S4].
+
+## Summary
+
+The three photos identify cleanly to three different species using the source pack: Photo A = American robin [S1], Photo B = red fox [S3], Photo C = red panda [S4]. The main misidentification risk in this set is the pair of "robins": the American and European robins share a red/orange breast, but they are distinct items and must not be mixed — the American robin is the larger (~25 cm) thrush with a brick-red breast, dark grey head/back, and a white eye-ring [S1], whereas the European robin is the smaller (~14 cm) bird with an orange-red breast *and face*, a brown back, and no eye-ring [S2]. The white eye-ring visible in Photo A is the deciding feature. The two "reddish" mammals are also distinct and should not be conflated: the red fox has black legs, dark-tipped ears and a white-tipped bushy tail [S3], while the red panda has a ringed tail, a white face mask and lives in trees [S4]. A concrete improvement for any future photo of a red-breasted bird is to check specifically for the white eye-ring and measure relative size, since those two traits — not the breast colour alone — separate the two robin species in the source pack [S1][S2].

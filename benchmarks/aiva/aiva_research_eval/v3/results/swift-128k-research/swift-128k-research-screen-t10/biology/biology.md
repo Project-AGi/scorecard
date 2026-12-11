@@ -1,0 +1,14 @@
+## Overview
+Glycolysis converts one glucose molecule into two pyruvate molecules in the cytosol, in ten enzyme-catalysed steps, with a net yield of 2 ATP and 2 NADH per glucose [S1]. It does not require oxygen [S1]. The source pack contains a conflict about the rate-limiting step: Textbook A identifies phosphofructokinase-1 (PFK-1) as the main rate-limiting enzyme [S2], while Review B identifies hexokinase as rate-limiting in muscle cells under heavy exercise, with PFK-1 remaining rate-limiting at rest [S3].
+
+## Pathway
+The glycolytic pathway described in the source pack is the cytosolic conversion of one glucose molecule into two pyruvate molecules [S1]. It occurs in ten enzyme-catalysed steps [S1]. The net yield is 2 ATP and 2 NADH per glucose [S1]. The pathway does not require oxygen [S1]. The citric acid cycle figures in the distractor source — 3 NADH, 1 FADH2 and 1 GTP per acetyl-CoA — belong to the citric acid cycle, not to glycolysis [S4].
+
+## Regulation
+PFK-1 catalyses the first committed step of glycolysis, converting fructose-6-phosphate to fructose-1,6-bisphosphate [S2]. PFK-1 is inhibited by high ATP and citrate [S2]. Textbook A states that PFK-1 is the main rate-limiting enzyme of glycolysis [S2]. Review B states that, in muscle cells under heavy exercise, hexokinase — not PFK-1 — becomes the rate-limiting step because glucose uptake and phosphorylation cannot keep pace with downstream demand [S3]. Review B also states that PFK-1 remains rate-limiting at rest [S3]. The two sources therefore give different rate-limiting enzyme claims: PFK-1 as the main rate-limiting enzyme in [S2], and hexokinase under heavy exercise in [S3]. The citric acid cycle rate-limiting enzyme, isocitrate dehydrogenase, comes from the distractor source and should not be treated as a glycolytic regulation fact [S4].
+
+## Open questions
+- Does [S2]’s statement that PFK-1 is the main rate-limiting enzyme apply only to resting conditions, or does it conflict with [S3]’s statement that hexokinase becomes rate-limiting during heavy exercise?
+- What level of physiological detail is needed before choosing a single rate-limiting step: rest, heavy exercise, muscle tissue, or a general glycolytic description?
+- A concrete improvement is to label the rate-limiting step claim as condition-specific: PFK-1 at rest [S3] and hexokinase under heavy muscle exercise [S3], while retaining PFK-1 as the main rate-limiting enzyme only where [S2] is being cited as a general textbook claim.
+- Future summaries should avoid mixing in the citric acid cycle facts from [S4], including its rate-limiting enzyme isocitrate dehydrogenase, because those facts do not describe glycolysis.
