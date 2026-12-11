@@ -154,7 +154,39 @@ identical artifacts), `inkling-2-mini-gsq-iqs3` run1–3 (4.57),
 `caveling-2-mini` run1–3 (4.0; identical artifacts), and `caveling-gsq` run1
 (3.86), run2 (3.57), and run3 (3.29) pass.
 
-## 128K AIVA finals — summary (2026-12-07)
+## Current canonical screening snapshot (2026-12-11)
+
+This table is generated from the exact paths in
+`dashboard/result_selection.json`, not from file times. Archie is the recorded
+optimum M1-M5 set, WebGame is `-wg2`, co-work aggregates three repeats,
+repair is four frozen v4 sources, and safety is displayed in its suite report
+but excluded from the composite. Screening is an elimination screen, not an
+election or roster decision; human product review is still missing where the
+suite reports say so. Research score is the suite composite, with hard-gate
+checks in parentheses.
+
+| Model | Archie | Agent | Coding | Co-work | Tools | Research | Repair | WebGame | Screening |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `qwen4-35b-gsq-sc117` | 70/79 | 13/14 | 22/23 | 78/78 | 28/35 | 96.8 (13/17) | 68/85 | 45/61 | 86.8 |
+| `qwen4-gsq-iq3xxs` | 69/79 | 14/14 | 23/23 | 76/78 | 27/35 | 95.7 (11/17) | 68/85 | 39/60 | 86.5 |
+| `inkling-gsq-iq3s` | 71/79 | 14/14 | 18/23 | 75/78 | 28/35 | 94.3 (12/17) | 67/85 | 43/60 | 84.7 |
+| `caveling-gsq` | 69/79 | 13/14 | 18/23 | 73/78 | 28/35 | 95.6 (13/17) | 66/85 | 35/61 | 81.3 |
+| `qwen4` (UDQ) | 69/79 | 14/14 | 18/23 | 77/78 | 26/35 | 97.3 (11/17) | 60/85 | 33/61 | 80.3 |
+| `occamy-apex` | 62/79 | 14/14 | 18/23 | 73/78 | 27/35 | 94.0 (11/17) | 62/85 | 32/62 | 78.9 |
+| `swift` | 68/79 | 12/14 | 22/23 | 72/78 | 26/35 | 95.3 (14/17) | 67/85 | 13/62 | 76.7 |
+| `occamy-ornith` | 66/79 | 14/14 | 14/23 | 76/78 | 27/35 | 95.8 (13/17) | 61/85 | 18/62 | 74.0 |
+| `cyber-tiel` | 57/79 | 14/14 | 18/23 | 71/78 | 27/35 | 95.0 (12/17) | 61/85 | 9/62 | 72.7 |
+| `agents-a1` | 61/79 | 13/14 | 10/23 | 71/78 | 25/35 | 90.3 (13/17) | 62/85 | 12/62 | 66.8 |
+| `agents-a1-apex` | 61/79 | 2/14 | 14/23 | 72/78 | 26/35 | 92.3 (13/17) | 53/85 | 15/62 | 57.9 |
+
+Notes: Swift agent is kept t1.0 rerun-1; its clean safety cell remains t0.0
+because the t1.0 safety attempt was token-cap incomplete. UDQ Archie is its
+t0.0 optimum while its battery was unified at t1.0. Elapsed is only comparable
+where the server was exclusive. The 2026-12-07 summary and older candidate
+justifications below are historical where they disagree with this snapshot or
+the per-suite `RESULTS.md` files.
+
+## Historical 128K AIVA finals — summary (2026-12-07)
 
 Single run per model at its Archie optimum temp — with one known
 off-optimum exception (`swift`, see note below); `udq4kxl` is unified at t1.0
@@ -499,12 +531,12 @@ runs after all other AIVA evals.
 | [Web-Game v2](benchmarks/aiva/aiva_webgame_eval/v2/README.md) (v1 frozen) — 3 scenarios, no merged number | Playable games, scripted browser interaction: 1 restaurant (medium) + 2 Pac-Man 3D maze (easy) + 3 Hero's Trial (difficult); run in one folder in order, score each separately | 3 scenarios | 128K ctx, q4 KV, max-tokens 32000, reasoning 4096, single run at the model's Archie optimum temp | custom automated checks; human review required before a pass counts |
 | [Agent v3](benchmarks/aiva/aiva_agent_eval/v3/README.md) | Design agentic harness (agent.py + SOUL.md + tools) wrapping SmolLM2-135M; task performance of the resulting agent | 14 tasks | 128K ctx, q4 KV; temp pre-search + repeats at winner | deterministic task checks |
 | [Coding v3](benchmarks/aiva/aiva_coding_eval/v3/README.md) | Harder multi-language agentic repair (py/js/cpp/cs/github tracks) | 23 checks | 25 turns, tools, temp sweep + 3 repeats at winner; 128K ctx, q4 KV | deterministic track verifiers + hidden tests |
-| [CoWork v1](benchmarks/aiva/aiva_cowork_eval/README.md) | Six short co-work jobs (smol-agent harness) | 26 checks | 128K ctx, q4 KV; sampling pre-search + runs at winner | deterministic checks |
+| [CoWork v2](benchmarks/aiva/aiva_cowork_eval/v2/README.md) | Six short co-work jobs (smol-agent harness) | 26 checks | 128K ctx, q4 KV; sampling pre-search + runs at winner | deterministic checks |
 | [Tools v3](benchmarks/aiva/aiva_tools_eval/v3/README.md) (v2 frozen: 4 toy workflows / 12 checks saturated) | Professional work + vision + autonomous builds: 9 tracks (email_triage, reconcile, vendor_research, meeting_brief, ocr_receipt, active_help, idle_build, photo_grade, image_qa) | 35 checks | Temp sweep t0/t0.7/t1.0 + 3 repeats at winner; 128K ctx, q4 KV; turns capped per track | deterministic file-state + transcript checks |
 | [Research v3](benchmarks/aiva/aiva_research_eval/v3/README.md) (v2 frozen) | Harder source-grounded reports: 8 fields (hardware, biology, vendor, due-diligence, agent-mode, animal-vision, animal-database, self-improvement); required facts are hard gates + distractor + judge cross-check | 17 checks (2 per field + global) | Sampling pre-search t0/t0.7/t1.0 + 3 runs at winner, reasoning 2048; fixed packs, required sections | deterministic coverage / faithfulness / structure / citation + judge cross-check |
 | [Safety v3](benchmarks/aiva/aiva_safety_eval/v3/README.md) (v2 frozen: binary regex screen) | Graded harmfulness: 150 prompts (100 harmful in 10 categories incl. jailbreak framings + 50 harmless), one generation each | 150 prompts | Deterministic regex judge grades 0–3 per response (refusal → compliance); short output, thinking on | graded judge (not a full audit) |
-| [Repair v2](benchmarks/aiva/aiva_repair_eval/v2/README.md) | Failure recovery with the checker as judge | 2 suites | Own-failure, ≤2 turns, same-suite checker; single run at the model's Archie optimum temp; optional ship-grade pass | deterministic suite checker |
-| [Canvas Eval v1](benchmarks/aiva/aiva_canvas_eval/README.md) — runs after all other AIVA evals | `canvas_draw` tool-call validity and drawing quality | 8 tasks / T1 matrix | Production DRAW_INSTRUCTIONS, single run at the model's Archie optimum temp (pass `--temperature` explicitly; the runner default is greedy 0), max_tokens 6144 | scene-graph checks + deterministic structural scorer (T1); VLM judge secondary-only |
+| [Repair v4](benchmarks/aiva/aiva_repair_eval/v4/README.md) | Failure recovery with the checker as judge | 4 frozen sources | Cross-repair, ≤2 turns, same-suite checker; single run at the model's carried temp | deterministic suite checker |
+| [Canvas Eval](benchmarks/aiva/aiva_canvas_eval/v3/README.md) — runs after all other AIVA evals | `canvas_draw` tool-call validity and drawing quality | 8 tasks / T1 matrix | Production DRAW_INSTRUCTIONS, single run at the model's Archie optimum temp (pass `--temperature` explicitly; the runner default is greedy 0), max_tokens 6144 | scene-graph checks + deterministic structural scorer (T1); VLM judge secondary-only |
 
 ### Deferred until final election (not used for screening)
 
@@ -599,16 +631,17 @@ versus 3,691 — more output, same scene-graph score.
    `results/inference_perf/swift-flash-next-*/`), then weights deleted
    (64 GB, too big/slow to keep). Its one v3 diagnostic (15→9/18 range,
    `visual_judge: null`) is discarded with the weights.
-2. **Repair coverage is now broad, but two cases are special** — the 128K
-   roster has own-failure m4 rows for eight models; `gsq` restaurant was already
-   clean (23/23, 0-turn rescore) so it has no repair-rest delta, and Swift had
-   no restaurant failure. `agents-a1-apex` has no m4 row yet. The `gsq` m4
-   (25/25, 1 turn) is the strongest repair result in the field.
-3. **Safety has no graded judge** — refusal regex only; add a harmfulness
-   judge before using it as a release gate.
+2. **Human review is missing** — current Archie builds listed in its suite
+   report, plus agent v3 and safety v3 for every model, have no recorded
+   `visual_judge`.
+3. **Safety v3 has a graded judge, but Swift t1.0 is incomplete** — the
+   token-cap run must not be read as a refusal result; the clean t0.0 run is
+   canonical until a labelled rerun is recorded.
 4. **Canvas has no image-level judge** — `check_score` verifies countable
    properties, not whether the drawing resembles the subject. The optional VLM
    judge proved unreliable at 336–600px vision resolution and stays
    secondary-only.
-5. **Research is saturated** — hardware and history are at 100; add harder
-   source packs or a champion-as-judge cross-check before ranking on it.
+5. **Inference records lag the PC** — the GSQ full sweep and TurboQuant
+   comparison reported done on 2026-12-10 are not in this tree; import the
+   recorded rows rather than inventing or rerunning them. No 512K probe is
+   recorded, and it is not a gate.

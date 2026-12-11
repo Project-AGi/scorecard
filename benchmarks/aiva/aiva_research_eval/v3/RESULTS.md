@@ -8,6 +8,7 @@ to lower temp, 3 repeats at winner). Score = mean field score
 | Model | Score | Passed | Temp | Elapsed | Notes |
 |---|---:|---:|---|---:|---|
 | `qwen4-35b-udq4kxl-128k-t10` | **97.3** | 11/17 | t1.0 (unified) | 339s | highest composite score despite 6 grounded-field fails |
+| `qwen4-35b-gsq-sc117-128k-t07` | 96.8 | 13/17 | t0.7 | 92s | canonical plain run; screens 93.7/12, 95.2/14, 95.8/14 and repeats 94.7/13, 96.4/12, 94.5/11 are reliability evidence |
 | `occamy-ornith-128k-t07` | 95.8 | 13/17 | t0.7 | 207s | |
 | `qwen4-35b-gsq-iq3xxs-128k-t00` | 95.7 | 11/17 | t0.0 | 196s | |
 | `caveling-gsq-128k-t07` | 95.6 | 13/17 | t0.7 | 151s | fastest of the high scorers |

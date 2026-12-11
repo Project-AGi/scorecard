@@ -76,10 +76,14 @@ elapsed, n) grouped by identical configuration only
 (model+suite+version+harness+temperature+manifest hash) — differing
 configurations are never aggregated together.
 
-Latest-run selection orders by recorded `finished_at`/`started_at`
-timestamp, then `run_id`, then path — same-day repeats resolve by
-actual execution time. Historical files without timestamps fall back
-to full file mtime and are labelled *inferred*. The result parser is
+Current screening cells are selected by the checked-in
+`dashboard/result_selection.json` manifest: a manifested cell uses exactly
+its canonical paths, never file time. Sweeps, repeats, superseded,
+invalid, incomplete, and partial runs remain in the API with a status and
+reason; invalid/incomplete/partial runs are excluded from reliability
+aggregates. Only unmanifested cells keep legacy latest-run selection,
+ordered by recorded `finished_at`/`started_at`, then `run_id`, then path,
+with file mtime labelled *inferred* for historical files. The result parser is
 explicit: every run carries a parser status (`recognized` schema /
 manifest / timestamp fields present, `legacy` historical shape, or
 `unsupported` skipped with a warning surfaced in the Scorecard tab
@@ -186,7 +190,9 @@ runs against your model endpoint.
 | `GET /api/system` | GPU/CPU/RAM/disk/engines/ports + history samples |
 | `GET /api/result?path=` | readable result detail for one checks.json |
 | `GET /api/run/<id>` | queue/history run + matched result + estimate + log |
+| `GET /api/servers` | configured/managed server presets and battery suites |
 | `POST /api/queue` | add run (validated spec) |
+| `POST /api/queue/battery` | expand and queue a validated model battery |
 | `POST /api/queue/<id>/move` | `{delta: -1|1}` reorder |
 | `POST /api/queue/<id>/remove` | remove queued run |
 | `POST /api/control` | `{action: start|pause|cancel}` |
@@ -215,8 +221,9 @@ python3 dashboard/test_dashboard.py
 ## Limitations
 
 - One run at a time (by design: one GPU stack).
-- Scorecard shows latest run per model at each suite's chosen version;
-  reliability aggregates cover repeats of identical configurations.
+- Manifested scorecard cells show exactly `result_selection.json` paths;
+  unmanifested cells use legacy latest-run selection. Update the manifest
+  when a canonical screening run changes.
 - Results parsing is tolerant across historical checks.json shapes,
   but explicit: unrecognized shapes are skipped with a surfaced
   warning, never guessed. Recovery rate is not observable from

@@ -1534,7 +1534,7 @@ def battery_suites_fixture():
         entry("aiva_coding_eval", ["v3", "v4"]),
         entry("aiva_agent_eval", ["v4"]),
         entry("aiva_tools_eval", ["v4"]),
-        entry("aiva_fastagent_eval", ["v2"]),
+        entry("aiva_cowork_eval", ["v2"]),
         entry("aiva_safety_eval", ["v4"]),
         entry("aiva_research_eval", ["v4"]),
         entry("aiva_repair_eval", ["v3", "v4"]),
@@ -1649,6 +1649,64 @@ class TestBatteryLifecycle(unittest.TestCase):
                                       log_dir=Path(tmp) / "logs")
             self.assertIn("not defined",
                           ms.ensure("nope", "m", [].append))
+
+
+class TestResultSelection(unittest.TestCase):
+    def _run(self, path, passed, total, ts, status=None, manifested=True,
+             suite="aiva_webgame_eval", version="v2", model="m"):
+        return {"model": model, "suite": suite, "version": version,
+                "score": round(100 * passed / total, 2),
+                "passed": passed, "total": total, "elapsed_s": 10,
+                "timestamp": ts, "run_id": None, "date": "2026-12-11",
+                "path": path, "hard_fails": 0, "metrics": None,
+                "selection_manifested": manifested,
+                "selection_status": status, "selection_reason": ""}
+
+    def test_manifested_cell_ignores_mtime_and_exclusions(self):
+        rows = [
+            self._run("results/new-wg2/new.checks.json", 4, 24, 1,
+                      "canonical"),
+            self._run("results/new-wg2/new-pacman.checks.json", 3, 19, 1,
+                      "canonical"),
+            self._run("results/old/old.checks.json", 23, 23, 999,
+                      "superseded"),
+            self._run("results/pre/pre-pacman.checks.json", 19, 19, 999,
+                      "superseded"),
+        ]
+        cell = server._aggregated_matrix(rows)[2]["m"]["aiva_webgame_eval/v2"]
+        self.assertEqual((cell["passed"], cell["total"]), (7, 43))
+        self.assertEqual(len(cell["paths"]), 2)
+
+    def test_manifest_annotation_longest_prefix_and_canonical(self):
+        selection = {"cells": {("m", "s", "v3"): {
+                         "canonical": ["results/keep.json"], "note": "kept"}},
+                     "rules": [
+                         {"path_prefix": "results/", "status": "repeat"},
+                         {"path_prefix": "results/bad", "status": "invalid",
+                          "reason": "transport"}]}
+        selection["rules"].sort(key=lambda r: len(r["path_prefix"]),
+                                reverse=True)
+        base = {"model": "m", "suite": "s", "version": "v3"}
+        self.assertEqual(server.annotate_result_selection(
+            {**base, "path": "results/keep.json"}, selection
+        )["selection_status"], "canonical")
+        self.assertEqual(server.annotate_result_selection(
+            {**base, "path": "results/bad.json"}, selection
+        )["selection_status"], "invalid")
+
+    def test_reliability_excludes_broken_runs(self):
+        rows = [self._run("a.json", 1, 2, 1, "canonical"),
+                self._run("b.json", 0, 2, 2, "invalid")]
+        for r in rows:
+            r.update({"harness": None, "temperature": 0.0,
+                      "manifest_hash": None})
+        self.assertEqual(server.reliability_aggregates(rows)[0]["n"], 1)
+
+    def test_sc117_archie_does_not_overwrite_gsq(self):
+        finals = server.archie_finals()
+        if finals:  # repo checkout, not an isolated fixture
+            self.assertEqual(finals["qwen4-gsq-iq3xxs"]["total"], 69)
+            self.assertEqual(finals["qwen4-35b-gsq-sc117"]["total"], 70)
 
 
 if __name__ == "__main__":

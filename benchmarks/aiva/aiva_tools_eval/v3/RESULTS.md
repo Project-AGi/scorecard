@@ -10,7 +10,7 @@ verified by actually importing and running the agent's code.
 |---|---:|---:|---:|---|
 | `qwen4-35b-gsq-sc117-128k-t00` | **28/35** | 129s | 0 | t0.0 screen best; repeats 26, 27, 26 |
 | `caveling-gsq-128k-t00` | **28/35** | 265s | 3 | t0.0 wins 28/28 tie-break over t0.7; repeats 28, 27, 28 |
-| `inkling-gsq-iq3s-128k-t07` | **28/35** | 466s | 1 | t0.7 (was t0.0 24); repeats 28, 28, 28 |
+| `inkling-gsq-iq3s-128k-t07` | **28/35** | 466s | 1 | t0.7 (pre-fix t0.0 was 24; current t0.0 screen 27); repeats 28, 28, 28 |
 | `cyber-tiel-128k-t00` | 27/35 | 291s | 7 | t0.0 (was 22); repeat-1 hit 28; 7× faster than the 1938s pre-fix run |
 | `occamy-1.0-apex-128k-t00` | 27/35 | 254s | 2 | t0.0 wins 27/27/27 three-way tie; repeats 27, 26, 27 |
 | `occamy-ornith-128k-t07` | 27/35 | 171s | 2 | t0.7 (was 26); repeats 25, 26, 26 |
@@ -25,3 +25,11 @@ verified by actually importing and running the agent's code.
 > winner temp — caveling moved t07→t00 on tie-break, inkling t00→t07).
 > Pre-fix rows (incl. `reject/path-bug-subpath/`) were removed, not
 > comparable.
+
+`agents-a1-128k-t07-tools.partial-screen-t00-only` is retained partial evidence superseded by the valid sweep; it is not a dashboard cell. GSQ and UDQ are single runs, unlike the nine re-swept models.
+
+Transport caveat (2026-12-11): every run on disk failed `photo_grade`
+transport (HTTP 413 or a broken/reset connection) and lost its four photo
+checks, so the effective ceiling was 31/35 and photo grading is unmeasured.
+Fix payload size before any finalist rerun. Canonical rows are the recorded
+screen winners; repeats remain reliability evidence and are often lower.

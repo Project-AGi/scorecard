@@ -7,8 +7,12 @@ historical at [`../v3/RESULTS.md`](../v3/RESULTS.md).
 
 ## Status
 
-Harness, seeds, and unit tests are in place. No model runs yet: the
-`seed/v4` seed branch must exist on `Project-AGi/testzone` first.
+Harness, seeds, and unit tests are in place. No valid model run is in the
+current tree. Runs landed 2026-12-09 to 2026-12-10 and were then removed
+from the tree, so they exist only in git history. The sole current result
+file is a contaminated skip marker referencing an SC117-labelled run that
+was actually other weights; it is not a score and must not be used to skip
+a model. Restoring history or re-queuing v4 is a separate decision.
 
 Publish it once (from the authenticated machine):
 

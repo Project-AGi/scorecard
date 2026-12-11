@@ -223,6 +223,13 @@ Step 3 is where gut instinct is allowed. Naming it is what keeps it honest.
 Run **every** row for every final candidate, under one frozen protocol. A
 partial election is a screening run and must be labeled as such.
 
+> Status 2026-12-11: no back-end election has been completed. The table below
+> predates the current Archie v3, WebGame v2 `-wg2`, agent, coding, tools,
+> research, safety, co-work, repair, memory, and browser suites and the
+> active / idle-quick / idle-deep role split. Freeze the actual suite versions,
+> roles, temperatures, KV, and harness level in the election JSON before
+> running; do not treat this old table as that freeze.
+
 | Suite | Directory | Metric recorded | Notes |
 |---|---|---|---|
 | Inference perf | `benchmarks/inference_perf/` | decode tok/s, TTFT, VRAM, RAM, file size | 3 reps, at target ctx |
@@ -251,7 +258,7 @@ The goal is the figure a reader can understand without the table. Generate them
 from the election JSON so they never drift from the numbers.
 
 ```bash
-cd diagnostic/scorecard/final_election
+cd final_election
 python3 render_charts.py 2026-12-aiva-core.json --out charts/
 ```
 
