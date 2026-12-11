@@ -15,7 +15,7 @@ verified by actually importing and running the agent's code.
 | `occamy-1.0-apex-128k-t00` | 27/35 | 254s | 2 | t0.0 wins 27/27/27 three-way tie; repeats 27, 26, 27 |
 | `occamy-ornith-128k-t07` | 27/35 | 171s | 2 | t0.7 (was 26); repeats 25, 26, 26 |
 | `qwen4-35b-gsq-iq3xxs-128k-t00` | 27/35 | **104s** | 0 | t0.0; fastest clean run |
-| `agents-a1-128k-t07` | 27/35 | 148s | 0 | t0.7 |
+| `agents-a1-128k-t07` | 25/35 | 179s | 0 | t0.7 screen winner (screens 24/25/19); repeats INVALID (server HTTP 500 after screens) |
 | `agents-a1-apex-128k-t00` (uncensored SC117) | 26/35 | 166s | 0 | t0.0; repeats 25, 24, 24 |
 | `qwen4-35b-udq4kxl-128k-t10` | 26/35 | 261s | 2 | t1.0 (unified battery temp) |
 | `swift-128k-t00` | 26/35 | 564s | 0 | t0.0 confirmed by 12-10 sweep (26/22/24; repeats 26, 26, 26); t1.0 screen only 24 |
