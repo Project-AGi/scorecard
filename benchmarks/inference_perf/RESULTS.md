@@ -17,7 +17,7 @@ settings.
 > 2026-12-08, `agents-a1-apex-unc-*` labels) and its preset updated; the 8K/129K/256K
 > long-context cells remain the earlier 1.6.1 q4 runs. A 1.7.0 smoke run of
 > qwen4-gsq is in [1.7.0 preview](#170-preview-qwen4-gsq-same-winner-flags); a
-> qwen4-gsq 1.8.1 full sweep + KV/ctx matrix is in progress (tmp runner, not in repo).
+> the GSQ full sweep and TurboQuant comparison were reported done on the PC on 2026-12-10, but their rows are not in this repo; GSQ is dropped (2026-12-11, replaced by SC117), so they are historical inference evidence only, not an active-candidate blocker; import the recorded data if wanted rather than rerunning or inventing rows. No 1.8.2 rows are recorded here.
 > The old `v2_rs170.sh` / `rebaseline_170.py` / `sweep_170.py` drivers were removed as outdated.
 
 ## Single-card roster
@@ -40,8 +40,8 @@ matched. `—` means no run exists at that length.
 | `agents-a1-apex` (uncensored SC117) | APEX-I | 1.8.1 | chunk512 / ngram-mod n12 / mtp2 / short32 / vrm256 / dev0 / q4² | 1.20 / 433 / 118.4 | 3.51 / 583 / 116.5 | 13.26 / 618 / 118.9 | 165.79 / 780 / 58.4 | 518.18 / 499 / 32.9 | 11.4 GB | 1 | t0.0 |
 | `cyber-tiel` | Cyber-Tiel | 1.5.2² | chunk4096 / own recipe / dev0 / q4 | 1.17 / 442 / 105.7 | 1.67 / 1236 / 108.2 | 4.51 / 1825 / 101.8 | 149.19 / 867 / 52.4 | 473.90 / 545 / 34.1 | 10.8 GB | 1 | t0.0 |
 
-¹ Swift's Archie sweep winner is **t1.0** (68/79) over t0.0 (67) and t0.7 (59);
-the non-Archie battery was run at t0.0, so the row is one temp below optimum.
+¹ Swift's Archie sweep winner is **t1.0** (68/79). Later t1.0 agent, coding,
+WebGame, and repair runs are recorded; clean safety remains t0.0.
 
 ² `agents-a1-apex` shorts re-ran 2026-12-10 at q4/128K ctx on a
 single card (dev0, 11.4 GB; the f16 shorts needed a 2-GPU split);
@@ -87,7 +87,7 @@ unaffected (greedy probes).
 
 ## 1.7.0 → 1.8.1 notes
 
-Installed image: `rustingstrata:latest` = **1.8.1**. Perf-relevant changes since 1.6.1 (120 commits 1.7.0→1.8.1):
+Historical note: the image measured for this section was **1.8.1**; label any newer rows with their exact engine version. Perf-relevant changes since 1.6.1 (120 commits 1.7.0→1.8.1):
 
 | Change | Ver | What it moves |
 |---|---|---|

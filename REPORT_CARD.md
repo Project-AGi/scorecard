@@ -88,9 +88,9 @@ side. Per-benchmark raw data and the exact protocol live in each suite's
 | Run | State |
 |---|---|
 | 1.6.1 recalibration chain (label-prefix `161`) | Complete: qwen4 → caveling-gsq-rco → inkling-2-mini → swift, including the idle-trio temp sweeps |
-| 128K/q4 finals | Complete for **ten** models (uncensored apex, occamy-apex, occamy-ornith, cyber-tiel, agents-a1, qwen4-udq4kxl, qwen4-gsq, caveling-gsq, inkling-gsq, swift): agent / coding / research / safety / cowork / tools / repair-rest / repair-m4 / WebGame tables refreshed in each suite's `RESULTS.md` |
-| Outstanding manual gates | trio preset sign-off DONE (2026-12-08: caveling-gsq-rco, inkling-2-mini verified; swift.toml corrected to the 1.6.1 winner simple-n12/f16); `BACKEND_SCREEN.md` reconciliation is done; no `git push` since the artifact commit |
-| Known temp mismatch | Swift's non-Archie battery ran at t0.0 while its Archie sweep winner is t1.0 (68 vs 67); a t10 rerun is optional |
+| 128K/q4 finals | Canonical cells recorded for **eleven** models in `dashboard/result_selection.json`; GSQ is dropped (2026-12-11) and excluded from the current scorecard, leaving SC117 as the only Qwen4 candidate, while its historical results remain; per-suite `RESULTS.md` files and the 2026-12-11 snapshot in `BACKEND_SCREEN.md` are current. Human review remains missing where those reports say so. |
+| Outstanding manual gates | Human review of current Archie builds and of agent/safety; the GSQ inference sweep/TurboQuant rows reported done on the PC are historical evidence only, not a blocker; rate the sixth chat script. |
+| Known temp mismatch | Swift t1.0 agent/coding/WebGame/repair are recorded; clean safety remains t0.0 because t1.0 safety was token-cap incomplete. Tools/research/co-work sweeps landed at t0.0. |
 
 ## Gaps
 
@@ -102,8 +102,9 @@ side. Per-benchmark raw data and the exact protocol live in each suite's
    her PostgreSQL-backed memory with the same questions.
 3. **Embeddings untested** — `voyage-4-nano` needs a retrieval benchmark, not a
    chat benchmark.
-4. **Pending weights** — cyber-tiel, QFN Q2_0, and occamy-ornith are not
-   downloaded, so their rows are absent from the agentic screen.
+4. **Human review and unsynced records** — current Archie/agent/safety human
+   review is unrecorded, and inference rows reported done on the PC are not
+   yet in the tree.
 5. **Cross-role system not evaluated end to end** — the split
    front-end/back-end scores do not predict the routed Project AGi system.
 
