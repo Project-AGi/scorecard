@@ -26,7 +26,7 @@ verified by actually importing and running the agent's code.
 > Pre-fix rows (incl. `reject/path-bug-subpath/`) were removed, not
 > comparable.
 
-`agents-a1-128k-t07-tools.partial-screen-t00-only` is retained partial evidence superseded by the valid sweep; it is not a dashboard cell. GSQ and UDQ are single runs, unlike the nine re-swept models.
+`agents-a1-128k-t07-tools.partial-screen-t00-only` is retained partial evidence superseded by the valid sweep; it is not a dashboard cell. GSQ and UDQ are single runs, unlike the nine re-swept models. GSQ is dropped (2026-12-11, replaced by SC117 as the only Qwen4 candidate): no GSQ t0.7/t1.0 screen and no GSQ `photo_grade` rerun are owed; its row is historical.
 
 Transport caveat (2026-12-11): every run on disk failed `photo_grade`
 transport (HTTP 413 or a broken/reset connection) and lost its four photo

@@ -370,7 +370,7 @@ def load_result_selection(root=ROOT):
     try:
         d = json.loads(path.read_text())
     except (OSError, ValueError):
-        return {"cells": {}, "rules": []}
+        return {"cells": {}, "rules": [], "model_status": {}}
     cells = {}
     for c in d.get("cells") or []:
         if not isinstance(c, dict):
@@ -383,12 +383,22 @@ def load_result_selection(root=ROOT):
              if isinstance(r, dict) and r.get("path_prefix")]
     # Longest prefix wins, so a specific run can override its directory.
     rules.sort(key=lambda r: len(r["path_prefix"]), reverse=True)
-    return {"cells": cells, "rules": rules}
+    model_status = {m: v for m, v in (d.get("model_status") or {}).items()
+                    if isinstance(v, dict) and v.get("status")}
+    return {"cells": cells, "rules": rules, "model_status": model_status}
+
+
+def _dropped_models(results):
+    return {r["model"] for r in results
+            if r.get("model_status") == "dropped"}
 
 
 def annotate_result_selection(run, selection):
     key = (run.get("model"), run.get("suite"), run.get("version"))
     cell = (selection or {}).get("cells", {}).get(key)
+    status = (selection or {}).get("model_status", {}).get(run.get("model"))
+    run["model_status"] = status.get("status") if status else None
+    run["model_status_reason"] = status.get("reason", "") if status else ""
     run["selection_manifested"] = cell is not None
     if cell is not None and run.get("path") in cell["canonical"]:
         run["selection_status"] = "canonical"
@@ -2057,7 +2067,8 @@ def composite_scores(results, versions=None, included=None, matrix=None):
     include = {s for s in include if _composite_ok(s, selected[s])}
     layers = {suite: _layer(suite, selected[suite]) for suite in include}
     out = {}
-    for model in sorted({r["model"] for r in results}):
+    for model in sorted({r["model"] for r in results}
+                        - _dropped_models(results)):
         def summarize(suites):
             scores = []
             for suite in sorted(suites):
@@ -2093,6 +2104,8 @@ def reliability_aggregates(results):
         if r.get("score") is None:
             continue
         if r.get("selection_status") in ("invalid", "incomplete", "partial"):
+            continue
+        if r.get("model_status") == "dropped":
             continue
         key = (r.get("model"), r.get("suite"), r.get("version"),
                r.get("harness"), r.get("temperature"),
@@ -2239,15 +2252,18 @@ def _aggregated_matrix(results, registry=None):
     Returns (models, cells, matrix).
     """
     registry = registry or {}
+    dropped = _dropped_models(results)
     groups = {}
     for r in results:
+        if r["model"] in dropped:
+            continue  # historical raw runs only; not the current scorecard
         groups.setdefault((r["model"], r["suite"], r["version"]),
                           []).append(r)
     for rows in groups.values():
         rows.sort(key=lambda r: (r.get("timestamp") or 0,
                                  str(r.get("run_id") or ""),
                                  str(r.get("path") or "")))
-    models = sorted({k[0] for k in groups} | set(registry))
+    models = sorted(({k[0] for k in groups} | set(registry)) - dropped)
     cells = sorted({(k[1], k[2]) for k in groups},
                    key=lambda c: (c[0], _version_key(c[1])))
     finals = archie_finals()
@@ -2346,6 +2362,10 @@ def scorecard(results, registry=None):
                   {"registered": False, "owned": None,
                    "path": "", "notes": ""})
     return {"models": models,
+            "model_status": {r["model"]: {
+                "status": r["model_status"],
+                "reason": r.get("model_status_reason", "")}
+                for r in results if r.get("model_status")},
             "cells": [f"{s}/{v}" for s, v in cells],
             "suites": suites, "registry": reg,
             "composite": composite_scores(results, matrix=matrix),

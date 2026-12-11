@@ -124,7 +124,7 @@ had none, I kept them. The corrections:
 
 ## Pending
 
-- Human review of the current GSQ, SC117, UDQ, Inkling, Caveling, Swift, and uncensored agents-a1-apex builds. No `visual_judge` record exists in the Archie v3 checks files.
+- Human review of the current SC117, Inkling, Caveling, and Swift builds (UDQ and uncensored agents-a1-apex only if a complete historical record is wanted). GSQ is dropped (2026-12-11, replaced by SC117); no GSQ human review is owed and its row above is historical. No `visual_judge` record exists in the Archie v3 checks files.
 
 _Updated 2026-12-05 by Megumi (human-review revision of the GPT draft)._
 

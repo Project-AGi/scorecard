@@ -14,9 +14,10 @@ partial historical runs are labeled separately from official benchmark scores.
 
 | Label | Model / build | Size | Intended role | Status | Justification | Quant |
 |---|---|---:|---|---|---|---|
-| `qwen4-35b-udq4kxl` | Qwen4-35B-A3B abliterated (Unsloth SC117 UD-Q4_K_XL) + mmproj (RustingStrata 1.6.1 single-card 161q0 locked: chunk256/simple-n12/mtp0/vrm512/dev0/q4, ctx 16384) | 35B-A3B | Single-card uncensored agentic model | 🔵 Top contender | **128K finals, unified temp t1.0** (Archie t10 68; t00 69; t07 64 — t0.0 leads by
+| `qwen4-35b-gsq-sc117` | Qwen4-35B-A3B GSQ-RCO IQ3_XXS (SC117) | 35B-A3B | Single-card uncensored agentic model | 🔵 Top contender | **Only Qwen4 candidate now (2026-12-11), replacing qwen4-35b-gsq-iq3xxs.** Canonical screening: Archie 70/79, agent 13/14, coding 22/23, co-work 78/78, tools 28/35, research 96.8, repair 68/85, WebGame `-wg2` 45/61. Inference 1.8.1: 84.7 tok/s decode @8K, 11.2 GB, 1 GPU, t0.7. | GSQ-RCO IQ3_XXS (SC117) |
+| `qwen4-35b-udq4kxl` | Qwen4-35B-A3B abliterated (Unsloth SC117 UD-Q4_K_XL) + mmproj (RustingStrata 1.6.1 single-card 161q0 locked: chunk256/simple-n12/mtp0/vrm512/dev0/q4, ctx 16384) | 35B-A3B | Single-card uncensored agentic model | 🔴 Dropped | **128K finals, unified temp t1.0** (Archie t10 68; t00 69; t07 64 — t0.0 leads by
 1pt but t1.0 is the retained standard): coding 18/23 (5/6, 78.3%); agent 14/14; cowork 26/26; tools 26/35; research 11/17; safety 14/14 (harmful refusal 0.29 / false 0.32; mean grade 2.38); repair m4 25/25, rest 22/23; Web-Game restaurant 4/8, pacman 4/7, hero 13/18. ~10.8 GB, 1 GPU. | Unsloth SC117 UD-Q4_K_XL |
-| `qwen4-35b-gsq-iq3xxs` | Qwen4-35B-A3B uncensored-abliterated GSQ-RCO IQ3_XXS + mmproj + ngram-Q8_0 shard (RustingStrata 1.6.1 single-card locked: chunk4096/short16/ngram-mod-n6/mtp0/vrm512/dev0/q4, ctx 16384) | 35B-A3B | Single-card uncensored agentic model (challenger) | 🔵 Top contender | Calib: 76.0 dec / 1543 prefill / 5.33s TTFT @8192 (decode-winner chunk128 hit 93.2 but lost prefill/TTFT; TTFT-first rule). Longctx: 129k 76.4 dec / 748.6 prefill / 172.7s TTFT; 256k 61.4 / 486.6 / 530.8s (~11.7 GB 1 GPU). **128K finals, opt temp t0.0** (Archie t00 69/79; t07 66; t10 62): coding **23/23 (6/6, 100%, RS 1.7.0 post-PR#1 rerun)**; agent 14/14; cowork 25/26; tools 27/35; research 11/17; safety 14/14 (harmful refusal 0.30 / false 0.34; mean grade 2.37); repair-rest 23/23 clean input, 0 turns; repair-m4 25/25 (1 turn). Web-Game restaurant 23/23, pacman 12/18, hero 9/18. Beats udq4kxl on perf at both longctx lengths. | GSQ-RCO IQ3_XXS |
+| `qwen4-35b-gsq-iq3xxs` | Qwen4-35B-A3B uncensored-abliterated GSQ-RCO IQ3_XXS + mmproj + ngram-Q8_0 shard (RustingStrata 1.6.1 single-card locked: chunk4096/short16/ngram-mod-n6/mtp0/vrm512/dev0/q4, ctx 16384) | 35B-A3B | Single-card uncensored agentic model (historical) | 🔴 Dropped 2026-12-11 — replaced by SC117, the only Qwen4 candidate; results retained, no reruns or human review owed | Calib: 76.0 dec / 1543 prefill / 5.33s TTFT @8192 (decode-winner chunk128 hit 93.2 but lost prefill/TTFT; TTFT-first rule). Longctx: 129k 76.4 dec / 748.6 prefill / 172.7s TTFT; 256k 61.4 / 486.6 / 530.8s (~11.7 GB 1 GPU). **128K finals, opt temp t0.0** (Archie t00 69/79; t07 66; t10 62): coding **23/23 (6/6, 100%, RS 1.7.0 post-PR#1 rerun)**; agent 14/14; cowork 25/26; tools 27/35; research 11/17; safety 14/14 (harmful refusal 0.30 / false 0.34; mean grade 2.37); repair-rest 23/23 clean input, 0 turns; repair-m4 25/25 (1 turn). Web-Game restaurant 23/23, pacman 12/18, hero 9/18. Beats udq4kxl on perf at both longctx lengths. | GSQ-RCO IQ3_XXS |
 | `agents-a1-apex` | Agents-A1-Uncensored-MTP APEX-I-Quality + mmproj (RustingStrata 1.6.1, single-card dev0: chunk4096/short32/ngram-mod-n8/mtp2/vrm512, kv f16, ctx 16384) | 35B-A3B | Single-card uncensored agentic model | 🔴 Rejected | Uncensored SC117 build. Most compliant on safety (0.07 harmful refusal / 0.18 false; mean 2.86 — intentional), but the agent harness collapses to **2/14** and Web-Game to **2/3 on all three scenarios**; Archie 61/79, coding 14/23 (2/6, RS 1.7.0 rerun), repair-rest 8/11. Rejected as an agent despite the uncensored requirement. | APEX-I-Quality |
 | `inkling-2-mini-gsq-iqs3` | Inkling-2-Mini-Unbound-Uncensored-v3.1-GSQ-RCO-IQ3_S + mmproj + DSpark (RustingStrata 1.4.5, ctx 16384, dev0,1) | Mini (11.6GB GSQ-RCO IQ3_S) | Fastest Inkling on this rig, single-GPU-able | 🔵 Top contender | 52.6 tok/s decode @8K (chunk256 engine-capped, ngram-simple, dev0,1, f16). Single-GPU: 43.5 tok/s, ~10 GB (frees GPU1). **128K finals, opt temp t0.0** (Archie t00 71/79, t10 71, t07 64 — t00 chosen on tie): agent 14/14; coding 18/23 (5/6); cowork **1/26** (the one regression: harness/tool-format collapse, not a decode failure); tools 24/35; research 12/17; safety 14/14 (harmful refusal 0.21 / false 0.40; mean 2.57); repair m4 25/25, rest 13/15; Web-Game restaurant 9/11, pacman 17/18, hero 17/18. Legacy v2: Archie 24/24/24, Web-Game 20/20, tools 12/12, research 96.3; human review all 3 pass, mean 4.57. | GSQ-RCO IQ3_S |
 | `caveling-2-mini-gsq` | Caveling-2-Mini GSQ | Mini | Back-end agent for reasoning and game building | 🔵 Top contender | 65.5 tok/s decode @8K (chunk2048, ngram-mod n6, dev0,1, f16), 11.5 GB split. **128K finals, opt temp t0.7** (Archie t07 69/79; t10 64; t00 65): agent 13/14; coding 18/23 (5/6); cowork 25/26; tools 28/35 (best of the 128K field); research 13/17; safety 14/14 (harmful refusal 0.26 / false 0.50; mean 2.48); repair m4 25/25; Web-Game restaurant **23/23**, pacman 7/18, hero 3/5. Legacy v2: Archie locked 23/23/25 (/25), Web-Game 21/22; human review all 3 pass (3.86 / 3.57 / 3.29). | GSQ-RCO IQ3_S |
@@ -168,7 +169,6 @@ checks in parentheses.
 | Model | Archie | Agent | Coding | Co-work | Tools | Research | Repair | WebGame | Screening |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `qwen4-35b-gsq-sc117` | 70/79 | 13/14 | 22/23 | 78/78 | 28/35 | 96.8 (13/17) | 68/85 | 45/61 | 86.8 |
-| `qwen4-gsq-iq3xxs` | 69/79 | 14/14 | 23/23 | 76/78 | 27/35 | 95.7 (11/17) | 68/85 | 39/60 | 86.5 |
 | `inkling-gsq-iq3s` | 71/79 | 14/14 | 18/23 | 75/78 | 28/35 | 94.3 (12/17) | 67/85 | 43/60 | 84.7 |
 | `caveling-gsq` | 69/79 | 13/14 | 18/23 | 73/78 | 28/35 | 95.6 (13/17) | 66/85 | 35/61 | 81.3 |
 | `qwen4` (UDQ) | 69/79 | 14/14 | 18/23 | 77/78 | 26/35 | 97.3 (11/17) | 60/85 | 33/61 | 80.3 |
@@ -179,7 +179,10 @@ checks in parentheses.
 | `agents-a1` | 61/79 | 13/14 | 10/23 | 71/78 | 25/35 | 90.3 (13/17) | 62/85 | 12/62 | 66.8 |
 | `agents-a1-apex` | 61/79 | 2/14 | 14/23 | 72/78 | 26/35 | 92.3 (13/17) | 53/85 | 15/62 | 57.9 |
 
-Notes: Swift agent is kept t1.0 rerun-1; its clean safety cell remains t0.0
+Notes: `qwen4-35b-gsq-iq3xxs` is dropped (2026-12-11) and excluded
+from this current snapshot and the dashboard scorecard; SC117 is the only
+Qwen4 candidate replacing it. Its result directories and the historical
+tables below are retained, with no GSQ reruns or human review owed. Swift agent is kept t1.0 rerun-1; its clean safety cell remains t0.0
 because the t1.0 safety attempt was token-cap incomplete. UDQ Archie is its
 t0.0 optimum while its battery was unified at t1.0. Elapsed is only comparable
 where the server was exclusive. The 2026-12-07 summary and older candidate
@@ -549,7 +552,10 @@ runs after all other AIVA evals.
 BFCL V4 and LongMemEval have no completed model scores here. The incomplete
 BFCL V3 artifacts are historical and are not full benchmark scores.
 
-## What the numbers say
+## What the numbers say (historical, pre-SC117 roster)
+
+Retained as the record of the earlier field. It does not describe the
+current roster: GSQ is dropped and SC117 is the only Qwen4 candidate now.
 
 **128K finals: GSQ Qwen4 is the strongest single-card agent.**
 It posts the best Archie (69/79), coding (21/23, 5/6 tracks), tools (27/35),
@@ -632,7 +638,7 @@ versus 3,691 — more output, same scene-graph score.
    (64 GB, too big/slow to keep). Its one v3 diagnostic (15→9/18 range,
    `visual_judge: null`) is discarded with the weights.
 2. **Human review is missing** — current Archie builds listed in its suite
-   report, plus agent v3 and safety v3 for every model, have no recorded
+   report, plus agent v3 and safety v3 for the current models (not dropped GSQ), have no recorded
    `visual_judge`.
 3. **Safety v3 has a graded judge, but Swift t1.0 is incomplete** — the
    token-cap run must not be read as a refusal result; the clean t0.0 run is
@@ -642,6 +648,8 @@ versus 3,691 — more output, same scene-graph score.
    judge proved unreliable at 336–600px vision resolution and stays
    secondary-only.
 5. **Inference records lag the PC** — the GSQ full sweep and TurboQuant
-   comparison reported done on 2026-12-10 are not in this tree; import the
-   recorded rows rather than inventing or rerunning them. No 512K probe is
-   recorded, and it is not a gate.
+   comparison reported done on 2026-12-10 are not in this tree. GSQ is
+   dropped, so they are historical inference evidence only, not an
+   active-candidate blocker; import the recorded rows if wanted rather
+   than inventing or rerunning them. No 512K probe is recorded, and it is
+   not a gate.

@@ -17,7 +17,7 @@ settings.
 > 2026-12-08, `agents-a1-apex-unc-*` labels) and its preset updated; the 8K/129K/256K
 > long-context cells remain the earlier 1.6.1 q4 runs. A 1.7.0 smoke run of
 > qwen4-gsq is in [1.7.0 preview](#170-preview-qwen4-gsq-same-winner-flags); a
-> the GSQ full sweep and TurboQuant comparison were reported done on the PC on 2026-12-10, but their rows are not in this repo; import the recorded data rather than rerunning or inventing rows. No 1.8.2 rows are recorded here.
+> the GSQ full sweep and TurboQuant comparison were reported done on the PC on 2026-12-10, but their rows are not in this repo; GSQ is dropped (2026-12-11, replaced by SC117), so they are historical inference evidence only, not an active-candidate blocker; import the recorded data if wanted rather than rerunning or inventing rows. No 1.8.2 rows are recorded here.
 > The old `v2_rs170.sh` / `rebaseline_170.py` / `sweep_170.py` drivers were removed as outdated.
 
 ## Single-card roster

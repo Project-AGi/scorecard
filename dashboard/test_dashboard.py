@@ -1702,6 +1702,28 @@ class TestResultSelection(unittest.TestCase):
                       "manifest_hash": None})
         self.assertEqual(server.reliability_aggregates(rows)[0]["n"], 1)
 
+    def test_dropped_model_historical_only_sc117_remains(self):
+        dropped = self._run("gsq.json", 23, 23, 1, "canonical",
+                            model="qwen4-gsq-iq3xxs")
+        dropped.update({"model_status": "dropped",
+                        "model_status_reason": "replaced by SC117",
+                        "harness": None, "temperature": 0.0,
+                        "manifest_hash": None})
+        sc117 = self._run("sc117.json", 20, 24, 1, "canonical",
+                          model="qwen4-35b-gsq-sc117")
+        sc117.update({"harness": None, "temperature": 0.7,
+                      "manifest_hash": None})
+        rows = [dropped, sc117]
+        card = server.scorecard(rows, {"qwen4-gsq-iq3xxs": {
+            "owned": True, "path": "", "notes": ""}})
+        self.assertEqual(card["models"], ["qwen4-35b-gsq-sc117"])
+        self.assertNotIn("qwen4-gsq-iq3xxs", card["composite"])
+        self.assertEqual(
+            card["model_status"]["qwen4-gsq-iq3xxs"]["status"], "dropped")
+        self.assertEqual([r["model"] for r in card["reliability"]],
+                         ["qwen4-35b-gsq-sc117"])
+        self.assertIn(dropped, rows)  # raw historical run is not deleted
+
     def test_sc117_archie_does_not_overwrite_gsq(self):
         finals = server.archie_finals()
         if finals:  # repo checkout, not an isolated fixture

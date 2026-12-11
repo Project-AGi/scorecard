@@ -81,7 +81,10 @@ Current screening cells are selected by the checked-in
 its canonical paths, never file time. Sweeps, repeats, superseded,
 invalid, incomplete, and partial runs remain in the API with a status and
 reason; invalid/incomplete/partial runs are excluded from reliability
-aggregates. Only unmanifested cells keep legacy latest-run selection,
+aggregates. A model marked `dropped` in the manifest's `model_status`
+(currently `qwen4-gsq-iq3xxs`, replaced by SC117 as the only Qwen4
+candidate) stays in the raw results API as historical evidence but is
+excluded from the current scorecard, composites, and reliability aggregates. Only unmanifested cells keep legacy latest-run selection,
 ordered by recorded `finished_at`/`started_at`, then `run_id`, then path,
 with file mtime labelled *inferred* for historical files. The result parser is
 explicit: every run carries a parser status (`recognized` schema /

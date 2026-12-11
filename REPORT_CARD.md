@@ -88,8 +88,8 @@ side. Per-benchmark raw data and the exact protocol live in each suite's
 | Run | State |
 |---|---|
 | 1.6.1 recalibration chain (label-prefix `161`) | Complete: qwen4 → caveling-gsq-rco → inkling-2-mini → swift, including the idle-trio temp sweeps |
-| 128K/q4 finals | Canonical cells recorded for **eleven** models, including SC117, in `dashboard/result_selection.json`; per-suite `RESULTS.md` files and the 2026-12-11 snapshot in `BACKEND_SCREEN.md` are current. Human review remains missing where those reports say so. |
-| Outstanding manual gates | Human review of current Archie builds and of agent/safety; import inference sweep/TurboQuant rows already reported done on the PC; rate the sixth chat script. |
+| 128K/q4 finals | Canonical cells recorded for **eleven** models in `dashboard/result_selection.json`; GSQ is dropped (2026-12-11) and excluded from the current scorecard, leaving SC117 as the only Qwen4 candidate, while its historical results remain; per-suite `RESULTS.md` files and the 2026-12-11 snapshot in `BACKEND_SCREEN.md` are current. Human review remains missing where those reports say so. |
+| Outstanding manual gates | Human review of current Archie builds and of agent/safety; the GSQ inference sweep/TurboQuant rows reported done on the PC are historical evidence only, not a blocker; rate the sixth chat script. |
 | Known temp mismatch | Swift t1.0 agent/coding/WebGame/repair are recorded; clean safety remains t0.0 because t1.0 safety was token-cap incomplete. Tools/research/co-work sweeps landed at t0.0. |
 
 ## Gaps
