@@ -2,11 +2,12 @@
 
 Protocol: [README.md](README.md) (cross-file defects, generation-based
 handles, exponential backoff, TTL+LRU cache, hidden randomized feature
-tests, pinned decoys, 25 turns). Score over **23 checks / 6 tracks**
-(`cs` is skipped when `dotnet` is absent, so 5/6 is the practical ceiling);
+tests, pinned decoys, 25 turns). Score over **23 checks**; the track denominator is 6 when `cs` is skipped
+because `dotnet` is absent and 7 in later rows where it ran, so read checks
+and tracks together;
 `tokens_per_track` = total tokens ÷ tracks fixed.
 
-## v2 rerun (official, 2026-12-07)
+## `-coding-v2` rerun set (official screening, 2026-12-07 to 2026-12-10)
 
 Rerun after the testzone base fix (Project-AGi/testzone PR #1 merged;
 `dev` now carries the seeded `hello.py`/`test_hello.py`). Same v3 suite
@@ -24,7 +25,7 @@ Engine/config changed vs the superseded rows below: **RustingStrata 1.7.0**,
 | `caveling-gsq-128k-t07-coding-v2` | 18/23 | 5/6 | 25 | 41791.2 | 161s | t0.7; github 1/6 (clone only; branch created, no push) |
 | `inkling-gsq-iq3s-128k-t00-coding-v2` | 18/23 | 5/6 | 25 | 46106.2 | 252s | t0.0; github 1/6 (clone only) |
 | `qwen4-35b-udq4kxl-128k-t10-coding-v2` | 18/23 | 5/6 | 25 | 42921.2 | 267s | t1.0 (unified battery temp; Archie t0.0 69 vs t1.0 68 noted); github 1/6 (clone only) |
-| `swift-128k-t00-coding-v2` | 18/23 | 5/6 | 25 | 43421.6 | 931s | t0.0 run (Archie optimum t1.0, 68 vs 67; rerun deferred); github 1/6 (branch created, no push) |
+| `swift-128k-t00-coding-v2` | 18/23 | 5/6 | 25 | 43421.6 | 931s | alternate-temperature t0.0 run; canonical Swift row is t1.0 above; github 1/6 (branch created, no push) |
 | `occamy-1.0-apex-128k-t00-coding-v2` | 18/23 | 5/6 | 25 | 46056.8 | 274s | t0.0; github 1/6 (clone only) |
 | `cyber-tiel-128k-t00-coding-v2` | 18/23 | 5/6 | 25 | 41699.0 | 238s | t0.0; github 1/6 (no github tool calls) |
 | `occamy-ornith-128k-t07-coding-v2` | 14/23 | 2/6 | 25 | 64151.5 | 109s | t0.7; misses cpp/cache/github; no github tool calls |
@@ -36,14 +37,15 @@ Notes:
   are a turn-budget/protocol limit: the joint 25-turn session is spent on the
   five local tracks, so most models reach github too late (or never) to finish
   branch→edit→commit→push→PR. See the v2 transcript evidence in the rerun notes.
-- `swift` ran at carried t0.0 here (same as the pre-merge row); its Archie
-  optimum is t1.0 and the full opt-temp Swift rerun remains deferred.
+- Swift's canonical row is the t1.0 22/23 run. The t0.0 18/23 row is retained
+  as alternate-temperature evidence. Coding v4 is separate Layer 2 work and
+  does not replace this frozen 25-turn screening ruler.
 - `qwen4-35b-udq4kxl` is unified at t1.0 here (Archie t0.0 69 vs t1.0 68 noted,
   t1.0 retained) — no rerun pending; compare future t1.0 rows same-temp.
 
 ## Superseded (pre-PR#1 base, RS 1.6.1, 2026-12-06)
 
-Pre-merge rows kept for comparison. These runs graded github against a `dev`
+Pre-merge rows kept as document-only history; their raw directories are not in the current tree. These runs graded github against a `dev`
 base that lacked the seeded task files (PR #1 unmerged), so `gh_change` /
 `gh_no_merge` were structurally blocked for everyone. Local-track scores are
 still real but were produced on RS 1.6.1.

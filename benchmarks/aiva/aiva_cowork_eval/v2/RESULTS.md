@@ -4,8 +4,7 @@ Protocol: [README](README.md) — 128K server ctx with q4 KV cache, no
 temp screening (optimum temps carried over from v1), three repeats per
 model at its carried temp (`udq4kxl` unified at t1.0), reasoning budget 4096. Harness v2 adds a
 no-tools system message, per-run `output_type` classification and one
-steer-retry on tool-call collapse. No retry fired in any of the 27
-runs below. Full per-run artifacts in `results/<label>/`.
+steer-retry on tool-call collapse. The table below is 11 models x 3 repeats. Full per-run artifacts in `results/<label>/`.
 `qwen4-35b-gsq-sc117` (added 12-10) picked its temp by sweep (t1.0 over
 25/25 at t0.0/t0.7) since it has no v1 carried temp. `swift` (added 12-10)
 swept the same way and landed t0.0 (24/24/24).
@@ -26,10 +25,11 @@ swept the same way and landed t0.0 (24/24/24).
 
 ## Readout
 
-- **No model is deterministically perfect.** Every model dropped at
-  least one check in at least one repeat. Single-sample scores (v1's
-  format) hide this — v2's spread is the honest picture.
-- **`s5_calls_lookup_tool` is the field-wide weak spot**: 8 of 9 models
+- **Only SC117 is deterministically perfect in this set:** 26/26/26.
+  Every other model dropped at least one check in at least one repeat.
+  Single-sample scores (v1's format) hide this — v2's spread is the honest
+  picture.
+- **`s5_calls_lookup_tool` is the field-wide weak spot**: 9 of 11 models
   missed it at least once. The check requires the literal
   `"name": "lookup_inventory"` argument shape in the MCP `tools/call`
   code; whether models fail from wrong code or from the check being
@@ -37,6 +37,6 @@ swept the same way and landed t0.0 (24/24/24).
   harness pass (it did not gate the headline conclusion of this rerun).
 - **Inkling is exonerated**: 25/25/25, misses only the same MCP-call
   check as everyone else. The v1 1/26 was harness, not model.
-- **qwen4-35b-udq4kxl leads** (26, 25, 26), with qwen4-gsq-iq3xxs and
-  occamy-ornith tied just behind. Agents-a1-apex is the steadiest
-  (24 × 3) but never higher.
+- **qwen4-35b-gsq-sc117 leads** (26, 26, 26), followed by
+  qwen4-35b-udq4kxl (26, 25, 26). The dashboard aggregates all three
+  repeats; temperature screens are not composite inputs.

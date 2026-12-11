@@ -32,12 +32,13 @@ ENV_BACKENDS = {"simulated", "playwright", "vm", "local"}
 PROFILES_PATH = DASH / "profiles.json"
 CHECKPOINTS_PATH = DASH / "checkpoints.json"
 SERVERS_PATH = DASH / "servers.json"  # gitignored; see servers.example.json
+SELECTION_PATH = DASH / "result_selection.json"
 # Battery preset order: short name -> suite dir. Versions resolve to
 # the latest discovered version per suite at queue time.
 BATTERY_SUITES = [
     ("archie", "aiva_archie_eval"), ("webgame", "aiva_webgame_eval"),
     ("coding", "aiva_coding_eval"), ("agent", "aiva_agent_eval"),
-    ("tools", "aiva_tools_eval"), ("fastagent", "aiva_fastagent_eval"),
+    ("tools", "aiva_tools_eval"), ("cowork", "aiva_cowork_eval"),
     ("safety", "aiva_safety_eval"), ("research", "aiva_research_eval"),
     ("repair", "aiva_repair_eval"),
 ]
@@ -357,6 +358,63 @@ def parse_result(path, root=ROOT):
     return run
 
 
+def load_result_selection(root=ROOT):
+    """Checked-in canonical/status selection for recorded results.
+
+    A manifested (model, suite, version) cell is authoritative: the
+    scorecard uses exactly its canonical paths, never file mtime.
+    Non-canonical runs remain scanned and visible with a status.
+    Missing/invalid manifest = no manifested cells (legacy behaviour).
+    """
+    path = Path(root) / "dashboard" / "result_selection.json"
+    try:
+        d = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {"cells": {}, "rules": [], "model_status": {}}
+    cells = {}
+    for c in d.get("cells") or []:
+        if not isinstance(c, dict):
+            continue
+        key = (c.get("model"), c.get("suite"), c.get("version"))
+        if all(key):
+            cells[key] = {"canonical": list(c.get("canonical") or []),
+                          "note": c.get("note") or ""}
+    rules = [r for r in d.get("run_status") or []
+             if isinstance(r, dict) and r.get("path_prefix")]
+    # Longest prefix wins, so a specific run can override its directory.
+    rules.sort(key=lambda r: len(r["path_prefix"]), reverse=True)
+    model_status = {m: v for m, v in (d.get("model_status") or {}).items()
+                    if isinstance(v, dict) and v.get("status")}
+    return {"cells": cells, "rules": rules, "model_status": model_status}
+
+
+def _dropped_models(results):
+    return {r["model"] for r in results
+            if r.get("model_status") == "dropped"}
+
+
+def annotate_result_selection(run, selection):
+    key = (run.get("model"), run.get("suite"), run.get("version"))
+    cell = (selection or {}).get("cells", {}).get(key)
+    status = (selection or {}).get("model_status", {}).get(run.get("model"))
+    run["model_status"] = status.get("status") if status else None
+    run["model_status_reason"] = status.get("reason", "") if status else ""
+    run["selection_manifested"] = cell is not None
+    if cell is not None and run.get("path") in cell["canonical"]:
+        run["selection_status"] = "canonical"
+        run["selection_reason"] = cell.get("note") or "canonical selection"
+        return run
+    for rule in (selection or {}).get("rules", []):
+        if str(run.get("path", "")).startswith(rule["path_prefix"]):
+            run["selection_status"] = rule.get("status") or "unselected"
+            run["selection_reason"] = rule.get("reason") or ""
+            return run
+    run["selection_status"] = "unselected" if cell is not None else None
+    run["selection_reason"] = ("not in canonical selection"
+                               if cell is not None else "")
+    return run
+
+
 def scan_results(root=ROOT, warnings=None):
     """All recorded runs, oldest first by actual timestamp.
 
@@ -366,6 +424,7 @@ def scan_results(root=ROOT, warnings=None):
     append to `warnings` when a list is passed.
     """
     out = []
+    selection = load_result_selection(root)
     base = root / "benchmarks" / "aiva"
     if not base.is_dir():
         return out
@@ -377,7 +436,7 @@ def scan_results(root=ROOT, warnings=None):
             if w and warnings is not None:
                 warnings.append(w)
             if r:
-                out.append(r)
+                out.append(annotate_result_selection(r, selection))
     out.sort(key=lambda r: (r.get("timestamp") or 0,
                             str(r.get("run_id") or ""), r["path"]))
     return out
@@ -2008,7 +2067,8 @@ def composite_scores(results, versions=None, included=None, matrix=None):
     include = {s for s in include if _composite_ok(s, selected[s])}
     layers = {suite: _layer(suite, selected[suite]) for suite in include}
     out = {}
-    for model in sorted({r["model"] for r in results}):
+    for model in sorted({r["model"] for r in results}
+                        - _dropped_models(results)):
         def summarize(suites):
             scores = []
             for suite in sorted(suites):
@@ -2042,6 +2102,10 @@ def reliability_aggregates(results):
     groups = {}
     for r in results:
         if r.get("score") is None:
+            continue
+        if r.get("selection_status") in ("invalid", "incomplete", "partial"):
+            continue
+        if r.get("model_status") == "dropped":
             continue
         key = (r.get("model"), r.get("suite"), r.get("version"),
                r.get("harness"), r.get("temperature"),
@@ -2097,8 +2161,8 @@ def archie_finals(root=ROOT):
     """Per-model Archie optimum totals recorded in RESULTS.md.
 
     The 128K sweep roll-up is authoritative (it supersedes the older
-    finals table); the SC117 recal note overrides the Qwen4 gsq row with
-    its newer t0.7 screen total. Returns {model: {temperature, total,
+    finals table); the SC117 recal note is a separate SC117 row and
+    must not overwrite the Qwen4-GSQ row. Returns {model: {temperature, total,
     denom, score, source}}; models without a recorded optimum are absent.
     """
     path = root / "benchmarks/aiva/aiva_archie_eval/v3/RESULTS.md"
@@ -2132,7 +2196,7 @@ def archie_finals(root=ROOT):
         pick = re.search(rf"t{re.escape(temp)}=(\d+)/79", seg)
         if pick:
             total = int(pick.group(1))
-            out["qwen4-gsq-iq3xxs"] = {
+            out[rec.group(1)] = {
                 "temperature": float(temp), "total": total, "denom": 79,
                 "score": round(100.0 * total / 79, 2),
                 "source": "Archie v3 RESULTS.md SC117 recal note",
@@ -2171,6 +2235,9 @@ def _cell_from_run(r):
             "parser_status": r.get("parser_status"),
             "attribution": r.get("attribution"),
             "metrics": r.get("metrics"),
+            "selection_status": r.get("selection_status"),
+            "selection_reason": r.get("selection_reason"),
+            "paths": [r.get("path")] if r.get("path") else [],
             "composite": _composite_ok(r.get("suite"), r.get("version"))}
 
 
@@ -2178,21 +2245,25 @@ def _aggregated_matrix(results, registry=None):
     """Aggregated display cells per (model, suite, version).
 
     Single aggregation path shared by scorecard() and
-    composite_scores(): Archie v3 uses the recorded optimum final,
-    WebGame/Repair sum the latest run per scenario/source, and
-    cross-repair rows are preferred over self-repair rows.
+    composite_scores(): a cell in result_selection.json uses exactly
+    its canonical paths (no mtime guessing); unmanifested cells keep
+    the legacy latest-run behaviour. Archie v3 uses the recorded
+    optimum final, WebGame/Repair sum their scenario/source set.
     Returns (models, cells, matrix).
     """
     registry = registry or {}
+    dropped = _dropped_models(results)
     groups = {}
     for r in results:
+        if r["model"] in dropped:
+            continue  # historical raw runs only; not the current scorecard
         groups.setdefault((r["model"], r["suite"], r["version"]),
                           []).append(r)
     for rows in groups.values():
         rows.sort(key=lambda r: (r.get("timestamp") or 0,
                                  str(r.get("run_id") or ""),
                                  str(r.get("path") or "")))
-    models = sorted({k[0] for k in groups} | set(registry))
+    models = sorted(({k[0] for k in groups} | set(registry)) - dropped)
     cells = sorted({(k[1], k[2]) for k in groups},
                    key=lambda c: (c[0], _version_key(c[1])))
     finals = archie_finals()
@@ -2201,10 +2272,13 @@ def _aggregated_matrix(results, registry=None):
         matrix[m] = {}
         for suite, version in cells:
             rows = groups.get((m, suite, version), [])
-            base_rows = rows
+            manifested = any(r.get("selection_manifested") for r in rows)
+            base_rows = ([r for r in rows
+                          if r.get("selection_status") == "canonical"]
+                         if manifested else rows)
             # Cross-repair is the fair comparison; prefer it over
             # self-repair rows when both exist for a model.
-            if suite == "aiva_repair_eval":
+            if suite == "aiva_repair_eval" and not manifested:
                 cross = [r for r in rows
                          if "xrepair" in str(r.get("path", ""))]
                 if cross:
@@ -2214,7 +2288,7 @@ def _aggregated_matrix(results, registry=None):
                 fin = finals.get(m)
                 if fin:
                     pick = {}
-                    for r in rows:
+                    for r in base_rows:
                         mil = _milestone(r)
                         if mil and _row_temp(r) == fin["temperature"]:
                             pick[mil] = r
@@ -2231,12 +2305,15 @@ def _aggregated_matrix(results, registry=None):
                         "aggregate": f"{fin['total']}/{fin['denom']} "
                                      f"@ t{fin['temperature']}",
                         "source": fin["source"]})
-            if cell and suite in ("aiva_webgame_eval", "aiva_repair_eval"):
-                per_scn = {}
-                for r in base_rows:
-                    per_scn[_scenario(r)] = r
-                if len(per_scn) > 1:
+            if cell and suite != "aiva_archie_eval" and (manifested and len(base_rows) > 1 or suite in ("aiva_webgame_eval", "aiva_repair_eval")):
+                if manifested:
+                    runs = list(base_rows)
+                else:
+                    per_scn = {}
+                    for r in base_rows:
+                        per_scn[_scenario(r)] = r
                     runs = list(per_scn.values())
+                if len(runs) > 1:
                     passed = sum(r.get("passed") or 0 for r in runs)
                     total = sum(r.get("total") or 0 for r in runs)
                     if total:
@@ -2250,13 +2327,14 @@ def _aggregated_matrix(results, registry=None):
                                           for r in runs),
                         "elapsed_s": sum(r["elapsed_s"] for r in runs
                                          if r.get("elapsed_s")) or None,
-                        "aggregate": f"{len(runs)} scenarios"})
+                        "paths": [r.get("path") for r in runs],
+                        "aggregate": f"{len(runs)} runs/scenarios"})
             matrix[m][f"{suite}/{version}"] = cell
     return models, cells, matrix
 
 
 def scorecard(results, registry=None):
-    """Latest run per (model, suite, version); matrix + missing cells.
+    """Canonical (or legacy latest) cell per model/suite/version.
 
     Also returns one entry per suite with its recorded versions and
     default (latest recorded) version, plus registry state for every
@@ -2284,6 +2362,10 @@ def scorecard(results, registry=None):
                   {"registered": False, "owned": None,
                    "path": "", "notes": ""})
     return {"models": models,
+            "model_status": {r["model"]: {
+                "status": r["model_status"],
+                "reason": r.get("model_status_reason", "")}
+                for r in results if r.get("model_status")},
             "cells": [f"{s}/{v}" for s, v in cells],
             "suites": suites, "registry": reg,
             "composite": composite_scores(results, matrix=matrix),
@@ -2293,7 +2375,6 @@ def scorecard(results, registry=None):
 # ---------- models tab: owned cards, radar categories, pareto ----------
 SUITE_CATEGORY = {
     "aiva_agent_eval": "Agentic",
-    "aiva_fastagent_eval": "Co-work",
     "aiva_cowork_eval": "Co-work",
     "aiva_tools_eval": "Tool calls",
     "aiva_coding_eval": "Coding",

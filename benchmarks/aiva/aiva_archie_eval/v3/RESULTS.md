@@ -20,14 +20,17 @@ same scale as the milestone maximum, but is not a rescaled checker fraction.
 
 ### 128K sweep roll-up (2026-12-07, auto checker only)
 
-This is the full 10-model sweep after the Qwen4/apex/trio reruns. It is
-**auto-checker only**; the human revision above covers the earlier six and has
-not been repeated for the new models. Totals are /79 (M1 18 + M2 14 + M3 15 +
+This began as the 10-model sweep after the Qwen4/apex/trio reruns; the SC117
+recalibration row was added from its 2026-12-09 runs. It is **auto-checker
+only**. The human revision above has five models / seven rows, including the
+censored agents-a1-apex build, and has not been repeated for the current
+GSQ, SC117, UDQ, Inkling, Caveling, Swift, or uncensored agents-a1-apex builds. Totals are /79 (M1 18 + M2 14 + M3 15 +
 M4 18 + M5 14).
 
 | Model | Opt temp | M1 /18 | M2 /14 | M3 /15 | M4 /18 | M5 /14 | Total | t0.0 / t0.7 / t1.0 |
 |---|---|---:|---:|---:|---:|---:|---:|---|
 | `inkling-gsq-iq3s` | t0.0 | 15 | 13 | 14 | 16 | 13 | **71** | 71 / 64 / 71 |
+| `qwen4-35b-gsq-sc117` | t0.7 | 14 | 13 | 15 | 16 | 12 | **70** | 67 / 70 / 67 |
 | `qwen4-35b-gsq-iq3xxs` | t0.0 | 14 | 13 | 15 | 14 | 13 | **69** | 69 / 66 / 62 |
 | `caveling-gsq` | t0.7 | 12 | 14 | 15 | 15 | 13 | **69** | 65 / 69 / 64 |
 | `qwen4-35b-udq4kxl` | t0.0 | 14 | 14 | 15 | 14 | 12 | **69** | 69 / 64 / 68 |
@@ -121,8 +124,15 @@ had none, I kept them. The corrections:
 
 ## Pending
 
-- WebGame v2 finals + rest AIVA evals (agent/coding/research/safety/cowork/tools/repair×2) after Archie; chat skipped, canvas excluded.
+- Human review of the current SC117, Inkling, Caveling, and Swift builds (UDQ and uncensored agents-a1-apex only if a complete historical record is wanted). GSQ is dropped (2026-12-11, replaced by SC117); no GSQ human review is owed and its row above is historical. No `visual_judge` record exists in the Archie v3 checks files.
 
 _Updated 2026-12-05 by Megumi (human-review revision of the GPT draft)._
 
 Note (SC117 recal 2026-12-09, RS 1.8.1, q4/128K, k4v n12/mtp1): `qwen4-35b-gsq-sc117` m1–m5 screening totals by temp: t0.0=67/79, t0.7=70/79, t1.0=67/79 → opt **t0.7** (tie-break lower temp n/a). Per-milestone screen (t00/t07/t10): m1 13/14/12, m2 13/13/13, m3 15/15/15, m4 14/16/14, m5 12/12/13. Auto-checker only; human review pending.
+
+Audit note (2026-12-11): the canonical cells above retain the recorded
+temperatures, but later on-disk sweeps do not all agree with those labels.
+Occamy Apex totals 62/67/66 at t0.0/t0.7/t1.0, Occamy Ornith 70/66/65,
+Agents-A1 61/61/62, Cyber-Tiel 57/57/57, and Caveling t0.0 is 67 rather
+than 65. Changing a battery temperature is a roster decision, so this
+record does not silently relabel the canonical cells.
