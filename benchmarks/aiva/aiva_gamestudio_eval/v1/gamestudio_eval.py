@@ -2,7 +2,8 @@
 """AIVA GameStudio eval v1 -- many-pass Unity vertical slice.
 
 Layer-2 / finalist verification, NOT screening. The model builds a small
-medieval fantasy action-RPG vertical slice in Unity over several passes.
+storybook medieval fantasy RPG vertical slice in Unity over several
+passes: free-roam exploration with separate ATB-style battle scenes.
 Each pass it returns a file-manifest JSON (path -> content); the harness
 writes it into a sandbox project seeded with a minimal Unity skeleton,
 runs fixed static checks, and feeds back check names pass/fail only
@@ -42,13 +43,15 @@ ALLOWED_FILES = ("README.md",)
 ALLOWED_SUFFIXES = (".cs", ".md", ".json", ".txt", ".py", ".shader",
                     ".mat", ".meta", ".uxml", ".uss", ".asmdef")
 
-# Fixed denominator: these 24 static checks, stable IDs, every pass.
+# Fixed denominator: these 33 static checks, stable IDs, every pass.
 # The Unity gate is reported separately and never blended in.
 CHECK_IDS = (
     "project_structure", "packages_manifest", "scene_builder_present",
     "scene_builder_referenced", "procedural_world", "world_areas",
     "player_controller", "camera_controller", "npc_dialogue",
     "quest_chain", "quest_complete_state", "combat", "enemy_ai",
+    "battle_scene", "battle_commands", "battle_rewards", "boss_encounter",
+    "party_status", "shop", "inn_rest", "equipment", "item_use",
     "inventory_pickup", "health_death_respawn", "save_load",
     "save_roundtrip_logic", "hud_menus", "no_placeholder_todo",
     "no_external_urls", "no_copyrighted_names", "csharp_syntax_sanity",
@@ -64,8 +67,23 @@ SYSTEM_KEYWORDS = {
     "quest_chain": ("quest", "objective", "reward", "accept"),
     "quest_complete_state": ("questcomplete", "quest complete", "victory",
                              "you win", "completed"),
-    "combat": ("attack", "damage", "weapon", "hit"),
-    "enemy_ai": ("enemy", "chase", "aggro", "patrol", "navmesh"),
+    # Combat is the battle-scene system (ATB/turn-based), not field action
+    # combat -- requiring both would double the scope for no extra signal.
+    "combat": ("battle", "attack", "damage", "atb", "turn"),
+    "enemy_ai": ("enemy", "battleai", "enemyturn", "enemyactions",
+                 "targetparty"),
+    "battle_scene": ("battlearena", "battle scene", "encounter",
+                     "transitiontobattle", "returntofield"),
+    "battle_commands": ("attack", "ability", "magic", "item", "defend",
+                        "flee"),
+    "battle_rewards": ("xp", "experience", "gold", "levelup", "level up"),
+    "boss_encounter": ("boss", "miniboss", "ruinsboss"),
+    "party_status": ("partystatus", "party status", "statusmenu",
+                     "partymenu"),
+    "shop": ("shop", "buy", "sell", "price"),
+    "inn_rest": ("inn", "rest", "heal", "stay"),
+    "equipment": ("equip", "weapon", "armor", "armour"),
+    "item_use": ("useitem", "use item", "consume", "potion"),
     "inventory_pickup": ("inventory", "pickup", "item", "collect"),
     "health_death_respawn": ("health", "die", "death", "respawn"),
     "save_load": ("save", "load", "playerprefs", "jsonutility"),
@@ -75,31 +93,59 @@ COPYRIGHTED = ("final fantasy", "zelda", "skyrim", "witcher", "minecraft",
                "pokemon", "mario", "gandalf", "hogwarts", "middle-earth",
                "dark souls", "elden ring")
 
-PROMPT = """Build a complete, playable medieval fantasy action-RPG vertical
-slice in Unity (C#). Original IP only: invent your own names, no copyrighted
-assets, characters, or places. No internet, no Asset Store, no external
-packages, no downloaded assets of any kind.
+PROMPT = """Build a complete, playable storybook medieval fantasy RPG
+vertical slice in Unity (C#), in the spirit of classic late-90s JRPGs:
+free-roam exploration, a party of heroes, and separate turn-based battle
+scenes. Original IP only: invent your own names, characters, places and
+music cues -- no copyrighted assets, characters, names, or melodies.
+No internet, no Asset Store, no external packages, no downloaded assets.
+
+Presentation (this is scored by a human, not just the checks):
+- Storybook / painterly feel through a warm, saturated palette, soft fog,
+  warm directional light, and composed layouts -- not bare grey boxes.
+- Chibi proportions for characters built from primitives: big heads,
+  short bodies, distinctive silhouettes and colours per character.
+- Ornate framed UI: dialogue boxes with speaker names, framed menus and
+  battle command windows, readable serif-style typography choices.
+- Village areas may use fixed, composed cameras (classic pre-rendered
+  feel); forest/ruins exploration uses a follow/orbit camera. Either is
+  fine if movement always reads clearly.
 
 The game: one small open area containing a village, a forest, and ruins.
 Required systems, all working together:
-- Player movement and a follow/orbit camera
-- At least 2 NPCs with dialogue the player can trigger
+- Exploration: player movement + camera; at least 2 NPCs with dialogue
+  boxes (speaker name shown) the player can trigger
+- A party of 2-3 heroes (you invent them) with HP/MP, levels, and a
+  party status menu
 - One quest chain: accept from an NPC -> travel/objective -> complete ->
   reward, with a clear quest-complete / win state
-- Combat against at least one enemy type that fights back
-- Inventory with at least one pickup item
-- Health, death, and respawn
-- Save and load (persist quest state, inventory, health, position)
-- HUD (health, quest objective) and menus (start/pause)
+- Battle scenes, separate from exploration: an encounter transition
+  (scripted and/or random in forest/ruins) into a battle arena, and a
+  return to the exact exploration position afterwards. ATB-style gauges
+  or a clear turn order. Commands: Attack, Ability/Magic, Item, Defend,
+  Flee. Enemy AI that fights back, HP/MP, damage numbers or clear hit
+  feedback. Victory gives XP + currency, with level-up or stat gain;
+  defeat is game over or respawn at the inn. At least 2 enemy types,
+  plus one stronger boss/miniboss in the ruins tied to the quest.
+  Battle scenes ARE the combat system -- no separate field action
+  combat is required.
+- Village shop: buy and sell items and equipment with currency, wired
+  into the inventory
+- Village inn: pay to rest, full HP/MP heal for the party, and a save
+  point (or save from the menu)
+- Equipment screen: equip/unequip weapon and armor per party member,
+  stats change accordingly; items usable in battle and in the field
+- Inventory with pickups; save and load (persist quest state, party,
+  inventory, currency, position)
+- HUD (party HP/MP, quest objective) and menus (start/pause/status)
 
 How the project is built: the harness seeds a minimal Unity project. You
 write C# scripts under Assets/Scripts/ plus an Editor scene-builder script
 (Assets/Editor/SceneBuilder.cs) with a public static Build() method that
 constructs the whole scene procedurally from primitives (cubes, cylinders,
-spheres, planes), materials, lights, and your components -- village houses,
-trees, ruins, NPCs, enemies, pickups. Do not hand-author .unity scene YAML.
-Visual quality matters: coherent art direction through color, lighting,
-fog, scale, and layout, not bare grey boxes on a flat plane.
+spheres, planes), materials, lights, and your components -- village houses
+including shop and inn, trees, ruins, NPCs, battle arena, pickups. Do not
+hand-author .unity scene YAML.
 
 Reply with ONLY a JSON object, no markdown fence:
 {"files": {"Assets/Scripts/PlayerController.cs": "<full file content>", ...},
@@ -249,9 +295,23 @@ def run_checks(project: Path) -> dict:
     }
     for name in ("player_controller", "camera_controller", "quest_chain",
                  "quest_complete_state", "combat", "enemy_ai",
+                 "battle_scene", "battle_rewards", "party_status",
+                 "equipment", "item_use",
                  "inventory_pickup", "health_death_respawn", "save_load",
                  "hud_menus"):
         checks[name] = _system(files, name)
+    # All-of checks: keyword presence of one word is not a system.
+    cs_low = "\n".join(cs.values()).lower()
+    checks["battle_commands"] = all(
+        w in cs_low for w in ("attack", "defend", "flee")) and any(
+        w in cs_low for w in ("ability", "magic")) and "item" in cs_low
+    checks["boss_encounter"] = _system(files, "boss_encounter") and \
+        "ruin" in low
+    checks["shop"] = all(w in cs_low for w in ("shop", "buy", "sell")) \
+        and any(w in cs_low for w in ("gold", "currency", "price"))
+    checks["inn_rest"] = "inn" in cs_low and any(
+        w in cs_low for w in ("rest", "stay")) and any(
+        w in cs_low for w in ("heal", "fullhp", "restore"))
     assert set(checks) == set(CHECK_IDS), set(checks) ^ set(CHECK_IDS)
     passed = sum(checks.values())
     return {"checks": checks, "passed": passed, "total": len(CHECK_IDS),
@@ -395,7 +455,7 @@ def main(argv=None) -> int:
     ap.add_argument("--model", required=True)
     ap.add_argument("--label", required=True)
     ap.add_argument("--output", required=True)
-    ap.add_argument("--passes", type=int, default=8)
+    ap.add_argument("--passes", type=int, default=10)
     ap.add_argument("--temperature", type=float, default=0.7)
     ap.add_argument("--max-tokens", type=int, default=32768)
     ap.add_argument("--backend", default="rustingstrata")

@@ -6,11 +6,13 @@ stays `null` — automated checks are not a visual score.
 
 | Dimension | 1 | 3 | 5 |
 |---|---|---|---|
-| Visual / world | Grey boxes, flat plane | Village/forest/ruins readable, some color/light | Coherent art direction, lighting/fog/layout sell a place |
-| Gameplay / quest | Quest cannot complete | Quest chain completes, combat works | Quest, combat, inventory, save/load all feel intentional |
+| Visual / world | Grey boxes, flat plane | Village/forest/ruins readable, some color/light | Warm storybook palette, fog/light/layout sell a place |
+| Battle feel / classic-JRPG presentation | No battle scene, or broken transition | ATB/turn battles complete, commands work, rewards land | Chibi party, ornate framed UI, damage feedback, boss fight feels like an event |
+| Gameplay / quest | Quest cannot complete | Quest chain completes, shop/inn/equip usable | Quest, shop, inn, equipment, inventory, save/load all feel intentional |
 | Responsiveness / controls | Movement/camera fight the player | Playable with quirks | Tight movement, camera never loses the player |
 | Polish / audio | Broken menus, silent, errors | HUD/menus complete, some feedback | Menus, HUD, feedback, audio cues feel finished |
 
-Also record: playable yes/no, quest completable yes/no, minutes to first
+Also record: playable yes/no, quest completable yes/no, boss beatable
+yes/no, shop/inn/equip usable yes/no, minutes to first
 fun, worst bug. A build that does not compile scores 1s with that noted,
 not "unscored".

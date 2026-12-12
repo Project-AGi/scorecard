@@ -45,9 +45,38 @@ public class Quest : MonoBehaviour {
  "Assets/Scripts/Enemy.cs": """
 using UnityEngine;
 public class Enemy : MonoBehaviour {
-  public float health = 30;
-  void Update() { Chase(); } void Chase() { /* aggro patrol navmesh */ }
+  public float health = 30; public bool isBoss;
+  public void EnemyTurn() { BattleAI(); }
+  void BattleAI() { /* enemyActions targetParty */ }
   public void TakeDamage(float d) { health -= d; }
+}
+// ruinsBoss miniboss guards the ruins quest objective
+""",
+ "Assets/Scripts/Battle.cs": """
+using UnityEngine;
+public class Battle : MonoBehaviour {
+  // battleArena encounter transitionToBattle returnToField, ATB turn order
+  public enum Command { Attack, Ability, Magic, Item, Defend, Flee }
+  public int xp; public int gold;
+  public void Victory() { /* experience gold levelUp level up */ }
+  public void UseItem(string item) { /* use item, consume potion */ }
+}""",
+ "Assets/Scripts/Party.cs": """
+using UnityEngine;
+public class Party : MonoBehaviour {
+  // partyStatus statusMenu partyMenu, HP MP levels
+  public void Equip(string weapon, string armor) { }
+  public string equippedWeapon; public string equippedArmor;
+}""",
+ "Assets/Scripts/ShopInn.cs": """
+using UnityEngine;
+public class ShopInn : MonoBehaviour {
+  public int gold;
+  public void ShopBuy(string item, int price) { gold -= price; }
+  public void ShopSell(string item, int price) { gold += price; }
+  // shop buy sell price currency
+  public void InnRest(int cost) { gold -= cost; HealParty(); }
+  void HealParty() { /* inn rest stay, full heal restore HP MP, save point */ }
 }""",
  "Assets/Scripts/Inventory.cs": """
 using UnityEngine;
@@ -75,8 +104,8 @@ public class Hud : MonoBehaviour {
  "README.md": ("# Emberfall Vale\n\nControls: WASD move, mouse orbit, "
    "E talk/interact, left click attack, Esc pause menu.\n"
    "Build: open in Unity, run Game > Build (SceneBuilder), press Play. "
-   "Explore the village, forest and ruins, accept the quest, fight, "
-   "collect the pickup, save and load from the pause menu.\n" * 2),
+   "Explore the village, forest and ruins, accept the quest, battle in "
+   "the arena, shop, rest at the inn, equip gear, save and load.\n" * 2),
 }
 
 
@@ -134,6 +163,25 @@ class TestChecks(unittest.TestCase):
             r = gs.run_checks(make_project(t, files))
             self.assertFalse(r["checks"]["no_placeholder_todo"])
             self.assertFalse(r["checks"]["no_external_urls"])
+
+    def test_missing_battle_and_shop_fail_specific_checks(self):
+        files = {k: v for k, v in GOOD.items()
+                 if "Battle" not in k and "ShopInn" not in k
+                 and "Party" not in k}
+        with tempfile.TemporaryDirectory() as t:
+            r = gs.run_checks(make_project(t, files))
+            for cid in ("battle_scene", "battle_commands",
+                        "battle_rewards", "shop", "inn_rest",
+                        "equipment", "party_status"):
+                self.assertFalse(r["checks"][cid], cid)
+            self.assertEqual(r["total"], 33)
+
+    def test_prompt_ff9_feel_no_copyrighted_names(self):
+        low = gs.PROMPT.lower()
+        for w in ("storybook", "chibi", "battle arena", "atb",
+                  "shop", "inn", "boss", "defend", "flee"):
+            self.assertIn(w, low)
+        self.assertNotIn("final fantasy", low)
 
     def test_unity_gate_not_integrated(self):
         g = gs.unity_gate(Path("/tmp"), None)

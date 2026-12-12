@@ -1,16 +1,25 @@
-# AIVA GameStudio eval — v1 (Unity vertical slice, many-pass)
+# AIVA GameStudio eval — v1 (Unity storybook RPG vertical slice, many-pass)
 
 **Layer-2 / finalist verification, not screening.** Screening already has
 Web-Game v2/v3 for browser games; this suite asks the bigger question a
 finalist (or Grace as a whole) will face: can it build a real game project
 in a real engine, over many passes, that a human can open and play?
 
-Task: a medieval fantasy action-RPG vertical slice in Unity — one small
-open area with a village, a forest, and ruins; player movement + camera;
-2+ NPCs with dialogue; one quest chain (accept → objective → complete →
-reward) with a quest-complete state; combat vs an enemy type that fights
-back; inventory/pickup; health/death/respawn; save/load; HUD + menus.
-Original IP only. No internet, no Asset Store, no external assets.
+Task: a storybook medieval fantasy RPG vertical slice in Unity, in the
+spirit of classic late-90s JRPGs — one small open area with a village
+(shop + inn), a forest, and ruins; free-roam exploration with fixed
+composed village cameras allowed; a party of 2–3 heroes the model
+invents (cast/scale/quest stay loose); 2+ NPCs with named dialogue boxes;
+one quest chain with a quest-complete state; **separate ATB/turn-based
+battle scenes** (encounter transition, battle arena, Attack / Ability /
+Item / Defend / Flee, enemy AI, XP + currency, level-up, 2+ enemy types
+and a ruins boss tied to the quest) — battle scenes are the combat
+system, no separate field action combat; shop buy/sell, inn rest with
+full HP/MP heal + save point, equipment screen, item use in battle and
+field; inventory/pickup; save/load; HUD + menus. Presentation is part of
+the task: warm painterly palette, soft fog, chibi proportions, ornate
+framed UI. Original IP only — no copyrighted names/assets/music. No
+internet, no Asset Store, no external assets.
 
 ## How it works
 
@@ -31,20 +40,23 @@ including `Assets/Editor/SceneBuilder.cs` with a public static `Build()`
 that constructs the scene procedurally from primitives and materials —
 no hand-authored `.unity` YAML, no binary assets.
 
-Default **8 passes** (`--passes`), checkpoints P1 / P4 / final. Feedback
+Default **10 passes** (`--passes`), checkpoints P1 / P5 / final. Feedback
 each pass is check names pass/fail only (plus Unity compile errors when
 the gate runs) — no checker source, no human comments. Five passes is too
-few for this scope; 8 is the v1 default, and `--passes 20` / `--passes 100`
+few for this scope; battle scenes + shop/inn/equipment pushed the default
+from 8 to 10, and `--passes 20` / `--passes 100`
 is the long-horizon variant (config only, same checks — record the pass
 count in provenance and never compare different pass budgets as one number).
 
-## Checks: 24 static, fixed denominator + Unity gate
+## Checks: 33 static, fixed denominator + Unity gate
 
-24 automated checks with stable IDs run every pass: project structure,
+33 automated checks with stable IDs run every pass: project structure,
 scene builder present/referenced, procedural world, village/forest/ruins,
 one check per required system (player, camera, NPC dialogue, quest chain,
-quest-complete, combat, enemy AI, inventory, health/respawn, save/load,
-save round-trip logic, HUD/menus), no TODO/placeholder, no external URLs,
+quest-complete, combat, enemy AI, battle scene, battle commands, battle
+rewards, boss encounter, party status, shop, inn rest, equipment, item
+use, inventory, health/respawn, save/load, save round-trip logic,
+HUD/menus), no TODO/placeholder, no external URLs,
 no copyrighted names, C# syntax sanity (brace balance, type declarations —
 a truncation guard, not a compiler), README/controls, size caps.
 
@@ -55,8 +67,9 @@ reported as such, never silently passed, excluded from the denominator.
 Static checks prove the systems are present and wired in text; only the
 gate + a human prove it compiles and plays. Say which one a score had.
 
-Human rubric ([`RUBRIC.md`](RUBRIC.md)): visual/world, gameplay/quest,
-responsiveness/controls, polish/audio, each 1–5, `visual_judge: null`
+Human rubric ([`RUBRIC.md`](RUBRIC.md)): visual/world, battle feel / classic-JRPG
+presentation, gameplay/quest, responsiveness/controls, polish/audio,
+each 1–5, `visual_judge: null`
 until a human plays it. No composite blending automated + human.
 
 ## Asset tools (Blender / Krita / GIMP / Audacity)
@@ -77,19 +90,19 @@ Server up first (128K q4, exclusive), then from this directory:
 python3 gamestudio_eval.py --base-url http://127.0.0.1:8080/v1 \
   --model qwen4-35b-a3b-sc117 --label sc117-128k-t07-gamestudio-v1 \
   --output results/sc117-128k-t07-gamestudio-v1 \
-  --passes 8 --temperature 0.7
+  --passes 10 --temperature 0.7
 
 # Inkling
 python3 gamestudio_eval.py --base-url http://127.0.0.1:8080/v1 \
   --model inkling-gsq-iq3s --label inkling-128k-t07-gamestudio-v1 \
   --output results/inkling-128k-t07-gamestudio-v1 \
-  --passes 8 --temperature 0.7
+  --passes 10 --temperature 0.7
 
 # With the Unity gate (path to the Editor binary on the eval PC)
 python3 gamestudio_eval.py --base-url http://127.0.0.1:8080/v1 \
   --model qwen4-35b-a3b-sc117 --label sc117-128k-t07-gamestudio-v1-unity \
   --output results/sc117-128k-t07-gamestudio-v1-unity \
-  --passes 8 --temperature 0.7 \
+  --passes 10 --temperature 0.7 \
   --unity-path "$HOME/Unity/Hub/Editor/6000.0.65f1/Editor/Unity"
 ```
 
@@ -108,7 +121,8 @@ project is committed anywhere.
 - Static checks are presence/wiring checks; a keyword-stuffed non-game
   can pass several. The Unity gate and human play are the real proof —
   that is why this is Layer-2 verification, not a screening ruler.
-- One quest, one enemy type, one area. Bigger scope is a v2 decision,
+- One quest, 2+ enemy types + 1 boss, one area, one shop, one inn.
+  Bigger scope is a v2 decision,
   not a prompt tweak (scores would not be comparable).
 - Dashboard integration is a follow-up; results are `checks.json` files
   under `results/` until then.
