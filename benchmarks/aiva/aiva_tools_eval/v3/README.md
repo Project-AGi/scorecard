@@ -122,6 +122,16 @@ with the spliced result, and keep the track-only checks.json as the
 evidence. The dashboard skips track-only files with a parser warning, so
 a 4/4 rerun can never ingest as 100% Tools.
 
+For the 2026-12-11 photo transport fix, finalist rows use derived
+`*.canonical.checks.json` artifacts: the recorded screen-winner checks
+plus the four `photo_grade` checks from the first post-fix repeat
+(repeat-1; repeat-2 only for `occamy-1.0-apex`, whose repeat-1 hit the
+turn cap). The derived file records the source repeat in
+`photo_rerun` provenance and leaves every raw screen/repeat file
+unchanged; `dashboard/result_selection.json` selects it. Inkling is the
+exception: its single fresh post-fix run still hit the 20-turn cap, so
+its canonical row remains the unspliced screen winner.
+
 `--temperature` pins a `--single-run` (without the flag,
 `AIVA_ARCHIE_TEMP` still applies, else 0). It is rejected without
 `--single-run`: the default mode is the fixed 0.0/0.7/1.0 sweep plus

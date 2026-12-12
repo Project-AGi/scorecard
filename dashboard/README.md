@@ -81,7 +81,14 @@ Current screening cells are selected by the checked-in
 its canonical paths, never file time. Sweeps, repeats, superseded,
 invalid, incomplete, and partial runs remain in the API with a status and
 reason; invalid/incomplete/partial runs are excluded from reliability
-aggregates. A model marked `dropped` in the manifest's `model_status`
+aggregates. Tools v3 canonical cells are derived
+`*.canonical.checks.json` artifacts: the recorded screen-winner checks
+plus the four `photo_grade` checks from the first post-fix repeat,
+with the source recorded in `photo_rerun` provenance. Raw screen/repeat
+files are never rewritten. Inkling's single fresh post-fix run still hit
+the turn cap, so its cell stays the unspliced screen winner.
+
+A model marked `dropped` in the manifest's `model_status`
 (currently `qwen4-gsq-iq3xxs`, replaced by SC117 as the only Qwen4
 candidate) stays in the raw results API as historical evidence but is
 excluded from the current scorecard, composites, and reliability aggregates. Only unmanifested cells keep legacy latest-run selection,

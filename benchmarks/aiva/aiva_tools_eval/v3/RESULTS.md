@@ -8,17 +8,17 @@ verified by actually importing and running the agent's code.
 
 | Model | Score | Elapsed | Tool errors | Notes |
 |---|---:|---:|---:|---|
-| `qwen4-35b-gsq-sc117-128k-t00` | **28/35** | 129s | 0 | t0.0 screen best; repeats 26, 27, 26 |
-| `caveling-gsq-128k-t00` | **28/35** | 265s | 3 | t0.0 wins 28/28 tie-break over t0.7; repeats 28, 27, 28 |
-| `inkling-gsq-iq3s-128k-t07` | **28/35** | 466s | 1 | t0.7 (pre-fix t0.0 was 24; current t0.0 screen 27); repeats 28, 28, 28 |
-| `cyber-tiel-128k-t00` | 27/35 | 291s | 7 | t0.0 (was 22); repeat-1 hit 28; 7× faster than the 1938s pre-fix run |
-| `occamy-1.0-apex-128k-t00` | 27/35 | 254s | 2 | t0.0 wins 27/27/27 three-way tie; repeats 27, 26, 27 |
-| `occamy-ornith-128k-t07` | 27/35 | 171s | 2 | t0.7 (was 26); repeats 25, 26, 26 |
-| `qwen4-35b-gsq-iq3xxs-128k-t00` | 27/35 | **104s** | 0 | t0.0; fastest clean run |
-| `agents-a1-128k-t07` | 25/35 | 179s | 0 | t0.7 screen winner (screens 24/25/19); repeats 26, 21, 23 (fresh server each, 0/0/1 tool errors) |
-| `agents-a1-apex-128k-t00` (uncensored SC117) | 26/35 | 166s | 0 | t0.0; repeats 25, 24, 24 |
-| `qwen4-35b-udq4kxl-128k-t10` | 26/35 | 261s | 2 | t1.0 (unified battery temp) |
-| `swift-128k-t00` | 26/35 | 564s | 0 | t0.0 confirmed by 12-10 sweep (26/22/24; repeats 26, 26, 26); t1.0 screen only 24 |
+| `qwen4-35b-gsq-sc117-128k-t00` | **32/35** | 129s | 0 | t0.0 screen + 4 photo checks from repeat-1 (first post-fix); repeats 31, 32, 31 |
+| `caveling-gsq-128k-t00` | **32/35** | 265s | 3 | t0.0 screen + 4 photo from repeat-1; repeats 33, 32, 33 |
+| `inkling-gsq-iq3s-128k-t07` | **28/35** | 466s | 1 | t0.7 screen; one fresh post-fix photo run still hit the 20-turn cap (0/4, no `grades.json`); photo unmeasured |
+| `cyber-tiel-128k-t00` | 31/35 | 291s | 7 | t0.0 screen + 4 photo from repeat-1; repeats 32, 31, 31 |
+| `occamy-1.0-apex-128k-t00` | 31/35 | 254s | 2 | t0.0 screen + 4 photo from repeat-2 (repeat-1 hit the turn cap after writing grades); repeats 32, 31, 32 |
+| `occamy-ornith-128k-t07` | 31/35 | 171s | 2 | t0.7 screen + 4 photo from repeat-1; repeats 30, 31, 31 |
+| `qwen4-35b-gsq-iq3xxs-128k-t00` | 31/35 | **104s** | 0 | dropped 2026-12-11; historical row (photo-fixed raw run) |
+| `agents-a1-128k-t07` | 29/35 | 179s | 0 | t0.7 screen + 4 photo from repeat-1; repeats 30, 25, 27 |
+| `agents-a1-apex-128k-t00` (uncensored SC117) | 29/35 | 166s | 0 | t0.0 screen + photo from repeat-1 (3/4; `grades_accurate` missed, 7/9 within 1 star); repeats 28, 28, 28 |
+| `qwen4-35b-udq4kxl-128k-t10` | 31/35 | 261s | 2 | t1.0 single run; photo_grade rerun spliced in the raw result |
+| `swift-128k-t00` | 30/35 | 564s | 0 | t0.0 screen + 4 photo from repeat-1; repeats 31, 31, 31 |
 
 > 128K finals after the `write_file`/`read_image` subpath fix, re-swept
 > 2026-12-10 (t0.0/t0.7/t1.0 screens + 3 repeats at winner; filed by
@@ -28,8 +28,22 @@ verified by actually importing and running the agent's code.
 
 `agents-a1-128k-t07-tools.partial-screen-t00-only` is retained partial evidence superseded by the valid sweep; it is not a dashboard cell. GSQ and UDQ are single runs, unlike the nine re-swept models. GSQ is dropped (2026-12-11, replaced by SC117 as the only Qwen4 candidate): no GSQ t0.7/t1.0 screen and no GSQ `photo_grade` rerun are owed; its row is historical.
 
-Transport caveat (2026-12-11): every run on disk failed `photo_grade`
-transport (HTTP 413 or a broken/reset connection) and lost its four photo
-checks, so the effective ceiling was 31/35 and photo grading is unmeasured.
-Fix payload size before any finalist rerun. Canonical rows are the recorded
-screen winners; repeats remain reliability evidence and are often lower.
+Photo transport fix (2026-12-11): `read_image` downscales images larger
+than 512 KB to 1280 px JPEG q82 before sending (commit `dedf17a2`).
+Photo-grade-only reruns record `photo_rerun` provenance. Canonical
+dashboard cells (`dashboard/result_selection.json`) keep each model's
+screen-winner checks and splice in the four `photo_grade` checks from
+the first post-fix repeat (repeat-1), never a better-scoring repeat. If
+repeat-1's photo run completed but lost a check, that result stands;
+`agents-a1-apex` repeat-1 is 3/4 (`grades_accurate`, 7/9 within one
+star), so it keeps repeat-1 and scores 29/35 rather than substituting
+repeat-2's 4/4. `occamy-1.0-apex` repeat-1 is the exception: it hit the
+turn cap after writing grades, so repeat-2 is its first completed run
+(same 4/4 photo result). `inkling-gsq-iq3s` has no clean post-fix photo
+result: the single fresh run (2026-12-11, t0.7) still hit the 20-turn cap
+with no `grades.json`, so its canonical row stays the screen winner
+(28/35) and photo grading remains unmeasured. Derived
+`*.canonical.checks.json` files carry the provenance; raw screen/repeat
+results are unchanged.
+Repeats remain reliability evidence and never supply a better overall
+score.
