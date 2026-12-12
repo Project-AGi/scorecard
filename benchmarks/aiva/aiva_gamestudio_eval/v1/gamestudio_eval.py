@@ -365,10 +365,16 @@ def parse_manifest(text: str) -> dict:
     text = text.strip()
     if text.startswith("```"):
         text = re.sub(r"^```[a-z]*\n|```$", "", text, flags=re.M).strip()
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end < start:
+    start = text.find("{")
+    if start < 0:
         raise ValueError("no JSON object in reply")
-    data = json.loads(text[start:end + 1])
+    try:
+        data, _ = json.JSONDecoder().raw_decode(text[start:])
+    except json.JSONDecodeError:
+        end = text.rfind("}")
+        if end < start:
+            raise
+        data = json.loads(text[start:end + 1])
     files = data.get("files")
     if not isinstance(files, dict) or not files:
         raise ValueError("manifest needs a non-empty 'files' object")
