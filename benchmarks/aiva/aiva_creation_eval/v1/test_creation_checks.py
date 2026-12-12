@@ -387,6 +387,26 @@ class TestPlanAndSearch(unittest.TestCase):
     def test_web_search_rejects_empty_query(self):
         self.assertFalse(ce.web_search("", 3)["ok"])
 
+    def test_make_creation_dir(self):
+        d = Path(tempfile.mkdtemp(prefix="creation-dir-"))
+        try:
+            p = ce.make_creation_dir(d, "Qwen4-35B/SC117", stamp="20261211")
+            self.assertEqual(p, d / "creations" / "20261211-qwen4-35b-sc117")
+            self.assertTrue(p.is_dir())
+            p2 = ce.make_creation_dir(d, "Qwen4-35B/SC117", stamp="20261211")
+            self.assertEqual(p2.name, "20261211-qwen4-35b-sc117-2")
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_sandbox_cmd_uses_creation_workdir(self):
+        repo = Path("/tmp/repo")
+        ws = repo / "creations" / "20261211-m"
+        argv = ce.sandbox_cmd(ws, "echo hi", net="none", mount=repo)
+        self.assertIn("--workdir", argv)
+        self.assertEqual(argv[argv.index("--workdir") + 1],
+                         "/work/creations/20261211-m")
+        self.assertIn(f"{repo.resolve()}:/work:rw", argv)
+
 
 class TestPublish(unittest.TestCase):
     """publish() must push commits the agent made itself (clean tree)."""

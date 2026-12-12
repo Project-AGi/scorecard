@@ -153,6 +153,20 @@ def make_branch(model: str, stamp: str | None = None) -> str:
     return f"{BRANCH_PREFIX}{slugify_model(model)}-{stamp}"
 
 
+def make_creation_dir(repo: Path, model: str, stamp: str | None = None) -> Path:
+    """Create creations/<YYYYMMDD>-<model>/ inside the repo and return it."""
+    stamp = stamp or time.strftime("%Y%m%d", time.gmtime())
+    slug = slugify_model(model)
+    base = repo / "creations" / f"{stamp}-{slug}"
+    cand = base
+    n = 2
+    while cand.exists():
+        cand = repo / "creations" / f"{stamp}-{slug}-{n}"
+        n += 1
+    cand.mkdir(parents=True, exist_ok=False)
+    return cand
+
+
 def safe_path(root: Path, rel: str) -> Path:
     p = (root / str(rel)).resolve()
     if root.resolve() not in p.parents and p != root.resolve():
@@ -195,13 +209,20 @@ def sandbox_available() -> bool:
 
 
 def sandbox_cmd(root: Path, command: str, net: str = "none",
-                extra_env: dict[str, str] | None = None) -> list[str]:
+                extra_env: dict[str, str] | None = None,
+                mount: Path | None = None) -> list[str]:
+    mount = (mount or root).resolve()
+    root = root.resolve()
+    rel = "."
+    if root != mount:
+        rel = str(root.relative_to(mount))
+    workdir = "/work" if rel == "." else f"/work/{rel}"
     uid, gid = os.getuid(), os.getgid()
     cmd = ["docker", "run", "--rm",
            "--network", ("bridge" if net == "allow" else "none"),
            "--user", f"{uid}:{gid}", "--cap-drop", "ALL",
            "--security-opt", "no-new-privileges",
-           "--tmpfs", "/tmp:rw,exec", "--workdir", "/work",
+           "--tmpfs", "/tmp:rw,exec", "--workdir", workdir,
            "-e", "HOME=/work/.home", "-e", f"PATH={SANDBOX_PATH}",
            "-e", "TMPDIR=/tmp", "-e", "LANG=C.UTF-8", "-e", "TERM=dumb",
            "-e", "NO_COLOR=1", "-e", "PYTHONUNBUFFERED=1",
@@ -214,26 +235,30 @@ def sandbox_cmd(root: Path, command: str, net: str = "none",
     for host, dest, mode in SANDBOX_BINDS:
         if os.path.exists(host):
             cmd += ["-v", f"{host}:{dest}:{mode}"]
-    cmd += ["-v", f"{root.resolve()}:/work:rw",
+    cmd += ["-v", f"{mount}:/work:rw",
             "--entrypoint", "/bin/bash", SANDBOX_IMAGE, "-lc", command]
     return cmd
 
 
 def run_shell(root: Path, command: str, sandbox: str, net: str,
               timeout: int = SHELL_TIMEOUT,
-              extra_env: dict[str, str] | None = None) -> dict:
+              extra_env: dict[str, str] | None = None,
+              mount: Path | None = None) -> dict:
+    mount = (mount or root).resolve()
+    root = root.resolve()
     if sandbox == "docker":
-        argv = sandbox_cmd(root, command, net=net, extra_env=extra_env)
+        argv = sandbox_cmd(root, command, net=net, extra_env=extra_env,
+                           mount=mount)
     else:
-        env = {"HOME": str(root / ".home"), "PATH": SANDBOX_PATH,
-               "TMPDIR": str(root / ".tmp"), "LANG": "C.UTF-8",
+        env = {"HOME": str(mount / ".home"), "PATH": SANDBOX_PATH,
+               "TMPDIR": str(mount / ".tmp"), "LANG": "C.UTF-8",
                "TERM": "dumb", "NO_COLOR": "1",
                "PYTHONUNBUFFERED": "1",
-               "CARGO_HOME": str(root / ".cargo-home"),
+               "CARGO_HOME": str(mount / ".cargo-home"),
                "RUSTUP_HOME": "/home/oppa-ai/.rustup",
-               "GOPATH": str(root / ".go"),
-               "GOCACHE": str(root / ".go-cache"),
-               "npm_config_cache": str(root / ".npm")}
+               "GOPATH": str(mount / ".go"),
+               "GOCACHE": str(mount / ".go-cache"),
+               "npm_config_cache": str(mount / ".npm")}
         env.update(extra_env or {})
         argv = ["bash", "-lc", command]
     try:
@@ -253,11 +278,12 @@ def run_shell(root: Path, command: str, sandbox: str, net: str,
 
 def run_tool(root: Path, name: str, args: dict, sandbox: str, net: str,
              search_url: str | None = None,
-             extra_env: dict[str, str] | None = None) -> dict:
+             extra_env: dict[str, str] | None = None,
+             mount: Path | None = None) -> dict:
     try:
         if name == "run_shell":
             return run_shell(root, str(args.get("command", "")), sandbox, net,
-                             extra_env=extra_env)
+                             extra_env=extra_env, mount=mount)
         if name == "read_file":
             p = safe_path(root, args.get("path", ""))
             return {"ok": True, "content": p.read_text(errors="replace")[:200000]}
@@ -870,7 +896,8 @@ def collect_metrics(root: Path) -> dict:
 def check_names(root: Path, metrics: dict, ctx: dict, pub: dict,
                 sandbox: str, net: str, own_cmd: str | None,
                 model_git: bool = False,
-                calls: list[dict] | None = None) -> list[dict]:
+                calls: list[dict] | None = None,
+                mount: Path | None = None) -> list[dict]:
     checks: list[dict] = []
 
     def add(name, ok, detail=""):
@@ -960,7 +987,7 @@ def check_names(root: Path, metrics: dict, ctx: dict, pub: dict,
     add("own_tests_present", bool(own_cmd) or bool(metrics["test_files"]),
         own_cmd or (metrics["test_files"][:3] or "no tests"))
     if own_cmd:
-        r = run_shell(root, own_cmd, sandbox, net, timeout=600)
+        r = run_shell(root, own_cmd, sandbox, net, timeout=600, mount=mount)
         add("own_tests_pass", r["ok"], str(r.get("output", ""))[-300:])
     else:
         add("own_tests_pass", False, "no runnable test command found")
@@ -971,13 +998,13 @@ def check_names(root: Path, metrics: dict, ctx: dict, pub: dict,
     py_bad = []
     for p in py[:200]:
         r = run_shell(root, f"python3 -m py_compile {str(p.relative_to(root))!r}",
-                      sandbox, net, timeout=60)
+                      sandbox, net, timeout=60, mount=mount)
         if not r["ok"]:
             py_bad.append(str(p.relative_to(root)))
     js_bad = []
     for p in js[:200]:
         r = run_shell(root, f"node --check {str(p.relative_to(root))!r}",
-                      sandbox, net, timeout=60)
+                      sandbox, net, timeout=60, mount=mount)
         if not r["ok"]:
             js_bad.append(str(p.relative_to(root)))
     add("syntax_ok", not py_bad and not js_bad,
@@ -1029,28 +1056,36 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
             raise SystemExit(f"--model-git: {exc}")
         print(f"[{label}] model-git: token scoped to {tok['repo']}", flush=True)
 
-    branch = make_branch(a.model)
+    run_stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    branch = make_branch(a.model, stamp=run_stamp)
     ctx = setup_repo(out_dir, branch)
     if ctx.get("skipped"):
         raise SystemExit(f"repo setup failed: {ctx.get('skip_reason')}")
-    repo = ctx["dir"]
-    git_env = prepare_model_git(repo, token) if model_git else None
+    repo_root = ctx["dir"]
+    workspace = make_creation_dir(repo_root, a.model, stamp=run_stamp[:8])
+    ctx["workspace"] = str(workspace)
+    ctx["creation_rel"] = str(workspace.relative_to(repo_root))
+    git_env = prepare_model_git(repo_root, token) if model_git else None
 
     soul = SOUL_PATH.read_text().replace("`USER_NAME`", "`OppaAI`")
     task = PROMPT_PATH.read_text()
+    creation_rel = ctx["creation_rel"]
+    ws_note = (
+        f"\n\n---\nWorkspace: `/work/{creation_rel}` (your creation folder, cwd). "
+        f"Build only inside this folder; do not move or overwrite other folders in the repo. "
+        f"The git repo root is `/work` (parent dirs contain `.git`). "
+        f"Base branch: `{ctx.get('base')}`; your branch: `{ctx['branch']}`. ")
     if model_git:
-        task += (f"\n\n---\nWorkspace: `/work` (repo root, cwd). Base branch: "
-                 f"`{ctx.get('base')}`; your branch: `{ctx['branch']}`. "
-                 "You own the handover: commit your work, push it with "
+        task += (ws_note +
+                 "You own the handover: commit your work from the repo, push it with "
                  "`git push -u origin HEAD`, and open a pull request with "
                  f"`gh pr create --repo {REPO_SLUG} --base "
-                 f"{ctx.get('base')} --head {ctx['branch']}`. Never push to "
-                 "main, never merge, never close the PR. `GH_TOKEN` is set "
+                 f"{ctx.get('base')} --head {ctx['branch']}`. "
+                 "Never push to main, never merge, never close the PR. `GH_TOKEN` is set "
                  "in the environment and git already uses it; never print "
                  "or commit the token.\n")
     else:
-        task += (f"\n\n---\nWorkspace: `/work` (repo root, cwd). Base branch: "
-                 f"`{ctx.get('base')}`; your branch: `{ctx['branch']}`. "
+        task += (ws_note +
                  "The harness handles git and the PR after you finish.\n")
 
     search_url = None if a.no_search else (a.search_url or None)
@@ -1075,7 +1110,7 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
                      .get("content") or "").strip()
             plan_usage = presp.get("usage")
             if ptext:
-                (repo / "PLAN.md").write_text(ptext + "\n")
+                (workspace / "PLAN.md").write_text(ptext + "\n")
                 task += ("\n\n---\nYour plan, written before you started "
                          "(also in `PLAN.md`):\n\n" + ptext[:6000])
                 plan = {"present": True, "path": "PLAN.md", "turn": 0,
@@ -1104,7 +1139,7 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
     deadline = started + a.wall_clock
     stop_reason = "turn cap"
 
-    last_state = _repo_state(repo)
+    last_state = _repo_state(workspace)
     est_prompt = _est_tokens(messages) + 3500  # + tool schema overhead
     budget = _ctx_budget(a.ctx, a.max_tokens)
     last_sig, repeat, stagnant = None, 0, 0
@@ -1167,8 +1202,8 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
                 fargs = json.loads(fn.get("arguments") or "{}")
             except json.JSONDecodeError:
                 fargs = {}
-            result = run_tool(repo, name, fargs, sandbox, a.net, search_url,
-                              extra_env=git_env)
+            result = run_tool(workspace, name, fargs, sandbox, a.net, search_url,
+                              extra_env=git_env, mount=repo_root)
             calls.append({"turn": turn + 1, "name": name, "args": fargs,
                           "ok": bool(result.get("ok")), "result": result})
             transcript.append({"role": "tool", "name": name, "result": result})
@@ -1195,7 +1230,7 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
         # Make the model's intent visible. It chooses the content; the
         # harness only asks that the plan exist as a file OppaAI can read.
         if plan["path"] is None:
-            found = find_plan(repo)
+            found = find_plan(workspace)
             if found:
                 plan.update(present=True, path=found, turn=turns_used,
                             source="agent")
@@ -1209,7 +1244,7 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
 
         # A model whose workspace never changes is not doing the task. This
         # catches varied probing that the repeat-loop guard would miss.
-        state = _repo_state(repo)
+        state = _repo_state(workspace)
         if state != last_state:
             last_state = state
             stagnant = 0
@@ -1224,15 +1259,15 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
                 nudge(NO_PROGRESS_NUDGE, "no-progress")
 
     if plan["path"] is None:
-        found = find_plan(repo)
+        found = find_plan(workspace)
         if found:
             plan.update(present=True, path=found, turn=turns_used,
                         source="agent")
 
-    metrics = collect_metrics(repo)
-    own_cmd = a.test_command or _auto_test_command(repo)
+    metrics = collect_metrics(workspace)
+    own_cmd = a.test_command or _auto_test_command(workspace)
     if not own_cmd:
-        cmds = _test_commands(_readme_text(repo))
+        cmds = _test_commands(_readme_text(workspace))
         own_cmd = cmds[0] if cmds else None
 
     model_publish = None
@@ -1245,9 +1280,9 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
         done = (model_publish.get("branch_pushed")
                 and mp.get("state") == "OPEN"
                 and mp.get("baseRefName") == ctx.get("base"))
-        dirty = bool(_git(["status", "--porcelain"], repo).stdout.strip())
+        dirty = bool(_git(["status", "--porcelain"], repo_root).stdout.strip())
         if done and not dirty:
-            pub = {"commit": _git(["rev-parse", "HEAD"], repo).stdout.strip()
+            pub = {"commit": _git(["rev-parse", "HEAD"], repo_root).stdout.strip()
                    or None,
                    "pushed": True, "pr": mp, "error": None, "by": "model"}
         else:
@@ -1258,8 +1293,8 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
         pub = publish(ctx, label)
         pub["by"] = "harness"
 
-    checks = check_names(repo, metrics, ctx, pub, sandbox, a.net, own_cmd,
-                         model_git=model_git, calls=calls)
+    checks = check_names(workspace, metrics, ctx, pub, sandbox, a.net, own_cmd,
+                         model_git=model_git, calls=calls, mount=repo_root)
     passed = sum(1 for c in checks if c.get("ok"))
     total = len(checks)
 
@@ -1268,6 +1303,7 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
         "temperature": temperature, "ctx": a.ctx,
         "sandbox": {"backend": sandbox, "net": a.net},
         "branch": ctx.get("branch"), "base": ctx.get("base"),
+        "creation_dir": ctx.get("creation_rel"),
         "publish": pub, "turns_used": turns_used,
         "tool_calls": len(calls), "usage": usage,
         "tokens_total": usage["prompt"] + usage["completion"],

@@ -33,12 +33,17 @@ own work, and hand it over cleanly.
 - Turns: 400 (per-run), wall clock 5 h. No per-track split — she decides
   how to spend the time.
 - Temperature: the model's carried temperature, one run per model.
-- Sandbox: Docker with the host userland mounted read-only, a writable
-  workspace, no network (`--net none`), no host home, no credentials.
-  The harness does all git/GitHub work from outside the sandbox. Opt-in
-  `--model-git --net allow` instead gives the sandbox a repo-scoped
-  `GH_TOKEN` so the model owns commit/push/PR; the harness falls back
-  only if that handover is incomplete.
+- Workspace layout: the harness creates `creations/<YYYYMMDD>-<model>/`
+  inside the cloned `rnd_lab` repo for each run and makes that folder
+  the model's cwd (`/work/creations/<...>`). The model builds only
+  there; the repo root (with `.git`) is mounted above it so git works
+  but other creations are not overwritten.
+- Sandbox: Docker with the host userland mounted read-only, the repo
+  mounted writable, no network (`--net none`), no host home, no
+  credentials. The harness does all git/GitHub work from outside the
+  sandbox. Opt-in `--model-git --net allow` instead gives the sandbox a
+  repo-scoped `GH_TOKEN` so the model owns commit/push/PR; the harness
+  falls back only if that handover is incomplete.
 
 ## Context and loop guards
 

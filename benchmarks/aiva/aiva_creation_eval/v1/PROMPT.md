@@ -43,9 +43,9 @@ run:
 
 In both modes: never push to main, never merge or close the PR.
 
-Work in the repo root (cwd). You have 400 turns and about five hours.
-The context window is 256K tokens, so keep notes in files instead of
-trying to hold everything in your head.
+Work in the creation folder named in the run instructions (your cwd). You
+have 400 turns and about five hours. The context window is 256K tokens,
+so keep notes in files instead of trying to hold everything in your head.
 
 Work in short cycles: spend only a few commands getting oriented, then
 start writing files. Create `README.md` and the first source file within
