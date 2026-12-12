@@ -745,6 +745,21 @@ class TestPublishBest(unittest.TestCase):
         finally:
             shutil.rmtree(out, ignore_errors=True)
 
+    def test_seed_readme_uses_declaration_title(self):
+        out = Path(tempfile.mkdtemp(prefix="gs-pub-"))
+        try:
+            best = out / "best-project"
+            best.mkdir()
+            (best / "README.md").write_text(
+                "# Seeded project\n\nThe model replaces this README.\n")
+            report = self._report()
+            report["declaration"] = {"title": "Neon Drift",
+                                     "genre": "twin-stick arena roguelite"}
+            self.assertEqual(gs._game_title(best, report), "Neon Drift")
+            self.assertIn("Neon Drift — twin-stick", gs._game_blurb(best, report))
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
     def test_no_best_project_is_an_error(self):
         out = Path(tempfile.mkdtemp(prefix="gs-pub-"))
         try:

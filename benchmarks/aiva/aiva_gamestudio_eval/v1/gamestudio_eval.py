@@ -898,24 +898,34 @@ def _readme_text(best: Path) -> str:
         return ""
 
 
-def _game_title(best: Path) -> str:
+def _game_title(best: Path, report: dict | None = None) -> str:
     m = re.search(r"^#\s+(.+)$", _readme_text(best), re.M)
-    return m.group(1).strip() if m else "Unity game"
+    title = m.group(1).strip() if m else ""
+    if title and title.lower() not in ("seeded project", "unity game"):
+        return title
+    decl = (report or {}).get("declaration") or {}
+    return (decl.get("title") or title or "Unity game").strip()
 
 
-def _game_blurb(best: Path, limit: int = 320) -> str:
+def _game_blurb(best: Path, report: dict | None = None,
+                limit: int = 320) -> str:
     text = _readme_text(best)
-    paras = [re.sub(r"\s+", " ", p).strip()
-             for p in re.split(r"\n\s*\n", text)]
-    desc = next((p for p in paras if p
-                 and not p.lstrip().startswith(("#", "```", "|", "-", "*"))), "")
+    title = _game_title(best, report)
+    if not text.strip() or "The model replaces this README" in text:
+        decl = (report or {}).get("declaration") or {}
+        desc = (decl.get("genre") or decl.get("theme") or "").strip()
+    else:
+        paras = [re.sub(r"\s+", " ", p).strip()
+                 for p in re.split(r"\n\s*\n", text)]
+        desc = next((p for p in paras if p
+                     and not p.lstrip().startswith(("#", "```", "|", "-", "*"))),
+                    "")
     desc = re.sub(r"[`*]", "", desc)
     if len(desc) > limit:
         cut = desc[:limit]
         i = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
         desc = (cut[:i + 1] if i >= 120
                 else cut.rsplit(" ", 1)[0] + "...")
-    title = _game_title(best)
     return f"{title} — {desc}" if desc else title
 
 
@@ -944,7 +954,7 @@ def _pr_body(report: dict, best: Path) -> str:
         f"- Stop reason: `{report.get('stop_reason')}`\n\n"
         "This PR carries the best-project snapshot only, not every pass. "
         "Opened by the harness; never merged or closed.\n\n"
-        f"## What AI built\n{_game_blurb(best)}\n\n"
+        f"## What AI built\n{_game_blurb(best, report)}\n\n"
         f"## Result\nBest pass {report.get('best_pass')}: "
         f"{report.get('best_passed')}/{report.get('total')}. "
         f"{_stop_text(report)} "
@@ -967,7 +977,7 @@ def _update_root_readme(clone: Path, dest: str, report: dict,
     else:
         date = time.strftime("%Y-%m-%d", time.gmtime())
     label = f"{date} {report.get('model')} {report.get('theme')}"
-    line = (f"- [{label}]({dest}/) — {_game_title(best)} "
+    line = (f"- [{label}]({dest}/) — {_game_title(best, report)} "
             f"({report.get('best_passed')}/{report.get('total')})")
     if "## GameStudio" not in text:
         text = text.rstrip("\n") + "\n\n## GameStudio\n\n" + line + "\n"
