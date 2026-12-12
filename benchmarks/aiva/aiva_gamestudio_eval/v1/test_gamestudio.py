@@ -703,11 +703,45 @@ class TestPublishBest(unittest.TestCase):
                                 for f in seen["files"]))
             self.assertTrue(any(c[:3] == ["pr", "create", "--repo"]
                                 for c in gh_calls))
+            body = next(c[c.index("--body") + 1] for c in gh_calls
+                        if c[:2] == ["pr", "create"])
+            self.assertIn("## What AI built", body)
+            self.assertIn("## Result", body)
+            self.assertIn("## Review", body)
+            self.assertIn("Best pass 3: 30/33", body)
             flat = ([x for c in git_calls for x in c]
                     + [x for c in gh_calls for x in c])
             self.assertFalse(any(x == "merge" for x in flat))
             self.assertEqual(git_calls[0][:3], ["symbolic-ref", "--short",
                                                 "HEAD"])
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
+    def test_root_readme_gets_gamestudio_entry(self):
+        out = Path(tempfile.mkdtemp(prefix="gs-pub-"))
+        try:
+            best = out / "best-project"
+            best.mkdir()
+            (best / "README.md").write_text(
+                "# SLAGFALL :: Ashglass Foundry\n\nA sci-fi JRPG slice.\n")
+            clone = out / "rnd_lab"
+            clone.mkdir()
+            (clone / "README.md").write_text(
+                "# rnd_lab\n\n- [old](creations/old/) — old run\n")
+            report = self._report()
+            report["best_passed"] = 31
+            report["best_checks"] = {"project_structure": True,
+                                     "party_status": False}
+            dest = "gamestudio/20261212-qwen4-scifi"
+            self.assertTrue(gs._update_root_readme(clone, dest, report, best))
+            text = (clone / "README.md").read_text()
+            self.assertIn("## GameStudio", text)
+            self.assertIn(
+                "- [2026-12-12 Qwen4/Sc117 scifi]"
+                "(gamestudio/20261212-qwen4-scifi/) — "
+                "SLAGFALL :: Ashglass Foundry (31/33)", text)
+            self.assertFalse(gs._update_root_readme(clone, dest, report, best))
+            self.assertEqual(text.count(f"]({dest}/)"), 1)
         finally:
             shutil.rmtree(out, ignore_errors=True)
 

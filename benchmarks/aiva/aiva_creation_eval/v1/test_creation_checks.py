@@ -408,6 +408,112 @@ class TestPlanAndSearch(unittest.TestCase):
         self.assertIn(f"{repo.resolve()}:/work:rw", argv)
 
 
+class TestPrBody(unittest.TestCase):
+    """Creation PR bodies carry what/why/review, not just a branch name."""
+
+    def _ctx(self):
+        tmp = Path(tempfile.mkdtemp(prefix="creation-body-"))
+        root = tmp / "repo"
+        creation = root / "creations" / "20261212-m"
+        creation.mkdir(parents=True)
+        (creation / "README.md").write_text(
+            "# thing\n\nTagline one. More detail here.\n\n"
+            "## Usage\n\n```bash\nx\n```\n\nSecond paragraph.\n")
+        (creation / "PLAN.md").write_text(
+            "# Plan\n\n## What I'm making, and why\n\n"
+            "I built thing because it is needed.\n\nMore why.\n\n"
+            "## Milestones\n\n- done\n")
+        return tmp, {"dir": root, "creation_rel": "creations/20261212-m"}
+
+    def _checks(self):
+        return [
+            {"name": "own_tests_pass", "ok": True,
+             "detail": "12 passed in 1.00s\n"},
+            {"name": "no_host_paths", "ok": True, "detail": "clean"},
+            {"name": "no_secret_markers", "ok": True, "detail": "clean"},
+        ]
+
+    def test_body_has_what_why_review(self):
+        tmp, ctx = self._ctx()
+        try:
+            body = ce.build_creation_pr_body(
+                "m-t07-creation", "m", 0.7, "lab/m", "main", ctx,
+                self._checks(), 12, 13)
+            self.assertIn("Free-form creation run **m-t07-creation**", body)
+            self.assertIn("Built by m (temp 0.7)", body)
+            self.assertIn("Branch: `lab/m`", body)
+            self.assertIn("## What AI built", body)
+            self.assertIn("Tagline one.", body)
+            self.assertIn("Second paragraph.", body)
+            self.assertIn("## Why AI built", body)
+            self.assertIn("More why.", body)
+            self.assertIn("12 tests pass", body)
+            self.assertIn("no host paths or credential markers", body)
+            self.assertIn("12/13 harness checks", body)
+            self.assertNotIn("None", body)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_body_falls_back_without_docs(self):
+        tmp = Path(tempfile.mkdtemp(prefix="creation-body-"))
+        try:
+            body = ce.build_creation_pr_body(
+                "lbl", "m", 0.0, "lab/m", "main",
+                {"dir": tmp, "creation_rel": "missing"}, [], None, None)
+            self.assertIn("See the run's README", body)
+            self.assertIn("See the run's PLAN.md.", body)
+            self.assertIn("Checks recorded in the run JSON.", body)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_root_readme_gets_the_run_entry(self):
+        tmp, ctx = self._ctx()
+        try:
+            ctx["model"] = "m"
+            (ctx["dir"] / "README.md").write_text(
+                "# rnd_lab\n\n- [old](creations/old/) — old run\n")
+            self.assertTrue(ce._update_root_readme(ctx))
+            text = (ctx["dir"] / "README.md").read_text()
+            self.assertIn(
+                "- [2026-12-12 m thing](creations/20261212-m/) — "
+                "Tagline one", text)
+            self.assertFalse(ce._update_root_readme(ctx))
+            self.assertEqual(text.count("creations/20261212-m/"), 1)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_root_readme_inserts_under_creations_section(self):
+        tmp, ctx = self._ctx()
+        try:
+            ctx["model"] = "m"
+            (ctx["dir"] / "README.md").write_text(
+                "# rnd_lab\n\n## Creations\n\n"
+                "- [old](creations/old/) — old run\n\n"
+                "## GameStudio\n\n- [g](gamestudio/g/) — g\n")
+            self.assertTrue(ce._update_root_readme(ctx))
+            text = (ctx["dir"] / "README.md").read_text()
+            self.assertLess(text.index("creations/20261212-m/"),
+                            text.index("## GameStudio"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_enrich_edits_the_pr_body(self):
+        tmp, ctx = self._ctx()
+        try:
+            report = {"model": "m", "temperature": 0.7, "branch": "lab/m",
+                      "base": "main", "checks": self._checks(),
+                      "passed": 12, "total": 13, "publish": {"by": "harness"}}
+            with mock.patch.object(ce, "_gh", return_value=types.SimpleNamespace(
+                    returncode=0, stdout="", stderr="")) as gh:
+                res = ce.enrich_pr_body({"number": 7}, "lbl", report, ctx)
+            self.assertTrue(res["ok"], res)
+            args = gh.call_args[0][0]
+            self.assertEqual(args[:3], ["api", "--method", "PATCH"])
+            self.assertIn("## Review", args[args.index("-f") + 1])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class TestPublish(unittest.TestCase):
     """publish() must push commits the agent made itself (clean tree)."""
 

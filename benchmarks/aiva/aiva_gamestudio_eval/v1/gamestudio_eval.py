@@ -891,6 +891,101 @@ def _provenance(args, theme: str) -> dict:
             "runner_commit": os.environ.get("AIVA_RUNNER_COMMIT")}
 
 
+def _readme_text(best: Path) -> str:
+    try:
+        return (best / "README.md").read_text(errors="replace")
+    except OSError:
+        return ""
+
+
+def _game_title(best: Path) -> str:
+    m = re.search(r"^#\s+(.+)$", _readme_text(best), re.M)
+    return m.group(1).strip() if m else "Unity game"
+
+
+def _game_blurb(best: Path, limit: int = 320) -> str:
+    text = _readme_text(best)
+    paras = [re.sub(r"\s+", " ", p).strip()
+             for p in re.split(r"\n\s*\n", text)]
+    desc = next((p for p in paras if p
+                 and not p.lstrip().startswith(("#", "```", "|", "-", "*"))), "")
+    desc = re.sub(r"[`*]", "", desc)
+    if len(desc) > limit:
+        cut = desc[:limit]
+        i = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
+        desc = (cut[:i + 1] if i >= 120
+                else cut.rsplit(" ", 1)[0] + "...")
+    title = _game_title(best)
+    return f"{title} — {desc}" if desc else title
+
+
+def _stop_text(report: dict) -> str:
+    return {
+        "regression_2_passes": "Stopped after 2 regressing passes.",
+        "plateau_3_passes_no_gain":
+            "Stopped after 3 passes without a check gain.",
+        "done": "The model marked the run done.",
+        "completed_budget": "Completed the pass budget.",
+        "passes_exhausted": "Pass budget exhausted.",
+    }.get(str(report.get("stop_reason") or ""),
+          f"Stop reason: `{report.get('stop_reason')}`.")
+
+
+def _pr_body(report: dict, best: Path) -> str:
+    fails = [k for k, v in (report.get("best_checks") or {}).items()
+             if not v]
+    gate = (report.get("unity_gate") or {}).get("status", "not_run")
+    return (
+        f"GameStudio v1 run **{report.get('label')}**.\n\n"
+        f"- Model: `{report.get('model')}`\n"
+        f"- Theme/track: `{report.get('theme')}`\n"
+        f"- Best pass: {report.get('best_pass')} "
+        f"({report.get('best_passed')}/{report.get('total')})\n"
+        f"- Stop reason: `{report.get('stop_reason')}`\n\n"
+        "This PR carries the best-project snapshot only, not every pass. "
+        "Opened by the harness; never merged or closed.\n\n"
+        f"## What AI built\n{_game_blurb(best)}\n\n"
+        f"## Result\nBest pass {report.get('best_pass')}: "
+        f"{report.get('best_passed')}/{report.get('total')}. "
+        f"{_stop_text(report)} "
+        f"Missing: {', '.join(fails) if fails else 'none'}.\n\n"
+        f"## Review\nStatic checks only; Unity compile/play was `{gate}`. "
+        "Human review pending.\n")
+
+
+def _update_root_readme(clone: Path, dest: str, report: dict,
+                        best: Path) -> bool:
+    """Add the GameStudio run to the repo root README. Idempotent."""
+    p = clone / "README.md"
+    text = p.read_text(errors="replace") if p.is_file() else "# rnd_lab\n"
+    if f"]({dest}/)" in text:
+        return False
+    m = re.match(r"gamestudio/(\d{8})", dest)
+    if m:
+        d = m.group(1)
+        date = f"{d[:4]}-{d[4:6]}-{d[6:]}"
+    else:
+        date = time.strftime("%Y-%m-%d", time.gmtime())
+    label = f"{date} {report.get('model')} {report.get('theme')}"
+    line = (f"- [{label}]({dest}/) — {_game_title(best)} "
+            f"({report.get('best_passed')}/{report.get('total')})")
+    if "## GameStudio" not in text:
+        text = text.rstrip("\n") + "\n\n## GameStudio\n\n" + line + "\n"
+    else:
+        lines = text.rstrip("\n").splitlines()
+        h = lines.index("## GameStudio")
+        j = h + 1
+        while j < len(lines) and not lines[j].strip():
+            j += 1
+        k = j
+        while k < len(lines) and lines[k].startswith("- ["):
+            k += 1
+        lines.insert(k, line)
+        text = "\n".join(lines) + "\n"
+    p.write_text(text)
+    return True
+
+
 def publish_best(out: Path, report: dict) -> dict:
     """Publish the best snapshot to Project-AGi/rnd_lab. Never merges.
 
@@ -951,6 +1046,7 @@ def publish_best(out: Path, report: dict) -> dict:
             "checks": report.get("best_checks") or {},
             "provenance": report.get("provenance"),
         }, indent=2))
+        _update_root_readme(clone, dest, report, best)
         _git(["add", "-A"], clone)
         c = _git(["-c", f"user.name={AUTHOR_NAME}",
                   "-c", f"user.email={AUTHOR_EMAIL}",
@@ -964,14 +1060,7 @@ def publish_best(out: Path, report: dict) -> dict:
             res["error"] = "push failed: " + (p.stderr or "")[-300:]
             return res
         res["branch"] = branch
-        body = (f"GameStudio v1 run **{report.get('label')}**.\n\n"
-                f"- Model: `{report.get('model')}`\n"
-                f"- Theme/track: `{report.get('theme')}`\n"
-                f"- Best pass: {report.get('best_pass')} "
-                f"({report.get('best_passed')}/{report.get('total')})\n"
-                f"- Stop reason: `{report.get('stop_reason')}`\n\n"
-                "This PR carries the best-project snapshot only, not every "
-                "pass. Opened by the harness; never merged or closed.\n")
+        body = _pr_body(report, best)
         pr = _gh(["pr", "create", "--repo", REPO_SLUG, "--base", base,
                   "--head", branch,
                   "--title", f"GameStudio: {report.get('label')}",

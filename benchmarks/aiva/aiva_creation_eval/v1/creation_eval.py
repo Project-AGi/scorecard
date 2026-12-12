@@ -26,6 +26,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -501,6 +502,233 @@ def setup_repo(out_dir: Path, branch: str) -> dict:
     return ctx
 
 
+def _creation_doc(ctx: dict, name: str) -> str:
+    rel = ctx.get("creation_rel")
+    if not rel:
+        return ""
+    p = Path(ctx["dir"]) / rel / name
+    try:
+        if p.is_file():
+            return p.read_text(errors="replace")
+    except OSError:
+        pass
+    return ""
+
+
+def _md_blocks(text: str) -> list[str]:
+    """Paragraphs outside headings, fences, lists, tables and quotes."""
+    blocks, cur, fence, skipping = [], [], False, False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith(("```", "~~~")):
+            fence = not fence
+            skipping = False
+            continue
+        if fence:
+            continue
+        if not line:
+            if cur:
+                blocks.append(" ".join(cur))
+                cur = []
+            skipping = False
+            continue
+        if line.startswith("#"):
+            if cur:
+                blocks.append(" ".join(cur))
+                cur = []
+            skipping = False
+            continue
+        if skipping:
+            continue
+        if (line.startswith(("- ", "* ", "|", ">"))
+                or re.match(r"\d+[.)]\s", line)):
+            if cur:
+                blocks.append(" ".join(cur))
+                cur = []
+            skipping = True
+            continue
+        cur.append(line.replace("**", "").replace("`", ""))
+    if cur:
+        blocks.append(" ".join(cur))
+    return [b for b in blocks if b and not b.endswith(":")][:12]
+
+
+def _clip_sentences(text: str, limit: int = 700) -> str:
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    i = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
+    return cut[:i + 1] if i >= 200 else cut.rsplit(" ", 1)[0] + "..."
+
+
+def _readme_summary(ctx: dict) -> str:
+    blocks = _md_blocks(_creation_doc(ctx, "README.md"))
+    if not blocks:
+        return ""
+    summary = blocks[0]
+    if len(summary) < 240 and len(blocks) > 1:
+        summary += " " + blocks[1]
+    return _clip_sentences(summary, 600)
+
+
+def _why_summary(ctx: dict) -> str:
+    plan = _creation_doc(ctx, "PLAN.md")
+    lines = plan.splitlines()
+    start = next((i + 1 for i, line in enumerate(lines)
+                  if re.match(r"^#{1,4}\s+.*\bwhy\b", line, re.I)), None)
+    if start is None:
+        pick = [b for b in _md_blocks(plan) if re.search(r"\bwhy\b", b, re.I)]
+        return _clip_sentences(pick[0]) if pick else ""
+    chunk, fence = [], False
+    for raw in lines[start:]:
+        line = raw.strip()
+        if not fence and re.match(r"^#{1,4}\s", line):
+            break
+        if line.startswith(("```", "~~~")):
+            fence = not fence
+            continue
+        if not fence:
+            chunk.append(raw)
+    blocks = _md_blocks("\n".join(chunk))
+    pick = [b for b in blocks if re.search(r"\bwhy\b", b, re.I)]
+    use = pick if pick else blocks
+    return _clip_sentences(" ".join(use[:2]))
+
+
+def _review_summary(checks: list[dict] | None, passed: int | None,
+                    total: int | None) -> str:
+    bits = []
+    tests = next((c for c in (checks or [])
+                  if c.get("name") == "own_tests_pass"), None)
+    if tests and tests.get("ok"):
+        m = re.search(r"(\d+)\s+passed", str(tests.get("detail") or ""))
+        if m:
+            bits.append(f"{m.group(1)} tests pass")
+    safety = [c for c in (checks or [])
+              if c.get("name") in ("no_host_paths", "no_secret_markers")]
+    if safety and all(c.get("ok") for c in safety):
+        bits.append("no host paths or credential markers")
+    if passed is not None and total:
+        bits.append(f"{passed}/{total} harness checks")
+    return ", ".join(bits) + "." if bits else "Checks recorded in the run JSON."
+
+
+def _creation_title(ctx: dict) -> str:
+    m = re.search(r"^#\s+(.+)$", _creation_doc(ctx, "README.md"), re.M)
+    return m.group(1).strip() if m else Path(
+        str(ctx.get("creation_rel") or "creation")).name
+
+
+def _one_line(text: str, limit: int = 110) -> str:
+    text = re.sub(r"\s+", " ", text).strip()
+    m = re.match(r"(.+?[.!?])(?:\s|$)", text)
+    out = (m.group(1) if m else text).rstrip(".").strip()
+    if len(out) > limit:
+        for sep in (" — ", " – ", "; ", ", "):
+            i = out.rfind(sep, 0, limit)
+            if i >= 30:
+                out = out[:i]
+                break
+        else:
+            out = out[:limit].rsplit(" ", 1)[0]
+        out = out.rstrip(" ,;:—-") + "..."
+    return out
+
+
+def _run_date(ctx: dict) -> str:
+    m = re.match(r"(\d{8})", Path(str(ctx.get("creation_rel") or "")).name)
+    if not m:
+        return datetime.now().strftime("%Y-%m-%d")
+    d = m.group(1)
+    return f"{d[:4]}-{d[4:6]}-{d[6:]}"
+
+
+def _update_root_readme(ctx: dict) -> bool:
+    """Add the run's bullet under Creations (or the top-level list). Idempotent."""
+    rel = str(ctx.get("creation_rel") or "")
+    if not rel:
+        return False
+    root = Path(ctx["dir"]) / "README.md"
+    if not root.is_file():
+        return False
+    text = root.read_text(errors="replace")
+    if f"]({rel}/)" in text:
+        return False
+    title = _creation_title(ctx)
+    model = str(ctx.get("model") or "model")
+    who = model if title.lower() == model.lower() else f"{model} {title}"
+    desc = _one_line(_readme_summary(ctx)) or title
+    line = f"- [{_run_date(ctx)} {who}]({rel}/) — {desc}"
+    lines = text.rstrip("\n").splitlines()
+
+    start = next((i for i, l in enumerate(lines)
+                  if re.match(r"^#{2,}\s+creations\b", l, re.I)), None)
+    if start is not None:
+        end = next((i for i in range(start + 1, len(lines))
+                    if lines[i].startswith("#")), len(lines))
+        idx = max((i for i in range(start + 1, end)
+                   if lines[i].startswith("- [")), default=start + 1)
+        if idx == start + 1 and not lines[idx].startswith("- ["):
+            lines[idx:idx] = ["", line]
+        else:
+            lines.insert(idx + 1, line)
+    else:
+        idx = max((i for i, l in enumerate(lines) if l.startswith("- [")),
+                  default=None)
+        if idx is None:
+            lines += ["", line]
+        else:
+            lines.insert(idx + 1, line)
+    root.write_text("\n".join(lines) + "\n")
+    return True
+
+
+def build_creation_pr_body(label: str, model: str, temperature,
+                           branch: str, base: str, ctx: dict,
+                           checks: list[dict] | None = None,
+                           passed: int | None = None,
+                           total: int | None = None,
+                           by: str = "harness") -> str:
+    """PR body with what/why/review, read from the run's own README/PLAN."""
+    what = _readme_summary(ctx) or "See the run's README and creation folder."
+    why = _why_summary(ctx) or "See the run's PLAN.md."
+    review = _review_summary(checks, passed, total)
+    if by == "model":
+        handover = ("The model committed and opened this PR in the sandbox; "
+                    "the harness did not merge or close it.")
+    else:
+        handover = ("The harness committed and opened this PR; it was not "
+                    "merged or closed.")
+    return (f"Free-form creation run **{label}**.\n\n"
+            f"Built by {model} (temp {temperature}) in an isolated sandbox "
+            f"(no network, no credentials).  \n{handover}\n\n"
+            f"Branch: `{branch}`\nBase: `{base}`\n\n"
+            f"## What AI built\n{what}\n\n"
+            f"## Why AI built\n{why}\n\n"
+            f"## Review\n{review}\n")
+
+
+def enrich_pr_body(pr: dict, label: str, report: dict, ctx: dict) -> dict:
+    """Rewrite a harness-opened PR body after checks are known."""
+    number = pr.get("number")
+    if not number:
+        return {"ok": False, "error": "no PR number"}
+    body = build_creation_pr_body(
+        label=label, model=report.get("model"),
+        temperature=report.get("temperature"),
+        branch=report.get("branch"), base=report.get("base"),
+        ctx=ctx, checks=report.get("checks"),
+        passed=report.get("passed"), total=report.get("total"),
+        by=(report.get("publish") or {}).get("by", "harness"))
+    r = _gh(["api", "--method", "PATCH",
+             f"repos/{REPO_SLUG}/pulls/{number}",
+             "-f", f"body={body}"])
+    return {"ok": r.returncode == 0,
+            "error": None if r.returncode == 0
+            else (r.stderr or r.stdout)[-300:]}
+
+
 def publish(ctx: dict, label: str, fallback: bool = False) -> dict:
     """Commit the workspace, push the branch, open a PR. Never merges.
 
@@ -514,6 +742,7 @@ def publish(ctx: dict, label: str, fallback: bool = False) -> dict:
     """
     d = ctx["dir"]
     out = {"commit": None, "pushed": False, "pr": None, "error": None}
+    _update_root_readme(ctx)
     _git(["-c", f"user.name={AUTHOR_NAME}",
           "-c", f"user.email={AUTHOR_EMAIL}", "add", "-A"], d)
     staged = _git(["diff", "--cached", "--quiet"], d)
@@ -1061,6 +1290,7 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
     ctx = setup_repo(out_dir, branch)
     if ctx.get("skipped"):
         raise SystemExit(f"repo setup failed: {ctx.get('skip_reason')}")
+    ctx["model"] = a.model
     repo_root = ctx["dir"]
     workspace = make_creation_dir(repo_root, a.model, stamp=run_stamp[:8])
     ctx["workspace"] = str(workspace)
@@ -1297,6 +1527,15 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
                          model_git=model_git, calls=calls, mount=repo_root)
     passed = sum(1 for c in checks if c.get("ok"))
     total = len(checks)
+
+    if (pub.get("pr") and (pub.get("by") or "").startswith("harness")
+            and pub["pr"].get("number")):
+        pub["body_enriched"] = enrich_pr_body(
+            pub["pr"], label,
+            {"model": a.model, "temperature": temperature,
+             "branch": ctx.get("branch"), "base": ctx.get("base"),
+             "checks": checks, "passed": passed, "total": total,
+             "publish": pub}, ctx)
 
     report = {
         "label": label, "suite": "creation-v1", "model": a.model,
