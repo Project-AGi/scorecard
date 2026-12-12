@@ -291,5 +291,142 @@ class TestPassLoop(unittest.TestCase):
             self.assertEqual(report["provenance"]["theme"], "medieval")
 
 
+
+GOOD_FREE = {
+ "Assets/Editor/SceneBuilder.cs": """
+using UnityEditor; using UnityEngine;
+public static class SceneBuilder {
+  [MenuItem("Game/Build")] public static void Build() {
+    var b = GameObject.CreatePrimitive(PrimitiveType.Cube);
+    b.GetComponent<Renderer>().material = new Material(Shader.Find("Standard"));
+  } }""",
+ "Assets/Scripts/Game.cs": """
+using UnityEngine;
+public class Game : MonoBehaviour {
+  public int score; public int level; public float speed;
+  public void StartGame() { score = 0; }
+  public void PauseGame() { }
+  public void Restart() { StartGame(); }
+  void Update() {
+    if (Input.GetKeyDown(KeyCode.Space)) Spawn();
+    if (Input.GetAxis("Horizontal") > 0) score++;
+  }
+  void Spawn() { }
+  public void GameOver() { /* you lose, final score */ }
+  public void Win() { /* you win, next level, difficulty rises, wave */ }
+}""",
+ "Assets/Scripts/Hud.cs": """
+using UnityEngine;
+public class Hud : MonoBehaviour {
+  // canvas hud menu, settings volume quality, save load playerprefs
+  void Update() { }
+}""",
+ "README.md": ("# Moon Orchard\n\nControls: arrow keys move, Space drop, "
+   "P pause, R restart. Build: open in Unity, run Game > Build "
+   "(SceneBuilder), press Play. Stack fruit, clear rows, score rises, "
+   "levels get faster. Settings menu has volume. " * 2),
+}
+DECL = {"title": "Moon Orchard", "genre": "falling-block puzzler",
+        "theme": "lunar orchard at night",
+        "reason": "Stacking fruit under low gravity is readable, tense "
+                  "and finishable in a small slice.",
+        "tool_plan": "Unity primitives + procedural materials; Blender "
+                     "Python script in tools/ for a hero tree; no GUI "
+                     "tools, scripted assets only.",
+        "plan": ["P1 core loop + controls", "P2 menus/HUD/polish"],
+        "chosen_passes": 1}
+
+
+class TestFreeTrack(unittest.TestCase):
+    def test_declaration_parse_and_invalid(self):
+        d = gs.parse_declaration(json.dumps(DECL), ceiling=20)
+        self.assertEqual(d["title"], DECL["title"])
+        self.assertEqual(d["plan"], DECL["plan"])
+        self.assertEqual(d["chosen_passes"], 1)
+        self.assertFalse(d["passes_clamped"])
+        for bad in ("no json", "{}", json.dumps({"title": "X"})):
+            with self.assertRaises((ValueError, json.JSONDecodeError)):
+                gs.parse_declaration(bad)
+
+    def test_free_fixture_own_denominator(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = gs.run_checks_free(make_project(t, GOOD_FREE), DECL)
+            self.assertEqual([k for k, v in r["checks"].items() if not v],
+                             [])
+            self.assertEqual(r["total"], len(gs.FREE_CHECK_IDS))
+            self.assertNotEqual(r["total"], 33)
+            r2 = gs.run_checks_free(Path(t) / "project", None)
+            self.assertFalse(r2["checks"]["declaration"])
+
+    def test_free_prompt_genre_freedom_and_tools(self):
+        low = gs.PROMPT_FREE.lower()
+        for w in ("any genre", "does not have to be an rpg", "unity",
+                  "blender", "krita", "gimp", "audacity", "vs code",
+                  "git + lfs", "dotnet", "not available"):
+            self.assertIn(w, low)
+        for w in ("tetris", "skyrim", "pong"):
+            self.assertNotRegex(low, r"\b" + w + r"\b")
+        # assigned tracks also disclose tools, briefly
+        self.assertIn("blender", gs.PROMPT.lower())
+        self.assertIn("blender", gs.PROMPT_SCIFI.lower())
+
+    def _run_free(self, replies, passes=1):
+        queue = list(replies)
+        def fake_chat(*a):
+            return queue.pop(0), {"total_tokens": 10}
+        t = tempfile.TemporaryDirectory()
+        args = SimpleNamespace(
+            output=str(Path(t.name) / "out"), resume=False, passes=passes,
+            base_url="http://x/v1", model="m", label="m-gs-free",
+            theme="free", temperature=0.7, max_tokens=100,
+            backend="mock", ctx="128k", kv="q4", harness="minimal",
+            unity_path=None, unity_timeout=10)
+        return t, gs.run(args, chat_fn=fake_chat)
+
+    def test_free_run_records_declaration(self):
+        t, report = self._run_free(
+            [json.dumps(DECL), json.dumps({"files": GOOD_FREE})])
+        with t:
+            self.assertEqual(report["track"], "free")
+            self.assertEqual(report["declaration"]["title"],
+                             DECL["title"])
+            self.assertEqual(report["planned_passes"], 1)
+            self.assertEqual(report["plan_vs_actual"]["milestones_declared"],
+                             DECL["plan"])
+            self.assertEqual(report["final_passed"], report["total"])
+            self.assertEqual(report["total"], len(gs.FREE_CHECK_IDS))
+
+    def test_free_invalid_declaration_is_invalid_run(self):
+        t, report = self._run_free(["I refuse to choose."])
+        with t:
+            self.assertEqual(report["status"], "invalid")
+            self.assertEqual(report["passes_used"], 0)
+            self.assertEqual(report["history"], [])
+            self.assertIsNone(report["declaration"])
+            self.assertIn("refuse", report["declaration_raw"])
+
+    def test_chosen_passes_clamped_to_ceiling(self):
+        d = gs.parse_declaration(
+            json.dumps(dict(DECL, chosen_passes=100)), ceiling=20)
+        self.assertEqual(d["chosen_passes"], 20)
+        self.assertEqual(d["chosen_passes_requested"], 100)
+        self.assertTrue(d["passes_clamped"])
+        with self.assertRaises(ValueError):
+            gs.parse_declaration(json.dumps(dict(DECL, chosen_passes=0)))
+
+    def test_model_declares_done_early(self):
+        decl = dict(DECL, chosen_passes=20)
+        t, report = self._run_free(
+            [json.dumps(decl),
+             json.dumps({"files": GOOD_FREE, "done": True,
+                         "summary": "Moon Orchard complete"})], passes=20)
+        with t:
+            self.assertEqual(report["stop_reason"], "model_declared_done")
+            self.assertEqual(report["passes_used"], 1)
+            self.assertEqual(report["planned_passes"], 20)
+            self.assertEqual(
+                report["plan_vs_actual"]["done_summary"],
+                "Moon Orchard complete")
+
 if __name__ == "__main__":
     unittest.main()

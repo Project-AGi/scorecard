@@ -55,11 +55,13 @@ running (`regression_2_passes`). `checks.json` records `stop_reason`,
 `best-project/` keeps the best artifact snapshot — a regressed final pass
 never overwrites it. Compare models on best and final, not final alone.
 
-## Themes: `--theme medieval|scifi`
+## Themes: `--theme medieval|scifi|free`
 
-Two tracks, same systems, same 33 checks and denominator — theme changes
-only the prompt's world, visuals, and nouns. Never compare themes as one
-number; put the theme in `--label` (recorded in provenance too).
+Tracks 1–2: same systems, same 33 checks and denominator — theme changes
+only the prompt's world, visuals, and nouns. Track 3 (free) has its own
+generic denominator. Never compare or blend tracks as one number; put
+the theme in `--label` (recorded in provenance too). Run order: assigned
+medieval + sci-fi first for comparison, free last, once per finalist.
 
 1. **medieval** (default): storybook village / forest / ruins, shop, inn,
    chibi party, warm painterly palette.
@@ -67,6 +69,21 @@ number; put the theme in `--label` (recorded in provenance too).
    metal/glass/neon, item shop, hotel/rest pod, socketable ability
    orbs/cores (original name/rules), credits. Visually harder from
    primitives — that is the point of the track.
+3. **free** (track 3): the model invents its own game — any genre,
+   theme, setting, cast; it does not have to be an RPG. Before P1 it
+   declares title / genre / theme / reason / tool plan / milestone plan /
+   `chosen_passes` in one short call (recorded raw + parsed in
+   `checks.json`; invalid or missing declaration = invalid run, never
+   silently defaulted). `--passes` is a ceiling (default 20): the model
+   chooses how many passes it needs, clamped to the ceiling and recorded
+   if clamped, and may stop early with `"done": true` + summary in a
+   manifest. Plateau/regression early-stop still applies. Report shows
+   plan vs actual (milestones, planned vs used passes, stop reason:
+   done / plateau / regression / cap). Free-track checks are generic
+   (19: declaration, core loop, controls, start/pause/restart,
+   win-lose/progression, menus/HUD, settings-or-save, depth, plus the
+   shared structure/placeholder/URL/copyright/syntax/README/caps checks)
+   — own denominator, never blended with the 33.
 
 ## Checks: 33 static, fixed denominator + Unity gate
 
@@ -92,14 +109,18 @@ presentation, gameplay/quest, responsiveness/controls, polish/audio,
 each 1–5, `visual_judge: null`
 until a human plays it. No composite blending automated + human.
 
-## Asset tools (Blender / Krita / GIMP / Audacity)
+## Host tools
 
-Not required in v1. Driving those GUIs is computer-use, a different eval.
-Scripted asset generation is allowed as generated files under `tools/`
-(e.g. Blender Python) and is checked statically only — the harness never
-executes model code except Unity batchmode under an explicit
-`--unity-path`. Procedural primitives + materials + lighting carry v1's
-visual bar.
+The prompt tells the model what is on the eval PC: Unity 6000.0.65f1,
+Blender, Krita, GIMP, Audacity, VS Code, Git + LFS, dotnet — and the
+honest boundary: it may design an asset pipeline and generate scripted
+assets as manifest files (Blender Python under `tools/`, procedural
+texture/audio generation code, SVG/PNG generation code), checked
+statically only. GUI operation of Krita/GIMP/Audacity is NOT available
+in this eval (that is computer-use, a different eval), and the harness
+never executes generated scripts except Unity batchmode under an
+explicit `--unity-path`. In the free track the model designs the game
+and declares which tools/pipeline it will use before P1.
 
 ## Run
 
@@ -123,6 +144,13 @@ python3 gamestudio_eval.py --base-url http://127.0.0.1:8080/v1 \
   --model qwen4-35b-a3b-sc117 --label sc117-128k-t07-gamestudio-v1-scifi \
   --output results/sc117-128k-t07-gamestudio-v1-scifi \
   --passes 20 --temperature 0.7 --theme scifi
+
+# Free track, last, once per finalist (--passes is the ceiling;
+# the model declares its game, plan and chosen passes before P1)
+python3 gamestudio_eval.py --base-url http://127.0.0.1:8080/v1 \
+  --model qwen4-35b-a3b-sc117 --label sc117-128k-t07-gamestudio-v1-free \
+  --output results/sc117-128k-t07-gamestudio-v1-free \
+  --passes 20 --temperature 0.7 --theme free
 
 # With the Unity gate (path to the Editor binary on the eval PC)
 python3 gamestudio_eval.py --base-url http://127.0.0.1:8080/v1 \
