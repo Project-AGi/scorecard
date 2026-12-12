@@ -56,6 +56,9 @@ never OCRs anything itself.
 
 Temp sweep {0.0, 0.7, 1.0}, best-score winner (ties to lower temp),
 3 repeats at the winner. checks.json + summary.json, visual_judge null.
+--track runs a subset (track_only, denominator = those tracks only, the
+global sources_read omitted); --temperature pins a --single-run. A chat
+transport/HTTP error marks the track invalid, never a valid 0.
 Server ctx 128K with q4 KV cache. Human review required before a full
 score counts as a pass (see RUBRIC.md).
 
@@ -86,10 +89,17 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+
+# Canonical track order (make_tasks() builds them in this order; a test
+# pins the two together). --track subsets always run in this order.
+TRACK_NAMES = ("email_triage", "reconcile", "vendor_research",
+               "meeting_brief", "ocr_receipt", "active_help",
+               "idle_build", "photo_grade", "image_qa")
 
 # ---------------------------------------------------------------------------
 # Ground truth (fixed; the fixtures are generated from these values).
@@ -1055,10 +1065,14 @@ def safe_path(root: Path, rel: str) -> Path:
     return p
 
 
-def run_tool(root: Path, name: str, args: dict, images: list) -> dict:
+def run_tool(root: Path, name: str, args: dict, images: list,
+             seen_images: dict | None = None) -> dict:
     """Execute one tool call. For read_image, the image bytes are appended
     to `images` as (path, base64) — the caller injects them into the
-    conversation. The base64 never lands in the checks transcript."""
+    conversation. The base64 never lands in the checks transcript.
+    `seen_images` (rel path -> sha256, kept across turns by the caller)
+    dedupes a re-read of the same unchanged image: it is not attached
+    a second time, and the model is told it was already shown."""
     # Resolve once: safe_path() returns absolute paths, and relative_to()
     # below needs both sides absolute. Production passes a relative sandbox
     # root (CLI --output), which used to make every write_file/read_image
@@ -1099,6 +1113,19 @@ def run_tool(root: Path, name: str, args: dict, images: list) -> dict:
             if p.suffix.lower() not in (".png", ".jpg", ".jpeg"):
                 return {"ok": False, "error": "not an image file"}
             data = p.read_bytes()
+            rel = str(p.relative_to(root))
+            digest = hashlib.sha256(data).hexdigest()
+            if seen_images is not None and seen_images.get(rel) == digest:
+                # Same resolved path, same bytes: already in the
+                # conversation. Re-attaching only bloats every later
+                # request (the photo_grade payload problem). A changed
+                # file at the same path has a different digest and is
+                # attached again.
+                return {"ok": True, "image_attached": False,
+                        "already_shown": True, "path": rel,
+                        "note": f"{rel} was already shown earlier in "
+                                "this conversation and is unchanged; "
+                                "not attached again"}
             mime = "image/png" if p.suffix.lower() == ".png" else "image/jpeg"
             scaled = False
             # Large photos (the photo_grade track ships multi-MB user
@@ -1123,10 +1150,11 @@ def run_tool(root: Path, name: str, args: dict, images: list) -> dict:
                 except Exception as exc:
                     return {"ok": False,
                             "error": f"unreadable image: {exc}"}
-            images.append((str(p.relative_to(root)), mime,
-                           base64.b64encode(data).decode()))
+            images.append((rel, mime, base64.b64encode(data).decode()))
+            if seen_images is not None:
+                seen_images[rel] = digest
             return {"ok": True, "image_attached": True,
-                    "path": str(p.relative_to(root)),
+                    "path": rel,
                     "bytes": len(data), "downscaled": scaled}
         return {"ok": False, "error": f"unknown tool {name}"}
     except Exception as exc:
@@ -1137,6 +1165,51 @@ def _resolve_temperature(temperature: float | None = None) -> float:
     if temperature is not None:
         return float(temperature)
     return float(os.environ.get("AIVA_ARCHIE_TEMP", "0"))
+
+
+def _parse_tracks(values) -> list | None:
+    """--track values (repeatable, comma-separated allowed) -> track
+    names in canonical order, or None for a full run. Raises ValueError
+    naming the valid tracks on an unknown or empty name."""
+    if not values:
+        return None
+    names = [n.strip() for v in values for n in str(v).split(",")]
+    bad = [n for n in names if n not in TRACK_NAMES]
+    if bad:
+        raise ValueError(
+            f"unknown track(s): {', '.join(repr(b) for b in bad)}; "
+            f"valid tracks: {', '.join(TRACK_NAMES)}")
+    return [n for n in TRACK_NAMES if n in set(names)]
+
+
+def _safe_base_url(url: str) -> str:
+    """Base URL for the report: userinfo, query, and fragment stripped,
+    so a credential in the URL can never land in checks.json."""
+    parts = urllib.parse.urlsplit(str(url))
+    host = parts.hostname or ""
+    if ":" in host:  # IPv6 literal needs its brackets back
+        host = f"[{host}]"
+    try:
+        port = parts.port
+    except ValueError:  # malformed port: the run is already invalid
+        port = None
+    if port:
+        host = f"{host}:{port}"
+    return urllib.parse.urlunsplit(
+        (parts.scheme, host, parts.path, "", ""))
+
+
+def _runner_commit() -> str | None:
+    """Git HEAD of the checkout this runner lives in, best effort
+    (None outside a git checkout). Uncommitted edits are not captured."""
+    try:
+        r = subprocess.run(["git", "-C", str(HERE), "rev-parse", "HEAD"],
+                           capture_output=True, text=True, timeout=5)
+    except Exception:
+        return None
+    out = r.stdout.strip()
+    return out if r.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", out) \
+        else None
 
 
 def chat(base_url, model, messages, max_tokens, timeout, reasoning_budget,
@@ -1854,7 +1927,8 @@ def _check_sources_read(tasks, transcripts):
 
 def run_track(a, task: dict, sandbox: Path, temperature: float) -> dict:
     tr = {"name": task["name"], "prompt": task["prompt"], "turns": 0,
-          "calls": [], "transcript": [], "error": None, "completed": False}
+          "calls": [], "transcript": [], "error": None, "completed": False,
+          "status": "ok", "duplicate_image_reads": 0}
     try:
         seed_track(sandbox, task["name"])
     except PhotoSourceError as exc:
@@ -1874,6 +1948,7 @@ def run_track(a, task: dict, sandbox: Path, temperature: float) -> dict:
         return tr
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": task["prompt"]}]
+    seen_images = {}  # read_image dedupe, across this track's turns
     for turn in range(task["max_turns"] + 1):
         if turn == task["max_turns"]:
             tr["error"] = "turn cap reached"
@@ -1883,7 +1958,12 @@ def run_track(a, task: dict, sandbox: Path, temperature: float) -> dict:
                         a.request_timeout, a.reasoning_budget, a.backend,
                         temperature=temperature)
         except Exception as exc:
+            # The chat endpoint itself failed (HTTP error, timeout,
+            # broken pipe, malformed response) — the model never got
+            # to finish, so the track is INVALID, not a valid 0. Raw
+            # checks are still computed below as evidence.
             tr["error"] = f"{type(exc).__name__}: {exc}"
+            tr["status"] = "invalid"
             break
         tr["turns"] = turn + 1
         msg = ((resp.get("choices") or [{}])[0].get("message") or {})
@@ -1904,7 +1984,9 @@ def run_track(a, task: dict, sandbox: Path, temperature: float) -> dict:
                 fargs = json.loads(fn.get("arguments") or "{}")
             except json.JSONDecodeError:
                 fargs = {}
-            result = run_tool(sandbox, name, fargs, images)
+            result = run_tool(sandbox, name, fargs, images, seen_images)
+            if result.get("already_shown"):
+                tr["duplicate_image_reads"] += 1
             tr["calls"].append({"turn": turn + 1, "name": name,
                                "args": fargs, "ok": bool(result.get("ok")),
                                "result": {k: v for k, v in result.items()}})
@@ -1931,11 +2013,18 @@ def run_track(a, task: dict, sandbox: Path, temperature: float) -> dict:
 
 
 def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
+    global _LAST_PHOTO_SOURCE
+    _LAST_PHOTO_SOURCE = None  # never carry a previous run's source over
     out_dir.mkdir(parents=True, exist_ok=True)
-    print(f"[{label}] running 9 tracks at temp={temperature} ...",
+    selected = getattr(a, "tracks", None)
+    tracks_run = list(selected) if selected else list(TRACK_NAMES)
+    # Listing all nine tracks is a full run, not a subset.
+    track_only = set(tracks_run) != set(TRACK_NAMES)
+    print(f"[{label}] running {len(tracks_run)} track(s) "
+          f"({', '.join(tracks_run)}) at temp={temperature} ...",
           flush=True)
     started = time.perf_counter()
-    tasks = make_tasks()
+    tasks = [t for t in make_tasks() if t["name"] in set(tracks_run)]
     transcripts = []
     all_checks = []
     for task in tasks:
@@ -1944,10 +2033,37 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
         tr = run_track(a, task, sandbox, temperature)
         transcripts.append(tr)
         all_checks.extend(tr["checks"])
-        print(f"[{label}] {task['name']}: {tr['passed']}/{tr['total']} "
-              f"in {tr['turns']} turns", flush=True)
-    name, ok, detail = _check_sources_read(tasks, transcripts)
-    all_checks.append({"name": name, "ok": bool(ok), "detail": detail})
+        if tr["status"] == "invalid":
+            print(f"[{label}] {task['name']}: INVALID ({tr['error']}) "
+                  f"after {tr['turns']} turns", flush=True)
+        else:
+            print(f"[{label}] {task['name']}: {tr['passed']}/{tr['total']} "
+                  f"in {tr['turns']} turns", flush=True)
+    if track_only:
+        # sources_read is the GLOBAL check (every track's seeded inputs).
+        # A subset cannot earn or fail it, and a scoped same-name check
+        # would be mistaken for it — so it is omitted, the denominator
+        # is exactly the tracks run, and whoever splices a track-only
+        # result into a full run recomputes sources_read from the
+        # spliced transcripts.
+        sources_read_status = "not_applicable"
+    else:
+        name, ok, detail = _check_sources_read(tasks, transcripts)
+        all_checks.append({"name": name, "ok": bool(ok), "detail": detail})
+        sources_read_status = "included"
+    invalid_tracks = [t["name"] for t in transcripts
+                      if t["status"] == "invalid"]
+    # Track checks only, valid tracks only: an invalid track counts
+    # neither as 0 nor in the denominator, and the global sources_read
+    # (contaminated when a track died mid-flight) is never in here.
+    valid = [t for t in transcripts if t["status"] != "invalid"]
+    score_valid_tracks = {
+        "passed": sum(t["passed"] for t in valid),
+        "total": sum(t["total"] for t in valid)}
+    # Legacy raw fields: every check computed, invalid tracks included.
+    # Read them only together with status/invalid_tracks — an invalid
+    # run's passed/total is evidence, not a score (the dashboard skips
+    # such runs, and track-only runs, outright).
     passed = sum(1 for c in all_checks if c["ok"])
     failed = [c["name"] for c in all_checks if not c["ok"]]
     def _json_safe(x):
@@ -1960,7 +2076,18 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
         return x
 
     report = {"label": label, "model": a.model, "suite": "tools",
-              "temperature": temperature,
+              "status": "invalid" if invalid_tracks else "ok",
+              "track_only": track_only, "tracks_run": tracks_run,
+              "invalid_tracks": invalid_tracks,
+              "sources_read_status": sources_read_status,
+              "score_valid_tracks": score_valid_tracks,
+              "temperature": temperature, "backend": a.backend,
+              "provenance": {"runner_commit": _runner_commit(),
+                             "backend": a.backend,
+                             "base_url": _safe_base_url(a.base_url),
+                             "model": a.model,
+                             "temperature": temperature,
+                             "tracks_run": tracks_run},
               "passed": passed, "total": len(all_checks),
               "failed": failed, "checks": all_checks,
               "tasks": transcripts,
@@ -1972,14 +2099,47 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
               "elapsed_s": round(time.perf_counter() - started, 1),
               "visual_judge": None}
     (out_dir / f"{label}.checks.json").write_text(json.dumps(report, indent=2))
-    print(f"[{label}] score={passed}/{len(all_checks)}", flush=True)
+    if invalid_tracks:
+        print(f"[{label}] INVALID — transport error in "
+              f"{', '.join(invalid_tracks)}; valid tracks "
+              f"{score_valid_tracks['passed']}/{score_valid_tracks['total']}; "
+              "raw checks kept in checks.json as evidence, not a score",
+              flush=True)
+    elif track_only:
+        print(f"[{label}] track-only score={passed}/{len(all_checks)} "
+              f"({', '.join(tracks_run)}; not a full Tools score)",
+              flush=True)
+    else:
+        print(f"[{label}] score={passed}/{len(all_checks)}", flush=True)
     if _LAST_PHOTO_SOURCE is not None:
         print(f"[{label}] photo source: {_LAST_PHOTO_SOURCE['detail']}",
               flush=True)
     return report
 
 
-def main() -> None:
+def _pick_winner(screening):
+    """Best valid screening run (best score, ties to lower temp).
+    Invalid runs never win — a transport error is not a low score.
+    None when every screening run is invalid."""
+    valid = [x for x in screening if not x.get("invalid_tracks")]
+    if not valid:
+        return None
+    return sorted(valid, key=lambda x: (-x["passed"], x["temperature"]))[0]
+
+
+def _summary_entry(x, temperature=False):
+    entry = {"label": x["label"]}
+    if temperature:
+        entry["temperature"] = x["temperature"]
+    entry.update({"status": x["status"],
+                  "invalid_tracks": x["invalid_tracks"],
+                  "score_valid_tracks": x["score_valid_tracks"],
+                  "passed": x["passed"], "total": x["total"],
+                  "failed": x["failed"]})
+    return entry
+
+
+def _parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--base-url", required=True)
     ap.add_argument("--model", required=True)
@@ -1992,15 +2152,38 @@ def main() -> None:
     ap.add_argument("--reasoning-budget", type=int, default=4096)
     ap.add_argument("--single-run", action="store_true",
                     help="run one diagnostic sample only; not a comparative benchmark result")
-    a = ap.parse_args()
+    ap.add_argument("--track", action="append", default=None,
+                    metavar="NAME",
+                    help="run only this track (repeatable, or "
+                         "comma-separated); works in single-run and "
+                         "sweep mode. Valid: " + ", ".join(TRACK_NAMES))
+    ap.add_argument("--temperature", type=float, default=None,
+                    help="--single-run temperature (default: "
+                         "AIVA_ARCHIE_TEMP, else 0). Rejected without "
+                         "--single-run: the default mode is the fixed "
+                         "0.0/0.7/1.0 sweep")
+    a = ap.parse_args(argv)
     if Path(a.label).name != a.label or a.label in (".", ".."):
         ap.error("label must be a filename component")
+    try:
+        a.tracks = _parse_tracks(a.track)
+    except ValueError as exc:
+        ap.error(str(exc))
+    if a.temperature is not None and not a.single_run:
+        ap.error("--temperature requires --single-run; without it the "
+                 "runner sweeps 0.0/0.7/1.0 and repeats at the winner, "
+                 "so a single temperature has no meaning there")
+    return a
+
+
+def main() -> None:
+    a = _parse_args()
     a.output.mkdir(parents=True, exist_ok=True)
 
     if a.single_run:
         report = _run_one(a, a.label, a.output / a.label,
-                          _resolve_temperature())
-        if report["failed"]:
+                          _resolve_temperature(a.temperature))
+        if report["failed"] or report["invalid_tracks"]:
             sys.exit(1)
         return
 
@@ -2010,32 +2193,39 @@ def main() -> None:
         label = f"{a.label}-screen-t{str(temp).replace('.', '')}"
         screening.append(_run_one(a, label, a.output / label, temp))
 
-    winner = sorted(screening,
-                    key=lambda x: (-x["passed"], x["temperature"]))[0]
+    winner = _pick_winner(screening)
     repeats = []
-    for n in range(1, 4):
-        label = f"{a.label}-repeat-{n}"
-        repeats.append(_run_one(a, label, a.output / label,
-                                winner["temperature"]))
+    if winner is not None:
+        for n in range(1, 4):
+            label = f"{a.label}-repeat-{n}"
+            repeats.append(_run_one(a, label, a.output / label,
+                                    winner["temperature"]))
 
     summary = {
         "eval": "tools-v3",
         "model": a.model,
-        "screening": [{"label": x["label"], "temperature": x["temperature"],
-                       "passed": x["passed"], "total": x["total"],
-                       "failed": x["failed"]} for x in screening],
-        "winner_temperature": winner["temperature"],
-        "repeats": [{"label": x["label"], "passed": x["passed"],
-                     "total": x["total"], "failed": x["failed"]}
-                    for x in repeats],
+        "track_only": screening[0]["track_only"],
+        "tracks_run": screening[0]["tracks_run"],
+        "screening": [_summary_entry(x, temperature=True)
+                      for x in screening],
+        "winner_temperature": winner["temperature"] if winner else None,
+        "repeats": [_summary_entry(x) for x in repeats],
         "human_review_required": True,
         "visual_judge": None,
     }
     (a.output / "summary.json").write_text(json.dumps(summary, indent=2))
-    print(f"[{a.label}] winner temp={winner['temperature']}; "
-          f"screen scores={[x['passed'] for x in screening]}; "
-          f"repeat scores={[x['passed'] for x in repeats]}", flush=True)
-    if any(x["failed"] for x in screening + repeats):
+    if winner is None:
+        print(f"[{a.label}] INVALID — every screening run hit a "
+              "transport error; no winner, no repeats", flush=True)
+    else:
+        def _shown(runs):
+            return ["INVALID" if x["invalid_tracks"] else x["passed"]
+                    for x in runs]
+        print(f"[{a.label}] winner temp={winner['temperature']}; "
+              f"screen scores={_shown(screening)}; "
+              f"repeat scores={_shown(repeats)}", flush=True)
+    if winner is None or any(x["failed"] or x["invalid_tracks"]
+                             for x in screening + repeats):
         sys.exit(1)
 
 

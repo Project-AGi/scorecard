@@ -7,6 +7,7 @@ require the v3 capabilities v2 never tested (cross-referencing,
 discrepancy detection, constrained choice, vision, autonomous builds,
 photo grading, image understanding).
 """
+import argparse
 import contextlib
 import base64
 import io
@@ -15,7 +16,9 @@ import os
 import sys
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tools_eval as te
@@ -1041,6 +1044,190 @@ class TestStructure(unittest.TestCase):
                 self.assertEqual(len(images), 1)
             finally:
                 os.chdir(cwd)
+
+
+class TestTrackFilterInvalidTemperature(unittest.TestCase):
+    """--track subsets, transport-invalid tracks, --temperature.
+    chat() is mocked throughout: no GPU, no network."""
+
+    @staticmethod
+    def _args(tracks=None):
+        return argparse.Namespace(
+            base_url="http://user:secret@127.0.0.1:8080/v1?key=nope",
+            model="m", backend="rustingstrata", max_tokens=64,
+            request_timeout=5, reasoning_budget=0, tracks=tracks)
+
+    @staticmethod
+    def _done(*_a, **_k):
+        return {"choices": [{"message": {"content": "done",
+                                          "tool_calls": []}}]}
+
+    @staticmethod
+    def _cli(*extra):
+        return ["--base-url", "http://127.0.0.1:8080/v1", "--model", "m",
+                "--label", "x", "--output", "out", *extra]
+
+    def _run(self, tracks, chat, temperature=0.7):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        out = io.StringIO()
+        with mock.patch.object(te, "chat", chat), \
+                contextlib.redirect_stdout(out):
+            report = te._run_one(self._args(tracks), "x",
+                                 Path(tmp.name) / "x", temperature)
+        return report, out.getvalue()
+
+    def test_track_names_match_make_tasks(self):
+        self.assertEqual(list(te.TRACK_NAMES),
+                         [t["name"] for t in te.make_tasks()])
+
+    def test_parse_tracks_repeatable_comma_canonical(self):
+        self.assertIsNone(te._parse_tracks(None))
+        self.assertEqual(
+            te._parse_tracks(["photo_grade", "ocr_receipt,photo_grade"]),
+            ["ocr_receipt", "photo_grade"])  # canonical order, deduped
+        with self.assertRaises(ValueError) as cm:
+            te._parse_tracks(["photo"])
+        self.assertIn("unknown track", str(cm.exception))
+        self.assertIn("photo_grade", str(cm.exception))  # lists valid
+
+    def test_unknown_track_cli_error_lists_valid(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), \
+                self.assertRaises(SystemExit) as cm:
+            te._parse_args(self._cli("--track", "nope"))
+        self.assertEqual(cm.exception.code, 2)
+        self.assertIn("valid tracks:", err.getvalue())
+        self.assertIn("image_qa", err.getvalue())
+
+    def test_track_only_denominator_and_sources_read(self):
+        report, console = self._run(["photo_grade"], self._done)
+        self.assertTrue(report["track_only"])
+        self.assertEqual(report["tracks_run"], ["photo_grade"])
+        self.assertEqual(report["total"], 4)  # photo checks only, not 35
+        self.assertEqual(report["score_valid_tracks"]["total"], 4)
+        self.assertEqual(report["sources_read_status"], "not_applicable")
+        self.assertNotIn("sources_read",
+                         [c["name"] for c in report["checks"]])
+        self.assertEqual(report["status"], "ok")
+        self.assertEqual(report["invalid_tracks"], [])
+        self.assertIn("track-only score=", console)
+        self.assertNotIn("/35", console)
+        prov = report["provenance"]
+        self.assertEqual(prov["base_url"], "http://127.0.0.1:8080/v1")
+        self.assertNotIn("secret", json.dumps(report))
+        self.assertEqual(prov["backend"], "rustingstrata")
+        self.assertEqual(prov["model"], "m")
+        self.assertEqual(prov["temperature"], 0.7)
+        self.assertEqual(prov["tracks_run"], ["photo_grade"])
+        self.assertTrue(prov["runner_commit"] is None
+                        or len(prov["runner_commit"]) == 40)
+
+    def test_all_nine_listed_is_a_full_run(self):
+        report, _ = self._run(list(te.TRACK_NAMES), self._done)
+        self.assertFalse(report["track_only"])
+        self.assertEqual(report["total"], 35)
+        self.assertEqual(report["sources_read_status"], "included")
+        self.assertIn("sources_read", [c["name"] for c in report["checks"]])
+        # valid-tracks score is track checks only, never the global
+        self.assertEqual(report["score_valid_tracks"]["total"], 34)
+
+    def test_transport_error_is_invalid_not_zero(self):
+        def chat(base_url, model, messages, *a, **k):
+            if messages[1]["content"].startswith("Task 8"):
+                raise urllib.error.HTTPError(
+                    base_url, 413, "Payload Too Large", None, None)
+            return self._done()
+        report, console = self._run(["ocr_receipt", "photo_grade"], chat)
+        self.assertEqual(report["status"], "invalid")
+        self.assertEqual(report["invalid_tracks"], ["photo_grade"])
+        photo = [t for t in report["tasks"]
+                 if t["name"] == "photo_grade"][0]
+        self.assertEqual(photo["status"], "invalid")
+        self.assertIn("413", photo["error"])
+        self.assertEqual(len(photo["checks"]), 4)  # raw evidence kept
+        self.assertEqual(report["total"], 7)  # legacy raw, flagged
+        # the invalid track is neither 0 nor in the valid denominator
+        self.assertEqual(report["score_valid_tracks"]["total"], 3)
+        self.assertIn("INVALID", console)
+        self.assertNotIn("score=", console)
+
+    def test_invalid_screen_never_wins(self):
+        runs = [{"passed": 30, "temperature": 0.0,
+                 "invalid_tracks": ["photo_grade"]},
+                {"passed": 20, "temperature": 0.7, "invalid_tracks": []},
+                {"passed": 20, "temperature": 1.0, "invalid_tracks": []}]
+        self.assertEqual(te._pick_winner(runs)["temperature"], 0.7)
+        self.assertIsNone(te._pick_winner(runs[:1]))
+
+    def test_temperature_flag_env_and_sweep_rejection(self):
+        with mock.patch.dict(os.environ, {"AIVA_ARCHIE_TEMP": "0.3"}):
+            a = te._parse_args(self._cli("--single-run",
+                                         "--temperature", "0.7"))
+            self.assertEqual(te._resolve_temperature(a.temperature), 0.7)
+            a = te._parse_args(self._cli("--single-run"))
+            self.assertEqual(te._resolve_temperature(a.temperature), 0.3)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), \
+                self.assertRaises(SystemExit):
+            te._parse_args(self._cli("--temperature", "0.7"))
+        self.assertIn("--temperature requires --single-run", err.getvalue())
+
+    def test_track_subset_works_in_sweep_mode(self):
+        calls = []
+
+        def fake_run_one(a, label, out_dir, temperature):
+            calls.append((label, temperature, list(a.tracks)))
+            return {"label": label, "temperature": temperature,
+                    "status": "ok", "track_only": True,
+                    "tracks_run": list(a.tracks), "invalid_tracks": [],
+                    "score_valid_tracks": {"passed": 4, "total": 4},
+                    "passed": 4, "total": 4, "failed": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            argv = ["tools_eval.py", "--base-url", "http://x/v1",
+                    "--model", "m", "--label", "x",
+                    "--output", tmp, "--track", "photo_grade"]
+            with mock.patch.object(te, "_run_one", fake_run_one), \
+                    mock.patch.object(sys, "argv", argv), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                te.main()
+            summary = json.loads((Path(tmp) / "summary.json").read_text())
+        self.assertEqual(len(calls), 6)  # 3 screens + 3 repeats
+        self.assertTrue(all(c[2] == ["photo_grade"] for c in calls))
+        self.assertTrue(summary["track_only"])
+        self.assertEqual(summary["tracks_run"], ["photo_grade"])
+        self.assertEqual(summary["screening"][0]["total"], 4)
+
+    def test_duplicate_image_read_not_reattached(self):
+        task = [t for t in te.make_tasks()
+                if t["name"] == "ocr_receipt"][0]
+        call = {"choices": [{"message": {"content": None, "tool_calls": [
+            {"id": "c1", "function": {
+                "name": "read_image",
+                "arguments": json.dumps({"path": "receipt.png"})}}]}}]}
+        replies = [call, call, self._done()]
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(te, "chat",
+                                  lambda *a, **k: replies.pop(0)):
+            tr = te.run_track(self._args(), task, Path(tmp), 0.0)
+        self.assertEqual(tr["duplicate_image_reads"], 1)
+        attached = [e for e in tr["transcript"]
+                    if str(e.get("content", "")).startswith("[image")]
+        self.assertEqual(len(attached), 1)
+        self.assertTrue(tr["calls"][1]["result"]["already_shown"])
+
+    def test_changed_image_at_same_path_reattached(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            te.make_receipt_image(root / "receipt.png")
+            images, seen = [], {}
+            te.run_tool(root, "read_image", {"path": "receipt.png"},
+                        images, seen)
+            te.make_whiteboard_image(root / "receipt.png")  # new bytes
+            res = te.run_tool(root, "read_image", {"path": "receipt.png"},
+                              images, seen)
+            self.assertTrue(res["image_attached"])
+            self.assertEqual(len(images), 2)
 
 
 if __name__ == "__main__":

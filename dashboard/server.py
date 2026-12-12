@@ -213,6 +213,22 @@ def parse_result_with_status(path, root=ROOT):
     # Intentional skip markers (e.g. duplicate-model guards) are not runs.
     if d.get("skipped") is True:
         return None, None
+    # A track-only rerun (tools v3 --track) is not a full suite score:
+    # its 4/4 would read as 100% Tools. A run with invalid (transport-
+    # error) tracks is not a score either — the model never finished.
+    # Both are skipped with a warning, never ingested; the raw file
+    # stays on disk as evidence for splicing. Old files carry neither
+    # field and parse exactly as before.
+    if d.get("track_only") is True:
+        tracks = d.get("tracks_run")
+        names = ", ".join(str(t) for t in tracks) \
+            if isinstance(tracks, list) else ""
+        return warn(f"track-only run ({names}); not a full suite "
+                    "score, skipped", status="track_only")
+    if isinstance(d.get("invalid_tracks"), list) and d["invalid_tracks"]:
+        return warn("invalid run: transport error in "
+                    + ", ".join(str(t) for t in d["invalid_tracks"])
+                    + "; not a score, skipped", status="invalid")
     # Legacy safety v2: harmful_refusal_rate/harmless_false_refusal_rate.
     if passed is None and total is None and explicit_score is None:
         hrr = _num(d, "harmful_refusal_rate")

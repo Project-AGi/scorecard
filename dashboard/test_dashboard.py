@@ -929,6 +929,35 @@ class TestParserOrderingReliability(unittest.TestCase):
             self.assertEqual(r["parser_status"], "legacy")
             self.assertTrue(r["timestamp_inferred"])
 
+    def test_track_only_and_invalid_runs_never_ingested(self):
+        # Tools v3 --track: a photo_grade-only 4/4 must not read as a
+        # 100% full score, and a transport-invalid run is not a score.
+        # Old files (neither field) parse exactly as before.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.write(root, "photo.checks.json",
+                       {"model": "model-a", "passed": 4, "total": 4,
+                        "track_only": True,
+                        "tracks_run": ["photo_grade"],
+                        "invalid_tracks": [], "status": "ok"})
+            self.write(root, "died.checks.json",
+                       {"model": "model-a", "passed": 28, "total": 35,
+                        "track_only": False, "status": "invalid",
+                        "invalid_tracks": ["photo_grade"]})
+            self.write(root, "old.checks.json",
+                       {"model": "model-a", "passed": 28, "total": 35})
+            report = server.scan_results_report(root)
+            self.assertEqual(len(report["results"]), 1)
+            self.assertEqual(report["results"][0]["passed"], 28)
+            self.assertEqual(report["results"][0]["total"], 35)
+            by_status = {w["status"]: w["warning"]
+                         for w in report["parser_warnings"]}
+            self.assertIn("photo_grade", by_status["track_only"])
+            self.assertIn("not a full suite score",
+                          by_status["track_only"])
+            self.assertIn("transport error in photo_grade",
+                          by_status["invalid"])
+
     def test_composite_split_screening_capability(self):
         def r(suite, version, score):
             return {"model": "m", "suite": suite, "version": version,
