@@ -427,6 +427,116 @@ class TestFreeTrack(unittest.TestCase):
                 report["plan_vs_actual"]["done_summary"],
                 "Moon Orchard complete")
 
+class TestResume(unittest.TestCase):
+    def _args(self, out, passes=20, theme="medieval", resume=True):
+        return SimpleNamespace(
+            output=str(out), resume=resume, passes=passes,
+            base_url="http://x/v1", model="m", label="m-gs",
+            theme=theme, temperature=0.7, max_tokens=100,
+            backend="mock", ctx="128k", kv="q4", harness="minimal",
+            unity_path=None, unity_timeout=10)
+
+    def test_resume_continues_from_saved_passes(self):
+        keys = list(GOOD)
+        seq = [{k: GOOD[k] for k in keys[:3]},
+               {k: GOOD[k] for k in keys[:6]}, GOOD, GOOD]
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "out"
+            calls = {"n": 0}
+
+            def crashing_chat(*a):
+                calls["n"] += 1
+                if calls["n"] == 3:
+                    raise RuntimeError("simulated crash")
+                return json.dumps({"files": seq[calls["n"] - 1]}), {}
+
+            with self.assertRaises(RuntimeError):
+                gs.run(self._args(out, passes=4, resume=False),
+                       chat_fn=crashing_chat)
+            before = json.loads((out / "pass-01.json").read_text())
+
+            seen = []
+            queue = [json.dumps({"files": seq[2]}),
+                     json.dumps({"files": seq[3]})]
+
+            def resume_chat(base, model, messages, temp, max_tokens):
+                seen.append([m["content"] for m in messages])
+                return queue.pop(0), {}
+
+            report = gs.run(self._args(out, passes=4),
+                            chat_fn=resume_chat)
+            self.assertTrue(report["resumed"])
+            self.assertEqual(report["resumed_from_pass"], 3)
+            self.assertEqual([e["pass"] for e in report["history"]],
+                             [1, 2, 3, 4])
+            self.assertEqual(report["history"][0]["passed"],
+                             before["passed"])
+            self.assertEqual(report["passes_used"], 4)
+            self.assertIn("Pass 2 automated checks", seen[0][-1])
+            self.assertIn("Current project files:", seen[0][-1])
+
+    def test_resume_free_reuses_declaration(self):
+        decl = dict(DECL, chosen_passes=3)
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "out"
+            queue = [json.dumps(decl),
+                     json.dumps({"files": {"README.md": "short"}})]
+
+            def crashing_chat(*a):
+                if queue:
+                    return queue.pop(0), {}
+                raise RuntimeError("simulated crash")
+
+            with self.assertRaises(RuntimeError):
+                gs.run(self._args(out, passes=20, theme="free",
+                                  resume=False),
+                       chat_fn=crashing_chat)
+
+            calls = []
+            queue = [json.dumps({"files": GOOD_FREE}),
+                     json.dumps({"files": GOOD_FREE})]
+
+            def resume_chat(*a):
+                calls.append(a)
+                return queue.pop(0), {}
+
+            report = gs.run(self._args(out, passes=20, theme="free"),
+                            chat_fn=resume_chat)
+            self.assertEqual(len(calls), 2)  # no new declaration call
+            self.assertTrue(report["resumed"])
+            self.assertEqual(report["resumed_from_pass"], 2)
+            self.assertEqual(report["declaration"]["title"], "Moon Orchard")
+            self.assertEqual(report["passes_used"], 3)
+            self.assertEqual(report["planned_passes"], 3)
+            self.assertEqual(report["final_passed"], report["total"])
+
+    def test_resume_rejects_gap(self):
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "out"
+            (out / "project").mkdir(parents=True)
+            (out / "pass-01.json").write_text('{"pass": 1}')
+            (out / "pass-03.json").write_text('{"pass": 3}')
+            with self.assertRaises(SystemExit):
+                gs.run(self._args(out), chat_fn=lambda *a: ("{}", {}))
+
+    def test_resume_already_stopped_does_not_continue(self):
+        t, report = run_replies([GOOD, GOOD, GOOD, GOOD])
+        with t:
+            self.assertEqual(report["stop_reason"],
+                             "plateau_3_passes_no_gain")
+
+            def forbidden(*a):
+                raise AssertionError("chat must not be called")
+
+            out = Path(t.name) / "out"
+            again = gs.run(self._args(out), chat_fn=forbidden)
+            self.assertTrue(again["resumed"])
+            self.assertEqual(again["passes_used"], 4)
+            self.assertEqual(again["stop_reason"],
+                             "plateau_3_passes_no_gain")
+            self.assertEqual(len(again["history"]), 4)
+
+
 class TestManifestRepair(unittest.TestCase):
     BAD = '{"files": {"Assets/Scripts/A.cs": "class A {'
 

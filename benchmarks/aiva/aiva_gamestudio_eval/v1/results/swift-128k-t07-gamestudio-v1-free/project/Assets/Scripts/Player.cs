@@ -34,10 +34,9 @@ public class Player : MonoBehaviour
 
     void CreateCoreVisual()
     {
-        if (FindChildByTag("Core") != null) return;
+        if (FindChildByName("Core") != null) return;
         var core = GameObject.CreatePrimitive(PrimitiveType.Sphere);
         core.name = "Core";
-        core.tag = "Core";
         core.transform.SetParent(transform, false);
         core.transform.localPosition = Vector3.zero;
         core.transform.localScale = new Vector3(0.55f, 0.7f, 0.55f);
@@ -49,11 +48,11 @@ public class Player : MonoBehaviour
         core.GetComponent<Renderer>().sharedMaterial = mat;
     }
 
-    Transform FindChildByTag(string tag)
+    Transform FindChildByName(string name)
     {
         foreach (Transform t in transform)
         {
-            if (t.CompareTag(tag)) return t;
+            if (t.name == name) return t;
         }
         return null;
     }

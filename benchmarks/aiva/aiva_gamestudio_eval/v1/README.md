@@ -84,6 +84,15 @@ running (`regression_2_passes`). `checks.json` records `stop_reason`,
 `best-project/` keeps the best artifact snapshot — a regressed final pass
 never overwrites it. Compare models on best and final, not final alone.
 
+**Resume.** `--resume` continues an interrupted run from the same
+`--output`: it reuses `declaration-reply.txt` (free track, no new
+declaration call), loads the saved `pass-NN.json` history (must be
+contiguous from pass 1), replays best/streak state, and rebuilds the next
+prompt from the last pass's feedback plus the current `project/` files.
+The report records `resumed` / `resumed_from_pass`. A run that already
+hit an early-stop condition is finalized as-is without more model calls;
+a gap in saved passes or a missing `best-project/` aborts the resume.
+
 ## Themes: `--theme medieval|scifi|free`
 
 Tracks 1–2: same systems, same 33 checks and denominator — theme changes

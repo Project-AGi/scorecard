@@ -1099,10 +1099,30 @@ def publish_best(out: Path, report: dict) -> dict:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _load_pass_history(out: Path) -> list[dict]:
+    """Load saved pass entries for --resume; must be contiguous from pass 1."""
+    entries = []
+    for p in sorted(out.glob("pass-*.json")):
+        if not re.fullmatch(r"pass-\d+\.json", p.name):
+            continue
+        try:
+            entries.append(json.loads(p.read_text()))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"unreadable {p.name}: {exc}") from exc
+    entries.sort(key=lambda e: e.get("pass", 0))
+    if [e.get("pass") for e in entries] != list(range(1, len(entries) + 1)):
+        raise ValueError(
+            "saved pass entries are not contiguous from pass 1: "
+            + str([e.get("pass") for e in entries]))
+    return entries
+
+
 def parse_failed_report(args, theme: str, history: list, best_passed: int,
                         best_pass, pass_no: int, repairs: list[dict],
                         declaration, declaration_raw,
-                        checkpoints: list[int]) -> dict:
+                        checkpoints: list[int],
+                        resumed: bool = False,
+                        resumed_from_pass=None) -> dict:
     """Report for a run that could not get a parseable manifest in time."""
     total = len(FREE_CHECK_IDS) if theme == "free" else len(CHECK_IDS)
     final = history[-1] if history else None
@@ -1130,6 +1150,7 @@ def parse_failed_report(args, theme: str, history: list, best_passed: int,
         "unity_gate": {"status": "not_run_parse_failed"},
         "visual_judge": None,
         "parse_failure": {"pass": pass_no, "repairs": repairs},
+        "resumed": resumed, "resumed_from_pass": resumed_from_pass,
         "provenance": _provenance(args, theme),
         "publish": None,
     }
@@ -1138,7 +1159,9 @@ def parse_failed_report(args, theme: str, history: list, best_passed: int,
 def run(args, chat_fn=chat) -> dict:
     out = Path(args.output)
     project = out / "project"
-    if project.exists() and not args.resume:
+    resuming = getattr(args, "resume", False)
+    project_existed = project.exists()
+    if project_existed and not resuming:
         raise SystemExit(f"{project} exists; use --resume or new --output")
     if not project.exists():
         shutil.copytree(SEED, project)
@@ -1153,13 +1176,17 @@ def run(args, chat_fn=chat) -> dict:
     theme = getattr(args, "theme", "medieval")
     declaration, declaration_raw = None, None
     if theme == "free":
-        declaration_raw, _u = chat_fn(
-            args.base_url, args.model,
-            [{"role": "system",
-              "content": "You are a game developer designing a Unity game."},
-             {"role": "user", "content": DECLARATION_PROMPT}],
-            args.temperature, 2048)
-        (out / "declaration-reply.txt").write_text(declaration_raw)
+        saved_decl = out / "declaration-reply.txt"
+        if resuming and saved_decl.is_file():
+            declaration_raw = saved_decl.read_text(errors="replace")
+        else:
+            declaration_raw, _u = chat_fn(
+                args.base_url, args.model,
+                [{"role": "system",
+                  "content": "You are a game developer designing a Unity game."},
+                 {"role": "user", "content": DECLARATION_PROMPT}],
+                args.temperature, 2048)
+            saved_decl.write_text(declaration_raw)
         try:
             declaration = parse_declaration(declaration_raw, args.passes)
         except (ValueError, json.JSONDecodeError) as e:
@@ -1206,7 +1233,75 @@ def run(args, chat_fn=chat) -> dict:
                             "must be the JSON file manifest, never XML or "
                             "tool-call markup."},
                 {"role": "user", "content": prompt}]
-    for pass_no in range(1, effective_passes + 1):
+    start_pass = 1
+    resumed = False
+    resumed_from_pass = None
+    if resuming:
+        try:
+            loaded = _load_pass_history(out)
+        except ValueError as exc:
+            raise SystemExit(f"cannot resume: {exc}") from exc
+        if loaded and not project_existed:
+            raise SystemExit(
+                "cannot resume: saved passes exist but project/ is missing")
+        if loaded:
+            resumed = True
+            history = loaded
+            resumed_from_pass = loaded[-1]["pass"] + 1
+            for e in history:
+                if e["passed"] > best_passed:
+                    best_passed, best_pass = e["passed"], e["pass"]
+                    best_checks = e["checks"]
+                    no_gain_streak = regression_streak = 0
+                else:
+                    no_gain_streak += 1
+                    regression_streak = regression_streak + 1 \
+                        if e["passed"] < best_passed else 0
+            last = history[-1]
+            already_stopped = False
+            if last.get("done"):
+                stop_reason, already_stopped = "model_declared_done", True
+            elif regression_streak >= 2:
+                stop_reason, already_stopped = "regression_2_passes", True
+            elif no_gain_streak >= 3:
+                stop_reason, already_stopped = \
+                    "plateau_3_passes_no_gain", True
+            elif last["pass"] >= effective_passes:
+                already_stopped = True
+            best_dir = out / "best-project"
+            if best_pass is not None and not best_dir.is_dir():
+                if best_pass == last["pass"]:
+                    shutil.copytree(project, best_dir)
+                else:
+                    raise SystemExit(
+                        f"cannot resume: best-project/ missing for best "
+                        f"pass {best_pass}")
+            if already_stopped:
+                start_pass = effective_passes + 1
+            else:
+                start_pass = last["pass"] + 1
+                now_files = project_files(project)
+                last_result = {"passed": last["passed"],
+                               "total": last["total"],
+                               "checks": last["checks"]}
+                prev_result = None
+                if len(history) > 1:
+                    p = history[-2]
+                    prev_result = {"passed": p["passed"],
+                                   "total": p["total"],
+                                   "checks": p["checks"]}
+                fb = feedback(last["pass"], last_result,
+                              last.get("unity_gate")
+                              or {"status": "not_run"}, prev_result)
+                current = "\n\n".join(f"--- {k} ---\n{v}"
+                                       for k, v in sorted(now_files.items()))
+                messages = messages[:2] + [
+                    {"role": "user",
+                     "content": fb + "\n\nCurrent project files:\n" + current}]
+                prev, prev_files = last_result, now_files
+            print(f"resuming from pass {resumed_from_pass} "
+                  f"({len(history)} pass(es) loaded)")
+    for pass_no in range(start_pass, effective_passes + 1):
         started = time.time()
         reply, usage = chat_fn(args.base_url, args.model, messages,
                                args.temperature, args.max_tokens)
@@ -1216,7 +1311,8 @@ def run(args, chat_fn=chat) -> dict:
         if manifest is None:
             report = parse_failed_report(
                 args, theme, history, best_passed, best_pass, pass_no,
-                repairs, declaration, declaration_raw, checkpoints)
+                repairs, declaration, declaration_raw, checkpoints,
+                resumed=resumed, resumed_from_pass=resumed_from_pass)
             (out / "checks.json").write_text(json.dumps(report, indent=2))
             print(f"pass {pass_no}: unparseable after "
                   f"{MAX_REPAIRS_PER_PASS} repairs; stopping")
@@ -1313,6 +1409,7 @@ def run(args, chat_fn=chat) -> dict:
             "done_summary": final.get("summary", "")},
         "best_pass": best_pass, "best_passed": best_passed,
         "best_project": "best-project",
+        "resumed": resumed, "resumed_from_pass": resumed_from_pass,
         "best_checks": best_checks,
         "repair_count": sum(1 for e in history for r in e.get("repairs", [])
                             if not r.get("ok") and not r.get("salvaged")),

@@ -181,8 +181,9 @@ public class Game : MonoBehaviour
 
         if (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.Enter) || Input.GetMouseButtonDown(0))
         {
-            if (menuSelection == 2) StartGame();
+            if (menuSelection == 1) StartGame();
             else if (menuSelection == 0) ChangeDifficulty(1);
+            else if (menuSelection == 2) ToggleMute();
         }
 
         if (Input.GetKeyDown(KeyCode.Backspace) && menuSelection == 0)
@@ -481,7 +482,7 @@ public class Game : MonoBehaviour
         {
             string path = SavePath();
             string dir = Path.GetDirectoryName(path);
-            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+            if (dir != null && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
             File.WriteAllText(path, JsonUtility.ToJson(save));
         }
         catch { }

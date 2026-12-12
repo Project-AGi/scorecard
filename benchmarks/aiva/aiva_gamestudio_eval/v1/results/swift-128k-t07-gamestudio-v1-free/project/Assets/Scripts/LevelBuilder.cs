@@ -98,7 +98,9 @@ public class LevelBuilder : MonoBehaviour
             col.isTrigger = true;
             col.size = new Vector3(width, height + 1.5f, 3.4f);
             col.center = new Vector3(0f, 0.5f, 0f);
-            triggerGo.AddComponent<Checkpoint>().LevelBuilder = this;
+            var cp = triggerGo.AddComponent<Checkpoint>();
+            cp.LevelBuilder = this;
+            cp.SpawnOffset = new Vector3(0f, 1.7f, 0f);
         }
     }
 
@@ -225,13 +227,14 @@ public class LevelBuilder : MonoBehaviour
 public class Checkpoint : MonoBehaviour
 {
     public LevelBuilder LevelBuilder { get; set; }
+    public Vector3 SpawnOffset { get; set; } = new Vector3(0f, 1.7f, 0f);
 
     void OnTriggerEnter(Collider other)
     {
         var player = other.GetComponentInParent<Player>();
         if (player != null && LevelBuilder != null && LevelBuilder.Game != null)
         {
-            LevelBuilder.Game.RegisterCheckpoint(transform.position);
+            LevelBuilder.Game.RegisterCheckpoint(transform.position + SpawnOffset);
         }
     }
 }
