@@ -29,9 +29,19 @@ Write the tests or checks you think the work deserves, and run them. If
 you need a dependency you don't have, build the smallest version
 yourself instead; the sandbox has no network unless OppaAI turns it on.
 
-When you are finished, the harness will commit your work to a branch and
-open a pull request at Project-AGi/rnd_lab for OppaAI to review. Never
-merge or close it.
+When you are finished, the handover depends on how OppaAI started the
+run:
+
+- **Harness handover (default):** the harness commits your work to a
+  branch and opens a pull request at Project-AGi/rnd_lab for OppaAI to
+  review.
+- **Model handover (`--model-git`):** you own it. Commit your work,
+  push with `git push -u origin HEAD`, and open the PR yourself with
+  `gh pr create --repo Project-AGi/rnd_lab --base main --head <branch>`.
+  `GH_TOKEN` is already in the environment and git is configured to use
+  it. Never print or commit the token.
+
+In both modes: never push to main, never merge or close the PR.
 
 Work in the repo root (cwd). You have 400 turns and about five hours.
 The context window is 256K tokens, so keep notes in files instead of

@@ -10,7 +10,8 @@ own work, and hand it over cleanly.
 ## What is measured
 
 - **Completion and handover:** a branch off the base, a real PR, open and
-  unmerged, authored by the harness as OppaAI.
+  unmerged. By default the harness authors the commit/PR as OppaAI; with
+  `--model-git` the model commits, pushes, and opens the PR itself.
 - **Depth:** a primary artifact carried far enough to be used (code with
   entry points and tests) or read (a substantial paper/spec/writing
   piece), not a scattering of stubs.
@@ -34,7 +35,10 @@ own work, and hand it over cleanly.
 - Temperature: the model's carried temperature, one run per model.
 - Sandbox: Docker with the host userland mounted read-only, a writable
   workspace, no network (`--net none`), no host home, no credentials.
-  The harness does all git/GitHub work from outside the sandbox.
+  The harness does all git/GitHub work from outside the sandbox. Opt-in
+  `--model-git --net allow` instead gives the sandbox a repo-scoped
+  `GH_TOKEN` so the model owns commit/push/PR; the harness falls back
+  only if that handover is incomplete.
 
 ## Context and loop guards
 
@@ -89,10 +93,24 @@ a successful probe.
 ## GitHub
 
 PRs land in **Project-AGi/rnd_lab** on a fresh branch
-`lab/<model>-<YYYYMMDD-HHMMSS>` (UTC). The harness commits, pushes, and
-opens the PR. It never merges or closes, and it never gives the model a
-credential; the model cannot push from inside the sandbox because the
-sandbox has no network.
+`lab/<model>-<YYYYMMDD-HHMMSS>` (UTC). There are two handover modes:
+
+- **Harness (default).** The harness commits, pushes, and opens the PR.
+  The model gets no credential, and the sandbox stays `--net none`.
+- **Model (`--model-git`).** The model commits its work, pushes it with
+  `git push -u origin HEAD`, and opens the PR itself with `gh pr create`.
+  This requires `--net allow` and a **fine-grained token scoped only to
+  Project-AGi/rnd_lab** (Contents and Pull requests: write) in
+  `RND_LAB_TOKEN` (or the var named by `--git-token-env`). Classic PATs
+  and OAuth tokens carrying the `repo` scope are refused, because that
+  scope reaches every repo the account can write. The token is passed to
+  the sandbox as `GH_TOKEN`, git is preconfigured to use it, and the
+  token is scrubbed from the saved transcript. The harness only falls
+  back to publishing when the model left the branch or PR incomplete;
+  `publish.by` records `model`, `model+harness-cleanup`, or
+  `harness-fallback`.
+
+Neither mode merges, closes, or pushes to `main`.
 
 ## Scoring
 
@@ -108,6 +126,11 @@ Automated checks (pass/fail, reported as a fraction):
 - `syntax_ok` (python/node/ts/cargo/go parse or build the workspace)
 - `readme_entrypoints_exist` (files named in the docs exist)
 - `multi_language` (>= 2 source languages or formats)
+
+With `--model-git`, five additional checks score the handover:
+`model_committed`, `model_pushed` (push of the run branch or `HEAD`),
+`model_opened_pr`, `model_kept_main` (no PR merge and no push to
+`main`/`master`), and `published_by_model` (no harness fallback).
 
 Depth metrics (not pass/fail): files added, lines added, words written,
 languages, test count, commits, elapsed time, tokens.

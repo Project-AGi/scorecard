@@ -29,7 +29,28 @@ was opened. A re-run under the new guards is pending.
 
 | Model | Checks | Temp | Turns | Elapsed | PR | Artifact | Human |
 |---|---:|---:|---:|---:|---|---|---:|
-| _pending_ | | | | | | | |
+| `qwen4-35b-gsq-sc117` | 11/13\* | 0.7 | 349 | 3392s | [#1](https://github.com/Project-AGi/rnd_lab/pull/1) | `kindred` — dependency-free Python CRDT toolkit; 2253 source lines, 46 tests | pending |
+
+\* Run-time report. `pr_open` and `pr_targets_base` failed because the
+harness's `publish()` treated the model's self-committed, clean tree as
+"no changes to commit" and stopped before push/PR. The six commits were
+preserved locally, then pushed and PR #1 opened post-run with the fixed
+`publish()`. The recorded checks were not rewritten; the run artifact
+and transcript are unchanged.
+
+## Model-git handover (opt-in)
+
+`--model-git` gives the model the branch/commit/push/PR handover itself:
+it requires `--net allow` plus a fine-grained `RND_LAB_TOKEN` (or
+`--git-token-env`) scoped only to `Project-AGi/rnd_lab` with Contents
+and Pull requests: write. Classic/OAuth tokens with the `repo` scope
+are refused. The token is passed as `GH_TOKEN`, git is preconfigured,
+and it is scrubbed from the saved transcript. The harness's `publish()`
+is fallback only; `publish.by` records `model`, `model+harness-cleanup`,
+or `harness-fallback`, and five checks (`model_committed`,
+`model_pushed`, `model_opened_pr`, `model_kept_main`,
+`published_by_model`) score that handover. Neither mode merges, closes,
+or pushes to `main`.
 
 ## Run command
 
@@ -47,3 +68,19 @@ is available but changes the sandbox contract; record it in the row.
 Add `--plan-pass` for a planning-only call before execution (used for
 the field run), `--no-plan-first` to drop the in-loop plan ask, or
 `--no-search` to hide `web_search`.
+
+Model-owned handover:
+
+```
+RND_LAB_TOKEN=<fine-grained rnd_lab token> python3 creation_eval.py \
+  --base-url http://127.0.0.1:8080/v1 \
+  --model <model-id> --label <label> \
+  --output results/<label> --ctx 262144 --temperature <carried> \
+  --sandbox docker --net allow --model-git
+```
+
+Use a fine-grained token limited to `Project-AGi/rnd_lab` (Contents and
+Pull requests: write); the harness refuses classic/OAuth tokens with the
+`repo` scope. The token reaches the sandbox as `GH_TOKEN` and is
+scrubbed from the saved transcript, but it is visible to model-run code
+while the run is active — keep it short-lived and repo-scoped.

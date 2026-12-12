@@ -4,9 +4,11 @@
 Separate from the graded coding eval (aiva_coding_eval/v4). There is no
 seeded bug and no task rubric: the model receives Grace's SOUL.md as the
 system prompt, an empty repo, a Linux sandbox, and time. It chooses the
-artifact, writes its own tests, and the harness commits a branch and
-opens a PR at Project-AGi/rnd_lab. The harness never merges or closes a
-PR and never exposes a credential to the model.
+artifact and writes its own tests. By default the harness commits a
+branch and opens a PR at Project-AGi/rnd_lab; with --model-git the model
+does the branch/commit/push/PR handover itself using a token scoped to
+that repo, and the harness falls back only if the handover is
+incomplete. Neither mode merges or closes a PR.
 
 Automated checks gate structure and handover; only a human scores the
 work (see RUBRIC.md).
@@ -232,6 +234,7 @@ def run_shell(root: Path, command: str, sandbox: str, net: str,
                "GOPATH": str(root / ".go"),
                "GOCACHE": str(root / ".go-cache"),
                "npm_config_cache": str(root / ".npm")}
+        env.update(extra_env or {})
         argv = ["bash", "-lc", command]
     try:
         r = subprocess.run(argv, cwd=None if sandbox == "docker" else root,
@@ -896,18 +899,24 @@ def check_names(root: Path, metrics: dict, ctx: dict, pub: dict,
         def did(pattern):
             return any(re.search(pattern, c) and ok for c, ok in cmds)
 
+        branch_re = re.escape(str(ctx.get("branch") or ""))
+        pushed = any(
+            ok and re.search(r"\bgit\b[^\n]*\bpush\b", c)
+            and ((bool(branch_re) and re.search(branch_re, c))
+                 or re.search(r"\bHEAD\b", c))
+            for c, ok in cmds)
         add("model_committed",
             did(r"\bgit\b[^\n]*\bcommit\b"),
             "git commit in transcript" if did(r"\bgit\b[^\n]*\bcommit\b")
             else "model made no successful git commit")
-        add("model_pushed",
-            did(r"\bgit\b[^\n]*\bpush\b"),
-            "git push in transcript" if did(r"\bgit\b[^\n]*\bpush\b")
-            else "model made no successful git push")
-        add("model_opened_pr",
-            did(r"\bgh\s+pr\s+create\b|\bgh\s+api\b[^\n]*/pulls\b"),
-            "gh pr create in transcript"
-            if did(r"\bgh\s+pr\s+create\b|\bgh\s+api\b[^\n]*/pulls\b")
+        add("model_pushed", pushed,
+            "git push of the run branch in transcript" if pushed
+            else "model made no successful push of the run branch")
+        pr_create = (r"\bgh\s+pr\s+create\b"
+                     r"|\bgh\s+api\b[^\n]*\b(?:--method[= ]POST|-X\s*POST)\b"
+                     r"[^\n]*/pulls\b")
+        add("model_opened_pr", did(pr_create),
+            "gh pr create in transcript" if did(pr_create)
             else "model made no successful PR create")
         bad = [c for c, _ in cmds if re.search(
             r"\bgh\s+pr\s+merge\b"

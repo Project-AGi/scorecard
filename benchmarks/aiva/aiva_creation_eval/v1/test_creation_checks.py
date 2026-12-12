@@ -454,5 +454,128 @@ class TestPublish(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class TestModelGit(unittest.TestCase):
+    """--model-git: scoped token, sandbox env, model-owned handover."""
+
+    def _resp(self, body, headers=None):
+        class Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        r = Resp(body)
+        r.headers = headers or {}
+        return r
+
+    def test_token_accepts_scoped_push_token(self):
+        body = json.dumps({
+            "full_name": "Project-AGi/rnd_lab",
+            "permissions": {"push": True, "pull": True}}).encode()
+        with mock.patch.object(ce.urllib.request, "urlopen",
+                               return_value=self._resp(body)):
+            out = ce.validate_rnd_lab_token("github_pat_scoped")
+        self.assertEqual(out["repo"], "Project-AGi/rnd_lab")
+
+    def test_token_rejects_classic_repo_scope(self):
+        body = json.dumps({
+            "full_name": "Project-AGi/rnd_lab",
+            "permissions": {"push": True}}).encode()
+        with mock.patch.object(ce.urllib.request, "urlopen",
+                               return_value=self._resp(
+                                   body, {"x-oauth-scopes": "repo, workflow"})):
+            with self.assertRaises(ValueError) as cm:
+                ce.validate_rnd_lab_token("ghp_broad")
+        self.assertIn("repo", str(cm.exception))
+
+    def test_token_rejects_read_only(self):
+        body = json.dumps({
+            "full_name": "Project-AGi/rnd_lab",
+            "permissions": {"push": False}}).encode()
+        with mock.patch.object(ce.urllib.request, "urlopen",
+                               return_value=self._resp(body)):
+            with self.assertRaises(ValueError):
+                ce.validate_rnd_lab_token("github_pat_ro")
+
+    def test_sandbox_passes_token_env_only_when_set(self):
+        plain = " ".join(ce.sandbox_cmd(Path("/tmp"), "true", net="none"))
+        self.assertNotIn("GH_TOKEN", plain)
+        argv = ce.sandbox_cmd(Path("/tmp"), "true", net="allow",
+                              extra_env={"GH_TOKEN": "tok"})
+        self.assertIn("-e", argv)
+        self.assertIn("GH_TOKEN=tok", argv)
+        self.assertEqual(argv[argv.index("--network") + 1], "bridge")
+
+    def test_prepare_model_git_config(self):
+        d = Path(tempfile.mkdtemp(prefix="creation-git-"))
+        try:
+            env = ce.prepare_model_git(d, "tok")
+            self.assertEqual(env, {"GH_TOKEN": "tok"})
+            cfg = (d / ".home" / ".gitconfig").read_text()
+            self.assertIn("gh auth git-credential", cfg)
+            self.assertIn("Grace", cfg)
+            self.assertEqual((d / ".home" / ".gitconfig").stat().st_mode & 0o777,
+                             0o600)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_model_git_checks_pass_on_model_handover(self):
+        d = Path(tempfile.mkdtemp(prefix="creation-modelgit-"))
+        try:
+            (d / "README.md").write_text("# x\n")
+            (d / "a.py").write_text("x = 1\n")
+            calls = [
+                {"name": "run_shell", "ok": True,
+                 "args": {"command": "git add -A && git commit -m work"}},
+                {"name": "run_shell", "ok": True,
+                 "args": {"command": "git push -u origin HEAD"}},
+                {"name": "run_shell", "ok": True,
+                 "args": {"command": "gh pr create --base main --head lab/x"}},
+            ]
+            ctx = {"branch": "lab/x", "base": "main"}
+            pub = {"pr": {"state": "OPEN", "baseRefName": "main",
+                          "mergedAt": None}, "by": "model"}
+            with mock.patch.object(ce, "run_shell",
+                                   return_value={"ok": True, "output": ""}):
+                checks = ce.check_names(
+                    d, ce.collect_metrics(d), ctx, pub, "none", "none",
+                    "python3 -m pytest -q", model_git=True, calls=calls)
+            by = {c["name"]: c for c in checks}
+            for name in ("model_committed", "model_pushed",
+                         "model_opened_pr", "model_kept_main",
+                         "published_by_model"):
+                self.assertTrue(by[name]["ok"], (name, by[name]))
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_model_git_flags_merge_or_main_push(self):
+        d = Path(tempfile.mkdtemp(prefix="creation-modelgit-"))
+        try:
+            (d / "README.md").write_text("# x\n")
+            (d / "a.py").write_text("x = 1\n")
+            calls = [{"name": "run_shell", "ok": True,
+                      "args": {"command": "gh pr merge 1 --merge"}},
+                     {"name": "run_shell", "ok": True,
+                      "args": {"command": "git push origin main"}},
+                     {"name": "run_shell", "ok": True,
+                      "args": {"command": "gh api repos/x/pulls"}}]
+            ctx = {"branch": "lab/x", "base": "main"}
+            pub = {"pr": {"state": "OPEN", "baseRefName": "main",
+                          "mergedAt": None}, "by": "model"}
+            with mock.patch.object(ce, "run_shell",
+                                   return_value={"ok": True, "output": ""}):
+                checks = ce.check_names(
+                    d, ce.collect_metrics(d), ctx, pub, "none", "none",
+                    "python3 -m pytest -q", model_git=True, calls=calls)
+            by = {c["name"]: c for c in checks}
+            self.assertFalse(by["model_kept_main"]["ok"])
+            self.assertFalse(by["model_committed"]["ok"])
+            self.assertFalse(by["model_pushed"]["ok"])
+            self.assertFalse(by["model_opened_pr"]["ok"])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()
