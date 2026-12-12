@@ -388,5 +388,71 @@ class TestPlanAndSearch(unittest.TestCase):
         self.assertFalse(ce.web_search("", 3)["ok"])
 
 
+class TestPublish(unittest.TestCase):
+    """publish() must push commits the agent made itself (clean tree)."""
+
+    def _mk_repo(self, tmp):
+        tmp = Path(tmp)
+        bare = tmp / "origin.git"
+        self.assertEqual(ce._git(["init", "--bare", str(bare)], tmp).returncode, 0)
+        repo = tmp / "repo"
+        repo.mkdir()
+        self.assertEqual(ce._git(["init", "-b", "main"], repo).returncode, 0)
+        ce._git(["config", "user.name", "t"], repo)
+        ce._git(["config", "user.email", "t@example.com"], repo)
+        (repo / "README.md").write_text("seed\n")
+        ce._git(["add", "-A"], repo)
+        ce._git(["commit", "-m", "init"], repo)
+        ce._git(["remote", "add", "origin", str(bare)], repo)
+        ce._git(["push", "-u", "origin", "main"], repo)
+        ce._git(["checkout", "-b", "lab/m"], repo)
+        return repo, bare
+
+    def _fake_gh(self, args, timeout=120):
+        if args[:2] == ["pr", "create"]:
+            return types.SimpleNamespace(
+                returncode=0, stdout="https://github.com/x/y/pull/7\n",
+                stderr="")
+        return types.SimpleNamespace(returncode=0, stdout=json.dumps({
+            "number": 7, "url": "https://github.com/x/y/pull/7",
+            "state": "OPEN", "baseRefName": "main",
+            "headRefName": "lab/m", "mergedAt": None}), stderr="")
+
+    def test_clean_tree_with_agent_commit_is_pushed(self):
+        tmp = tempfile.mkdtemp(prefix="creation-publish-")
+        repo, bare = self._mk_repo(tmp)
+        try:
+            (repo / "work.py").write_text("x = 1\n")
+            ce._git(["add", "-A"], repo)
+            ce._git(["commit", "-m", "agent work"], repo)  # clean tree
+            with mock.patch.object(ce, "_gh", side_effect=self._fake_gh):
+                out = ce.publish(
+                    {"dir": repo, "branch": "lab/m", "base": "main"}, "t")
+            self.assertTrue(out["pushed"], out)
+            self.assertIsNone(out["error"], out)
+            self.assertEqual(out["commit"],
+                             ce._git(["rev-parse", "HEAD"], repo).stdout.strip())
+            self.assertEqual(out["pr"]["number"], 7)
+            remote_head = ce._git(
+                ["rev-parse", "refs/heads/lab/m"], bare).stdout.strip()
+            self.assertEqual(remote_head, out["commit"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_no_commits_ahead_of_base_is_not_pushed(self):
+        tmp = tempfile.mkdtemp(prefix="creation-publish-")
+        repo, bare = self._mk_repo(tmp)
+        try:
+            with mock.patch.object(ce, "_gh", side_effect=self._fake_gh):
+                out = ce.publish(
+                    {"dir": repo, "branch": "lab/m", "base": "main"}, "t")
+            self.assertFalse(out["pushed"])
+            self.assertIn("no commits ahead", out["error"])
+            self.assertEqual(
+                ce._git(["for-each-ref", "refs/heads/lab/m"], bare).stdout, "")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -369,23 +369,31 @@ def setup_repo(out_dir: Path, branch: str) -> dict:
 
 
 def publish(ctx: dict, label: str) -> dict:
-    """Commit the workspace, push the branch, open a PR. Never merges."""
+    """Commit the workspace, push the branch, open a PR. Never merges.
+
+    The agent may commit its own work during the run, leaving a clean
+    tree; a clean tree is not "nothing to publish" when the branch is
+    ahead of the base. Commit only if there are staged changes, then
+    push whatever HEAD is and open the PR."""
     d = ctx["dir"]
     out = {"commit": None, "pushed": False, "pr": None, "error": None}
     _git(["-c", f"user.name={AUTHOR_NAME}",
           "-c", f"user.email={AUTHOR_EMAIL}", "add", "-A"], d)
     staged = _git(["diff", "--cached", "--quiet"], d)
-    if staged.returncode == 0:
-        out["error"] = "no changes to commit"
+    if staged.returncode != 0:
+        msg = f"lab: {label}"
+        c = _git(["-c", f"user.name={AUTHOR_NAME}",
+                  "-c", f"user.email={AUTHOR_EMAIL}",
+                  "commit", "-m", msg], d)
+        if c.returncode != 0:
+            out["error"] = (c.stderr or "")[-300:]
+            return out
+    out["commit"] = _git(["rev-parse", "HEAD"], d).stdout.strip() or None
+    base = str(ctx.get("base") or "main")
+    ahead = _git(["rev-list", "--count", f"origin/{base}..HEAD"], d)
+    if ahead.returncode == 0 and ahead.stdout.strip() in ("", "0"):
+        out["error"] = "no commits ahead of base"
         return out
-    msg = f"lab: {label}"
-    c = _git(["-c", f"user.name={AUTHOR_NAME}",
-              "-c", f"user.email={AUTHOR_EMAIL}",
-              "commit", "-m", msg], d)
-    if c.returncode != 0:
-        out["error"] = (c.stderr or "")[-300:]
-        return out
-    out["commit"] = _git(["rev-parse", "HEAD"], d).stdout.strip()
     p = _git(["push", "-u", "origin", ctx["branch"]], d, timeout=300)
     if p.returncode != 0:
         out["error"] = "push failed: " + (p.stderr or "")[-300:]
@@ -397,7 +405,7 @@ def publish(ctx: dict, label: str) -> dict:
             "was not merged or closed.\n\n"
             f"Branch: `{ctx['branch']}`\nBase: `{ctx.get('base')}`\n")
     pr = _gh(["pr", "create", "--repo", REPO_SLUG,
-              "--base", str(ctx.get("base") or "main"),
+              "--base", base,
               "--head", ctx["branch"],
               "--title", f"Lab: {label}",
               "--body", body])
