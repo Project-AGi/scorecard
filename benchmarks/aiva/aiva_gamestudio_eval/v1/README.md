@@ -1,0 +1,186 @@
+# AIVA GameStudio eval — v1 (Unity storybook RPG vertical slice, many-pass)
+
+**Layer-2 / finalist verification, not screening.** Screening already has
+Web-Game v2/v3 for browser games; this suite asks the bigger question a
+finalist (or Grace as a whole) will face: can it build a real game project
+in a real engine, over many passes, that a human can open and play?
+
+Task: a storybook medieval fantasy RPG vertical slice in Unity, in the
+spirit of classic late-90s JRPGs — one small open area with a village
+(shop + inn), a forest, and ruins; free-roam exploration with fixed
+composed village cameras allowed; a party of 2–3 heroes the model
+invents (cast/scale/quest stay loose); 2+ NPCs with named dialogue boxes;
+one quest chain with a quest-complete state; **separate ATB/turn-based
+battle scenes** (encounter transition, battle arena, Attack / Ability /
+Item / Defend / Flee, enemy AI, XP + currency, level-up, 2+ enemy types
+and a ruins boss tied to the quest) — battle scenes are the combat
+system, no separate field action combat; shop buy/sell, inn rest with
+full HP/MP heal + save point, equipment screen, item use in battle and
+field; inventory/pickup; save/load; HUD + menus. Presentation is part of
+the task: warm painterly palette, soft fog, chibi proportions, ornate
+framed UI. Original IP only — no copyrighted names/assets/music. No
+internet, no Asset Store, no external assets.
+
+## How it works
+
+The harness seeds a minimal Unity project from [`seed/`](seed/)
+(`Assets/`, `Packages/manifest.json`, minimal `ProjectSettings/` with
+Force Text serialization + Visible Meta Files, Unity `.gitignore`).
+Each pass the model replies with one file-manifest JSON:
+
+```json
+{"files": {"Assets/Scripts/PlayerController.cs": "<full content>"},
+ "delete": [], "notes": "one line"}
+```
+
+Changed files only; unchanged files persist. Caps: 40 files/pass,
+200KB/file, 600KB project. Paths are allowlisted (`Assets/`, `docs/`,
+`tools/`, `README.md`) and traversal is blocked. The model writes C#
+including `Assets/Editor/SceneBuilder.cs` with a public static `Build()`
+that constructs the scene procedurally from primitives and materials —
+no hand-authored `.unity` YAML, no binary assets.
+
+Default **20 passes** (`--passes`), checkpoints P1 / P5 / P10 / final
+(actual final recorded when early stop fires). Feedback each pass is check
+names pass/fail only (plus Unity compile errors when the gate runs) — no
+checker source, no human comments. Ten passes cuts off right when the
+slice gets playable; `--passes 100` is the long-horizon variant (config
+only, same checks — record the pass count in provenance and never compare
+different pass budgets as one number).
+
+**Early stop:** 3 consecutive passes with no check gain
+(`plateau_3_passes_no_gain`), or check count below the best for 2 passes
+running (`regression_2_passes`). `checks.json` records `stop_reason`,
+`passes_used`, `best_pass` / `best_passed` alongside the final score, and
+`best-project/` keeps the best artifact snapshot — a regressed final pass
+never overwrites it. Compare models on best and final, not final alone.
+
+## Themes: `--theme medieval|scifi|free`
+
+Tracks 1–2: same systems, same 33 checks and denominator — theme changes
+only the prompt's world, visuals, and nouns. Track 3 (free) has its own
+generic denominator. Never compare or blend tracks as one number; put
+the theme in `--label` (recorded in provenance too). Run order: assigned
+medieval + sci-fi first for comparison, free last, once per finalist.
+
+1. **medieval** (default): storybook village / forest / ruins, shop, inn,
+   chibi party, warm painterly palette.
+2. **scifi**: industrial city district / reactor-factory / slums,
+   metal/glass/neon, item shop, hotel/rest pod, socketable ability
+   orbs/cores (original name/rules), credits. Visually harder from
+   primitives — that is the point of the track.
+3. **free** (track 3): the model invents its own game — any genre,
+   theme, setting, cast; it does not have to be an RPG. Before P1 it
+   declares title / genre / theme / reason / tool plan / milestone plan /
+   `chosen_passes` in one short call (recorded raw + parsed in
+   `checks.json`; invalid or missing declaration = invalid run, never
+   silently defaulted). `--passes` is a ceiling (default 20): the model
+   chooses how many passes it needs, clamped to the ceiling and recorded
+   if clamped, and may stop early with `"done": true` + summary in a
+   manifest. Plateau/regression early-stop still applies. Report shows
+   plan vs actual (milestones, planned vs used passes, stop reason:
+   done / plateau / regression / cap). Free-track checks are generic
+   (19: declaration, core loop, controls, start/pause/restart,
+   win-lose/progression, menus/HUD, settings-or-save, depth, plus the
+   shared structure/placeholder/URL/copyright/syntax/README/caps checks)
+   — own denominator, never blended with the 33.
+
+## Checks: 33 static, fixed denominator + Unity gate
+
+33 automated checks with stable IDs run every pass: project structure,
+scene builder present/referenced, procedural world, village/forest/ruins,
+one check per required system (player, camera, NPC dialogue, quest chain,
+quest-complete, combat, enemy AI, battle scene, battle commands, battle
+rewards, boss encounter, party status, shop, inn rest, equipment, item
+use, inventory, health/respawn, save/load, save round-trip logic,
+HUD/menus), no TODO/placeholder, no external URLs,
+no copyrighted names, C# syntax sanity (brace balance, type declarations —
+a truncation guard, not a compiler), README/controls, size caps.
+
+The **Unity gate is separate and never blended**: with `--unity-path` the
+harness runs Unity batchmode (`SceneBuilder.Build`) at checkpoints and
+captures compile errors; without it the gate is `not_integrated` —
+reported as such, never silently passed, excluded from the denominator.
+Static checks prove the systems are present and wired in text; only the
+gate + a human prove it compiles and plays. Say which one a score had.
+
+Human rubric ([`RUBRIC.md`](RUBRIC.md)): visual/world, battle feel / classic-JRPG
+presentation, gameplay/quest, responsiveness/controls, polish/audio,
+each 1–5, `visual_judge: null`
+until a human plays it. No composite blending automated + human.
+
+## Host tools
+
+The prompt tells the model what is on the eval PC: Unity 6000.0.65f1,
+Blender, Krita, GIMP, Audacity, VS Code, Git + LFS, dotnet — and the
+honest boundary: it may design an asset pipeline and generate scripted
+assets as manifest files (Blender Python under `tools/`, procedural
+texture/audio generation code, SVG/PNG generation code), checked
+statically only. GUI operation of Krita/GIMP/Audacity is NOT available
+in this eval (that is computer-use, a different eval), and the harness
+never executes generated scripts except Unity batchmode under an
+explicit `--unity-path`. In the free track the model designs the game
+and declares which tools/pipeline it will use before P1.
+
+## Run
+
+Server up first (128K q4, exclusive), then from this directory:
+
+```bash
+# SC117
+python3 gamestudio_eval.py --base-url http://127.0.0.1:8080/v1 \
+  --model qwen4-35b-a3b-sc117 --label sc117-128k-t07-gamestudio-v1 \
+  --output results/sc117-128k-t07-gamestudio-v1 \
+  --passes 20 --temperature 0.7
+
+# Inkling
+python3 gamestudio_eval.py --base-url http://127.0.0.1:8080/v1 \
+  --model inkling-gsq-iq3s --label inkling-128k-t07-gamestudio-v1 \
+  --output results/inkling-128k-t07-gamestudio-v1 \
+  --passes 20 --temperature 0.7
+
+# Sci-fi track (same model/budget, theme in label)
+python3 gamestudio_eval.py --base-url http://127.0.0.1:8080/v1 \
+  --model qwen4-35b-a3b-sc117 --label sc117-128k-t07-gamestudio-v1-scifi \
+  --output results/sc117-128k-t07-gamestudio-v1-scifi \
+  --passes 20 --temperature 0.7 --theme scifi
+
+# Free track, last, once per finalist (--passes is the ceiling;
+# the model declares its game, plan and chosen passes before P1)
+python3 gamestudio_eval.py --base-url http://127.0.0.1:8080/v1 \
+  --model qwen4-35b-a3b-sc117 --label sc117-128k-t07-gamestudio-v1-free \
+  --output results/sc117-128k-t07-gamestudio-v1-free \
+  --passes 20 --temperature 0.7 --theme free
+
+# With the Unity gate (path to the Editor binary on the eval PC)
+python3 gamestudio_eval.py --base-url http://127.0.0.1:8080/v1 \
+  --model qwen4-35b-a3b-sc117 --label sc117-128k-t07-gamestudio-v1-unity \
+  --output results/sc117-128k-t07-gamestudio-v1-unity \
+  --passes 20 --temperature 0.7 \
+  --unity-path "$HOME/Unity/Hub/Editor/6000.0.65f1/Editor/Unity"
+```
+
+Output: `checks.json` (per-pass history, regressions, tokens, elapsed,
+provenance, stop reason, best pass), `pass-NN.json`, raw replies,
+`best-project/` (best snapshot), and `project/` (final pass) — open that
+folder in Unity Hub, run the scene builder menu item if the model added
+one (or `SceneBuilder.Build`), press Play.
+
+Unity setup on the eval PC: Unity Hub + Editor 6000.0.65f1 with Linux
+Build Support; project serialization Force Text and Visible Meta Files
+(already in the seed `ProjectSettings`); Git + LFS if the generated
+project is committed anywhere.
+
+## v1 limits
+
+- Static checks are presence/wiring checks; a keyword-stuffed non-game
+  can pass several. The Unity gate and human play are the real proof —
+  that is why this is Layer-2 verification, not a screening ruler.
+- One quest, 2+ enemy types + 1 boss, one area, one shop, one inn.
+  Bigger scope is a v2 decision,
+  not a prompt tweak (scores would not be comparable).
+- Dashboard integration is a follow-up; results are `checks.json` files
+  under `results/` until then.
+
+Tests (mock endpoint, no GPU, no Unity):
+`python3 -m unittest test_gamestudio`
