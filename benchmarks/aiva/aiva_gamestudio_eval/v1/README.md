@@ -40,13 +40,20 @@ including `Assets/Editor/SceneBuilder.cs` with a public static `Build()`
 that constructs the scene procedurally from primitives and materials —
 no hand-authored `.unity` YAML, no binary assets.
 
-Default **10 passes** (`--passes`), checkpoints P1 / P5 / final. Feedback
-each pass is check names pass/fail only (plus Unity compile errors when
-the gate runs) — no checker source, no human comments. Five passes is too
-few for this scope; battle scenes + shop/inn/equipment pushed the default
-from 8 to 10, and `--passes 20` / `--passes 100`
-is the long-horizon variant (config only, same checks — record the pass
-count in provenance and never compare different pass budgets as one number).
+Default **20 passes** (`--passes`), checkpoints P1 / P5 / P10 / final
+(actual final recorded when early stop fires). Feedback each pass is check
+names pass/fail only (plus Unity compile errors when the gate runs) — no
+checker source, no human comments. Ten passes cuts off right when the
+slice gets playable; `--passes 100` is the long-horizon variant (config
+only, same checks — record the pass count in provenance and never compare
+different pass budgets as one number).
+
+**Early stop:** 3 consecutive passes with no check gain
+(`plateau_3_passes_no_gain`), or check count below the best for 2 passes
+running (`regression_2_passes`). `checks.json` records `stop_reason`,
+`passes_used`, `best_pass` / `best_passed` alongside the final score, and
+`best-project/` keeps the best artifact snapshot — a regressed final pass
+never overwrites it. Compare models on best and final, not final alone.
 
 ## Checks: 33 static, fixed denominator + Unity gate
 
@@ -90,24 +97,25 @@ Server up first (128K q4, exclusive), then from this directory:
 python3 gamestudio_eval.py --base-url http://127.0.0.1:8080/v1 \
   --model qwen4-35b-a3b-sc117 --label sc117-128k-t07-gamestudio-v1 \
   --output results/sc117-128k-t07-gamestudio-v1 \
-  --passes 10 --temperature 0.7
+  --passes 20 --temperature 0.7
 
 # Inkling
 python3 gamestudio_eval.py --base-url http://127.0.0.1:8080/v1 \
   --model inkling-gsq-iq3s --label inkling-128k-t07-gamestudio-v1 \
   --output results/inkling-128k-t07-gamestudio-v1 \
-  --passes 10 --temperature 0.7
+  --passes 20 --temperature 0.7
 
 # With the Unity gate (path to the Editor binary on the eval PC)
 python3 gamestudio_eval.py --base-url http://127.0.0.1:8080/v1 \
   --model qwen4-35b-a3b-sc117 --label sc117-128k-t07-gamestudio-v1-unity \
   --output results/sc117-128k-t07-gamestudio-v1-unity \
-  --passes 10 --temperature 0.7 \
+  --passes 20 --temperature 0.7 \
   --unity-path "$HOME/Unity/Hub/Editor/6000.0.65f1/Editor/Unity"
 ```
 
 Output: `checks.json` (per-pass history, regressions, tokens, elapsed,
-provenance), `pass-NN.json`, raw replies, and `project/` — open that
+provenance, stop reason, best pass), `pass-NN.json`, raw replies,
+`best-project/` (best snapshot), and `project/` (final pass) — open that
 folder in Unity Hub, run the scene builder menu item if the model added
 one (or `SceneBuilder.Build`), press Play.
 

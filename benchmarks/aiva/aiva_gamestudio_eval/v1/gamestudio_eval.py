@@ -383,8 +383,12 @@ def run(args, chat_fn=chat) -> dict:
     if not project.exists():
         shutil.copytree(SEED, project)
     out.mkdir(parents=True, exist_ok=True)
-    checkpoints = sorted({1, max(1, args.passes // 2), args.passes})
+    checkpoints = sorted({c for c in (1, 5, 10, args.passes)
+                          if c <= args.passes})
     history, prev, prev_files = [], None, {}
+    best_passed, best_pass = -1, None
+    no_gain_streak = regression_streak = 0
+    stop_reason = "completed_budget"
     messages = [{"role": "system",
                  "content": "You are a game developer building a Unity game."},
                 {"role": "user", "content": PROMPT}]
@@ -396,9 +400,25 @@ def run(args, chat_fn=chat) -> dict:
         manifest = parse_manifest(reply)
         changed = apply_manifest(project, manifest)
         result = run_checks(project)
+        if result["passed"] > best_passed:
+            best_passed, best_pass = result["passed"], pass_no
+            no_gain_streak = regression_streak = 0
+            best_dir = out / "best-project"
+            if best_dir.exists():
+                shutil.rmtree(best_dir)
+            shutil.copytree(project, best_dir)
+        else:
+            no_gain_streak += 1
+            regression_streak = regression_streak + 1 \
+                if result["passed"] < best_passed else 0
+        stopping = pass_no == args.passes
+        if regression_streak >= 2:
+            stop_reason, stopping = "regression_2_passes", True
+        elif no_gain_streak >= 3:
+            stop_reason, stopping = "plateau_3_passes_no_gain", True
         gate = unity_gate(project, args.unity_path,
                           args.unity_timeout) \
-            if pass_no in checkpoints or pass_no == args.passes \
+            if pass_no in checkpoints or stopping \
             else {"status": "not_run_this_pass"}
         now_files = project_files(project)
         diff = sum(len(list(difflib.unified_diff(
@@ -407,7 +427,8 @@ def run(args, chat_fn=chat) -> dict:
             for k in set(now_files) | set(prev_files))
         regressions = [c for c in CHECK_IDS if prev
                        and prev["checks"][c] and not result["checks"][c]]
-        entry = {"pass": pass_no, "checkpoint": pass_no in checkpoints,
+        entry = {"pass": pass_no,
+                 "checkpoint": pass_no in checkpoints or stopping,
                  "passed": result["passed"], "total": result["total"],
                  "checks": result["checks"], "unity_gate": gate,
                  "files": result["files"], "bytes": result["bytes"],
@@ -420,7 +441,7 @@ def run(args, chat_fn=chat) -> dict:
             json.dumps(entry, indent=2))
         print(f"pass {pass_no}: {result['passed']}/{result['total']} "
               f"unity={gate['status']} files={result['files']}")
-        if pass_no == args.passes:
+        if stopping:
             break
         fb = feedback(pass_no, result, gate, prev)
         current = "\n\n".join(f"--- {k} ---\n{v}"
@@ -435,7 +456,12 @@ def run(args, chat_fn=chat) -> dict:
         "layer": "layer2_finalist_verification_not_screening",
         "label": args.label, "model": args.model,
         "temperature": args.temperature, "passes": args.passes,
-        "checkpoints": checkpoints, "history": history,
+        "checkpoints": sorted({c for c in checkpoints
+                               if c <= final["pass"]} | {final["pass"]}),
+        "history": history,
+        "passes_used": final["pass"], "stop_reason": stop_reason,
+        "best_pass": best_pass, "best_passed": best_passed,
+        "best_project": "best-project",
         "final_passed": final["passed"], "total": final["total"],
         "unity_gate": final["unity_gate"],
         "visual_judge": None,
@@ -455,7 +481,7 @@ def main(argv=None) -> int:
     ap.add_argument("--model", required=True)
     ap.add_argument("--label", required=True)
     ap.add_argument("--output", required=True)
-    ap.add_argument("--passes", type=int, default=10)
+    ap.add_argument("--passes", type=int, default=20)
     ap.add_argument("--temperature", type=float, default=0.7)
     ap.add_argument("--max-tokens", type=int, default=32768)
     ap.add_argument("--backend", default="rustingstrata")
@@ -472,6 +498,10 @@ def main(argv=None) -> int:
         ap.error("--passes must be >= 1")
     report = run(args)
     print(f"final {report['final_passed']}/{report['total']} "
+          f"best pass {report['best_pass']} "
+          f"({report['best_passed']}/{report['total']}) "
+          f"passes_used={report['passes_used']} "
+          f"stop={report['stop_reason']} "
           f"unity={report['unity_gate']['status']}")
     return 0
 

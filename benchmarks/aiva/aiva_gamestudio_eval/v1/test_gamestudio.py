@@ -188,6 +188,20 @@ class TestChecks(unittest.TestCase):
         self.assertEqual(g["status"], "not_integrated")
 
 
+def run_replies(replies, passes=20):
+    queue = [json.dumps({"files": r}) for r in replies]
+    def fake_chat(*a):
+        return queue.pop(0), {"total_tokens": 10}
+    t = tempfile.TemporaryDirectory()
+    args = SimpleNamespace(
+        output=str(Path(t.name) / "out"), resume=False, passes=passes,
+        base_url="http://x/v1", model="m", label="m-gs",
+        temperature=0.7, max_tokens=100, backend="mock",
+        ctx="128k", kv="q4", harness="minimal",
+        unity_path=None, unity_timeout=10)
+    return t, gs.run(args, chat_fn=fake_chat)
+
+
 class TestPassLoop(unittest.TestCase):
     def test_two_passes_improve(self):
         replies = [json.dumps({"files": {"README.md": "short"}}),
@@ -209,6 +223,43 @@ class TestPassLoop(unittest.TestCase):
             self.assertEqual(len(report["history"]), 2)
             self.assertGreater(report["history"][1]["passed"],
                                report["history"][0]["passed"])
+
+    def test_plateau_early_stop(self):
+        t, report = run_replies([GOOD, GOOD, GOOD, GOOD])
+        with t:
+            self.assertEqual(report["stop_reason"],
+                             "plateau_3_passes_no_gain")
+            self.assertEqual(report["passes_used"], 4)
+            self.assertEqual(report["best_pass"], 1)
+            self.assertEqual(report["checkpoints"], [1, 4])
+
+    def test_regression_early_stop_keeps_best(self):
+        bad = {"README.md": "short"}
+        # second reply overwrites good files with stubs -> checks drop
+        wreck = {k: "using UnityEngine;\npublic class X { }\n"
+                 for k in GOOD if k.endswith(".cs")}
+        t, report = run_replies([GOOD, wreck, wreck])
+        with t:
+            self.assertEqual(report["stop_reason"], "regression_2_passes")
+            self.assertEqual(report["passes_used"], 3)
+            self.assertEqual(report["best_pass"], 1)
+            self.assertLess(report["final_passed"], report["best_passed"])
+            best = Path(t.name) / "out" / "best-project"
+            self.assertTrue((best / "Assets/Scripts/Battle.cs").exists())
+            self.assertIn("battleArena",
+                          (best / "Assets/Scripts/Battle.cs").read_text())
+
+    def test_improvement_no_early_stop(self):
+        keys = list(GOOD)
+        replies = []
+        for n in (3, 6, 9, len(keys)):
+            replies.append({k: GOOD[k] for k in keys[:n]})
+        t, report = run_replies(replies, passes=4)
+        with t:
+            self.assertEqual(report["stop_reason"], "completed_budget")
+            self.assertEqual(report["passes_used"], 4)
+            self.assertEqual(report["best_pass"], 4)
+            self.assertEqual(report["checkpoints"], [1, 4])
 
 
 if __name__ == "__main__":
