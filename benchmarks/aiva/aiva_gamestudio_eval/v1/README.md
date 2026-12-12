@@ -43,19 +43,25 @@ primitives and materials — no hand-authored `.unity` YAML, no binary
 assets.
 
 **Parse repair.** A reply that is not a valid manifest is not a dead run.
-The harness sends the error back with its character/line/column and a
-snippet around the break, and asks for a corrected JSON object — at most
-**2 repairs per pass**. A reply with too many files gets a split request
-instead (send the most important 12 now, the rest next pass); a reply
-truncated at the output-token limit gets a request for 2–3 smaller files.
-The malformed reply itself is not replayed in the repair prompt (the
-error and snippet are enough), so repairs never consume the output
-budget. Every attempt is kept (`pass-NN-reply.txt`,
-`pass-NN-repair-K-{prompt,reply}.txt`) and recorded in the pass entry
-(`repairs`, including `truncated`) and report (`repair_count`). If the
-model still cannot produce a parseable manifest, the run stops cleanly
-with `status: parse_failed` and `checks.json` preserved instead of
-crashing.
+First the harness **salvages** every complete `"path": "content"` entry
+from a broken or truncated reply (validated, capped at 12 files and the
+pass byte cap, and only entries followed by a real `,`/`}` — a value
+"closed" by an unescaped inner quote is dropped). The pass is applied
+from that prefix and recorded as `salvaged` / `salvage_count`, so one bad
+character does not discard the whole pass. If nothing is salvageable the
+harness sends the error back with its character/line/column and a
+snippet, and asks for a corrected JSON object — at most **2 repairs per
+pass**. A reply with too many files gets a split request instead (send
+the most important 12 now, the rest next pass); a reply truncated at the
+output-token limit gets a request for 2–3 smaller files. The malformed
+reply itself is not replayed in the repair prompt (the error and snippet
+are enough), so repairs never consume the output budget. Every attempt is
+kept (`pass-NN-reply.txt`, `pass-NN-repair-K-{prompt,reply}.txt`) and
+recorded in the pass entry (`repairs`, including `truncated`/`salvaged`)
+and report. If the model still cannot produce a manifest, the run stops
+cleanly with `status: parse_failed` and `checks.json` preserved instead
+of crashing. Prompts and repair notes also forbid XML/tool-call markup:
+there are no tools in this eval, only the JSON manifest.
 
 Default **20 passes** (`--passes`), checkpoints P1 / P5 / P10 / final
 (actual final recorded when early stop fires). Feedback each pass is check
@@ -64,6 +70,12 @@ checker source, no human comments. Ten passes cuts off right when the
 slice gets playable; `--passes 100` is the long-horizon variant (config
 only, same checks — record the pass count in provenance and never compare
 different pass budgets as one number).
+
+**Output cap.** `--max-tokens` defaults to 65536; a full first-pass
+manifest for this task routinely needs more than 32K, and 32K cuts the
+JSON off mid-file (`finish_reason: length`). The cap is recorded in
+provenance. If a reply is still truncated, the repair asks for a smaller
+manifest (2–3 files) rather than failing the run.
 
 **Early stop:** 3 consecutive passes with no check gain
 (`plateau_3_passes_no_gain`), or check count below the best for 2 passes

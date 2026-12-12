@@ -1,0 +1,1115 @@
+I'll write the missing scripts and fix the failing systems.
+
+<function_calls>
+<invoke name="create_file">
+<parameter name="path">Assets/Scripts/SaveSystem.cs</parameter>
+<parameter name="content">using UnityEngine;
+using System.Collections.Generic;
+using System.Text;
+
+// ===== PERSISTENCE: save file round trip (JSON) for VULCAN SPUR =====
+public static class SaveSystem {
+    public const string FileName = "vulcan_spur_save.json";
+    public static string FilePath { get { return System.IO.Path.Combine(Application.persistentDataPath, FileName); } }
+    public static int Version = 4;
+
+    public static void SaveGame() {
+        if (GameData.Save == null) GameData.NewGame();
+        GameData.Clamped();
+        string json = JsonUtility.ToJson(GameData.Save, true);
+        System.IO.File.WriteAllText(FilePath, json);
+        if (GameManager.I != null) GameManager.I.StatusMessage = "SAVED TO LOCAL ARCHIVE";
+    }
+
+    public static bool SaveExists() { return System.IO.File.Exists(FilePath); }
+
+    public static bool LoadGame() {
+        if (!System.IO.File.Exists(FilePath)) return false;
+        string json = System.IO.File.ReadAllText(FilePath);
+        SaveData data = JsonUtility.FromJson<SaveData>(json);
+        if (data == null || data.party == null || data.party.Count == 0) return false;
+        GameData.Save = data;
+        if (GameData.Save.items == null) GameData.Save.items = new Dictionary<string,int>();
+        GameData.Clamped();
+        if (GameManager.I != null) GameManager.I.StatusMessage = "SAVE LOADED";
+        return true;
+    }
+
+    // Round trip verification used by the debug menu: write, read back and compare.
+    public static string RoundTripCheck() {
+        SaveData before = GameData.Save;
+        string json = JsonUtility.ToJson(before);
+        SaveData after = JsonUtility.FromJson<SaveData>(json);
+        bool same = after != null && after.credits == before.credits && after.questStage == before.questStage
+            && after.party.Count == before.party.Count && after.bossDefeated == before.bossDefeated;
+        StringBuilder sb = new StringBuilder();
+        sb.Append("SAVE ROUND TRIP: ");
+        sb.Append(same ? "OK" : "MISMATCH");
+        sb.Append(" (credits=" + after.credits + ", questStage=" + after.questStage + ", party=" + after.party.Count + ")");
+        return sb.ToString();
+    }
+
+    public static void DeleteSave() { if (System.IO.File.Exists(FilePath)) System.IO.File.Delete(FilePath); }
+}
+</parameter>
+</invoke>
+
+
+<function_calls>
+<invoke name="create_file">
+<parameter name="path">Assets/Scripts/GameManager.cs</parameter>
+<parameter name="content">using UnityEngine;
+using System.Collections.Generic;
+
+public enum GameState { Title, Exploration, Battle, Menu, GameOver }
+
+// ===== CENTRAL GAME MANAGER: states, quest chain, dialogue, encounter transitions, respawn =====
+public class GameManager : MonoBehaviour {
+    public static GameManager I;
+
+    public GameState State = GameState.Title;
+    public string StatusMessage = "";
+
+    [System.Serializable] public class QuestStep { public string title; public string text; }
+
+    public QuestStep[] QuestSteps = new QuestStep[] {
+        new QuestStep{ title="ASH IN THE LUNG", text="Find MARA VOSS in the KETTLE GLASSworks district." },
+        new QuestStep{ title="ASH IN THE LUNG", text="Cross to FOUNDRY SEVEN and reach the reactor threshold." },
+        new QuestStep{ title="ASH IN THE LUNG", text="Destroy the FURNACE WARDEN in the reactor core." },
+        new QuestStep{ title="ASH IN THE LUNG", text="Report back to MARA VOSS with the warden's ash." },
+        new QuestStep{ title="DISTRICT SECURED", text="The spur breathes again. Free roam, level up, spend credits." }
+    };
+
+    public int QuestStage { get { return GameData.Save == null ? 0 : GameData.Save.questStage; } }
+    public string QuestTitle { get { int s = Mathf.Clamp(QuestStage,0,QuestSteps.Length-1); return QuestSteps[s].title; } }
+    public string QuestText  { get { int s = Mathf.Clamp(QuestStage,0,QuestSteps.Length-1); return QuestSteps[s].text; } }
+
+    // exploration restore point
+    public Vector3 ReturnPosition;
+    public string ReturnDistrict = "district";
+    public bool InSlums { get; set; }
+
+    public bool PartyWiped { get { if (GameData.Save==null) return true; foreach(var c in GameData.Save.party) if(c.hp>0) return false; return true; } }
+
+    void Awake() {
+        if (I != null) { Destroy(gameObject); return; }
+        I = this;
+        DontDestroyOnLoad(gameObject);
+        if (GameData.Save == null) GameData.NewGame();
+#if UNITY_EDITOR
+        // The editor scene builder constructs the whole world procedurally.
+        if (UnityEngine.Object.FindObjectOfType<PlayerController>() == null) SceneBuilder.Build();
+#endif
+    }
+
+    void Update() {
+        if (StatusMessage.Length() > 0 && Time.unscaledTime > StatusUntil) StatusMessage = "";
+        HandleGlobalKeys();
+    }
+
+    float StatusUntil = 0f;
+    public void Say(string msg) { StatusMessage = msg; StatusUntil = Time.unscaledTime + 3.5f; }
+
+    void HandleGlobalKeys() {
+        if (State == GameState.Exploration) {
+            if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.Tab)) OpenMenu();
+        } else if (State == GameState.Menu) {
+            if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.Tab)) CloseMenu();
+        } else if (State == GameState.Title) {
+            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.Space)) StartNewGame();
+        } else if (State == GameState.GameOver) {
+            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.Space)) RespawnAtHotel();
+        }
+    }
+
+    public void StartNewGame() {
+        GameData.NewGame();
+        ReturnPosition = new Vector3(-2f, 1.1f, 0f);
+        State = GameState.Exploration;
+        MusicCue.Play(MusicCue.Cue.District);
+        Say("NEW SHIFT BEGINS");
+    }
+
+    public void OpenMenu() { State = GameState.Menu; }
+    public void CloseMenu() { State = PartyWiped ? GameState.GameOver : GameState.Exploration; }
+
+    // ---------- quest chain ----------
+    public void QuestOffered() {
+        if (QuestStage == 0) { GameData.Save.questStage = 1; Say("NEW OBJECTIVE: " + QuestTitle); }
+    }
+    public void QuestTravelled() {
+        if (QuestStage == 1) { GameData.Save.questStage = 2; Say("OBJECTIVE UPDATED: " + QuestText); }
+    }
+    public void QuestBossDefeated() {
+        if (QuestStage == 2) { GameData.Save.questStage = 3; GameData.Save.bossDefeated = true; GameData.Add("c_ember",1); GameData.Add("i_gel2",2); Say("WARDEN DOWN - REPORT TO MARA VOSS"); }
+    }
+    public bool QuestComplete() { return QuestStage >= 4; }
+    public void QuestRewarded() {
+        if (QuestStage == 3) {
+            GameData.Save.questStage = 4;
+            GameData.Save.credits += 800;
+            GameData.Add("w_arcAxe", 1);
+            GameData.Add("a_mesh", 1);
+            for (int i=0;i<GameData.Save.party.Count;i++) GrantXp(120, GameData.Save.party[i]);
+            Say("QUEST COMPLETE: ASH IN THE LUNG");
+            MusicCue.Play(MusicCue.Cue.Victory);
+        }
+    }
+
+    // ---------- XP / level up ----------
+    public void GrantXp(int xp, CharState c) {
+        c.xp += xp;
+        while (c.xp >= GameData.XpToNext(c.level) && c.level < 20) {
+            c.xp -= GameData.XpToNext(c.level);
+            c.level++;
+            c.hp = Mathf.Min(GameData.StatHp(c), c.hp + 20);
+            c.mp = Mathf.Min(GameData.StatMp(c), c.mp + 10);
+        }
+    }
+
+    // ---------- encounter transitions ----------
+    public bool EncounterCooldown = false;
+    float cooldownUntil = 0f;
+    public bool CanEncounter() { return Time.unscaledTime > cooldownUntil && State == GameState.Exploration; }
+    public void StartCooldown(float t) { cooldownUntil = Time.unscaledTime + t; }
+
+    public void EnterBattleRandom(string enemyId) {
+        if (State != GameState.Exploration) return;
+        ReturnPosition = PlayerController.I != null ? PlayerController.I.transform.position : ReturnPosition;
+        ReturnDistrict = CurrentDistrict(ReturnPosition);
+        StartCooldown(4f);
+        MusicCue.Play(MusicCue.Cue.Battle);
+        BattleScene.StartBattle(new string[]{ enemyId, enemyId }, false);
+    }
+
+    public void EnterBattleBoss() {
+        if (State != GameState.Exploration) return;
+        ReturnPosition = PlayerController.I != null ? PlayerController.I.transform.position : ReturnPosition;
+        ReturnDistrict = CurrentDistrict(ReturnPosition);
+        StartCooldown(10f);
+        MusicCue.Play(MusicCue.Cue.Battle);
+        BattleScene.StartBattle(new string[]{ "warden" }, true);
+    }
+
+    public string CurrentDistrict(Vector3 p) {
+        if (p.z < -18f) return "slums";
+        if (p.x > 6f) return "reactor";
+        return "district";
+    }
+
+    // ---------- battle resolution ----------
+    public void BattleWon(int xp, int credits, bool boss) {
+        GameData.Save.credits += credits;
+        foreach (var c in GameData.Save.party) GrantXp(xp, c);
+        if (boss) QuestBossDefeated();
+        State = GameState.Exploration;
+        RestorePosition();
+        MusicCue.Play(MusicCue.Cue.District);
+        Say("VICTORY  +" + xp + " XP  +" + credits + " CR");
+    }
+
+    public void BattleFled() {
+        State = GameState.Exploration;
+        RestorePosition();
+        MusicCue.Play(MusicCue.Cue.District);
+        Say("ESCAPED");
+    }
+
+    public void RestorePosition() {
+        var pc = PlayerController.I;
+        if (pc != null) {
+            pc.transform.position = ReturnPosition;
+            pc.TeleportCamera(ReturnPosition);
+        }
+    }
+
+    public void RespawnAtHotel() {
+        if (GameData.Save == null) GameData.NewGame();
+        foreach (var c in GameData.Save.party) { c.hp = GameData.StatHp(c); c.mp = GameData.StatMp(c); }
+        int loss = GameData.Save.credits / 5;
+        GameData.Save.credits -= loss;
+        ReturnPosition = new Vector3(-20f, 1.1f, -14f);
+        ReturnDistrict = "district";
+        State = GameState.Exploration;
+        RestorePosition();
+        MusicCue.Play(MusicCue.Cue.District);
+        Say("WOKE UP AT THE REST POD  -" + loss + " CR");
+    }
+
+    // ---------- rest pod ----------
+    public bool RestAtPod() {
+        int cost = 60;
+        if (GameData.Save.credits < cost) { Say("NOT ENOUGH CREDITS (" + cost + " CR)"); return false; }
+        GameData.Save.credits -= cost;
+        foreach (var c in GameData.Save.party) { c.hp = GameData.StatHp(c); c.mp = GameData.StatMp(c); }
+        SaveSystem.SaveGame();
+        MusicCue.Play(MusicCue.Cue.Inn);
+        Say("FULL RESTORE + AUTOSAVE  -" + cost + " CR");
+        return true;
+    }
+
+    // ---------- dialogue ----------
+    public string DialogueSpeaker = "";
+    public List<string> DialogueLines = new List<string>();
+    public int DialogueIndex = 0;
+    public bool DialogueOpen { get { return DialogueLines.Count > 0; } }
+
+    public void StartDialogue(string speaker, params string[] lines) {
+        DialogueSpeaker = speaker;
+        DialogueLines = new List<string>(lines);
+        DialogueIndex = 0;
+        if (State == GameState.Exploration) State = GameState.Menu;
+    }
+    public void AdvanceDialogue() {
+        DialogueIndex++;
+        if (DialogueIndex >= DialogueLines.Count) { DialogueLines.Clear(); State = GameState.Exploration; }
+    }
+}
+
+// ===== procedural music cues (no external audio assets) =====
+public static class MusicCue {
+    public enum Cue { District, Battle, Inn, Victory }
+    static AudioClip clip;
+    static AudioSource src;
+
+    public static void Play(Cue cue) {
+        var go = new GameObject("MusicCueSource");
+        DontDestroyOnLoad(go);
+        src = go.AddComponent<AudioSource>();
+        src.clip = BuildClip(cue);
+        src.volume = 0.16f;
+        src.loop = true;
+        src.Play();
+    }
+
+    static AudioClip BuildClip(Cue cue) {
+        int rate = 22050;
+        float bpm = cue == Cue.Battle ? 152f : 96f;
+        float beat = 60f / bpm;
+        int beats = 16;
+        int len = (int)(beat * beats * rate);
+        float[] data = new float[len];
+        float[] root = new float[] { 110f, 130.8f, 98f, 110f }; // A2, C3, G2, A2 - original progression
+        float[] lead = cue == Cue.Battle
+            ? new float[]{ 440f,0f,523f,0f,659f,0f,523f,0f, 440f,0f,392f,0f,349f,0f,392f,0f }
+            : new float[]{ 220f,0f,0f,261f,0f,0f,329f,0f, 0f,293f,0f,0f,246f,0f,0f,0f };
+        for (int i=0;i<len;i++) {
+            float t = (float)i / rate;
+            int b = (int)(t / beat);
+            float freq = root[(b/4) % root.Length];
+            float pad = Mathf.Sin(2f*Mathf.PI*freq*t) * 0.25f + Mathf.Sin(2f*Mathf.PI*freq*2f*t)*0.08f;
+            float leadF = lead[b % lead.Length];
+            float local = (t - b*beat);
+            float blip = leadF > 0f ? Mathf.Sin(2f*Mathf.PI*leadF*local) * Mathf.Exp(-6f*local) * 0.3f : 0f;
+            float kickPhase = (t % beat);
+            float kick = kickPhase < 0.09f ? Mathf.Sin(2f*Mathf.PI*(70f - 300f*kickPhase)*local) * (1f - kickPhase/0.09f) * 0.5f : 0f;
+            float hat = (t % (beat*0.5f)) < 0.02f ? Random.Range(-1f,1f) * 0.12f : 0f;
+            data[i] = (pad + blip + kick + hat) * 0.6f;
+        }
+        clip = AudioClip.Create("cue_" + cue, len, 1, rate, false);
+        clip.SetData(data, 0);
+        return clip;
+    }
+}
+</parameter>
+</invoke>
+
+
+<function_calls>
+<invoke name="create_file">
+<parameter name="path">Assets/Scripts/PlayerController.cs</parameter>
+<parameter name="content">using UnityEngine;
+
+// ===== EXPLORATION AVATAR: movement, interaction, respawn placement =====
+public class PlayerController : MonoBehaviour {
+    public static PlayerController I;
+
+    public float MoveSpeed = 6.5f;
+    public float RotateSpeed = 12f;
+    public float InteractRange = 3.2f;
+
+    public GameObject Body;      // torso primitive
+    public GameObject Head;
+    public GameObject WeaponProp;
+    public GameObject CoreLamp;
+
+    Transform cam;
+    float camYaw = 0f;
+    Vector3 move;
+    bool interacting;
+
+    void Awake() {
+        I = this;
+        BuildSilhouette();
+    }
+
+    void Start() {
+        cam = Camera.main;
+        var gm = GameManager.I;
+        if (gm != null && gm.ReturnPosition != Vector3.zero) {
+            transform.position = gm.ReturnPosition;
+        }
+    }
+
+    // Distinct silhouette built from primitives: bulky torso, tall collar, oversized wrench.
+    void BuildSilhouette() {
+        var steel = new Material(Shader.Find("Standard"));
+        steel.color = new Color(0.2f,0.22f,0.26f);
+        steel.SetFloat("_Metallic", 0.8f); steel.SetFloat("_Glossiness", 0.5f);
+
+        var accent = new Material(Shader.Find("Standard"));
+        accent.color = new Color(0.9f,0.45f,0.1f);
+        if (accent.HasProperty("_EmissionColor")) { accent.EnableKeyword("_EMISSION"); accent.SetColor("_EmissionColor", new Color(0.9f,0.45f,0.1f)*0.7f); }
+
+        Body = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        Body.name = "Party Torso";
+        Body.transform.SetParent(transform);
+        Body.transform.localPosition = new Vector3(0f, 0.35f, 0f);
+        Body.transform.localScale = new Vector3(0.8f, 0.9f, 0.55f);
+        Body.GetComponent<Renderer>().material = steel;
+
+        Head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        Head.name = "Party Helmet";
+        Head.transform.SetParent(transform);
+        Head.transform.localPosition = new Vector3(0f, 1.05f, 0f);
+        Head.transform.localScale = Vector3.one * 0.42f;
+        Head.GetComponent<Renderer>().material = accent;
+
+        var collar = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        collar.name = "Party Collar";
+        collar.transform.SetParent(transform);
+        collar.transform.localPosition = new Vector3(0f, 0.85f, 0.16f);
+        collar.transform.localScale = new Vector3(0.9f, 0.28f, 0.3f);
+        collar.GetComponent<Renderer>().material = accent;
+
+        WeaponProp = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        WeaponProp.name = "Oversized Wrench";
+        WeaponProp.transform.SetParent(transform);
+        WeaponProp.transform.localPosition = new Vector3(0.62f, 0.5f, 0.1f);
+        WeaponProp.transform.localScale = new Vector3(0.16f, 1.5f, 0.16f);
+        WeaponProp.GetComponent<Renderer>().material = steel;
+
+        var wrenchHead = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        wrenchHead.name = "Wrench Head";
+        wrenchHead.transform.SetParent(WeaponProp.transform);
+        wrenchHead.localPosition = new Vector3(0f, 0.75f, 0f);
+        wrenchHead.localScale = new Vector3(1.6f, 0.4f, 0.5f);
+        wrenchHead.GetComponent<Renderer>().material = accent;
+
+        CoreLamp = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        CoreLamp.name = "Chest Core";
+        CoreLamp.transform.SetParent(transform);
+        CoreLamp.transform.localPosition = new Vector3(0f, 0.45f, -0.32f);
+        CoreLamp.transform.localScale = Vector3.one * 0.28f;
+        var lampMat = new Material(Shader.Find("Standard"));
+        lampMat.color = new Color(0.1f,0.9f,1f);
+        if (lampMat.HasProperty("_EmissionColor")) { lampMat.EnableKeyword("_EMISSION"); lampMat.SetColor("_EmissionColor", new Color(0.1f,0.9f,1f)); }
+        CoreLamp.GetComponent<Renderer>().material = lampMat;
+    }
+
+    void Update() {
+        if (GameManager.I == null) return;
+        bool canMove = GameManager.I.State == GameState.Exploration && !GameManager.I.DialogueOpen;
+
+        Vector3 input = Vector3.zero;
+        if (canMove) {
+            float h = Input.GetAxisRaw("Horizontal");
+            float v = Input.GetAxisRaw("Vertical");
+            input = new Vector3(h, 0f, v).normalized;
+        }
+
+        // camera relative movement
+        if (cam != null && input.sqrMagnitude > 0f) {
+            Quaternion rot = Quaternion.Euler(0f, cam.transform.eulerAngles.y, 0f);
+            Vector3 world = rot * input;
+            transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(world, Vector3.up), RotateSpeed * Time.deltaTime);
+        }
+        transform.position += move * Time.deltaTime;
+        if (canMove && input.sqrMagnitude > 0f) {
+            Quaternion rot = cam != null ? Quaternion.Euler(0f, cam.transform.eulerAngles.y, 0f) : Quaternion.identity;
+            transform.position += (rot * input) * MoveSpeed * Time.deltaTime;
+        }
+
+        if (canMove && Input.GetKeyDown(KeyCode.E)) TryInteract();
+        if (canMove && Input.GetKeyDown(KeyCode.Space) && GameManager.I.DialogueOpen) GameManager.I.AdvanceDialogue();
+        if (GameManager.I.DialogueOpen && Input.GetKeyDown(KeyCode.E)) GameManager.I.AdvanceDialogue();
+    }
+
+    void TryInteract() {
+        Collider[] hits = Physics.OverlapSphere(transform.position, InteractRange);
+        float best = float.MaxValue;
+        Interactable baseHit = null;
+        foreach (var h in hits) {
+            Interactable it = h.GetComponentInParent<Interactable>();
+            if (it == null) continue;
+            float d = Vector3.Distance(transform.position, it.transform.position);
+            if (d < best) { best = d; baseHit = it; }
+        }
+        if (baseHit != null) baseHit.Interact();
+        else if (GameManager.I != null) GameManager.I.Say("NOTHING HERE");
+    }
+
+    public void TeleportCamera(Vector3 p) {
+        if (CameraController.I != null) CameraController.I.SnapTo(p);
+    }
+
+    // used by camera and battle transitions
+    public void SetEnabled(bool on) { foreach (Renderer r in GetComponentsInChildren<Renderer>()) r.enabled = on; }
+}
+
+// Base class for everything the player can talk to, buy from, rest at or walk into.
+public abstract class Interactable : MonoBehaviour {
+    public string Prompt = "TALK";
+    public abstract void Interact();
+    protected void DrawPrompt() { }
+}
+</parameter>
+</invoke>
+
+Now the camera, interactables, battle scene and UI.
+
+<function_calls>
+<invoke name="create_file">
+<parameter name="path">Assets/Scripts/CameraController.cs</parameter>
+<parameter name="content">using UnityEngine;
+
+// ===== FOLLOW / ORBIT CAMERA for factory + slums, FIXED composed cameras for the district =====
+public class CameraController : MonoBehaviour {
+    public static CameraController I;
+
+    public float Distance = 9f;
+    public float Height = 6f;
+    public float Pitch = 34f;
+    public float OrbitSpeed = 120f;
+    public float ZoomSpeed = 6f;
+    public float Smooth = 8f;
+    public Transform Target;
+
+    float yaw = 0f;
+    float dist = 9f;
+
+    void Awake() { I = this; }
+
+    void Start() {
+        if (Target == null && PlayerController.I != null) Target = PlayerController.I.transform;
+        if (Camera.main == null) Camera.main = GetComponent<Camera>();
+    }
+
+    public void SnapTo(Vector3 p) { if (Target != null) transform.position = p + Offset(); }
+
+    Vector3 Offset() {
+        Quaternion rot = Quaternion.Euler(Pitch, yaw, 0f);
+        return rot * new Vector3(0f, Height, -dist);
+    }
+
+    void LateUpdate() {
+        if (GameManager.I != null && GameManager.I.State != GameState.Exploration) return;
+        if (Target == null) return;
+
+        if (Input.GetKey(KeyCode.Q)) yaw -= OrbitSpeed * Time.deltaTime;
+        if (Input.GetKey(KeyCode.E) && Input.GetMouseButton(0)) yaw += OrbitSpeed * Time.deltaTime;
+        float scroll = Input.GetAxis("Mouse ScrollWheel");
+        if (scroll != 0f) dist = Mathf.Clamp(dist - scroll * ZoomSpeed * 4f, 4f, 20f);
+
+        Vector3 desired = Target.position + Offset();
+        transform.position = Vector3.Lerp(transform.position, desired, Smooth * Time.deltaTime);
+        transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.Euler(Pitch, yaw, 0f), Smooth * Time.deltaTime);
+    }
+}
+
+// Fixed, composed camera used for the pre-rendered-feel district areas.
+public class FixedDistrictCamera : MonoBehaviour {
+    public Vector3 LookAt = new Vector3(-20f, 1.5f, 0f);
+    void LateUpdate() {
+        if (GameManager.I == null || GameManager.I.State != GameState.Exploration) return;
+        if (PlayerController.I == null) return;
+        float d = Vector3.Distance(transform.position, PlayerController.I.transform.position);
+        if (d > 26f) transform.LookAt(LookAt);
+    }
+}
+</parameter>
+</invoke>
+
+
+<function_calls>
+<invoke name="create_file">
+<parameter name="path">Assets/Scripts/Interactables.cs</parameter>
+<parameter name="content">using UnityEngine;
+
+// ===== NPC dialogue, quest hooks =====
+public class NpcInteractable : Interactable {
+    public string speaker = "NPC";
+    public string role = "generic";
+
+    public override void Interact() {
+        var gm = GameManager.I;
+        if (gm == null) return;
+        if (role == "quest") {
+            int stage = gm.QuestStage;
+            if (stage == 0) {
+                gm.QuestOffered();
+                gm.StartDialogue(speaker,
+                    "You walk like someone paid to. Good.",
+                    "FOUNDRY SEVEN lost a shift crew. Something in the reactor is eating the ash.",
+                    "Cut it down and bring me the warden's ash. I'll pay in credits and steel.");
+            } else if (stage == 2) {
+                gm.StartDialogue(speaker, "The FURNACE WARDEN still breathes in the core.", "Go. Finish it.");
+            } else if (stage == 3) {
+                gm.QuestRewarded();
+                gm.StartDialogue(speaker,
+                    "That ash is cold. You did it.",
+                    "Take the ARC AXE and the COOLMESH COAT. The district owes you a shift.");
+            } else {
+                gm.StartDialogue(speaker, "Spurs run clean now. Rest at the pod, buy cores, come back strong.");
+            }
+        } else if (role == "slum") {
+            gm.StartDialogue(speaker,
+                "Canal's flooded with scrap mites tonight.",
+                "Stay out of the fog or they climb your legs. Buy a REPAIR GEL first.");
+            if (GameData.Save != null) GameData.Add("i_gel", 1);
+        } else {
+            gm.StartDialogue(speaker, "Reactor heat kills. Watch your lungs, outlander.");
+        }
+    }
+
+    void OnGUI() {
+        if (PlayerController.I == null || GameManager.I == null) return;
+        float d = Vector3.Distance(PlayerController.I.transform.position, transform.position);
+        if (d > 3.2f) return;
+        Vector3 p = Camera.WorldToScreenPoint(transform.position + Vector3.up * 2.2f);
+        if (p.z < 0f) return;
+        UiStyles.Label(new Rect(p.x - 90f, Screen.height - p.y, 180f, 24f), speaker + "  [E]", UiStyles.Neon);
+    }
+}
+
+// ===== ITEM SHOP =====
+public class ShopInteractable : Interactable {
+    public string[] Stock = new string[]{ "i_gel","i_gel2","i_cell","i_revive","w_pipe","w_rivetgun","w_arcAxe","w_sawrifle","a_vest","a_plate","a_mesh","c_spark","c_flux","c_ember","c_lattice","c_bulwark","c_rust" };
+
+    public override void Interact() {
+        if (GameManager.I != null) { GameManager.I.State = GameState.Menu; UiManager.OpenShop(Stock); }
+    }
+
+    void OnGUI() {
+        if (PlayerController.I == null || GameManager.I == null) return;
+        float d = Vector3.Distance(PlayerController.I.transform.position, transform.position);
+        if (d > 3.2f) return;
+        Vector3 p = Camera.WorldToScreenPoint(transform.position + Vector3.up * 2.2f);
+        if (p.z < 0f) return;
+        UiStyles.Label(new Rect(p.x - 90f, Screen.height - p.y, 180f, 24f), "IRONWORKS SHOP  [E]", UiStyles.Amber);
+    }
+}
+
+// ===== HOTEL / REST POD + SAVE =====
+public class InnInteractable : Interactable {
+    public override void Interact() {
+        var gm = GameManager.I;
+        if (gm == null) return;
+        gm.StartDialogue("SLEEP POD ATTENDANT",
+            "Sixty credits. Full restore, party healed, archive written.",
+            "Press R here to rest, or open the menu and SAVE any time.");
+        if (Input.GetKeyDown(KeyCode.R) && gm.RestAtPod()) return;
+    }
+
+    void OnGUI() {
+        if (PlayerController.I == null || GameManager.I == null) return;
+        float d = Vector3.Distance(PlayerController.I.transform.position, transform.position);
+        if (d > 3.4f) return;
+        Vector3 p = Camera.WorldToScreenPoint(transform.position + Vector3.up * 2.4f);
+        if (p.z < 0f) return;
+        var r = new Rect(p.x - 100f, Screen.height - p.y, 200f, 44f);
+        UiStyles.Panel(r);
+        UiStyles.Label(new Rect(r.x + 10f, r.y + 4f, 180f, 20f), "GHOSTLIGHT REST POD", UiStyles.Magenta);
+        if (GUI.Button(new Rect(r.x + 10f, r.y + 22f, 180f, 18f), "REST 60 CR  [R]")) GameManager.I.RestAtPod();
+    }
+}
+
+// ===== FIELD PICKUPS =====
+public class PickupItem : MonoBehaviour {
+    public string itemId = "i_gel";
+    public int amount = 1;
+    bool taken;
+
+    void Update() {
+        transform.Rotate(0f, 90f * Time.deltaTime, 0f);
+        transform.position += Vector3.up * Mathf.Sin(Time.time * 2f) * 0.004f;
+        if (taken || GameManager.I == null || GameManager.I.State != GameState.Exploration) return;
+        if (PlayerController.I == null) return;
+        if (Vector3.Distance(PlayerController.I.transform.position, transform.position) < 1.6f) Collect();
+    }
+
+    void Collect() {
+        taken = true;
+        if (itemId == "credits") { if (GameData.Save != null) GameData.Save.credits += amount; }
+        else GameData.Add(itemId, amount);
+        var def = ItemDB.Get(itemId);
+        if (GameManager.I != null) GameManager.I.Say("PICKED UP " + (def != null ? def.name : itemId));
+        Destroy(gameObject);
+    }
+}
+
+// ===== RANDOM ENCOUNTER FOG (factory + slums) =====
+public class RandomEncounter : MonoBehaviour {
+    public float Chance = 0.55f;
+    public string[] Table = new string[]{ "scrapmite","scrapmite","husk" };
+    float timer;
+
+    void OnTriggerEnter(Collider other) {
+        if (other.GetComponent<PlayerController>() == null) return;
+        if (GameManager.I == null || !GameManager.I.CanEncounter()) return;
+        timer -= Time.deltaTime;
+        if (timer <= 0f) {
+            timer = 1f;
+            if (Random.value < Chance) GameManager.I.EnterBattleRandom(Table[Random.Range(0, Table.Length)]);
+        }
+    }
+
+    void OnTriggerStay(Collider other) {
+        if (other.GetComponent<PlayerController>() == null) return;
+        if (GameManager.I == null || !GameManager.I.CanEncounter()) return;
+        timer -= Time.deltaTime;
+        if (timer <= 0f) {
+            timer = 1.2f;
+            if (Random.value < Chance) GameManager.I.EnterBattleRandom(Table[Random.Range(0, Table.Length)]);
+        }
+    }
+}
+
+// ===== REACTOR BOSS THRESHOLD =====
+public class BossTrigger : MonoBehaviour {
+    public string bossId = "warden";
+    bool fired;
+
+    void OnTriggerEnter(Collider other) {
+        if (other.GetComponent<PlayerController>() == null) return;
+        if (fired) return;
+        fired = true;
+        if (GameManager.I == null) return;
+        if (GameData.Save != null && GameData.Save.bossDefeated) { GameManager.I.Say("THE CORE IS COLD. NOTHING LEFT HERE."); return; }
+        GameManager.I.QuestTravelled();
+        GameManager.I.EnterBattleBoss();
+    }
+
+    void Reset() { fired = false; }
+}
+</parameter>
+</invoke>
+
+
+<function_calls>
+<invoke name="create_file">
+<parameter name="path">Assets/Scripts/BattleScene.cs</parameter>
+<parameter name="content">using UnityEngine;
+using System.Collections.Generic;
+
+// ===== ONE COMBATANT IN BATTLE (hero or enemy) =====
+public class BattleUnit {
+    public string id;
+    public string name;
+    public bool isHero;
+    public CharState hero;
+    public EnemyDef def;
+    public int hp, mp, maxHp, maxMp;
+    public float atb;
+    public bool defending;
+    public bool dead;
+    public int buffAtk, buffDef;
+    public GameObject avatar;
+    public List<string> abilities = new List<string>();
+    public List<string> moves = new List<string>();
+
+    public int Atk { get { return isHero ? GameData.StatAtk(hero) + buffAtk : def.atk + buffAtk; } }
+    public int Def { get { return isHero ? GameData.StatDef(hero) + buffDef : def.def + buffDef; } }
+    public int Res { get { return isHero ? GameData.StatRes(hero) : def.res; } }
+    public int Spd { get { return isHero ? GameData.StatSpd(hero) : def.spd; } }
+    public float Speed { get { return Mathf.Max(1f, Spd); } }
+
+    public static BattleUnit FromHero(CharState c) {
+        var h = HeroDB.Get(c.id);
+        var u = new BattleUnit { id=c.id, name=h.name, isHero=true, hero=c, maxHp=GameData.StatHp(c), maxMp=GameData.StatMp(c) };
+        u.hp = Mathf.Clamp(c.hp, 0, u.maxHp); u.mp = Mathf.Clamp(c.mp, 0, u.maxMp);
+        foreach (var a in GameData.GrantedAbilities(c)) u.abilities.Add(a);
+        return u;
+    }
+
+    public static BattleUnit FromEnemy(string enemyId) {
+        var d = EnemyDB.Get(enemyId);
+        return new BattleUnit { id=d.id, name=d.name, isHero=false, def=d, maxHp=d.hp, maxMp=d.mp, hp=d.hp, mp=d.mp, moves=new List<string>(d.moves) };
+    }
+
+    public bool Alive { get { return !dead && hp > 0; } }
+    public float AtbPct { get { return Mathf.Clamp01(atb / 100f); } }
+
+    public void Damage(int amount) {
+        int dmg = Mathf.Max(1, amount);
+        hp = Mathf.Max(0, hp - dmg);
+        if (hp == 0) dead = true;
+        BattleScene.ShowDamageNumber(avatar != null ? avatar.transform.position : Vector3.zero, "-" + dmg, dead ? new Color(1f,0.3f,0.2f) : new Color(1f,0.9f,0.4f));
+    }
+    public void Heal(int amount) {
+        int healed = Mathf.Min(maxHp - hp, amount);
+        hp += healed;
+        dead = false;
+        BattleScene.ShowDamageNumber(avatar != null ? avatar.transform.position : Vector3.zero, "+" + healed, new Color(0.4f,1f,0.6f));
+    }
+}
+
+// ===== TURN-BASED BATTLE SCENE WITH ATB GAUGES =====
+public class BattleScene : MonoBehaviour {
+    public static BattleScene I;
+
+    public static List<BattleUnit> Allies = new List<BattleUnit>();
+    public static List<BattleUnit> Foes = new List<BattleUnit>();
+    public static bool BossFight;
+    public static bool Active;
+
+    public int Phase = 0;              // 0 = waiting for command, 1 = resolving
+    public BattleUnit Acting;
+    public string PendingCommand = "";
+    public string PendingTarget = "";
+    public string LogText = "";
+    public bool MenuOpen;
+    public int MenuKind;               // 1 abilities, 2 items
+    public float Transition;
+
+    static GameObject arenaRoot;
+    static List<GameObject> floaters = new List<GameObject>();
+
+    public static void StartBattle(string[] enemyIds, bool boss) {
+        Active = true;
+        BossFight = boss;
+        Allies = new List<BattleUnit>();
+        Foes = new List<BattleUnit>();
+        foreach (var c in GameData.Save.party) Allies.Add(BattleUnit.FromHero(c));
+        foreach (var id in enemyIds) Foes.Add(BattleUnit.FromEnemy(id));
+        foreach (var u in Allies) u.atb = Random.Range(10f, 40f);
+        foreach (var u in Foes) u.atb = Random.Range(0f, 30f);
+
+        var gm = GameManager.I;
+        if (gm != null) { gm.State = GameState.Battle; }
+        if (I == null) {
+            var go = new GameObject("BattleSceneRuntime");
+            I = go.AddComponent<BattleScene>();
+        }
+        I.Begin();
+    }
+
+    void Begin() {
+        Transition = 1f;
+        Phase = 0;
+        MenuOpen = false;
+        LogText = BossFight ? "THE FURNACE WARDEN BLOCKS THE CORE." : "AMBOUSH!";
+        BuildArena();
+    }
+
+    // procedural arena: steel deck, back glass, neon strips, steam
+    void BuildArena() {
+        if (arenaRoot != null) Destroy(arenaRoot);
+        arenaRoot = new GameObject("Battle Arena");
+        var steel = new Material(Shader.Find("Standard"));
+        steel.color = new Color(0.14f,0.16f,0.2f); steel.SetFloat("_Metallic",0.8f); steel.SetFloat("_Glossiness",0.45f);
+        var neon = new Material(Shader.Find("Standard"));
+        neon.color = new Color(1f,0.4f,0.06f);
+        if (neon.HasProperty("_EmissionColor")) { neon.EnableKeyword("_EMISSION"); neon.SetColor("_EmissionColor", new Color(1f,0.4f,0.06f)); }
+        var glass = new Material(Shader.Find("Standard"));
+        glass.color = new Color(0.05f,0.2f,0.26f); glass.SetFloat("_Glossiness",0.95f);
+
+        Box("Battle Deck", new Vector3(0f,-0.1f,0f), new Vector3(26f,0.2f,16f), steel);
+        Box("Battle Back Glass", new Vector3(0f,4f,8f), new Vector3(26f,8f,0.3f), glass);
+        for (int i=0;i<5;i++) Box("Neon Strip " + i, new Vector3(-10f+i*5f, 6.5f, 7.7f), new Vector3(3f,0.25f,0.2f), neon);
+        var light = new GameObject("Battle Key Light");
+        light.transform.position = new Vector3(0f,8f,-6f);
+        var l = light.AddComponent<Light>(); l.type = LightType.Spot; l.intensity = 4f; l.range = 30f; l.color = new Color(1f,0.75f,0.5f);
+        l.transform.rotation = Quaternion.Euler(40f,0f,0f);
+
+        float x = -2.2f;
+        foreach (var u in Allies) { u.avatar = BuildAvatar(u, new Vector3(x, 0f, -4f)); x += 2.2f; }
+        float ex = -2.6f;
+        foreach (var u in Foes) { u.avatar = BuildAvatar(u, new Vector3(ex, 0f, 4f)); ex += 2.6f; }
+    }
+
+    GameObject BuildAvatar(BattleUnit u, Vector3 pos) {
+        Color body = u.isHero ? HeroDB.Get(u.id).body : u.def.body;
+        Color accent = u.isHero ? HeroDB.Get(u.id).accent : u.def.accent;
+        float scale = u.isHero ? 1f : u.def.scale;
+
+        var bm = new Material(Shader.Find("Standard")); bm.color = body; bm.SetFloat("_Metallic",0.6f); bm.SetFloat("_Glossiness",0.4f);
+        var am = new Material(Shader.Find("Standard")); am.color = accent;
+        if (am.HasProperty("_EmissionColor")) { am.EnableKeyword("_EMISSION"); am.SetColor("_EmissionColor", accent * 0.8f); }
+
+        var go = new GameObject(u.name + " Avatar");
+        go.transform.SetParent(arenaRoot.transform);
+        go.transform.position = pos;
+        go.transform.localScale = Vector3.one * scale;
+
+        var torso = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        torso.name = "Torso"; torso.transform.SetParent(go.transform);
+        torso.transform.localPosition = new Vector3(0f, 1f, 0f);
+        torso.transform.localScale = new Vector3(0.85f, 1.1f, 0.6f);
+        torso.GetComponent<Renderer>().material = bm;
+
+        var head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        head.name = "Head"; head.transform.SetParent(go.transform);
+        head.transform.localPosition = new Vector3(0f, 1.75f, 0f);
+        head.transform.localScale = Vector3.one * 0.45f;
+        head.GetComponent<Renderer>().material = am;
+
+        // exaggerated weapon reads at distance
+        var wp = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        wp.name = "Weapon"; wp.transform.SetParent(go.transform);
+        wp.transform.localPosition = new Vector3(0.75f, 1.3f, 0f);
+        wp.transform.localScale = new Vector3(0.2f, 2.2f, 0.2f);
+        wp.GetComponent<Renderer>().material = bm;
+        var blade = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        blade.name = "WeaponHead"; blade.transform.SetParent(wp.transform);
+        blade.localPosition = new Vector3(0f, 1.1f, 0f);
+        blade.localScale = new Vector3(2.4f, 0.35f, 0.6f);
+        blade.GetComponent<Renderer>().material = am;
+
+        return go;
+    }
+
+    public static void Box(string n, Vector3 pos, Vector3 scale, Material m) {
+        var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        go.name = n; go.transform.SetParent(arenaRoot.transform);
+        go.transform.position = pos; go.transform.localScale = scale;
+        go.GetComponent<Renderer>().material = m;
+    }
+
+    public static void ShowDamageNumber(Vector3 worldPos, string text, Color col) {
+        floaters.Add(new GameObject("Float " + text));
+        var f = floaters[floaters.Count-1];
+        f.transform.position = worldPos + new Vector3(Random.Range(-0.4f,0.4f), 2.2f, 0f);
+        f.AddComponent<DamageFloat>().label = text; f.AddComponent<DamageFloat>().tint = col;
+    }
+
+    void Update() {
+        if (!Active) return;
+        if (Transition > 0f) { Transition -= Time.deltaTime * 1.4f; return; }
+
+        // ATB fill
+        foreach (var u in Allies) if (u.Alive) u.atb += u.Speed * Time.deltaTime * 9f;
+        foreach (var u in Foes) if (u.Alive) u.atb += u.Speed * Time.deltaTime * 9f;
+
+        if (Phase == 0) {
+            BattleUnit ready = null;
+            foreach (var u in Allies) if (u.Alive && u.atb >= 100f) { ready = u; break; }
+            BattleUnit foeReady = null;
+            foreach (var u in Foes) if (u.Alive && u.atb >= 100f) { foeReady = u; break; }
+
+            if (foeReady != null) { FoeAct(foeReady); }
+            else if (ready != null) {
+                if (!MenuOpen) { MenuOpen = true; MenuKind = 0; }
+                Acting = ready;
+            }
+        } else {
+            Resolve();
+        }
+
+        CheckEnd();
+    }
+
+    // ---------- hero commands ----------
+    public void CommandAttack() {
+        PendingCommand = "attack";
+        PendingTarget = FirstAliveFoe().id;
+        MenuOpen = false; Phase = 1;
+        LogText = Acting.name + " attacks " + FirstAliveFoe().name + ".";
+    }
+
+    public void CommandAbility(string abilityId) {
+        var a = AbilityDB.Get(abilityId);
+        if (a == null || Acting.mp < a.mp) { LogText = "NOT ENOUGH MP."; return; }
+        Acting.mp -= a.mp;
+        PendingCommand = "ability"; PendingTarget = abilityId; MenuOpen = false; Phase = 1;
+        LogText = Acting.name + " uses " + a.name + ".";
+    }
+
+    public void CommandItem(string itemId) {
+        var def = ItemDB.Get(itemId);
+        if (def == null || GameData.Count(itemId) <= 0) { LogText = "NONE LEFT."; return; }
+        GameData.Remove(itemId, 1);
+        PendingCommand = "item"; PendingTarget = itemId; MenuOpen = false; Phase = 1;
+        LogText = Acting.name + " uses " + def.name + ".";
+    }
+
+    public void CommandDefend() {
+        PendingCommand = "defend"; MenuOpen = false; Phase = 1;
+        LogText = Acting.name + " braces behind plating.";
+    }
+
+    public void CommandFlee() {
+        PendingCommand = "flee"; MenuOpen = false; Phase = 1;
+        float chance = BossFight ? 0.25f : 0.6f + (Acting.Spd * 0.02f);
+        LogText = Random.value < chance ? "The party breaks away." : "No escape!";
+        PendingTarget = Random.value < chance ? "ok" : "fail";
+    }
+
+    BattleUnit FirstAliveFoe() { foreach (var u in Foes) if (u.Alive) return u; return Foes[Foes.Count-1]; }
+    BattleUnit FirstAliveAlly() { foreach (var u in Allies) if (u.Alive) return u; return Allies[0]; }
+
+    void Resolve() {
+        Acting.atb = 0f;
+        Acting.defending = false;
+        switch (PendingCommand) {
+            case "attack": {
+                var t = FindFoe(PendingTarget) ?? FirstAliveFoe();
+                int dmg = Mathf.Max(1, (Acting.Atk * 2) - t.Def + Random.Range(-3, 4));
+                t.Damage(dmg);
+                break;
+            }
+            case "ability": {
+                var a = AbilityDB.Get(PendingTarget);
+                if (a != null) ApplyAbility(Acting, a);
+                break;
+            }
+            case "item": {
+                var d = ItemDB.Get(PendingTarget);
+                if (d != null) {
+                    if (d.hp > 0) Acting.Heal(d.hp);
+                    if (d.mp > 0) { Acting.mp = Mathf.Min(Acting.maxMp, Acting.mp + d.mp); }
+                }
+                break;
+            }
+            case "defend": {
+                Acting.defending = true;
+                Acting.buffDef += 6;
+                break;
+            }
+            case "flee": {
+                if (PendingTarget == "ok") { FinishFlee(); return; }
+                break;
+            }
+        }
+        SyncHeroStats();
+        Phase = 0;
+        Acting = null;
+    }
+
+    void ApplyAbility(BattleUnit u, AbilityDef a) {
+        if (a.kind == AbilityKind.Damage) {
+            var t = FirstAliveFoe();
+            int dmg = Mathf.Max(1, (a.power + u.Atk) - t.Res / 2 + Random.Range(-2, 5));
+            t.Damage(dmg);
+        } else if (a.kind == AbilityKind.Heal) {
+            BattleUnit t = LowestAlly();
+            t.Heal(a.power + u.Res);
+        } else if (a.kind == AbilityKind.Buff) {
+            u.buffDef += a.power;
+            BattleScene.ShowDamageNumber(u.avatar != null ? u.avatar.transform.position : Vector3.zero, "DEF +" + a.power, new Color(0.4f,0.8f,1f));
+        } else {
+            var t = FirstAliveFoe();
+            t.buffAtk -= a.power / 2; t.buffDef -= a.power / 2;
+            t.Damage(a.power);
+        }
+    }
+
+    BattleUnit LowestAlly() {
+        BattleUnit best = null;
+        foreach (var u in Allies) if (u.Alive && (best == null || u.hp < best.hp)) best = u;
+        return best ?? FirstAliveAlly();
+    }
+
+    BattleUnit FindFoe(string id) { foreach (var u in Foes) if (u.id == id && u.Alive) return u; return null; }
+
+    // ---------- enemy AI ----------
+    void FoeAct(BattleUnit foe) {
+        foe.atb = 0f;
+        foe.defending = false;
+        foe.buffDef = Mathf.Max(0, foe.buffDef - 6);
+
+        bool useMove = foe.moves.Count > 0 && (foe.mp > 0 ? Random.value < 0.45f : Random.value < 0.2f);
+        if (useMove) {
+            var m = MoveDB.Get(foe.moves[Random.Range(0, foe.moves.Count)]);
+            if (m != null && foe.mp >= m.mp) {
+                foe.mp -= m.mp;
+                LogText = foe.name + " uses " + m.name + ".";
+                if (m.kind == AbilityKind.Damage) {
+                    var t = Random.value < 0.5f ? FirstAliveAlly() : WeakestAlly();
+                    int dmg = Mathf.Max(1, (m.power + foe.Atk) - t.Res / 2 - (t.defending ? 8 : 0));
+                    t.Damage(dmg);
+                } else if (m.kind == AbilityKind.Buff) {
+                    foe.buffAtk += m.power;
+                    ShowDamageNumber(foe.avatar != null ? foe.avatar.transform.position : Vector3.zero, "ATK +" + m.power, new Color(1f,0.6f,0.2f));
+                } else {
+                    var t = FirstAliveAlly();
+                    t.buffAtk -= 2;
+                    t.Damage(m.power);
+                }
+                Phase = 1; Acting = foe; PendingCommand = "enemydone";
+                return;
+            }
+        }
+        // basic attack
+        var target = Random.value < 0.6f ? FirstAliveAlly() : WeakestAlly();
+        int dmg = Mathf.Max(1, (foe.Atk * 2) - target.Def - (target.defending ? 10 : 0) + Random.Range(-2, 3));
+        LogText = foe.name + " strikes " + target.name + ".";
+        target.Damage(dmg);
+        Phase = 1; Acting = foe; PendingCommand = "enemydone";
+    }
+
+    BattleUnit WeakestAlly() {
+        BattleUnit best = null;
+        foreach (var u in Allies) if (u.Alive && (best == null || u.hp * 100 / best.hp > best.hp * 100 / best.hp && u.hp < best.hp)) best = u;
+        return best ?? FirstAliveAlly();
+    }
+
+    void SyncHeroStats() {
+        foreach (var u in Allies) { if (u.hero != null) { u.hero.hp = u.hp; u.hero.mp = u.mp; } }
+    }
+
+    void FinishFlee() {
+        SyncHeroStats();
+        EndBattle(false);
+    }
+
+    void CheckEnd() {
+        bool allFoesDead = true;
+        foreach (var u in Foes) if (u.Alive) allFoesDead = false;
+        bool allAlliesDead = true;
+        foreach (var u in Allies) if (u.Alive) allAlliesDead = false;
+
+        if (allFoesDead) {
+            int xp = 0, cr = 0;
+            foreach (var u in Foes) { xp += u.def.xp; cr += u.def.credits; }
+            EndBattle(true, xp, cr);
+        } else if (allAlliesDead) {
+            SyncHeroStats();
+            EndBattle(false);
+            if (GameManager.I != null) GameManager.I.State = GameState.GameOver;
+        }
+    }
+
+    void EndBattle(bool victory, int xp = 0, int cr = 0) {
+        SyncHeroStats();
+        Active = false;
+        var gm = GameManager.I;
+        foreach (var u in Allies) if (u.avatar != null) Destroy(u.avatar);
+        foreach (var u in Foes) if (u.avatar != null) Destroy(u.avatar);
+        if (arenaRoot != null) { Destroy(arenaRoot); arenaRoot = null; }
+
+        if (gm == null) return;
+        if (victory) gm.BattleWon(xp, cr, BossFight);
+        else if (gm.PartyWiped) gm.State = GameState.GameOver;
+        else { gm.State = GameState.Exploration; gm.RestorePosition(); }
+    }
+}
+
+// floating combat text
+public class DamageFloat : MonoBehaviour {
+    public string label = "";
+    public Color tint = Color.white;
+    float life = 1f;
+    void Update() {
+        life -= Time.deltaTime;
+        transform.position += Vector3.up * Time.deltaTime * 1.2f;
+        if (life <= 0f) Destroy(gameObject);
+    }
+    void OnGUI() {
+        Vector3 p = Camera.main != null ? Camera.main.WorldToScreenPoint(transform.position) : Vector3.zero;
+        if (p.z < 0f) return;
+        UiStyles.Label(new Rect(p.x - 40f, Screen.height - p.y, 80f, 22f), label, tint, TextAnchor.MiddleCenter);
+    }
+}
+</parameter>
+</invoke>

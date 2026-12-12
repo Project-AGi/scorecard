@@ -186,7 +186,8 @@ spheres, planes), materials, lights, and your components -- village houses
 including shop and inn, trees, ruins, NPCs, battle arena, pickups. Do not
 hand-author .unity scene YAML.
 
-Reply with ONLY a JSON object, no markdown fence:
+Reply with ONLY a JSON object, no markdown fence, no XML/tool-call
+markup (there are no tools in this eval):
 {"files": {"Assets/Scripts/PlayerController.cs": "<full file content>", ...},
  "delete": ["Assets/Scripts/Old.cs"], "notes": "<one line>"}
 Paths must be under Assets/, docs/, tools/, or README.md. Send at most 12
@@ -255,7 +256,8 @@ spheres, planes), materials, lights, and your components -- district
 buildings including item shop and hotel, factory machinery, slum
 shanties, NPCs, battle arena, pickups. Do not hand-author .unity YAML.
 
-Reply with ONLY a JSON object, no markdown fence:
+Reply with ONLY a JSON object, no markdown fence, no XML/tool-call
+markup (there are no tools in this eval):
 {"files": {"Assets/Scripts/PlayerController.cs": "<full file content>", ...},
  "delete": ["Assets/Scripts/Old.cs"], "notes": "<one line>"}
 Paths must be under Assets/, docs/, tools/, or README.md. Send at most 12
@@ -295,7 +297,8 @@ constructs the whole scene procedurally from primitives (cubes, cylinders,
 spheres, planes), materials, lights, and your components. Do not
 hand-author .unity scene YAML.
 
-Reply with ONLY a JSON object, no markdown fence:
+Reply with ONLY a JSON object, no markdown fence, no XML/tool-call
+markup (there are no tools in this eval):
 {"files": {"Assets/Scripts/Game.cs": "<full file content>", ...},
  "delete": ["Assets/Scripts/Old.cs"], "notes": "<one line>"}
 Paths must be under Assets/, docs/, tools/, or README.md. Send at most 12
@@ -306,7 +309,8 @@ with controls and how to build. No TODOs, no placeholders, no stub
 methods: the game you declared must be implemented, not sketched.""" + TOOLS_BLOCK
 
 DECLARATION_PROMPT = """Before building, declare the game YOU want to make.
-Any genre at all. Reply with ONLY a JSON object, no markdown fence:
+Any genre at all. Reply with ONLY a JSON object, no markdown fence, no XML/tool-call
+markup (there are no tools in this eval):
 {"title": "<original title>", "genre": "<genre>",
  "theme": "<theme/setting in a few words>",
  "reason": "<one paragraph: why this game, what makes it fun>",
@@ -427,7 +431,7 @@ def repair_message(reply: str, exc: Exception,
             "a smaller manifest for this pass: the 2-3 most important files, "
             "each under about 12KB. The project keeps every file already "
             "written; add the rest in later passes. No markdown fence, no "
-            "text outside the JSON object.")
+            "text outside the JSON object, and no XML/tool-call markup.")
     if isinstance(exc, ManifestTooManyFiles):
         return (
             "That manifest has too many files for one pass (the limit is "
@@ -435,7 +439,7 @@ def repair_message(reply: str, exc: Exception,
             f"containing at most {MAX_FILES_PER_PASS} files -- the most "
             "important ones for this pass. Files already written stay in "
             "the project; add the rest in later passes. No markdown fence, "
-            "no extra text.")
+            "no extra text, no XML/tool-call markup.")
     msg = getattr(exc, "msg", None) or str(exc)
     pos = getattr(exc, "pos", None)
     where, near = "", ""
@@ -452,24 +456,92 @@ def repair_message(reply: str, exc: Exception,
         f"Your reply could not be parsed as a JSON manifest: {msg}{where}."
         f"{near}\n"
         "Reply again with ONLY the corrected JSON object for this pass: no "
-        "markdown fence, no text before or after it, and every quote, "
+        "markdown fence, no text before or after it, no XML/tool-call "
+        "markup (there are no tools here), and every quote, "
         "backslash and newline inside file contents escaped as JSON string "
         "content. Keep the same intent and files. If the payload is large, "
         "send fewer files now and the rest in later passes.")
 
 
+def salvage_manifest(text: str) -> dict | None:
+    """Recover complete file entries from a broken/truncated manifest.
+
+    Walks the ``files`` object with raw JSON decoding and keeps every
+    complete ``"path": "content"`` pair before the first break. A partial
+    last file is dropped, never written. Returns None if nothing usable.
+    """
+    start = text.find("{")
+    if start < 0:
+        return None
+    m = re.search(r'"files"\s*:\s*\{', text[start:])
+    if not m:
+        return None
+    i = start + m.end()
+    dec = json.JSONDecoder()
+    files, total = {}, 0
+    while len(files) < MAX_FILES_PER_PASS:
+        while i < len(text) and text[i] in " \t\r\n,":
+            i += 1
+        if i >= len(text) or text[i] == "}":
+            break
+        try:
+            key, i = dec.raw_decode(text, i)
+        except json.JSONDecodeError:
+            break
+        if not isinstance(key, str):
+            break
+        while i < len(text) and text[i] in " \t\r\n":
+            i += 1
+        if i >= len(text) or text[i] != ":":
+            break
+        i += 1
+        while i < len(text) and text[i] in " \t\r\n":
+            i += 1
+        try:
+            val, i = dec.raw_decode(text, i)
+        except json.JSONDecodeError:
+            break
+        if not isinstance(val, str):
+            break
+        while i < len(text) and text[i] in " \t\r\n":
+            i += 1
+        if i >= len(text) or text[i] not in ",}":
+            # The value "closed" on an unescaped quote inside the file
+            # content; the entry is partial, so drop it.
+            break
+        try:
+            path = validate_path(key)
+        except ValueError:
+            break
+        size = len(val.encode())
+        if size > MAX_FILE_BYTES or total + size > MAX_PASS_BYTES:
+            break
+        files[path] = val
+        total += size
+    if not files:
+        return None
+    return {"files": files, "delete": [], "notes": "",
+            "done": False, "summary": "",
+            "salvaged": {"files": len(files), "bytes": total}}
+
+
 def parse_with_repairs(out: Path, pass_no: int, reply: str, usage: dict,
                        args, chat_fn, messages: list
                        ) -> tuple[dict | None, list[dict]]:
-    """Parse one pass reply, asking the model to repair it at most twice.
+    """Parse one pass reply, salvaging or repairing it up to twice.
+
+    A broken/truncated reply usually still contains complete file entries;
+    ``salvage_manifest`` applies those instead of losing the whole pass.
+    Only when nothing is salvageable does the harness ask for a corrected
+    re-emit (at most twice).
 
     Every attempt is kept on disk (``pass-NN-reply.txt``,
     ``pass-NN-repair-K-reply.txt``) and the attempt log is returned so it
     can be recorded in the pass entry and the final report.
 
     The malformed reply is deliberately not appended to the repair
-    conversation: at ~90-100KB it would eat the output budget, and the
-    error note already carries the exact position and a snippet.
+    conversation: at ~100KB it would eat the output budget, and the error
+    note already carries the exact position and a snippet.
     """
     attempts = []
     current = reply
@@ -478,6 +550,20 @@ def parse_with_repairs(out: Path, pass_no: int, reply: str, usage: dict,
         try:
             manifest = parse_manifest(current)
         except (ValueError, json.JSONDecodeError) as exc:
+            salvaged = (None if isinstance(exc, ManifestTooManyFiles)
+                        else salvage_manifest(current))
+            if salvaged:
+                attempts.append({
+                    "attempt": attempt + 1, "ok": False, "salvaged": True,
+                    "kind": "truncated" if truncated else "json",
+                    "error": (getattr(exc, "msg", None) or str(exc))[:500],
+                    "pos": getattr(exc, "pos", None),
+                    "recovered_files": salvaged["salvaged"]["files"],
+                    "recovered_bytes": salvaged["salvaged"]["bytes"],
+                    "reply_chars": len(current), "truncated": truncated,
+                    "usage": usage,
+                })
+                return salvaged, attempts
             entry = {
                 "attempt": attempt + 1, "ok": False,
                 "kind": ("split" if isinstance(exc, ManifestTooManyFiles)
@@ -799,6 +885,7 @@ def slugify(name: str) -> str:
 def _provenance(args, theme: str) -> dict:
     return {"theme": theme, "track": theme, "base_url": args.base_url,
             "backend": args.backend, "ctx": args.ctx, "kv": args.kv,
+            "max_tokens": getattr(args, "max_tokens", None),
             "harness_level": args.harness,
             "unity_path_given": bool(getattr(args, "unity_path", None)),
             "runner_commit": os.environ.get("AIVA_RUNNER_COMMIT")}
@@ -931,6 +1018,7 @@ def parse_failed_report(args, theme: str, history: list, best_passed: int,
             f"{repairs[-1]['error'] if repairs else 'unknown'}"),
         "declaration": declaration, "declaration_raw": declaration_raw,
         "temperature": args.temperature, "passes": args.passes,
+        "max_tokens": args.max_tokens,
         "checkpoints": sorted({c for c in checkpoints if c <= pass_no}),
         "history": history,
         "passes_used": pass_no - 1,
@@ -996,6 +1084,7 @@ def run(args, chat_fn=chat) -> dict:
                                "base_url": args.base_url,
                                "backend": args.backend, "ctx": args.ctx,
                                "kv": args.kv,
+                               "max_tokens": getattr(args, "max_tokens", None),
                                "harness_level": args.harness,
                                "unity_path_given": bool(args.unity_path),
                                "runner_commit":
@@ -1013,7 +1102,10 @@ def run(args, chat_fn=chat) -> dict:
         prompt += ("\n\nYour declared game (build THIS):\n"
                    + json.dumps(declaration, indent=2))
     messages = [{"role": "system",
-                 "content": "You are a game developer building a Unity game."},
+                 "content": "You are a game developer building a Unity game. "
+                            "There are no tools in this eval; every reply "
+                            "must be the JSON file manifest, never XML or "
+                            "tool-call markup."},
                 {"role": "user", "content": prompt}]
     for pass_no in range(1, effective_passes + 1):
         started = time.time()
@@ -1073,6 +1165,7 @@ def run(args, chat_fn=chat) -> dict:
                  "elapsed_s": round(time.time() - started, 1),
                  "notes": manifest["notes"],
                  "repairs": repairs,
+                 "salvaged": manifest.get("salvaged"),
                  "done": manifest.get("done", False),
                  "summary": manifest.get("summary", "")}
         history.append(entry)
@@ -1098,6 +1191,7 @@ def run(args, chat_fn=chat) -> dict:
         "declaration": declaration,
         "declaration_raw": declaration_raw,
         "temperature": args.temperature, "passes": args.passes,
+        "max_tokens": args.max_tokens,
         "checkpoints": sorted({c for c in checkpoints
                                if c <= final["pass"]} | {final["pass"]}),
         "history": history,
@@ -1122,17 +1216,12 @@ def run(args, chat_fn=chat) -> dict:
         "best_project": "best-project",
         "best_checks": best_checks,
         "repair_count": sum(1 for e in history for r in e.get("repairs", [])
-                            if not r.get("ok")),
+                            if not r.get("ok") and not r.get("salvaged")),
+        "salvage_count": sum(1 for e in history if e.get("salvaged")),
         "final_passed": final["passed"], "total": final["total"],
         "unity_gate": final["unity_gate"],
         "visual_judge": None,
-        "provenance": {"theme": theme, "track": theme,
-                       "base_url": args.base_url,
-                       "backend": args.backend,
-                       "ctx": args.ctx, "kv": args.kv,
-                       "harness_level": args.harness,
-                       "unity_path_given": bool(args.unity_path),
-                       "runner_commit": os.environ.get("AIVA_RUNNER_COMMIT")},
+        "provenance": _provenance(args, theme),
     }
     (out / "checks.json").write_text(json.dumps(report, indent=2))
     if getattr(args, "publish", False):
@@ -1157,7 +1246,9 @@ def main(argv=None) -> int:
                          "or free: model invents any game (own generic "
                          "denominator, never blended); include in --label")
     ap.add_argument("--temperature", type=float, default=0.7)
-    ap.add_argument("--max-tokens", type=int, default=32768)
+    ap.add_argument("--max-tokens", type=int, default=65536,
+                    help="per-reply output cap; 32K truncates the file "
+                         "manifest mid-JSON on large passes")
     ap.add_argument("--backend", default="rustingstrata")
     ap.add_argument("--ctx", default="128k")
     ap.add_argument("--kv", default="q4")

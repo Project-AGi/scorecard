@@ -1,49 +1,285 @@
-using UnityEditor;
 using UnityEngine;
-using System.IO;
+using UnityEditor;
+using Slagfall;
 
-public class SceneBuilder{
- public static void Build(){
-  EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
-  RenderSettings.fog=true; RenderSettings.fogMode=FogMode.Exponential; RenderSettings.fogDensity=0.018f; RenderSettings.fogColor=new Color(0.03f,0.05f,0.08f); RenderSettings.ambientMode=UnityEngine.Rendering.AmbientMode.Flat; RenderSettings.ambientLight=new Color(0.12f,0.13f,0.18f);
-  var root=new GameObject("VULCAN_SPUR_VERTICAL_SLICE");
-  Material steel=Mat("Dark Steel",new Color(0.16f,0.18f,0.22f),0.2f,0.85f);
-  Material rust=Mat("Rust Plate",new Color(0.38f,0.18f,0.08f),0.35f,0.35f);
-  Material glass=Mat("Smoked Glass",new Color(0.05f,0.22f,0.28f),0.9f,0.1f);
-  Material cyan=Mat("Cyan Neon",new Color(0.05f,0.9f,1f),0.2f,0f,new Color(0.05f,0.9f,1f));
-  Material amber=Mat("Amber Neon",new Color(1f,0.55f,0.08f),0.2f,0f,new Color(1f,0.55f,0.08f));
-  Material magenta=Mat("Magenta Neon",new Color(1f,0.1f,0.7f),0.2f,0f,new Color(1f,0.1f,0.7f));
-  Material green=Mat("Toxic Neon",new Color(0.25f,1f,0.45f),0.2f,0f,new Color(0.25f,1f,0.45f));
-  var sun=new GameObject("Harsh Cold Key"); sun.AddComponent<Light>().type=LightType.Directional; sun.AddComponent<Light>().color=new Color(0.55f,0.68f,1f); sun.AddComponent<Light>().intensity=1.15f; sun.transform.rotation=Quaternion.Euler(52f,-35f,8f);
-  Box(root,"Industrial Ground Plane",new Vector3(0f,0f,0f),new Vector3(90f,0.2f,90f),steel);
-  Box(root,"District Asphalt",new Vector3(-20f,0.12f,0f),new Vector3(28f,0.1f,58f),Mat("Asphalt",new Color(0.08f,0.08f,0.1f),0.7f,0.1f));
-  Box(root,"Refinery Factory Floor",new Vector3(22f,0.12f,12f),new Vector3(38f,0.1f,38f),rust);
-  Box(root,"Slum Canal Floor",new Vector3(-18f,0.12f,-30f),new Vector3(34f,0.1f,24f),Mat("Slum Mud",new Color(0.16f,0.12f,0.08f),0.8f,0.05f));
-  Building(root,new Vector3(-28f,2f,18f),new Vector3(7f,4f,14f),steel,cyan,"KETTLE GLASSworks");
-  Building(root,new Vector3(-12f,2f,18f),new Vector3(8f,4f,12f),rust,amber,"SHOP");
-  Building(root,new Vector3(-20f,2f,-12f),new Vector3(8f,4f,10f),steel,magenta,"HOTEL REST POD");
-  var shop=Box(root,"Item Shop Interactable Zone",new Vector3(-12f,1.2f,11.5f),new Vector3(5f,2.4f,1f),glass); shop.AddComponent<ShopInteractable>();
-  var inn=Box(root,"Hotel Rest Pod Interactable Zone",new Vector3(-20f,1.2f,-17f),new Vector3(5f,2.4f,1f),glass); inn.AddComponent<InnInteractable>();
-  Factory(root,new Vector3(22f,0f,16f),steel,amber,green);
-  Slums(root,new Vector3(-18f,0f,-30f),rust,green,magenta);
-  Box(root,"Random Encounter Fog Slums",new Vector3(-18f,1f,-30f),new Vector3(28f,3f,20f),Mat("Fog Trigger",new Color(0.1f,0.2f,0.15f),0.9f,0f)).AddComponent<RandomEncounter>();
-  Box(root,"Reactor Boss Threshold",new Vector3(22f,1f,25f),new Vector3(12f,3f,5f),Mat("Boss Trigger",new Color(0.4f,0.1f,0.05f),0.9f,0f)).AddComponent<BossTrigger>();
-  Npc(root,"MARA VOSS",new Vector3(-4f,0f,8f),cyan,"quest");
-  Npc(root,"TOMMY RIVET",new Vector3(-24f,0f,-2f),amber,"slum");
-  Npc(root,"SISTER COIL",new Vector3(10f,0f,24f),green,"reactor");
-  var arena=Box(root,"Battle Arena Platform",new Vector3(44f,0f,0f),new Vector3(24f,0.2f,14f),steel);
-  Box(arena,"Battle Backglass",new Vector3(0f,3f,7f),new Vector3(24f,6f,0.2f),glass);
-  var battleCamGo=new GameObject("Battle Fixed Camera"); battleCamGo.AddComponent<Camera>(); battleCamGo.transform.position=new Vector3(44f,5f,-10f); battleCamGo.transform.rotation=Quaternion.Euler(20f,0f,0f); battleCamGo.AddComponent<BattleCamera>();
-  Pickup(root,new Vector3(-8f,0.6f,-2f),"i_gel"); Pickup(root,new Vector3(4f,0.6f,4f),"c_flux"); Pickup(root,new Vector3(18f,0.6f,8f),"i_cell"); Pickup(root,new Vector3(-14f,0.6f,-26f),"a_plate");
-  var playerGo=GameObject.CreatePrimitive(PrimitiveType.Capsule); playerGo.name="Player Party Avatar"; playerGo.transform.position=new Vector3(-2f,1.1f,0f); playerGo.AddComponent<PlayerController>(); playerGo.AddComponent<CameraController>();
-  var gmGo=new GameObject("GameManager"); gmGo.AddComponent<GameManager>(); Object.DontDestroyOnLoad(gmGo);
-  Directory.CreateDirectory("Assets/Scenes"); EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene()); EditorSceneManager.SaveScene(EditorSceneManager.GetActiveScene(),"Assets/Scenes/Main.unity");
- }
- static Material Mat(string n,Color c,float smooth,float metal,Color? emit=null){ var m=new Material(Shader.IsSupported("Standard")?Shader.Find("Standard"):Shader.Find("Diffuse")); m.name=n; m.color=c; if(m.HasProperty("_Glossiness"))m.SetFloat("_Glossiness",smooth); if(m.HasProperty("_Metallic"))m.SetFloat("_Metallic",metal); if(emit.HasValue&&m.HasProperty("_EmissionColor")){m.EnableKeyword("_EMISSION"); m.SetColor("_EmissionColor",emit.Value);} return m; }
- static GameObject Box(Transform p,string n,Vector3 pos,Vector3 scale,Material m){ var go=GameObject.CreatePrimitive(PrimitiveType.Cube); go.name=n; go.transform.SetParent(p); go.transform.position=pos; go.transform.localScale=scale; go.GetComponent<Renderer>().material=m; return go; }
- static void Building(Transform p,Vector3 pos,Vector3 scale,Material m,Material sign,string label){ Box(p,"Building "+label,pos,scale,m); Box(p,"Neon Sign "+label,pos+new Vector3(0f,scale.y*0.35f,-scale.z*0.55f),new Vector3(scale.x*0.8f,0.7f,0.12f),sign); var t=new GameObject("Text "+label); t.transform.SetParent(p); t.transform.position=pos+new Vector3(0f,scale.y*0.35f,-scale.z*0.68f); t.AddComponent<TextMesh>().text=label; t.AddComponent<TextMesh>().characterSize=0.45f; t.AddComponent<TextMesh>().color=Color.white; }
- static void Factory(Transform p,Vector3 c,Material steel,Material amber,Material green){ for(int i=0;i<6;i++){ var tank=GameObject.CreatePrimitive(PrimitiveType.Cylinder); tank.transform.SetParent(p); tank.transform.position=c+new Vector3((i%3)*5f-5f,2f+(i/3)*2f,(i/3)*5f); tank.transform.localScale=new Vector3(2f,2f,2f); tank.GetComponent<Renderer>().material=steel; var lamp=GameObject.CreatePrimitive(PrimitiveType.Sphere); lamp.transform.SetParent(p); lamp.transform.position=tank.transform.position+new Vector3(0f,2.4f,0f); lamp.transform.localScale=Vector3.one*0.55f; lamp.GetComponent<Renderer>().material=(i%2==0?amber:green); } for(int i=0;i<10;i++){ var pipe=GameObject.CreatePrimitive(PrimitiveType.Cylinder); pipe.transform.SetParent(p); pipe.transform.position=c+new Vector3(-10f+i*2.2f,4f,10f); pipe.transform.rotation=Quaternion.Euler(0f,0f,90f); pipe.transform.localScale=new Vector3(0.35f,3f,0.35f); pipe.GetComponent<Renderer>().material=steel; } var ps=new GameObject("Steam Vent"); ps.transform.SetParent(p); ps.transform.position=c+new Vector3(0f,1f,4f); var s=ps.AddComponent<ParticleSystem>(); var main=ps.main; main.startColor=new Color(0.7f,0.8f,0.9f,0.35f); main.startSize=2f; main.startLifetime=2.5f; main.startSpeed=1.2f; ps.Stop(); }
- static void Slums(Transform p,Vector3 c,Material rust,Material green,Material magenta){ for(int i=0;i<10;i++){ var h=Box(p,"Slum Shanty "+i,c+new Vector3((i%5)*6f-12f,1.2f,(i/5)*7f),new Vector3(4f,2.4f,3f),rust); Box(h,"Neon Patch",new Vector3(0f,0.7f,-0.55f),new Vector3(1.2f,0.35f,0.08f),(i%2==0?green:magenta)); } }
- static void Npc(Transform p,string name,Vector3 pos,Material accent,string role){ var go=GameObject.CreatePrimitive(PrimitiveType.Capsule); go.name="NPC "+name; go.transform.SetParent(p); go.transform.position=pos+new Vector3(0f,1f,0f); go.GetComponent<Renderer>().material=accent; var d=go.AddComponent<NpcInteractable>(); d.speaker=name; d.role=role; }
- static void Pickup(Transform p,Vector3 pos,string id){ var go=GameObject.CreatePrimitive(PrimitiveType.Sphere); go.name="Pickup "+id; go.transform.SetParent(p); go.transform.position=pos; go.transform.localScale=Vector3.one*0.55f; go.GetComponent<Renderer>().material=Mat("Pickup "+id,new Color(0.1f,0.8f,1f),0.2f,0f,new Color(0.1f,0.8f,1f)); go.AddComponent<PickupItem>().itemId=id; }
+namespace Slagfall.Editor {
+  public static class SceneBuilder {
+    [MenuItem("Slagfall/Build Vertical Slice Scene")]
+    public static void Build() {
+      // Clear existing scene
+      foreach (var go in Resources.FindObjectsOfTypeAll<GameObject>()) {
+        if (go.scene.IsValid() && GameObject.IsDestroyed(go) == false) {
+          if (go != null) Object.DestroyImmediate(go);
+        }
+      }
+      Db.Init();
+      var root = new GameObject("Slagfall");
+      // Lighting + atmosphere
+      BuildAtmosphere(root);
+      // World geometry
+      var world = BuildWorld(root);
+      // Battle arena (hidden, used by battle scene)
+      BuildBattleArena(world);
+      // Player + camera
+      BuildPlayer(world);
+      // NPCs
+      BuildNpcs(world);
+      // Pickups
+      BuildPickups(world);
+      // Interactables (shop, inn, reactor console)
+      BuildInteractables(world);
+      // Game manager
+      var gm = root.AddComponent<Game>();
+      gm.World = world;
+      gm.Init();
+      Debug.Log("Slagfall scene built.");
+    }
+
+    static void BuildAtmosphere(GameObject root) {
+      RenderSettings.fog = true;
+      RenderSettings.fogMode = FogMode.Exponential;
+      RenderSettings.fogDensity = 0.018f;
+      RenderSettings.fogColor = new Color(0.08f, 0.09f, 0.12f);
+      RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+      RenderSettings.ambientLight = new Color(0.12f, 0.13f, 0.16f);
+      var light = new GameObject("Key Light");
+      light.transform.SetParent(root.transform);
+      light.transform.position = new Vector3(20f, 40f, 10f);
+      light.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
+      var l = light.AddComponent<Light>();
+      l.type = LightType.Directional;
+      l.color = new Color(0.7f, 0.75f, 0.85f);
+      l.intensity = 0.5f;
+      l.shadows = LightShadows.Soft;
+    }
+
+    static GameObject BuildWorld(GameObject root) {
+      var world = new GameObject("World");
+      world.transform.SetParent(root.transform);
+      // Ground
+      var ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+      ground.name = "Ground";
+      ground.transform.SetParent(world.transform);
+      ground.transform.position = new Vector3(0f, -0.5f, 0f);
+      ground.transform.localScale = new Vector3(120f, 1f, 120f);
+      ground.GetComponent<MeshRenderer>().sharedMaterial = Mat.Floor("ground", new Color(0.18f,0.17f,0.16f), new Color(0.1f,0.09f,0.09f));
+      // District buildings
+      BuildDistrict(world);
+      BuildFactory(world);
+      BuildSlums(world);
+      return world;
+    }
+
+    static void BuildDistrict(GameObject world) {
+      // Industrial district: tall metal buildings with neon signage
+      Vector3[] positions = new Vector3[] {
+        new Vector3(-30f, 0f, 20f), new Vector3(-20f, 0f, 25f),
+        new Vector3(-35f, 0f, 30f), new Vector3(-25f, 0f, 35f),
+        new Vector3(-40f, 0f, 22f)
+      };
+      Color[] neonColors = new Color[] {
+        new Color(0.9f,0.3f,0.6f), new Color(0.3f,0.8f,0.9f),
+        new Color(0.9f,0.7f,0.2f), new Color(0.5f,0.4f,0.9f),
+        new Color(0.9f,0.4f,0.2f)
+      };
+      string[] signs = new string[] {"RUSTLINE","HALCYON","VHARN","KETTLE","SLAG"};
+      for (int i = 0; i < positions.Length; i++) {
+        var b = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        b.name = "District_" + i;
+        b.transform.SetParent(world.transform);
+        b.transform.position = positions[i] + new Vector3(0f, 8f, 0f);
+        b.transform.localScale = new Vector3(8f, 16f, 8f);
+        b.GetComponent<MeshRenderer>().sharedMaterial = Mat.Metal("bld"+i, new Color(0.25f,0.24f,0.26f), 0.4f);
+        // Neon sign
+        var sign = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        sign.name = "Sign_" + i;
+        sign.transform.SetParent(b.transform);
+        sign.transform.localPosition = new Vector3(0f, 0.3f, -0.55f);
+        sign.transform.localScale = new Vector3(0.7f, 0.15f, 0.05f);
+        sign.GetComponent<MeshRenderer>().sharedMaterial = Mat.Neon("sign"+i, neonColors[i], 2.5f);
+        var sl = new GameObject("SignLight_"+i);
+        sl.transform.SetParent(b.transform);
+        sl.transform.localPosition = new Vector3(0f, 0.3f, -1f);
+        var l = sl.AddComponent<Light>();
+        l.type = LightType.Point;
+        l.color = neonColors[i];
+        l.intensity = 3f;
+        l.range = 8f;
+      }
+      // Shop building marker
+      var shop = GameObject.CreatePrimitive(PrimitiveType.Cube);
+      shop.name = "Shop";
+      shop.transform.SetParent(world.transform);
+      shop.transform.position = new Vector3(-28f, 3f, 15f);
+      shop.transform.localScale = new Vector3(6f, 6f, 6f);
+      shop.GetComponent<MeshRenderer>().sharedMaterial = Mat.Metal("shop", new Color(0.3f,0.28f,0.2f), 0.3f);
+      var shopSign = GameObject.CreatePrimitive(PrimitiveType.Cube);
+      shopSign.name = "ShopSign";
+      shopSign.transform.SetParent(shop.transform);
+      shopSign.transform.localPosition = new Vector3(0f, 0.5f, -0.55f);
+      shopSign.transform.localScale = new Vector3(0.8f, 0.12f, 0.05f);
+      shopSign.GetComponent<MeshRenderer>().sharedMaterial = Mat.Neon("shopsign", new Color(0.2f,0.9f,0.5f), 3f);
+    }
+
+    static void BuildFactory(GameObject world) {
+      // Reactor/factory: large machinery, pipes, emissive cores
+      var base = GameObject.CreatePrimitive(PrimitiveType.Cube);
+      base.name = "FactoryBase";
+      base.transform.SetParent(world.transform);
+      base.transform.position = new Vector3(30f, 4f, -20f);
+      base.transform.localScale = new Vector3(20f, 8f, 20f);
+      base.GetComponent<MeshRenderer>().sharedMaterial = Mat.Metal("factory", new Color(0.2f,0.19f,0.2f), 0.6f);
+      // Reactor core (glowing)
+      var core = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+      core.name = "ReactorCore";
+      core.transform.SetParent(base.transform);
+      core.transform.localPosition = new Vector3(0f, 0.6f, 0f);
+      core.transform.localScale = new Vector3(3f, 4f, 3f);
+      core.GetComponent<MeshRenderer>().sharedMaterial = Mat.Neon("core", new Color(0.9f,0.5f,0.1f), 4f);
+      var cl = new GameObject("CoreLight");
+      cl.transform.SetParent(core.transform);
+      var lc = cl.AddComponent<Light>();
+      lc.type = LightType.Point;
+      lc.color = new Color(0.9f,0.5f,0.1f);
+      lc.intensity = 5f;
+      lc.range = 15f;
+      // Smokestacks
+      for (int i = 0; i < 3; i++) {
+        var stack = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        stack.name = "Stack"+i;
+        stack.transform.SetParent(base.transform);
+        stack.transform.localPosition = new Vector3(-6f + i*6f, 1.2f, -6f);
+        stack.transform.localScale = new Vector3(1.5f, 6f, 1.5f);
+        stack.GetComponent<MeshRenderer>().sharedMaterial = Mat.Metal("stack"+i, new Color(0.22f,0.21f,0.2f), 0.5f);
+      }
+      // Pipes
+      for (int i = 0; i < 4; i++) {
+        var pipe = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        pipe.name = "Pipe"+i;
+        pipe.transform.SetParent(base.transform);
+        pipe.transform.localPosition = new Vector3(-8f + i*5f, 0.3f, 8f);
+        pipe.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+        pipe.transform.localScale = new Vector3(0.4f, 8f, 0.4f);
+        pipe.GetComponent<MeshRenderer>().sharedMaterial = Mat.Metal("pipe"+i, new Color(0.3f,0.28f,0.25f), 0.7f);
+      }
+    }
+
+    static void BuildSlums(GameObject world) {
+      // Shanties: small varied boxes with warm light
+      System.Random rnd = new System.Random(42);
+      for (int i = 0; i < 12; i++) {
+        float angle = (float)i / 12f * Mathf.PI * 2f;
+        float radius = 25f + (float)rnd.NextDouble() * 10f;
+        var s = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        s.name = "Shanty"+i;
+        s.transform.SetParent(world.transform);
+        s.transform.position = new Vector3(Mathf.Cos(angle)*radius - 10f, 2f, Mathf.Sin(angle)*radius - 30f);
+        s.transform.localScale = new Vector3(3f + (float)rnd.NextDouble()*2f, 4f, 3f + (float)rnd.NextDouble()*2f);
+        s.transform.rotation = Quaternion.Euler(0f, (float)rnd.NextDouble()*360f, 0f);
+        Color c = new Color(0.2f + (float)rnd.NextDouble()*0.1f, 0.18f, 0.15f);
+        s.GetComponent<MeshRenderer>().sharedMaterial = Mat.Grime("slum"+i, c, new Color(0.12f,0.1f,0.08f), 4);
+        // Warm window light
+        var w = new GameObject("Window"+i);
+        w.transform.SetParent(s.transform);
+        w.transform.localPosition = new Vector3(0f, 0.2f, -0.55f);
+        var lw = w.AddComponent<Light>();
+        lw.type = LightType.Point;
+        lw.color = new Color(0.9f,0.6f,0.3f);
+        lw.intensity = 1.5f;
+        lw.range = 4f;
+      }
+    }
+
+    static void BuildBattleArena(GameObject world) {
+      var arena = new GameObject("BattleArena");
+      arena.transform.SetParent(world.transform);
+      arena.transform.position = new Vector3(0f, 0f, 200f); // far away, used in battle
+      var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+      floor.name = "ArenaFloor";
+      floor.transform.SetParent(arena.transform);
+      floor.transform.localScale = new Vector3(30f, 1f, 20f);
+      floor.GetComponent<MeshRenderer>().sharedMaterial = Mat.Metal("arenafloor", new Color(0.15f,0.14f,0.18f), 0.5f);
+      var back = GameObject.CreatePrimitive(PrimitiveType.Cube);
+      back.name = "ArenaBack";
+      back.transform.SetParent(arena.transform);
+      back.transform.position = new Vector3(0f, 5f, 10f);
+      back.transform.localScale = new Vector3(30f, 10f, 1f);
+      back.GetComponent<MeshRenderer>().sharedMaterial = Mat.Neon("arenaback", new Color(0.2f,0.3f,0.5f), 1f);
+      arena.SetActive(false);
+    }
+
+    static void BuildPlayer(GameObject world) {
+      var player = new GameObject("Player");
+      player.transform.SetParent(world.transform);
+      player.transform.position = new Vector3(-25f, 1f, 15f);
+      var body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+      body.name = "Body";
+      body.transform.SetParent(player.transform);
+      body.transform.localScale = new Vector3(0.8f, 1.2f, 0.8f);
+      body.GetComponent<MeshRenderer>().sharedMaterial = Mat.Paint("player", new Color(0.6f,0.4f,0.2f));
+      var pc = player.AddComponent<PlayerController>();
+      pc.Init();
+    }
+
+    static void BuildNpcs(GameObject world) {
+      // NPC: Overseer Dask (quest giver) in district
+      var dask = new GameObject("NPC_Dask");
+      dask.transform.SetParent(world.transform);
+      dask.transform.position = new Vector3(-28f, 1f, 18f);
+      var db = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+      db.name = "Body";
+      db.transform.SetParent(dask.transform);
+      db.transform.localScale = new Vector3(0.8f, 1.2f, 0.8f);
+      db.GetComponent<MeshRenderer>().sharedMaterial = Mat.Paint("dask", new Color(0.3f,0.5f,0.7f));
+      var nd = dask.AddComponent<NpcDialogue>();
+      nd.speakerName = "Overseer Dask";
+      nd.npcId = "dask";
+      // NPC: Slum scavenger
+      var scav = new GameObject("NPC_Scavenger");
+      scav.transform.SetParent(world.transform);
+      scav.transform.position = new Vector3(-10f, 1f, -30f);
+      var sb = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+      sb.name = "Body";
+      sb.transform.SetParent(scav.transform);
+      sb.transform.localScale = new Vector3(0.8f, 1.2f, 0.8f);
+      sb.GetComponent<MeshRenderer>().sharedMaterial = Mat.Paint("scav", new Color(0.5f,0.3f,0.2f));
+      var ns = scav.AddComponent<NpcDialogue>();
+      ns.speakerName = "Scavenger Mott";
+      ns.npcId = "scavenger";
+    }
+
+    static void BuildPickups(GameObject world) {
+      // Ignition cores in slums
+      for (int i = 0; i < 3; i++) {
+        var p = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        p.name = "Pickup_Core" + i;
+        p.transform.SetParent(world.transform);
+        p.transform.position = new Vector3(-15f + i*8f, 1f, -35f + i*5f);
+        p.transform.localScale = Vector3.one * 0.6f;
+        p.GetComponent<MeshRenderer>().sharedMaterial = Mat.Neon("pickup"+i, new Color(0.9f,0.7f,0.2f), 3f);
+        var pk = p.AddComponent<Pickup>();
+        pk.itemId = "q_core";
+        pk.count = 1;
+      }
+    }
+
+    static void BuildInteractables(GameObject world) {
+      // Inn / rest pod
+      var inn = GameObject.CreatePrimitive(PrimitiveType.Cube);
+      inn.name = "Inn";
+      inn.transform.SetParent(world.transform);
+      inn.transform.position = new Vector3(-22f, 2f, 15f);
+      inn.transform.localScale = new Vector3(4f, 4f, 4f);
+      inn.GetComponent<MeshRenderer>().sharedMaterial = Mat.Neon("inn", new Color(0.3f,0.6f,0.9f), 2f);
+      var ir = inn.AddComponent<InnRest>();
+      // Reactor console (quest objective)
+      var console = GameObject.CreatePrimitive(PrimitiveType.Cube);
+      console.name = "ReactorConsole";
+      console.transform.SetParent(world.transform);
+      console.transform.position = new Vector3(30f, 2f, -20f);
+      console.transform.localScale = new Vector3(2f, 2f, 2f);
+      console.GetComponent<MeshRenderer>().sharedMaterial = Mat.Neon("console", new Color(0.9f,0.3f,0.2f), 2f);
+      var rc = console.AddComponent<ReactorConsole>();
+    }
+  }
 }

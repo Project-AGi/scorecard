@@ -428,8 +428,7 @@ class TestFreeTrack(unittest.TestCase):
                 "Moon Orchard complete")
 
 class TestManifestRepair(unittest.TestCase):
-    BAD = ('{"files": {"Assets/Scripts/A.cs": "class A { "" }}, '
-           '"notes": "x"}')
+    BAD = '{"files": {"Assets/Scripts/A.cs": "class A {'
 
     def _args(self):
         return SimpleNamespace(base_url="http://x/v1", model="m",
@@ -527,6 +526,69 @@ class TestManifestRepair(unittest.TestCase):
             self.assertNotIn(big, seen[0])
             self.assertLess(sum(len(c) for c in seen[0]), len(big))
             self.assertIn("could not be parsed", seen[0][-1])
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
+    def test_salvage_keeps_complete_prefix(self):
+        full = json.dumps({"files": {
+            "Assets/Scripts/A.cs": "class A {}",
+            "Assets/Scripts/B.cs": "class B {}"}})
+        broken = full[:full.index("class B") + len("class B")]
+        m = gs.salvage_manifest(broken)
+        self.assertIsNotNone(m)
+        self.assertEqual(list(m["files"]), ["Assets/Scripts/A.cs"])
+        self.assertEqual(m["salvaged"]["files"], 1)
+
+    def test_salvage_drops_entry_closed_by_inner_quote(self):
+        text = ('{"files": {"Assets/Scripts/A.cs": "class A {}", '
+                '"Assets/Scripts/B.cs": "class B " + x}}')
+        m = gs.salvage_manifest(text)
+        self.assertIsNotNone(m)
+        self.assertEqual(list(m["files"]), ["Assets/Scripts/A.cs"])
+
+    def test_salvage_nothing_usable(self):
+        self.assertIsNone(gs.salvage_manifest('{"files": {"Assets/Scripts/A.cs": "cla'))
+        self.assertIsNone(gs.salvage_manifest("no json here"))
+
+    def test_parse_with_repairs_salvages_instead_of_retrying(self):
+        out = Path(tempfile.mkdtemp(prefix="gs-repair-"))
+        try:
+            good = json.dumps({"files": {"Assets/Scripts/A.cs": "class A {}"}})
+            broken = good[:-2] + ',"Assets/Scripts/B.cs": "class B'
+
+            def fake_chat(*a):
+                self.fail("repair should not run when files are salvageable")
+
+            manifest, attempts = gs.parse_with_repairs(
+                out, 4, broken, {}, self._args(), fake_chat,
+                [{"role": "user", "content": "seed"}])
+            self.assertIsNotNone(manifest)
+            self.assertTrue(attempts[0]["salvaged"])
+            self.assertEqual(attempts[0]["recovered_files"], 1)
+            self.assertFalse((out / "pass-04-repair-1-prompt.txt").exists())
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
+    def test_run_records_salvage_and_continues(self):
+        out = Path(tempfile.mkdtemp(prefix="gs-repair-run-"))
+        try:
+            good = json.dumps({"files": {"README.md": "# game\n"}})
+            broken = good[:-2] + ',"Assets/Scripts/B.cs": "class B'
+
+            def fake_chat(*a):
+                return broken, {}
+
+            args = SimpleNamespace(
+                output=str(out), resume=False, passes=1,
+                base_url="http://x/v1", model="m", label="m-gs",
+                temperature=0.7, max_tokens=100, backend="mock",
+                ctx="128k", kv="q4", harness="minimal",
+                unity_path=None, unity_timeout=10)
+            report = gs.run(args, chat_fn=fake_chat)
+            self.assertEqual(report["status"], "complete")
+            self.assertEqual(report["salvage_count"], 1)
+            self.assertEqual(report["history"][0]["salvaged"]["files"], 1)
+            self.assertTrue((out / "project" / "README.md").exists())
         finally:
             shutil.rmtree(out, ignore_errors=True)
 
