@@ -25,6 +25,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -34,10 +35,19 @@ VERSION = "v1"
 HERE = Path(__file__).resolve().parent
 SEED = HERE / "seed"
 
-MAX_FILES_PER_PASS = 40
+# Keep each pass small enough that the model can emit valid JSON for it.
+# Bigger jobs are split across passes; unchanged files persist.
+MAX_FILES_PER_PASS = 12
+MAX_REPAIRS_PER_PASS = 2
 MAX_FILE_BYTES = 200_000
 MAX_PASS_BYTES = 1_500_000
 MAX_PROJECT_BYTES = 600_000
+
+REPO_SLUG = "Project-AGi/rnd_lab"
+REPO_URL = f"https://github.com/{REPO_SLUG}.git"
+PUBLISH_ROOT = "gamestudio"
+AUTHOR_NAME = "OppaAI"
+AUTHOR_EMAIL = "oppa.ai.org@gmail.com"
 ALLOWED_ROOTS = ("Assets/", "docs/", "tools/")
 ALLOWED_FILES = ("README.md",)
 ALLOWED_SUFFIXES = (".cs", ".md", ".json", ".txt", ".py", ".shader",
@@ -179,11 +189,12 @@ hand-author .unity scene YAML.
 Reply with ONLY a JSON object, no markdown fence:
 {"files": {"Assets/Scripts/PlayerController.cs": "<full file content>", ...},
  "delete": ["Assets/Scripts/Old.cs"], "notes": "<one line>"}
-Paths must be under Assets/, docs/, tools/, or README.md. Each pass you may
-send only changed/new files; unchanged files persist. Keep the whole
-project under 600KB of text. Include README.md with controls and how to
-build. No TODOs, no placeholders, no stub methods: every system above must
-be implemented, not sketched."""
+Paths must be under Assets/, docs/, tools/, or README.md. Send at most 12
+files per pass; if the work needs more, send the most important 12 now and
+the rest in later passes. Unchanged files persist, so send only changed or
+new files. Keep the whole project under 600KB of text. Include README.md
+with controls and how to build. No TODOs, no placeholders, no stub
+methods: every system above must be implemented, not sketched."""
 
 
 PROMPT_SCIFI = """Build a complete, playable industrial sci-fi RPG vertical
@@ -247,11 +258,12 @@ shanties, NPCs, battle arena, pickups. Do not hand-author .unity YAML.
 Reply with ONLY a JSON object, no markdown fence:
 {"files": {"Assets/Scripts/PlayerController.cs": "<full file content>", ...},
  "delete": ["Assets/Scripts/Old.cs"], "notes": "<one line>"}
-Paths must be under Assets/, docs/, tools/, or README.md. Each pass you may
-send only changed/new files; unchanged files persist. Keep the whole
-project under 600KB of text. Include README.md with controls and how to
-build. No TODOs, no placeholders, no stub methods: every system above must
-be implemented, not sketched."""
+Paths must be under Assets/, docs/, tools/, or README.md. Send at most 12
+files per pass; if the work needs more, send the most important 12 now and
+the rest in later passes. Unchanged files persist, so send only changed or
+new files. Keep the whole project under 600KB of text. Include README.md
+with controls and how to build. No TODOs, no placeholders, no stub
+methods: every system above must be implemented, not sketched."""
 
 PROMPT += TOOLS_BLOCK
 PROMPT_SCIFI += TOOLS_BLOCK
@@ -286,11 +298,12 @@ hand-author .unity scene YAML.
 Reply with ONLY a JSON object, no markdown fence:
 {"files": {"Assets/Scripts/Game.cs": "<full file content>", ...},
  "delete": ["Assets/Scripts/Old.cs"], "notes": "<one line>"}
-Paths must be under Assets/, docs/, tools/, or README.md. Each pass you may
-send only changed/new files; unchanged files persist. Keep the whole
-project under 600KB of text. Include README.md with controls and how to
-build. No TODOs, no placeholders, no stub methods: the game you declared
-must be implemented, not sketched.""" + TOOLS_BLOCK
+Paths must be under Assets/, docs/, tools/, or README.md. Send at most 12
+files per pass; if the work needs more, send the most important 12 now and
+the rest in later passes. Unchanged files persist, so send only changed or
+new files. Keep the whole project under 600KB of text. Include README.md
+with controls and how to build. No TODOs, no placeholders, no stub
+methods: the game you declared must be implemented, not sketched.""" + TOOLS_BLOCK
 
 DECLARATION_PROMPT = """Before building, declare the game YOU want to make.
 Any genre at all. Reply with ONLY a JSON object, no markdown fence:
@@ -361,6 +374,10 @@ def parse_declaration(text: str, ceiling: int = 20) -> dict:
     return decl
 
 
+class ManifestTooManyFiles(ValueError):
+    """A pass can only carry MAX_FILES_PER_PASS files; ask for a split."""
+
+
 def parse_manifest(text: str) -> dict:
     text = text.strip()
     if text.startswith("```"):
@@ -379,7 +396,8 @@ def parse_manifest(text: str) -> dict:
     if not isinstance(files, dict) or not files:
         raise ValueError("manifest needs a non-empty 'files' object")
     if len(files) > MAX_FILES_PER_PASS:
-        raise ValueError(f"too many files: {len(files)} > {MAX_FILES_PER_PASS}")
+        raise ManifestTooManyFiles(
+            f"too many files: {len(files)} > {MAX_FILES_PER_PASS}")
     total = 0
     clean = {}
     for path, content in files.items():
@@ -397,6 +415,98 @@ def parse_manifest(text: str) -> dict:
             "notes": str(data.get("notes", ""))[:500],
             "done": data.get("done") is True,
             "summary": str(data.get("summary", ""))[:2000]}
+
+
+def repair_message(reply: str, exc: Exception,
+                   truncated: bool = False) -> str:
+    """Tell the model exactly what broke and how to re-emit the manifest."""
+    if truncated:
+        return (
+            "Your reply hit the output token limit before the JSON object "
+            "closed, so nothing from it was applied. Reply again with ONLY "
+            "a smaller manifest for this pass: the 2-3 most important files, "
+            "each under about 12KB. The project keeps every file already "
+            "written; add the rest in later passes. No markdown fence, no "
+            "text outside the JSON object.")
+    if isinstance(exc, ManifestTooManyFiles):
+        return (
+            "That manifest has too many files for one pass (the limit is "
+            f"{MAX_FILES_PER_PASS}). Reply again with ONLY a JSON object "
+            f"containing at most {MAX_FILES_PER_PASS} files -- the most "
+            "important ones for this pass. Files already written stay in "
+            "the project; add the rest in later passes. No markdown fence, "
+            "no extra text.")
+    msg = getattr(exc, "msg", None) or str(exc)
+    pos = getattr(exc, "pos", None)
+    where, near = "", ""
+    doc = getattr(exc, "doc", None)
+    if isinstance(pos, int) and isinstance(doc, str) and 0 <= pos <= len(doc):
+        before = doc[:pos]
+        line = before.count("\n") + 1
+        col = pos - before.rfind("\n")
+        where = f" at character {pos} (line {line}, column {col})"
+        a, b = max(0, pos - 160), min(len(doc), pos + 160)
+        near = ("\nNearby text (the error is at >>>):\n"
+                + doc[a:pos] + ">>>" + doc[pos:b])
+    return (
+        f"Your reply could not be parsed as a JSON manifest: {msg}{where}."
+        f"{near}\n"
+        "Reply again with ONLY the corrected JSON object for this pass: no "
+        "markdown fence, no text before or after it, and every quote, "
+        "backslash and newline inside file contents escaped as JSON string "
+        "content. Keep the same intent and files. If the payload is large, "
+        "send fewer files now and the rest in later passes.")
+
+
+def parse_with_repairs(out: Path, pass_no: int, reply: str, usage: dict,
+                       args, chat_fn, messages: list
+                       ) -> tuple[dict | None, list[dict]]:
+    """Parse one pass reply, asking the model to repair it at most twice.
+
+    Every attempt is kept on disk (``pass-NN-reply.txt``,
+    ``pass-NN-repair-K-reply.txt``) and the attempt log is returned so it
+    can be recorded in the pass entry and the final report.
+
+    The malformed reply is deliberately not appended to the repair
+    conversation: at ~90-100KB it would eat the output budget, and the
+    error note already carries the exact position and a snippet.
+    """
+    attempts = []
+    current = reply
+    for attempt in range(MAX_REPAIRS_PER_PASS + 1):
+        truncated = (usage or {}).get("finish_reason") == "length"
+        try:
+            manifest = parse_manifest(current)
+        except (ValueError, json.JSONDecodeError) as exc:
+            entry = {
+                "attempt": attempt + 1, "ok": False,
+                "kind": ("split" if isinstance(exc, ManifestTooManyFiles)
+                         else "truncated" if truncated else "json"),
+                "error": (getattr(exc, "msg", None) or str(exc))[:500],
+                "pos": getattr(exc, "pos", None),
+                "line": getattr(exc, "lineno", None),
+                "column": getattr(exc, "colno", None),
+                "reply_chars": len(current),
+                "truncated": truncated,
+                "usage": usage,
+            }
+            attempts.append(entry)
+            if attempt == MAX_REPAIRS_PER_PASS:
+                break
+            repair = repair_message(current, exc, truncated=truncated)
+            (out / f"pass-{pass_no:02d}-repair-{attempt + 1}-prompt.txt"
+             ).write_text(repair)
+            current, usage = chat_fn(
+                args.base_url, args.model,
+                list(messages) + [{"role": "user", "content": repair}],
+                args.temperature, args.max_tokens)
+            (out / f"pass-{pass_no:02d}-repair-{attempt + 1}-reply.txt"
+             ).write_text(current)
+            continue
+        attempts.append({"attempt": attempt + 1, "ok": True,
+                         "reply_chars": len(current), "usage": usage})
+        return manifest, attempts
+    return None, attempts
 
 
 def apply_manifest(project: Path, manifest: dict) -> list[str]:
@@ -639,7 +749,10 @@ def chat(base_url: str, model: str, messages: list, temperature: float,
         headers={"Content-Type": "application/json"}, method="POST")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = json.loads(resp.read())
-    return data["choices"][0]["message"]["content"], data.get("usage", {})
+    choice = data["choices"][0]
+    usage = dict(data.get("usage") or {})
+    usage["finish_reason"] = choice.get("finish_reason")
+    return choice["message"]["content"], usage
 
 
 def feedback(pass_no: int, result: dict, gate: dict,
@@ -661,6 +774,180 @@ def feedback(pass_no: int, result: dict, gate: dict,
     return "\n".join(lines)
 
 
+def _git(args, cwd, timeout=120):
+    return subprocess.run(["git"] + args, cwd=cwd, capture_output=True,
+                          text=True, timeout=timeout)
+
+
+def _gh(args, timeout=120):
+    return subprocess.run(["gh"] + args, capture_output=True, text=True,
+                          timeout=timeout)
+
+
+def gh_auth_ok() -> bool:
+    try:
+        return _gh(["auth", "status"]).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def slugify(name: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", str(name).lower()).strip("-")
+    return s or "model"
+
+
+def _provenance(args, theme: str) -> dict:
+    return {"theme": theme, "track": theme, "base_url": args.base_url,
+            "backend": args.backend, "ctx": args.ctx, "kv": args.kv,
+            "harness_level": args.harness,
+            "unity_path_given": bool(getattr(args, "unity_path", None)),
+            "runner_commit": os.environ.get("AIVA_RUNNER_COMMIT")}
+
+
+def publish_best(out: Path, report: dict) -> dict:
+    """Publish the best snapshot to Project-AGi/rnd_lab. Never merges.
+
+    The branch carries only ``best-project`` (plus a compact ``run.json``
+    with the score and checks), under
+    ``gamestudio/<YYYYMMDD>-<model>-<theme>/``.
+    """
+    res = {"ok": False, "branch": None, "pr": None, "error": None,
+           "dest": None}
+    best = out / "best-project"
+    if not best.is_dir():
+        res["error"] = "no best-project to publish"
+        return res
+    if not gh_auth_ok():
+        res["error"] = "gh not authenticated; set up gh or pass --no-push"
+        return res
+    model_slug = slugify(report.get("model"))
+    theme_slug = slugify(report.get("theme"))
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    date = stamp[:8]
+    dest = f"{PUBLISH_ROOT}/{date}-{model_slug}-{theme_slug}"
+    branch = f"lab/gamestudio-{model_slug}-{stamp}"
+    tmp = Path(tempfile.mkdtemp(prefix="gamestudio-publish-"))
+    clone = tmp / "rnd_lab"
+    try:
+        r = subprocess.run(["git", "clone", "--depth", "1", REPO_URL,
+                            str(clone)], capture_output=True, text=True,
+                           timeout=300)
+        if r.returncode != 0:
+            res["error"] = "clone failed: " + (r.stderr or "")[-300:]
+            return res
+        head = _git(["symbolic-ref", "--short", "HEAD"], clone)
+        base = head.stdout.strip() or "main"
+        n = 2
+        while (clone / dest).exists():
+            dest = (f"{PUBLISH_ROOT}/{date}-{model_slug}-"
+                    f"{theme_slug}-{n}")
+            branch = f"lab/gamestudio-{model_slug}-{stamp}-{n}"
+            n += 1
+        c = _git(["checkout", "-b", branch], clone)
+        if c.returncode != 0:
+            res["error"] = "branch failed: " + (c.stderr or "")[-300:]
+            return res
+        target = clone / dest
+        shutil.copytree(
+            best, target, dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns(
+                "Library", "Temp", "Logs", "obj", "bin", ".git",
+                "__pycache__", "*.pyc"))
+        (target / "run.json").write_text(json.dumps({
+            "suite": report.get("suite"), "version": report.get("version"),
+            "label": report.get("label"), "model": report.get("model"),
+            "theme": report.get("theme"),
+            "best_pass": report.get("best_pass"),
+            "best_passed": report.get("best_passed"),
+            "total": report.get("total"),
+            "stop_reason": report.get("stop_reason"),
+            "checks": report.get("best_checks") or {},
+            "provenance": report.get("provenance"),
+        }, indent=2))
+        _git(["add", "-A"], clone)
+        c = _git(["-c", f"user.name={AUTHOR_NAME}",
+                  "-c", f"user.email={AUTHOR_EMAIL}",
+                  "commit", "-m", f"gamestudio: {report.get('label')}"],
+                 clone)
+        if c.returncode != 0:
+            res["error"] = "commit failed: " + (c.stderr or "")[-300:]
+            return res
+        p = _git(["push", "-u", "origin", branch], clone, timeout=300)
+        if p.returncode != 0:
+            res["error"] = "push failed: " + (p.stderr or "")[-300:]
+            return res
+        res["branch"] = branch
+        body = (f"GameStudio v1 run **{report.get('label')}**.\n\n"
+                f"- Model: `{report.get('model')}`\n"
+                f"- Theme/track: `{report.get('theme')}`\n"
+                f"- Best pass: {report.get('best_pass')} "
+                f"({report.get('best_passed')}/{report.get('total')})\n"
+                f"- Stop reason: `{report.get('stop_reason')}`\n\n"
+                "This PR carries the best-project snapshot only, not every "
+                "pass. Opened by the harness; never merged or closed.\n")
+        pr = _gh(["pr", "create", "--repo", REPO_SLUG, "--base", base,
+                  "--head", branch,
+                  "--title", f"GameStudio: {report.get('label')}",
+                  "--body", body])
+        if pr.returncode != 0:
+            res["error"] = ("pr create failed: "
+                            + (pr.stderr or pr.stdout)[-300:])
+            return res
+        url = (pr.stdout.strip().splitlines() or [""])[-1]
+        view = _gh(["pr", "view", branch, "--repo", REPO_SLUG, "--json",
+                    "number,url,state,baseRefName,headRefName,mergedAt"])
+        if view.returncode == 0:
+            try:
+                res["pr"] = json.loads(view.stdout)
+            except json.JSONDecodeError:
+                res["pr"] = {"url": url}
+        else:
+            res["pr"] = {"url": url}
+        res["ok"] = True
+        res["dest"] = dest
+        return res
+    except (OSError, subprocess.SubprocessError, shutil.Error) as exc:
+        res["error"] = f"{type(exc).__name__}: {exc}"
+        return res
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def parse_failed_report(args, theme: str, history: list, best_passed: int,
+                        best_pass, pass_no: int, repairs: list[dict],
+                        declaration, declaration_raw,
+                        checkpoints: list[int]) -> dict:
+    """Report for a run that could not get a parseable manifest in time."""
+    total = len(FREE_CHECK_IDS) if theme == "free" else len(CHECK_IDS)
+    final = history[-1] if history else None
+    return {
+        "suite": SUITE, "version": VERSION,
+        "layer": "layer2_finalist_verification_not_screening",
+        "label": args.label, "model": args.model, "theme": theme,
+        "track": theme, "status": "parse_failed",
+        "invalid_reason": (
+            f"pass {pass_no} reply unparseable after "
+            f"{MAX_REPAIRS_PER_PASS} repairs: "
+            f"{repairs[-1]['error'] if repairs else 'unknown'}"),
+        "declaration": declaration, "declaration_raw": declaration_raw,
+        "temperature": args.temperature, "passes": args.passes,
+        "checkpoints": sorted({c for c in checkpoints if c <= pass_no}),
+        "history": history,
+        "passes_used": pass_no - 1,
+        "stop_reason": "parse_failed",
+        "best_pass": best_pass, "best_passed": best_passed if best_pass else 0,
+        "best_project": "best-project" if best_pass else None,
+        "best_checks": final["checks"] if final else {},
+        "final_passed": final["passed"] if final else 0,
+        "total": total,
+        "unity_gate": {"status": "not_run_parse_failed"},
+        "visual_judge": None,
+        "parse_failure": {"pass": pass_no, "repairs": repairs},
+        "provenance": _provenance(args, theme),
+        "publish": None,
+    }
+
+
 def run(args, chat_fn=chat) -> dict:
     out = Path(args.output)
     project = out / "project"
@@ -673,7 +960,7 @@ def run(args, chat_fn=chat) -> dict:
                           if c <= args.passes})
     effective_passes = args.passes  # free track may choose fewer below
     history, prev, prev_files = [], None, {}
-    best_passed, best_pass = -1, None
+    best_passed, best_pass, best_checks = -1, None, {}
     no_gain_streak = regression_streak = 0
     stop_reason = "completed_budget"
     theme = getattr(args, "theme", "medieval")
@@ -733,12 +1020,22 @@ def run(args, chat_fn=chat) -> dict:
         reply, usage = chat_fn(args.base_url, args.model, messages,
                                args.temperature, args.max_tokens)
         (out / f"pass-{pass_no:02d}-reply.txt").write_text(reply)
-        manifest = parse_manifest(reply)
+        manifest, repairs = parse_with_repairs(
+            out, pass_no, reply, usage, args, chat_fn, messages)
+        if manifest is None:
+            report = parse_failed_report(
+                args, theme, history, best_passed, best_pass, pass_no,
+                repairs, declaration, declaration_raw, checkpoints)
+            (out / "checks.json").write_text(json.dumps(report, indent=2))
+            print(f"pass {pass_no}: unparseable after "
+                  f"{MAX_REPAIRS_PER_PASS} repairs; stopping")
+            return report
         changed = apply_manifest(project, manifest)
         result = run_checks_free(project, declaration) \
             if theme == "free" else run_checks(project)
         if result["passed"] > best_passed:
             best_passed, best_pass = result["passed"], pass_no
+            best_checks = result["checks"]
             no_gain_streak = regression_streak = 0
             best_dir = out / "best-project"
             if best_dir.exists():
@@ -775,6 +1072,7 @@ def run(args, chat_fn=chat) -> dict:
                  "regressions": regressions, "usage": usage,
                  "elapsed_s": round(time.time() - started, 1),
                  "notes": manifest["notes"],
+                 "repairs": repairs,
                  "done": manifest.get("done", False),
                  "summary": manifest.get("summary", "")}
         history.append(entry)
@@ -822,6 +1120,9 @@ def run(args, chat_fn=chat) -> dict:
             "done_summary": final.get("summary", "")},
         "best_pass": best_pass, "best_passed": best_passed,
         "best_project": "best-project",
+        "best_checks": best_checks,
+        "repair_count": sum(1 for e in history for r in e.get("repairs", [])
+                            if not r.get("ok")),
         "final_passed": final["passed"], "total": final["total"],
         "unity_gate": final["unity_gate"],
         "visual_judge": None,
@@ -834,6 +1135,12 @@ def run(args, chat_fn=chat) -> dict:
                        "runner_commit": os.environ.get("AIVA_RUNNER_COMMIT")},
     }
     (out / "checks.json").write_text(json.dumps(report, indent=2))
+    if getattr(args, "publish", False):
+        report["publish"] = publish_best(out, report)
+        (out / "checks.json").write_text(json.dumps(report, indent=2))
+        pub = report["publish"]
+        print("publish: " + (str(pub.get("pr")) if pub["ok"]
+                             else (pub.get("error") or "failed")))
     return report
 
 
@@ -860,9 +1167,13 @@ def main(argv=None) -> int:
                     help="Unity Editor binary; enables batchmode gate")
     ap.add_argument("--unity-timeout", type=int, default=1800)
     ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--no-push", action="store_true",
+                    help="do not publish the best project to "
+                         "Project-AGi/rnd_lab (default: publish a branch+PR)")
     args = ap.parse_args(argv)
     if args.passes < 1:
         ap.error("--passes must be >= 1")
+    args.publish = not args.no_push
     report = run(args)
     print(f"final {report['final_passed']}/{report['total']} "
           f"best pass {report['best_pass']} "

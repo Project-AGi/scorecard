@@ -1,6 +1,7 @@
 import json, shutil, tempfile, unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import gamestudio_eval as gs
 
@@ -84,9 +85,7 @@ public class Inventory : MonoBehaviour {
   public System.Collections.Generic.List<string> inventory = new();
   public void Pickup(string item) { inventory.Add(item); Collect(item); }
   void Collect(string item) { }
-}""",
- "Assets/Scripts/SaveSystem.cs": """
-using UnityEngine;
+}
 [System.Serializable] public class SaveGame { public int gold; }
 public static class SaveSystem {
   public static void Save(SaveGame s) {
@@ -427,6 +426,273 @@ class TestFreeTrack(unittest.TestCase):
             self.assertEqual(
                 report["plan_vs_actual"]["done_summary"],
                 "Moon Orchard complete")
+
+class TestManifestRepair(unittest.TestCase):
+    BAD = ('{"files": {"Assets/Scripts/A.cs": "class A { "" }}, '
+           '"notes": "x"}')
+
+    def _args(self):
+        return SimpleNamespace(base_url="http://x/v1", model="m",
+                               temperature=0.7, max_tokens=100)
+
+    def test_file_cap_is_twelve_and_asks_for_split(self):
+        files = {f"Assets/Scripts/S{i}.cs": "class S {}" for i in range(13)}
+        with self.assertRaises(gs.ManifestTooManyFiles) as cm:
+            gs.parse_manifest(json.dumps({"files": files}))
+        msg = gs.repair_message("", cm.exception)
+        self.assertIn("12 files", msg)
+        self.assertIn("later passes", msg)
+
+    def test_repair_prompt_names_position(self):
+        try:
+            gs.parse_manifest(self.BAD)
+        except json.JSONDecodeError as exc:
+            msg = gs.repair_message(self.BAD, exc)
+        self.assertIn("could not be parsed", msg)
+        self.assertIn("character", msg)
+        self.assertIn(">>>", msg)
+
+    def test_repair_retries_and_keeps_attempts(self):
+        out = Path(tempfile.mkdtemp(prefix="gs-repair-"))
+        try:
+            good = json.dumps({"files": {"README.md": "ok"}})
+            seen = []
+
+            def fake_chat(base, model, messages, temp, max_tokens):
+                seen.append(messages[-1]["content"])
+                return good, {"total_tokens": 1}
+
+            manifest, attempts = gs.parse_with_repairs(
+                out, 1, self.BAD, {}, self._args(), fake_chat,
+                [{"role": "user", "content": "seed"}])
+            self.assertIsNotNone(manifest)
+            self.assertEqual([a["ok"] for a in attempts], [False, True])
+            self.assertIn("could not be parsed", seen[0])
+            self.assertTrue((out / "pass-01-repair-1-prompt.txt").exists())
+            self.assertTrue((out / "pass-01-repair-1-reply.txt").exists())
+            self.assertTrue((out / "pass-01-repair-1-prompt.txt")
+                            .read_text().startswith("Your reply"))
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
+    def test_repair_exhaustion_returns_none(self):
+        out = Path(tempfile.mkdtemp(prefix="gs-repair-"))
+        try:
+            def fake_chat(*a):
+                return self.BAD, {}
+
+            manifest, attempts = gs.parse_with_repairs(
+                out, 2, self.BAD, {}, self._args(), fake_chat,
+                [{"role": "user", "content": "seed"}])
+            self.assertIsNone(manifest)
+            self.assertEqual(len(attempts), 3)
+            self.assertEqual(gs.MAX_REPAIRS_PER_PASS, 2)
+            self.assertTrue((out / "pass-02-repair-2-reply.txt").exists())
+            self.assertFalse((out / "pass-02-repair-3-reply.txt").exists())
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
+    def test_truncated_reply_asks_for_smaller_manifest(self):
+        out = Path(tempfile.mkdtemp(prefix="gs-repair-"))
+        try:
+            def fake_chat(*a):
+                return json.dumps({"files": {"README.md": "ok"}}), {}
+
+            manifest, attempts = gs.parse_with_repairs(
+                out, 3, self.BAD, {"finish_reason": "length"},
+                self._args(), fake_chat,
+                [{"role": "user", "content": "seed"}])
+            self.assertIsNotNone(manifest)
+            self.assertTrue(attempts[0]["truncated"])
+            self.assertEqual(attempts[0]["kind"], "truncated")
+            prompt = (out / "pass-03-repair-1-prompt.txt").read_text()
+            self.assertIn("output token limit", prompt)
+            self.assertIn("2-3", prompt)
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
+    def test_repair_does_not_replay_the_large_bad_reply(self):
+        out = Path(tempfile.mkdtemp(prefix="gs-repair-"))
+        try:
+            big = self.BAD + "x" * 60_000
+            seen = []
+
+            def fake_chat(base, model, messages, temp, max_tokens):
+                seen.append([m["content"] for m in messages])
+                return json.dumps({"files": {"README.md": "ok"}}), {}
+
+            gs.parse_with_repairs(
+                out, 1, big, {}, self._args(), fake_chat,
+                [{"role": "user", "content": "seed"}])
+            self.assertNotIn(big, seen[0])
+            self.assertLess(sum(len(c) for c in seen[0]), len(big))
+            self.assertIn("could not be parsed", seen[0][-1])
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
+    def test_run_repairs_then_completes(self):
+        out = Path(tempfile.mkdtemp(prefix="gs-repair-run-"))
+        try:
+            replies = [self.BAD, json.dumps({"files": GOOD})]
+
+            def fake_chat(*a):
+                return replies.pop(0), {"total_tokens": 1}
+
+            args = SimpleNamespace(
+                output=str(out), resume=False, passes=1,
+                base_url="http://x/v1", model="m", label="m-gs",
+                temperature=0.7, max_tokens=100, backend="mock",
+                ctx="128k", kv="q4", harness="minimal",
+                unity_path=None, unity_timeout=10)
+            report = gs.run(args, chat_fn=fake_chat)
+            self.assertEqual(report["status"], "complete")
+            self.assertEqual(report["history"][0]["repairs"][0]["ok"], False)
+            self.assertEqual(report["history"][0]["repairs"][1]["ok"], True)
+            self.assertEqual(report["repair_count"], 1)
+            self.assertEqual(report["final_passed"], report["total"])
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
+    def test_run_stops_cleanly_when_repairs_exhausted(self):
+        out = Path(tempfile.mkdtemp(prefix="gs-repair-run-"))
+        try:
+            def fake_chat(*a):
+                return self.BAD, {}
+
+            args = SimpleNamespace(
+                output=str(out), resume=False, passes=2,
+                base_url="http://x/v1", model="m", label="m-gs",
+                temperature=0.7, max_tokens=100, backend="mock",
+                ctx="128k", kv="q4", harness="minimal",
+                unity_path=None, unity_timeout=10)
+            report = gs.run(args, chat_fn=fake_chat)
+            self.assertEqual(report["status"], "parse_failed")
+            self.assertEqual(report["stop_reason"], "parse_failed")
+            self.assertEqual(report["history"], [])
+            self.assertEqual(report["passes_used"], 0)
+            self.assertIsNone(report["publish"])
+            self.assertEqual(report["parse_failure"]["pass"], 1)
+            self.assertEqual(len(report["parse_failure"]["repairs"]), 3)
+            self.assertTrue((out / "checks.json").exists())
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
+
+class TestPublishBest(unittest.TestCase):
+    def _report(self):
+        return {"suite": gs.SUITE, "version": gs.VERSION, "label": "m-gs",
+                "model": "Qwen4/Sc117", "theme": "scifi", "best_pass": 3,
+                "best_passed": 30, "total": 33,
+                "stop_reason": "completed_budget",
+                "best_checks": {"project_structure": True},
+                "provenance": {"backend": "mock"}}
+
+    def test_publishes_best_snapshot_only_and_never_merges(self):
+        out = Path(tempfile.mkdtemp(prefix="gs-pub-"))
+        try:
+            best = out / "best-project"
+            (best / "Assets" / "Scripts").mkdir(parents=True)
+            (best / "Assets" / "Scripts" / "Game.cs").write_text("class G {}\n")
+            (best / "README.md").write_text("# game\n")
+            git_calls, gh_calls, seen = [], [], {}
+
+            def fake_git(args, cwd, timeout=120):
+                git_calls.append(list(args))
+                if args[:1] == ["symbolic-ref"]:
+                    return SimpleNamespace(returncode=0, stdout="main\n",
+                                           stderr="")
+                if args[:1] == ["add"]:
+                    root = Path(cwd)
+                    seen["files"] = sorted(
+                        str(p.relative_to(root)) for p in root.rglob("*")
+                        if p.is_file())
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            def fake_gh(args, timeout=120):
+                gh_calls.append(list(args))
+                if args[:2] == ["pr", "view"]:
+                    return SimpleNamespace(
+                        returncode=0, stderr="", stdout=json.dumps({
+                            "number": 7, "url": "https://x/pull/7",
+                            "state": "OPEN", "baseRefName": "main",
+                            "headRefName": "lab/x", "mergedAt": None}))
+                return SimpleNamespace(returncode=0, stderr="",
+                                       stdout="https://x/pull/7\n")
+
+            def fake_run(argv, **kw):
+                clone = Path(argv[5])
+                clone.mkdir(parents=True, exist_ok=True)
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            with mock.patch.object(gs, "_git", fake_git), \
+                 mock.patch.object(gs, "_gh", fake_gh), \
+                 mock.patch.object(gs, "gh_auth_ok", return_value=True), \
+                 mock.patch.object(gs.subprocess, "run", fake_run):
+                res = gs.publish_best(out, self._report())
+            self.assertTrue(res["ok"], res)
+            self.assertTrue(res["branch"].startswith("lab/gamestudio-"))
+            self.assertRegex(res["dest"],
+                             r"^gamestudio/\d{8}-qwen4-sc117-scifi$")
+            self.assertTrue(any(f.startswith("gamestudio/")
+                                and f.endswith("run.json")
+                                for f in seen["files"]))
+            self.assertTrue(any(f.startswith("gamestudio/")
+                                and f.endswith("Assets/Scripts/Game.cs")
+                                for f in seen["files"]))
+            self.assertTrue(any(c[:3] == ["pr", "create", "--repo"]
+                                for c in gh_calls))
+            flat = ([x for c in git_calls for x in c]
+                    + [x for c in gh_calls for x in c])
+            self.assertFalse(any(x == "merge" for x in flat))
+            self.assertEqual(git_calls[0][:3], ["symbolic-ref", "--short",
+                                                "HEAD"])
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
+    def test_no_best_project_is_an_error(self):
+        out = Path(tempfile.mkdtemp(prefix="gs-pub-"))
+        try:
+            res = gs.publish_best(out, self._report())
+            self.assertFalse(res["ok"])
+            self.assertIn("best-project", res["error"])
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
+    def test_run_publishes_only_when_asked(self):
+        def fake_chat(*a):
+            return json.dumps({"files": GOOD, "done": True}), {}
+
+        def make(publish):
+            t = tempfile.mkdtemp(prefix="gs-pubrun-")
+            args = SimpleNamespace(
+                output=t, resume=False, passes=1,
+                base_url="http://x/v1", model="m", label="m-gs",
+                temperature=0.7, max_tokens=100, backend="mock",
+                ctx="128k", kv="q4", harness="minimal",
+                unity_path=None, unity_timeout=10, publish=publish)
+            return t, args
+
+        with mock.patch.object(gs, "publish_best",
+                               return_value={"ok": True, "branch": "b",
+                                             "pr": {"url": "u"},
+                                             "error": None, "dest": "d"}) \
+                as pub:
+            t, args = make(True)
+            try:
+                report = gs.run(args, chat_fn=fake_chat)
+                self.assertTrue(pub.called)
+                self.assertEqual(report["publish"]["branch"], "b")
+            finally:
+                shutil.rmtree(t, ignore_errors=True)
+            pub.reset_mock()
+            t, args = make(False)
+            try:
+                report = gs.run(args, chat_fn=fake_chat)
+                self.assertFalse(pub.called)
+                self.assertNotIn("publish", report)
+            finally:
+                shutil.rmtree(t, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

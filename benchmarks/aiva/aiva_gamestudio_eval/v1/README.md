@@ -33,12 +33,29 @@ Each pass the model replies with one file-manifest JSON:
  "delete": [], "notes": "one line"}
 ```
 
-Changed files only; unchanged files persist. Caps: 40 files/pass,
+Changed files only; unchanged files persist. Caps: **12 files/pass**,
 200KB/file, 600KB project. Paths are allowlisted (`Assets/`, `docs/`,
-`tools/`, `README.md`) and traversal is blocked. The model writes C#
-including `Assets/Editor/SceneBuilder.cs` with a public static `Build()`
-that constructs the scene procedurally from primitives and materials —
-no hand-authored `.unity` YAML, no binary assets.
+`tools/`, `README.md`) and traversal is blocked. A job that needs more
+than 12 files is split across passes, not sent in one oversized reply.
+The model writes C# including `Assets/Editor/SceneBuilder.cs` with a
+public static `Build()` that constructs the scene procedurally from
+primitives and materials — no hand-authored `.unity` YAML, no binary
+assets.
+
+**Parse repair.** A reply that is not a valid manifest is not a dead run.
+The harness sends the error back with its character/line/column and a
+snippet around the break, and asks for a corrected JSON object — at most
+**2 repairs per pass**. A reply with too many files gets a split request
+instead (send the most important 12 now, the rest next pass); a reply
+truncated at the output-token limit gets a request for 2–3 smaller files.
+The malformed reply itself is not replayed in the repair prompt (the
+error and snippet are enough), so repairs never consume the output
+budget. Every attempt is kept (`pass-NN-reply.txt`,
+`pass-NN-repair-K-{prompt,reply}.txt`) and recorded in the pass entry
+(`repairs`, including `truncated`) and report (`repair_count`). If the
+model still cannot produce a parseable manifest, the run stops cleanly
+with `status: parse_failed` and `checks.json` preserved instead of
+crashing.
 
 Default **20 passes** (`--passes`), checkpoints P1 / P5 / P10 / final
 (actual final recorded when early stop fires). Feedback each pass is check
@@ -161,10 +178,23 @@ python3 gamestudio_eval.py --base-url http://127.0.0.1:8080/v1 \
 ```
 
 Output: `checks.json` (per-pass history, regressions, tokens, elapsed,
-provenance, stop reason, best pass), `pass-NN.json`, raw replies,
-`best-project/` (best snapshot), and `project/` (final pass) — open that
-folder in Unity Hub, run the scene builder menu item if the model added
-one (or `SceneBuilder.Build`), press Play.
+provenance, stop reason, best pass, parse repairs), `pass-NN.json`, raw
+replies, `best-project/` (best snapshot), and `project/` (final pass) —
+open that folder in Unity Hub, run the scene builder menu item if the
+model added one (or `SceneBuilder.Build`), press Play.
+
+## Publishing (harness-owned)
+
+A finished run (`status: complete`) is published like the creation eval:
+the harness clones `Project-AGi/rnd_lab`, copies **only `best-project/`**
+(plus a compact `run.json` with score, best-pass checks and provenance)
+into `gamestudio/<YYYYMMDD>-<model>-<theme>/` on a fresh
+`lab/gamestudio-<model>-<stamp>` branch, commits as OppaAI, pushes, and
+opens a PR against `main`. It never merges, closes, or pushes to `main`,
+and it publishes nothing from a failed/parse-failed run. `checks.json`
+gets a `publish` block with the branch/PR (or the error). Pass
+`--no-push` for a local-only run; different runs on the same day get
+`-2`, `-3` suffixes so nothing is overwritten.
 
 Unity setup on the eval PC: Unity Hub + Editor 6000.0.65f1 with Linux
 Build Support; project serialization Force Text and Visible Meta Files
