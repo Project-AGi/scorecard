@@ -97,3 +97,40 @@ check-fraction `mean`/`std` (population)/`worst`, `pass_rate`,
 measured (`null` for mock tokens; live tokens come from endpoint
 usage when reported). All additions are backward compatible —
 existing fields and scores are unchanged.
+
+## photo_grade track (one-by-one)
+
+v3's batch photo_grade (read 9 photos in one tool loop, write
+grades.json at the end) could burn the whole turn cap re-reading
+and produce nothing — Inkling 2026-12-11, vision proven, 0/4, no
+grades.json. v4 sends **one photo per request**; the model answers
+`{"stars": 1-5, "reason": ...}` and the harness checkpoints that
+grade (`grades.json` + `photo_checkpoint.json`, atomic write)
+before the next photo.
+
+- Same scoring as v3: reason must cite a professional criterion;
+  `grades_accurate` = all but one within 1 star of ground truth.
+  4 checks (`all_graded`, `grades_accurate`,
+  `reasons_cite_criterion`, `checkpoint_complete`), separate
+  subscore, never blended into the 81 scenario checks.
+- EXIF orientation applied; 1280px dimension cap on every image
+  (v3 only resized >512KiB, so a small rotated/huge-dimension
+  photo slipped through).
+- Same-content dedupe: identical bytes graded once, grade copied
+  (`deduped_from` in provenance), no second model call.
+- Transport error = **invalid** run, never numeric 0; finished
+  grades stay checkpointed and the default resume continues where
+  it stopped (`--no-resume` starts over).
+- Harness level recorded as `bare` (`--harness minimal`) or
+  `full` (`--harness full`, Grace-as-a-whole behind the endpoint).
+
+```bash
+# local photos: sample1..9.jpg + grades.json in --photo-dir
+# (default AIVA_PHOTO_DIR or ~/.agi/photos/samples)
+python3 tools_eval.py --photo-grade --mock-good --photo-dir <dir>
+python3 tools_eval.py --photo-grade \
+  --base-url http://127.0.0.1:8080/v1 --model <alias> \
+  --backend rustingstrata --temperature 0.7 \
+  --label <label>-photo-grade --harness minimal
+python3 -m unittest test_photo_grade
+```

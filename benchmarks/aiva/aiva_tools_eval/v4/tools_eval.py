@@ -182,6 +182,63 @@ def live_answer(args, scenario: dict) -> str:
     return live_answer_with_usage(args, scenario)[0]
 
 
+def run_photo_track(args) -> int:
+    """v4 photo_grade: one-by-one, checkpointed, separate subscore."""
+    import os
+    from photo_grade import (TransportError, live_grade_fn,
+                             load_local_photos, run_photo_grade)
+    photo_dir = args.photo_dir or Path(
+        os.environ.get("AIVA_PHOTO_DIR",
+                       "~/.agi/photos/samples")).expanduser()
+    try:
+        _names, truth = load_local_photos(photo_dir)
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"photo_grade: photo source error: {exc}")
+        return 2
+    label = args.label or (("mock-good" if args.mock_good else
+                            "mock-bad" if args.mock_bad else args.model)
+                           + "-photo-grade")
+    out = args.output or Path(__file__).parent / "results" / label
+    if args.mock_good:
+        def grade_fn(name, prepared):
+            return json.dumps(
+                {"stars": truth[name],
+                 "reason": "composition and light are strong, "
+                           "focus sharp on the subject"})
+    elif args.mock_bad:
+        def grade_fn(name, prepared):
+            return "nice photo"
+    elif args.model:
+        grade_fn = live_grade_fn(args)
+    else:
+        print("photo_grade: give --model or --mock-good/--mock-bad")
+        return 2
+    harness_level = "full" if args.harness == "full" else "bare"
+    result = run_photo_grade(photo_dir, truth, grade_fn, out,
+                             harness_level=harness_level,
+                             resume=not args.no_resume)
+    meta = {"suite": SUITE_NAME, "version": SUITE_VERSION,
+            "track": "photo_grade", "harness": args.harness,
+            "harness_level": harness_level, "system": label,
+            "model": args.model or label, "backend": args.backend,
+            "temperature": args.temperature,
+            "date": datetime.date.today().isoformat(),
+            "photo_source": str(photo_dir),
+            "invalid": result["invalid"],
+            "checks_passed": result["passed"],
+            "checks_total": result["total"]}
+    (out / "summary.json").write_text(json.dumps(meta, indent=2))
+    if result["invalid"]:
+        print(f"{label}: INVALID transport error "
+              f"({result['error']}); checkpoint kept in {out}, "
+              f"rerun with --resume (default) to continue")
+        return 1
+    print(f"{label}: photo_grade {result['passed']}/"
+          f"{result['total']} checks (harness {harness_level}) "
+          f"-> {out}")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
@@ -210,6 +267,16 @@ def main(argv=None) -> int:
     ap.add_argument("--mock-good", action="store_true")
     ap.add_argument("--mock-bad", action="store_true")
     ap.add_argument("--generate-fixtures", type=Path, default=None)
+    ap.add_argument("--photo-grade", action="store_true",
+                    help="run only the v4 photo_grade track: one photo "
+                         "per request, grade checkpointed after each, "
+                         "separate 4-check subscore")
+    ap.add_argument("--photo-dir", type=Path, default=None,
+                    help="dir with sample1..9.jpg + grades.json "
+                         "(default AIVA_PHOTO_DIR or "
+                         "~/.agi/photos/samples)")
+    ap.add_argument("--no-resume", action="store_true",
+                    help="photo_grade: ignore existing checkpoint")
     args = ap.parse_args(argv)
     if args.variants < 0:
         ap.error("--variants must be >= 0")
@@ -229,6 +296,9 @@ def main(argv=None) -> int:
                     written += 1
         print(f"wrote {written} fixtures to {args.generate_fixtures}")
         return 0
+
+    if args.photo_grade:
+        return run_photo_track(args)
 
     scenarios = [s for s in SCENARIOS
                  if not args.core_only or s["id"] in CORE_IDS]
