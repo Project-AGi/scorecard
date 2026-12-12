@@ -915,5 +915,46 @@ class TestPublishBest(unittest.TestCase):
                 shutil.rmtree(t, ignore_errors=True)
 
 
+class TestCompileScreen(unittest.TestCase):
+    def test_undefined_types_fail_syntax_and_named_in_feedback(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            (p / "Assets/Scripts").mkdir(parents=True)
+            (p / "Packages").mkdir(); (p / "ProjectSettings").mkdir()
+            (p / "Packages/manifest.json").write_text('{"dependencies":{}}')
+            (p / "Assets/Scripts/Game.cs").write_text(
+                "using UnityEngine; public class Game : MonoBehaviour {"
+                " void Update(){ var e = new Enemy();"
+                " Projectile.Spawn(); } }")
+            result = gs.run_checks_free(p, {"title":"t","genre":"g",
+                "theme":"x","reason":"r","tool_plan":"u"})
+            self.assertFalse(result["checks"]["csharp_syntax_sanity"])
+            self.assertEqual(result["compile_screen"]["undefined_types"],
+                             ["Enemy", "Projectile"])
+            fb = gs.feedback(1, result, {"status": "not_integrated"}, None)
+            self.assertIn("Enemy", fb); self.assertIn("Projectile", fb)
+
+    def test_keycode_and_manifest_module_screen(self):
+        from compile_screen import compile_screen
+        bad = {"a.cs": "class A { void M(){"
+               " if (Input.GetKeyDown(KeyCode.Enter)) {}"
+               " if (Input.GetKeyDown(KeyCode.BackSpace)) {}"
+               " JsonUtility.ToJson(this); } }"}
+        f = compile_screen(bad, '{"dependencies":{}}')
+        self.assertEqual(f["invalid_keycode_members"],
+                         ["KeyCode.BackSpace (use KeyCode.Backspace)",
+                          "KeyCode.Enter (use KeyCode.Return)"])
+        self.assertEqual(f["missing_manifest_modules"],
+                         ["com.unity.modules.jsonserialize"])
+        good = {"a.cs": "class A { void M(){"
+                " if (Input.GetKeyDown(KeyCode.Return)) {}"
+                " JsonUtility.ToJson(this); } }"}
+        f = compile_screen(good, '{"dependencies":'
+                           '{"com.unity.modules.jsonserialize":"1.0.0"}}')
+        self.assertFalse(any(f.values()))
+
+
 if __name__ == "__main__":
     unittest.main()
