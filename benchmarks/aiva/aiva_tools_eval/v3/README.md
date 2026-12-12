@@ -96,3 +96,61 @@ python3 tools_eval.py --base-url http://127.0.0.1:8080/v1 \
 
 A full model evaluation is 6 runs (3 screening temps + 3 repeats). Human
 review is required before a full score counts as a pass (see RUBRIC.md).
+
+## Track-only reruns, invalid tracks, temperature
+
+`--track NAME` runs a subset of the nine tracks (repeatable, or
+comma-separated; an unknown name is an error listing the valid tracks).
+It works in both modes: with `--single-run` for one sample, or in the
+default mode for the 3 screening temps + 3 repeats of just that subset.
+Listing all nine tracks is a full run.
+
+A subset run is labelled as one, never as a Tools score:
+`track_only: true` and `tracks_run` in checks.json (and summary.json),
+the check denominator is exactly the tracks run (`photo_grade` alone is
+/4, never /35), and the console says "track-only". The global
+`sources_read` check is omitted (`sources_read_status: not_applicable`):
+it covers every track's seeded inputs, so a subset can neither earn nor
+fail it, and a scoped same-name check would be mistaken for it. Whoever
+splices a track-only result into a full run recomputes `sources_read`
+from the spliced transcripts. `elapsed_s` is the subset alone — after a
+splice there is no measured full-run elapsed, so do not present the
+track-only time (or a sum) as one. Every report carries `provenance`
+(runner git commit when in a checkout, else null; backend; base URL with
+any userinfo/query stripped; model; temperature; tracks run) — keep it
+with the spliced result, and keep the track-only checks.json as the
+evidence. The dashboard skips track-only files with a parser warning, so
+a 4/4 rerun can never ingest as 100% Tools.
+
+`--temperature` pins a `--single-run` (without the flag,
+`AIVA_ARCHIE_TEMP` still applies, else 0). It is rejected without
+`--single-run`: the default mode is the fixed 0.0/0.7/1.0 sweep plus
+repeats at the winner, so one temperature has no meaning there.
+
+If the chat endpoint itself fails mid-track (HTTP error such as 413,
+timeout, broken pipe, malformed response), that track is **invalid**,
+not a valid 0: per-track `status: invalid` with the error kept, run-level
+`status`/`invalid_tracks`, and `score_valid_tracks` (track checks of the
+valid tracks only — an invalid track is neither 0 nor in that
+denominator, and the global `sources_read` is never in it). The raw
+checks and legacy `passed`/`total` stay in the file as evidence, flagged
+by `status`; the console prints INVALID instead of a score, an invalid
+screening run never wins the sweep (all three invalid = no winner, no
+repeats), and the dashboard skips invalid runs with a warning. Invalid
+means "rerun it", never "the model scored that".
+
+Re-reading the same unchanged image in a track does not attach it a
+second time (the model is told it was already shown; counted as
+`duplicate_image_reads`); a changed file at the same path is attached
+again. Image downscaling is unchanged.
+
+Inkling `photo_grade`-only rerun at t0.7 (server already serving the
+model at 128K, q4 KV, with its mmproj — the runner does not load models):
+
+```bash
+python3 tools_eval.py --base-url http://127.0.0.1:8080/v1 \
+  --model inkling-gsq-iq3s --backend rustingstrata \
+  --label inkling-gsq-iq3s-128k-t07-tools-photo-grade-only \
+  --output results/inkling-gsq-iq3s-128k-t07-tools-photo-grade-only \
+  --single-run --track photo_grade --temperature 0.7
+```
