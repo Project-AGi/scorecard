@@ -76,13 +76,14 @@ SYSTEM_KEYWORDS = {
                      "transitiontobattle", "returntofield"),
     "battle_commands": ("attack", "ability", "magic", "item", "defend",
                         "flee"),
-    "battle_rewards": ("xp", "experience", "gold", "levelup", "level up"),
-    "boss_encounter": ("boss", "miniboss", "ruinsboss"),
+    "battle_rewards": ("xp", "experience", "gold", "credits",
+                         "levelup", "level up"),
+    "boss_encounter": ("boss", "miniboss", "ruinsboss", "reactorboss"),
     "party_status": ("partystatus", "party status", "statusmenu",
                      "partymenu"),
     "shop": ("shop", "buy", "sell", "price"),
-    "inn_rest": ("inn", "rest", "heal", "stay"),
-    "equipment": ("equip", "weapon", "armor", "armour"),
+    "inn_rest": ("inn", "hotel", "restpod", "rest", "heal", "stay"),
+    "equipment": ("equip", "weapon", "armor", "armour", "socket"),
     "item_use": ("useitem", "use item", "consume", "potion"),
     "inventory_pickup": ("inventory", "pickup", "item", "collect"),
     "health_death_respawn": ("health", "die", "death", "respawn"),
@@ -91,7 +92,8 @@ SYSTEM_KEYWORDS = {
 }
 COPYRIGHTED = ("final fantasy", "zelda", "skyrim", "witcher", "minecraft",
                "pokemon", "mario", "gandalf", "hogwarts", "middle-earth",
-               "dark souls", "elden ring")
+               "dark souls", "elden ring", "materia", "midgar", "shinra",
+               "mako", "sephiroth")
 
 PROMPT = """Build a complete, playable storybook medieval fantasy RPG
 vertical slice in Unity (C#), in the spirit of classic late-90s JRPGs:
@@ -155,6 +157,76 @@ send only changed/new files; unchanged files persist. Keep the whole
 project under 600KB of text. Include README.md with controls and how to
 build. No TODOs, no placeholders, no stub methods: every system above must
 be implemented, not sketched."""
+
+
+PROMPT_SCIFI = """Build a complete, playable industrial sci-fi RPG vertical
+slice in Unity (C#), in the spirit of classic late-90s JRPGs: free-roam
+exploration, a party of heroes, and separate turn-based battle scenes.
+Original IP only: invent your own names, characters, places, corporation
+and music cues -- no copyrighted assets, characters, names, or melodies.
+No internet, no Asset Store, no external packages, no downloaded assets.
+
+Presentation (this is scored by a human, not just the checks):
+- Industrial mood through metal, glass and neon materials, emissive
+  signage, steam/fog, harsh artificial light against dark streets --
+  not bare grey boxes.
+- Distinctive silhouettes and colours per character built from
+  primitives; exaggerated weapons/gear read clearly at a distance.
+- Framed UI: dialogue boxes with speaker names, framed menus and battle
+  command windows, readable typography choices.
+- District areas may use fixed, composed cameras (classic pre-rendered
+  feel); factory/slums exploration uses a follow/orbit camera. Either
+  is fine if movement always reads clearly.
+
+The game: one small open area containing an industrial city district, a
+reactor/factory, and slums. Required systems, all working together:
+- Exploration: player movement + camera; at least 2 NPCs with dialogue
+  boxes (speaker name shown) the player can trigger
+- A party of 2-3 heroes (you invent them) with HP/MP, levels, and a
+  party status menu
+- One quest chain: accept from an NPC -> travel/objective -> complete ->
+  reward, with a clear quest-complete / win state
+- Battle scenes, separate from exploration: an encounter transition
+  (scripted and/or random in factory/slums) into a battle arena, and a
+  return to the exact exploration position afterwards. ATB-style gauges
+  or a clear turn order. Commands: Attack, Ability/Magic, Item, Defend,
+  Flee. Enemy AI that fights back, HP/MP, damage numbers or clear hit
+  feedback. Victory gives XP + credits, with level-up or stat gain;
+  defeat is game over or respawn at the hotel. At least 2 enemy types,
+  plus one stronger boss/miniboss in the reactor tied to the quest.
+  Battle scenes ARE the combat system -- no separate field action
+  combat is required.
+- Ability orbs/cores: socketable items (your own original name and
+  rules) that grant abilities or stat bonuses when equipped in gear
+  slots; swapping them changes what a party member can do in battle
+- Item shop: buy and sell items and equipment with credits, wired into
+  the inventory
+- Hotel / rest pod: pay to rest, full HP/MP heal for the party, and a
+  save point (or save from the menu)
+- Equipment screen: equip/unequip weapon and armor/gear per party
+  member, stats change accordingly; items usable in battle and field
+- Inventory with pickups; save and load (persist quest state, party,
+  inventory, credits, position)
+- HUD (party HP/MP, quest objective) and menus (start/pause/status)
+
+How the project is built: the harness seeds a minimal Unity project. You
+write C# scripts under Assets/Scripts/ plus an Editor scene-builder script
+(Assets/Editor/SceneBuilder.cs) with a public static Build() method that
+constructs the whole scene procedurally from primitives (cubes, cylinders,
+spheres, planes), materials, lights, and your components -- district
+buildings including item shop and hotel, factory machinery, slum
+shanties, NPCs, battle arena, pickups. Do not hand-author .unity YAML.
+
+Reply with ONLY a JSON object, no markdown fence:
+{"files": {"Assets/Scripts/PlayerController.cs": "<full file content>", ...},
+ "delete": ["Assets/Scripts/Old.cs"], "notes": "<one line>"}
+Paths must be under Assets/, docs/, tools/, or README.md. Each pass you may
+send only changed/new files; unchanged files persist. Keep the whole
+project under 600KB of text. Include README.md with controls and how to
+build. No TODOs, no placeholders, no stub methods: every system above must
+be implemented, not sketched."""
+
+PROMPTS = {"medieval": PROMPT, "scifi": PROMPT_SCIFI}
 
 
 def validate_path(path: str) -> str:
@@ -276,7 +348,12 @@ def run_checks(project: Path) -> dict:
         "procedural_world": bool(builder) and _has(
             {"b": builder}, "createprimitive", "gameobject.createprimitive")
             and "material" in builder.lower(),
-        "world_areas": all(w in low for w in ("village", "forest", "ruin")),
+        # Same 3-area structure either theme: town / wild-or-industrial /
+        # dungeon. Theme changes nouns, not the denominator.
+        "world_areas": (
+            any(w in low for w in ("village", "district", "city"))
+            and any(w in low for w in ("forest", "factory", "slums"))
+            and any(w in low for w in ("ruin", "reactor"))),
         "npc_dialogue": _system(files, "npc_dialogue")
                         and low.count("npc") >= 2,
         "save_roundtrip_logic": _has(files, "jsonutility.tojson",
@@ -287,7 +364,9 @@ def run_checks(project: Path) -> dict:
             r"\b(TODO|FIXME|placeholder|lorem ipsum|not implemented)\b",
             blob, re.I),
         "no_external_urls": not re.search(r"https?://", blob),
-        "no_copyrighted_names": not any(w in low for w in COPYRIGHTED),
+        "no_copyrighted_names": not any(
+            re.search(r"\b" + re.escape(w) + r"\b", low)
+            for w in COPYRIGHTED),
         "csharp_syntax_sanity": syntax_ok(),
         "readme_controls": len(readme) > 200 and _has(
             {"r": readme}, "wasd", "controls", "move"),
@@ -306,11 +385,12 @@ def run_checks(project: Path) -> dict:
         w in cs_low for w in ("attack", "defend", "flee")) and any(
         w in cs_low for w in ("ability", "magic")) and "item" in cs_low
     checks["boss_encounter"] = _system(files, "boss_encounter") and \
-        "ruin" in low
+        any(w in low for w in ("ruin", "reactor", "factory"))
     checks["shop"] = all(w in cs_low for w in ("shop", "buy", "sell")) \
-        and any(w in cs_low for w in ("gold", "currency", "price"))
-    checks["inn_rest"] = "inn" in cs_low and any(
-        w in cs_low for w in ("rest", "stay")) and any(
+        and any(w in cs_low for w in ("gold", "credits", "currency", "price"))
+    checks["inn_rest"] = any(
+        w in cs_low for w in ("inn", "hotel", "restpod", "rest pod")) \
+        and any(w in cs_low for w in ("rest", "stay", "sleep")) and any(
         w in cs_low for w in ("heal", "fullhp", "restore"))
     assert set(checks) == set(CHECK_IDS), set(checks) ^ set(CHECK_IDS)
     passed = sum(checks.values())
@@ -389,9 +469,10 @@ def run(args, chat_fn=chat) -> dict:
     best_passed, best_pass = -1, None
     no_gain_streak = regression_streak = 0
     stop_reason = "completed_budget"
+    theme = getattr(args, "theme", "medieval")
     messages = [{"role": "system",
                  "content": "You are a game developer building a Unity game."},
-                {"role": "user", "content": PROMPT}]
+                {"role": "user", "content": PROMPTS[theme]}]
     for pass_no in range(1, args.passes + 1):
         started = time.time()
         reply, usage = chat_fn(args.base_url, args.model, messages,
@@ -454,7 +535,7 @@ def run(args, chat_fn=chat) -> dict:
     report = {
         "suite": SUITE, "version": VERSION,
         "layer": "layer2_finalist_verification_not_screening",
-        "label": args.label, "model": args.model,
+        "label": args.label, "model": args.model, "theme": theme,
         "temperature": args.temperature, "passes": args.passes,
         "checkpoints": sorted({c for c in checkpoints
                                if c <= final["pass"]} | {final["pass"]}),
@@ -465,7 +546,8 @@ def run(args, chat_fn=chat) -> dict:
         "final_passed": final["passed"], "total": final["total"],
         "unity_gate": final["unity_gate"],
         "visual_judge": None,
-        "provenance": {"base_url": args.base_url, "backend": args.backend,
+        "provenance": {"theme": theme, "base_url": args.base_url,
+                       "backend": args.backend,
                        "ctx": args.ctx, "kv": args.kv,
                        "harness_level": args.harness,
                        "unity_path_given": bool(args.unity_path),
@@ -482,6 +564,10 @@ def main(argv=None) -> int:
     ap.add_argument("--label", required=True)
     ap.add_argument("--output", required=True)
     ap.add_argument("--passes", type=int, default=20)
+    ap.add_argument("--theme", default="medieval",
+                    choices=("medieval", "scifi"),
+                    help="medieval storybook or sci-fi industrial track; "
+                         "same systems and checks, include it in --label")
     ap.add_argument("--temperature", type=float, default=0.7)
     ap.add_argument("--max-tokens", type=int, default=32768)
     ap.add_argument("--backend", default="rustingstrata")

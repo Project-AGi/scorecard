@@ -55,6 +55,19 @@ running (`regression_2_passes`). `checks.json` records `stop_reason`,
 `best-project/` keeps the best artifact snapshot — a regressed final pass
 never overwrites it. Compare models on best and final, not final alone.
 
+## Themes: `--theme medieval|scifi`
+
+Two tracks, same systems, same 33 checks and denominator — theme changes
+only the prompt's world, visuals, and nouns. Never compare themes as one
+number; put the theme in `--label` (recorded in provenance too).
+
+1. **medieval** (default): storybook village / forest / ruins, shop, inn,
+   chibi party, warm painterly palette.
+2. **scifi**: industrial city district / reactor-factory / slums,
+   metal/glass/neon, item shop, hotel/rest pod, socketable ability
+   orbs/cores (original name/rules), credits. Visually harder from
+   primitives — that is the point of the track.
+
 ## Checks: 33 static, fixed denominator + Unity gate
 
 33 automated checks with stable IDs run every pass: project structure,
@@ -104,6 +117,12 @@ python3 gamestudio_eval.py --base-url http://127.0.0.1:8080/v1 \
   --model inkling-gsq-iq3s --label inkling-128k-t07-gamestudio-v1 \
   --output results/inkling-128k-t07-gamestudio-v1 \
   --passes 20 --temperature 0.7
+
+# Sci-fi track (same model/budget, theme in label)
+python3 gamestudio_eval.py --base-url http://127.0.0.1:8080/v1 \
+  --model qwen4-35b-a3b-sc117 --label sc117-128k-t07-gamestudio-v1-scifi \
+  --output results/sc117-128k-t07-gamestudio-v1-scifi \
+  --passes 20 --temperature 0.7 --theme scifi
 
 # With the Unity gate (path to the Editor binary on the eval PC)
 python3 gamestudio_eval.py --base-url http://127.0.0.1:8080/v1 \

@@ -261,6 +261,35 @@ class TestPassLoop(unittest.TestCase):
             self.assertEqual(report["best_pass"], 4)
             self.assertEqual(report["checkpoints"], [1, 4])
 
+    def test_scifi_prompt_and_fixture_pass_same_checks(self):
+        low = gs.PROMPTS["scifi"].lower()
+        for w in ("district", "reactor", "slums", "neon", "credits",
+                  "hotel", "orb", "boss", "defend", "flee"):
+            self.assertIn(w, low)
+        for w in ("materia", "midgar", "shinra", "mako", "final fantasy"):
+            self.assertNotRegex(low, r"\b" + w + r"\b")
+        # Same systems, sci-fi nouns: checker must accept both themes.
+        swap = [("village", "district"), ("forest", "factory"),
+                ("ruins", "reactor"), ("ruin", "reactor"),
+                ("inn", "hotel"), ("gold", "credits")]
+        scifi = {}
+        for k, v in GOOD.items():
+            for a, b in swap:
+                v = v.replace(a, b).replace(a.title(), b.title())
+            scifi[k] = v
+        with tempfile.TemporaryDirectory() as t:
+            proj = make_project(t, scifi)
+            result = gs.run_checks(proj)
+            self.assertEqual(result["passed"], result["total"],
+                             [c for c, ok in result["checks"].items()
+                              if not ok])
+
+    def test_theme_recorded_in_report(self):
+        t, report = run_replies([GOOD], passes=1)
+        with t:
+            self.assertEqual(report["theme"], "medieval")
+            self.assertEqual(report["provenance"]["theme"], "medieval")
+
 
 if __name__ == "__main__":
     unittest.main()
