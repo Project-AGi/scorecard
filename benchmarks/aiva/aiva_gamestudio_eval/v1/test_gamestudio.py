@@ -233,6 +233,35 @@ class TestGodotAndAssisted(unittest.TestCase):
         self.assertNotIn("Unity", decl)
         self.assertIn("Godot 4.x", decl)
 
+    def test_companion_declaration_prompt_constrains_brief(self):
+        # Regression: the 7g declaration once used the free prompt ("Any
+        # genre at all"), so inkling declared a dungeon roguelite and the
+        # build prompt then built that instead of a companion sim.
+        for engine in ("unity", "godot"):
+            text = " ".join(
+                gs.declaration_prompt_for(engine, "companion").split())
+            self.assertIn("focus-companion raising simulation", text)
+            self.assertIn("MUST be a focus-companion raising simulation",
+                          text)
+            self.assertIn("at least three growth stats", text)
+            self.assertIn("Pomodoro-style focus timer", text)
+            self.assertIn("at least three dialogue arcs", text)
+            self.assertIn("at least three personality paths", text)
+            self.assertIn("at least two endings", text)
+            self.assertIn("to-do list", text)
+            self.assertIn("save/load", text)
+            self.assertNotIn("Any genre at all", text)
+        godot = gs.declaration_prompt_for("godot", "companion")
+        for bad in ("Unity", "C#", ".cs"):
+            self.assertNotIn(bad, godot)
+        self.assertIn("Godot 4.x", godot)
+        # Free declaration stays unconstrained (byte-identical base).
+        self.assertIn("Any genre at all", gs.declaration_prompt_for("unity"))
+        self.assertEqual(gs.declaration_prompt_for("unity"),
+                         gs.DECLARATION_PROMPT)
+        self.assertEqual(gs.declaration_prompt_for("unity", "companion"),
+                         gs.DECLARATION_PROMPT_COMPANION)
+
     def test_unity_prompts_unchanged(self):
         for theme in ("medieval", "scifi", "free", "companion"):
             self.assertIn("Unity", gs.prompt_for(theme, "unity"))
@@ -351,8 +380,10 @@ class TestGodotAndAssisted(unittest.TestCase):
                          "Space start/pause timer. Settings and save.\n",
         }, "delete": [], "notes": "companion skeleton"}
         replies = [json.dumps(decl), json.dumps(manifest)]
+        seen = []
 
         def fake_chat(*a):
+            seen.append(a[2] if len(a) > 2 else None)
             return replies.pop(0), {}
 
         with tempfile.TemporaryDirectory() as t:
@@ -371,6 +402,12 @@ class TestGodotAndAssisted(unittest.TestCase):
             self.assertEqual(report["total"], len(gs.FREE_CHECK_IDS))
             self.assertEqual(report["declaration"]["title"], DECL["title"])
             self.assertEqual(report["status"], "complete")
+            # The declaration call must use the companion-constrained
+            # prompt, not the free "any genre" prompt.
+            self.assertTrue(seen and seen[0])
+            decl_prompt = seen[0][-1]["content"]
+            self.assertIn("focus-companion raising simulation", decl_prompt)
+            self.assertNotIn("Any genre at all", decl_prompt)
 
     def test_assisted_4g_run_records_assets_and_provenance(self):
         with tempfile.TemporaryDirectory() as t:

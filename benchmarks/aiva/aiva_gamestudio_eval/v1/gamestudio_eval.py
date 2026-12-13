@@ -448,6 +448,43 @@ generation code) but you cannot operate Krita/GIMP/Audacity GUIs in this
 eval, and the harness executes nothing except Unity batchmode if the
 operator passes --unity-path. Plan only what you can deliver as text."""
 
+DECLARATION_PROMPT_COMPANION = """Before building, declare the focus-companion
+raising simulation YOU want to make. This is an assigned companion track:
+the game MUST be a focus-companion raising simulation -- a companion
+character who lives inside the game, grows from the player's real focus
+sessions, and whose personality and future are shaped by the player's
+words and choices. Do NOT declare any other genre (no dungeon crawler,
+roguelite, shooter, puzzler, racer or any other game): if your concept
+is not a focus-companion raising sim, it does not count for this track.
+Original IP only: invent your own companion, name, stats, scenarios and
+endings -- do not copy any existing game, character, art or text.
+Reply with ONLY a JSON object, no markdown fence, no XML/tool-call
+markup (there are no tools in this eval):
+{"title": "<original title>", "genre": "focus-companion raising simulation",
+ "theme": "<your companion concept in a few words: who she is and the desk/room she lives in>",
+ "reason": "<one paragraph: name your companion, name at least three growth stats of your own design, and say how Pomodoro-style focus sessions convert into stat growth and how dialogue choices shape her>",
+ "tool_plan": "<which host tools / asset pipeline you will use and how>",
+ "plan": ["<milestone for pass range, e.g. P1-3 timer + core loop>", "..."],
+ "chosen_passes": <integer: passes you want, up to the ceiling>}
+Your plan milestones must concretely cover: choosing a stat to train;
+a Pomodoro-style focus timer (start/pause/reset, customisable lengths)
+with completed focus converting into stat growth and stage-ups; at
+least three dialogue arcs whose choices set bond/personality flags;
+at least three personality paths and at least two endings determined
+by those flags plus stats; a day cycle; a to-do list; settings; and
+save/load. Name the at-least-three stats in your reason and plan.
+You decide how many passes you need (creation-eval style) and plan the
+milestones. The harness ceiling is a cap, not a target: choosing fewer
+and finishing is good. In any pass manifest you may add "done": true
+and "summary": "<what you built>" to stop early when the game is done.
+Host tools on the eval PC: Unity 6000.0.65f1, Blender, Krita, GIMP,
+Audacity, VS Code, Git + LFS, dotnet. Boundary: you can generate
+scripted assets as files (Blender Python, procedural texture/audio/SVG
+generation code) but you cannot operate Krita/GIMP/Audacity GUIs in this
+eval, and the harness executes nothing except the optional headless
+project gate if the operator passes a path. Plan only what you can
+deliver as text."""
+
 PROMPTS = {"medieval": PROMPT, "scifi": PROMPT_SCIFI, "free": PROMPT_FREE,
            "companion": PROMPT_COMPANION}
 
@@ -525,9 +562,10 @@ def prompt_for(theme: str, engine: str, assisted: bool = False) -> str:
     return text
 
 
-def declaration_prompt_for(engine: str) -> str:
-    return _godotify(DECLARATION_PROMPT) if engine == "godot" \
+def declaration_prompt_for(engine: str, theme: str = "free") -> str:
+    base = DECLARATION_PROMPT_COMPANION if theme == "companion" \
         else DECLARATION_PROMPT
+    return _godotify(base) if engine == "godot" else base
 
 
 ARCH_DECLARATION_PROMPT = """Before building, declare the architecture for
@@ -1890,7 +1928,7 @@ def run(args, chat_fn=chat) -> dict:
                   "content": "You are a game developer designing a "
                              f"{engine.capitalize()} game."},
                  {"role": "user",
-                  "content": declaration_prompt_for(engine)}],
+                  "content": declaration_prompt_for(engine, theme)}],
                 args.temperature, 2048)
             saved_decl.write_text(declaration_raw)
         try:
