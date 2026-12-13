@@ -453,11 +453,17 @@ def static_checks(md: str) -> list[dict]:
     # Repair loop: a real cycle — the sandbox reaches the repair node and
     # the repair node reaches back to the sandbox. Two distinct nodes and
     # a path in both directions; a single node stuffed with both words is
-    # not a loop.
-    sb = _find_node(graph, "sandbox")
-    rp = _find_node(graph, "repair")
-    repair_ok = (sb is not None and rp is not None and sb != rp
-                 and _reachable(graph, sb, rp) and _reachable(graph, rp, sb))
+    # not a loop. Any sandbox/repair-matching pair counts: a first-match
+    # search is shadowed by a runtime node whose label merely lists the
+    # `_run_sandbox` helper before the real Sandbox node, and no path
+    # loops back to construction (false negative on correctly drawn loops).
+    sbs = [nid for nid, label in graph["nodes"].items()
+           if "sandbox" in label.lower()]
+    rps = [nid for nid, label in graph["nodes"].items()
+           if "repair" in label.lower()]
+    repair_ok = any(sb != rp and _reachable(graph, sb, rp)
+                    and _reachable(graph, rp, sb)
+                    for sb in sbs for rp in rps)
     out.append({"name": "diagram_repair_loop",
                 "ok": repair_ok,
                 "detail": ("repair loop present (cycle back to Sandbox)" if repair_ok

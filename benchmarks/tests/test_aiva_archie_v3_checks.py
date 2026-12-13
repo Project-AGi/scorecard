@@ -219,6 +219,16 @@ class StaticChecksTests(unittest.TestCase):
         self.assertFalse(checks["diagram_repair_loop"])
         self.assertTrue(checks["diagram_has_sandbox"])
 
+    def test_repair_loop_with_runtime_helper_label(self):
+        # Regression: a runtime node listing `_run_sandbox` before the real
+        # Sandbox node must not shadow it (first-match false negative).
+        md = self.md.replace(
+            "    G --> MO{{Mode? Ask Plan Execute}}",
+            "    RT[runtime.py: _run_sandbox] --> G\n"
+            "    G --> MO{{Mode? Ask Plan Execute}}")
+        checks = check_map(md)
+        self.assertTrue(checks["diagram_repair_loop"])
+
     def test_mode_branch_as_three_separate_nodes(self):
         # The mode decision drawn as three nodes branching from one
         # decision diamond also passes (the other form of the check).

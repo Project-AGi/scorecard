@@ -15,7 +15,7 @@ same scale as the milestone maximum, but is not a rescaled checker fraction.
 | agents-a1-apex | t10 | 6 → 7 | 13 → 11 | 12 → 9 | 13 → 11 | 13 → 13 | 57 → 51 /79 | M1/M3 omissions; deck solid |
 | occamy-1.0-apex | opt-t00 | 9 → 12 | 14 → 13 | 14 → 12 | 14 → 14 | 11 → 13 | 62 → 64 /79 | good prose; diagram/checker gaps |
 | agents-a1 | opt-t07 | 8 → 9 | 14 → 13 | 14 → 12 | 15 → 12 | 11 → 10 | 62 → 56 /79 | M1 lacks core architecture; M5 thin |
-| occamy-ornith | opt-t07 | 14 → 14 | 14 → 13 | 14 → 12 | 13 → 11 | 12 → 13 | 67 → 63 /79 | M4 diagram blank (parseM bug) |
+| occamy-ornith | opt-t07 | 15 → 14 | 14 → 13 | 14 → 12 | 13 → 11 | 12 → 13 | 68 → 63 /79 | M4 diagram blank (parseM bug) |
 | cyber-tiel | opt-t00 | 12 → 13 | 14 → 14 | 15 → 14 | 13 → 13 | 4 → 2 | 58 → 56 /79 | M4 console error + broken restart, but the rendered page is strong; M5 is not a deck (JSON thinking blob) |
 
 ### 128K sweep roll-up (2026-12-07, auto checker only)
@@ -30,12 +30,12 @@ M4 18 + M5 14).
 | Model | Opt temp | M1 /18 | M2 /14 | M3 /15 | M4 /18 | M5 /14 | Total | t0.0 / t0.7 / t1.0 |
 |---|---|---:|---:|---:|---:|---:|---:|---|
 | `inkling-gsq-iq3s` | t0.0 | 16 | 13 | 14 | 16 | 13 | **72** | 72 / 65 / 72 |
-| `qwen4-35b-gsq-sc117` | t0.7 | 15 | 13 | 15 | 16 | 12 | **71** | 68 / 71 / 68 |
-| `qwen4-35b-gsq-iq3xxs` | t0.0 | 15 | 13 | 15 | 14 | 13 | **70** | 70 / 67 / 63 |
+| `qwen4-35b-gsq-sc117` | t0.7 | 16 | 13 | 15 | 16 | 12 | **72** | 69 / 72 / 69 |
+| `qwen4-35b-gsq-iq3xxs` | t0.0 | 16 | 13 | 15 | 14 | 13 | **71** | 71 / 68 / 64 |
 | `caveling-gsq` | t0.7 | 12 | 14 | 15 | 15 | 13 | **69** | 66 / 69 / 65 |
-| `qwen4-35b-udq4kxl` | t0.0 | 15 | 14 | 15 | 14 | 12 | **70** | 70 / 65 / 69 |
-| `swift` | t1.0 | 14 | 13 | 15 | 14 | 13 | **69** | 68 / 60 / 69 |
-| `occamy-ornith` | t0.7 | 14 | 14 | 14 | 13 | 12 | **67** | — / 67 / — |
+| `qwen4-35b-udq4kxl` | t0.0 | 15 | 14 | 15 | 14 | 12 | **70** | 70 / 66 / 70 |
+| `swift` | t1.0 | 15 | 13 | 15 | 14 | 13 | **70** | 68 / 60 / 70 |
+| `occamy-ornith` | t0.7 | 15 | 14 | 14 | 13 | 12 | **68** | — / 68 / — |
 | `occamy-1.0-apex` | t0.0 | 9 | 14 | 14 | 14 | 11 | **62** | 62 / — / — |
 | `agents-a1-apex` (uncensored SC117) | t0.0 | 8 | 14 | 14 | 15 | 11 | **62** | 62 / 61 / 58 |
 | `agents-a1` | t0.7 | 8 | 14 | 14 | 15 | 11 | **62** | — / 62 / — |
@@ -156,4 +156,13 @@ unchanged. Corrections to earlier notes: SC117 M1 screens (t00 sweep)
 13/14/12 → 14/15/13 and temp totals 67/70/67 → 68/71/68. The finals
 `agents-a1-apex` rows retain their recorded values: the saved singles
 under those labels are the uncensored-swap artifacts (orig 7/8/9 →
-rescored 8/9/10), which the sweep row above reflects.
+rescored 8/9/10), which the sweep row above reflects. Follow-up same
+day: the `diagram_repair_loop` check had a first-match bug — its
+sandbox lookup matched a runtime node's `_run_sandbox` helper label
+before the real Sandbox node, false-negative-ing correctly drawn loops
+(e.g. Sandbox → SandboxResult → Repair → Executor → Tools → Sandbox).
+Fixed to accept any sandbox/repair node pair with a two-way cycle
+(regression test added), and all 48 runs re-scored again: 14 more runs
+gained the loop point (25 now pass it), including the canonical SC117
+t0.7 screen (15 → 16/18; screens 15/16/14, temp totals 69/72/69).
+Tables updated again; human scores unchanged.
