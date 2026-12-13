@@ -16,6 +16,8 @@ Choose benchmarks that exercise capabilities AIVA has or is preparing to add. Ke
 - [AIVA Archie explainer](aiva/aiva_archie_eval/v2/README.md): single-file animated HTML explainer of how AIVA works, with browser checks and a human-review rubric.
 - [AIVA-AAA-V3 (Mermaid from code)](aiva/aiva_archie_eval/v3/README.md): AIVA AI Agent Architecture eval — Mermaid diagram + prose from a pinned Aidon snapshot, with 18 automated checks and a human-review rubric.
 - [Restaurant simulation game](aiva/aiva_webgame_eval/v2/README.md): cartoon restaurant game generation with a browser-tested service loop and separate visual rubric.
+- [AIVA Creation](aiva/aiva_creation_eval/v1/README.md): free-form build-what-you-want in a no-network sandbox lab; automated handover checks plus a human rubric.
+- [AIVA GameStudio](aiva/aiva_gamestudio_eval/v1/README.md): many-pass Unity vertical-slice builds (medieval/sci-fi assigned tracks plus a free track), static checks plus an optional Unity gate; Layer-2 finalist verification.
 - [Preliminary screen: Archie + Web-Game human review](aiva/HUMAN_REVIEW.md): the two gates together — what each eliminates, the review procedure, and how verdicts are recorded.
 ## Shared benchmark tooling
 

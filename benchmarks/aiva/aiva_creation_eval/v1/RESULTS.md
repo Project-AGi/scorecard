@@ -30,6 +30,10 @@ was opened. A re-run under the new guards is pending.
 | Model | Checks | Temp | Turns | Elapsed | PR | Artifact | Human |
 |---|---:|---:|---:|---:|---|---|---:|
 | `qwen4-35b-gsq-sc117` | 11/13\* | 0.7 | 349 | 3392s | [#1](https://github.com/Project-AGi/rnd_lab/pull/1) | `kindred` — dependency-free Python CRDT toolkit; 2253 source lines, 46 tests | pending |
+| `qwen4` | 12/13 | 0.7 | 117 | 1994s | [#2](https://github.com/Project-AGi/rnd_lab/pull/2) | `kloise` — typography printing engine (float paper/ink surface, seven deterministic text-art machines); 4264 source lines, 126 tests | pending |
+| `inkling` | 13/13 | 0.7 | 45 | 803s | [#3](https://github.com/Project-AGi/rnd_lab/pull/3) | `inkling` — local-first encrypted time capsules (AES-256-GCM CLI + local web dashboard); 1036 source lines, 20 tests | pending |
+| `swift` | 12/13 | 0.7 | 20 | 1783s | [#4](https://github.com/Project-AGi/rnd_lab/pull/4) | `swift` — deterministic murmuration engine (Python boids + browser SSE renderer); 1113 source lines, 12 tests | pending |
+| `qwen4-35b-gsq-iq3xxs` (256K, t0.0) | 5/13 | 0.0 | 254 | 2323s | — | — (transport error; no artifact, no PR) | — |
 
 \* Run-time report. `pr_open` and `pr_targets_base` failed because the
 harness's `publish()` treated the model's self-committed, clean tree as

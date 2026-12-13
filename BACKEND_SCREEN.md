@@ -155,7 +155,7 @@ identical artifacts), `inkling-2-mini-gsq-iqs3` run1–3 (4.57),
 `caveling-2-mini` run1–3 (4.0; identical artifacts), and `caveling-gsq` run1
 (3.86), run2 (3.57), and run3 (3.29) pass.
 
-## Current canonical screening snapshot (2026-12-11)
+## Current canonical screening snapshot (2026-12-12)
 
 This table is generated from the exact paths in
 `dashboard/result_selection.json`, not from file times. Archie is the recorded
@@ -200,6 +200,13 @@ t0.0 optimum while its battery was unified at t1.0. Elapsed is only comparable
 where the server was exclusive. The 2026-12-07 summary and older candidate
 justifications below are historical where they disagree with this snapshot or
 the per-suite `RESULTS.md` files.
+
+Layer-2 additions (2026-12-12, not part of this screening composite):
+GameStudio v1 — qwen4-sc117 sci-fi 31/33 (PR #5), inkling free 16/19
+(PR #9), swift free 19/19 (PR #10); qwen4 free invalid (preserved).
+Creation v1 trio complete — kindred 11/13\*, kloise 12/13, inkling 13/13,
+swift 12/13 (PRs #1–#4). Both recorded in their per-suite `RESULTS.md`
+files; human rubric review pending.
 
 ## Historical 128K AIVA finals — summary (2026-12-07)
 
