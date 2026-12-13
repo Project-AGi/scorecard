@@ -2206,7 +2206,9 @@ def archie_finals(root=ROOT):
     rec = re.search(
         r"SC117 recal[^\n]*\n?.*?`(qwen4-35b-gsq-sc117)`[^\n]*?"
         r"opt \*\*t([0-9.]+)\*\*", text, re.S)
-    if rec:
+    # The sweep roll-up above is authoritative when it has the SC117 row;
+    # the dated recal note must not overwrite it with pre-rescore totals.
+    if rec and rec.group(1) not in out:
         temp = rec.group(2)
         seg = text[rec.start():]
         pick = re.search(rf"t{re.escape(temp)}=(\d+)/79", seg)

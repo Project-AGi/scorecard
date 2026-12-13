@@ -1756,8 +1756,8 @@ class TestResultSelection(unittest.TestCase):
     def test_sc117_archie_does_not_overwrite_gsq(self):
         finals = server.archie_finals()
         if finals:  # repo checkout, not an isolated fixture
-            self.assertEqual(finals["qwen4-gsq-iq3xxs"]["total"], 69)
-            self.assertEqual(finals["qwen4-35b-gsq-sc117"]["total"], 70)
+            self.assertEqual(finals["qwen4-gsq-iq3xxs"]["total"], 71)
+            self.assertEqual(finals["qwen4-35b-gsq-sc117"]["total"], 72)
 
 
 if __name__ == "__main__":
