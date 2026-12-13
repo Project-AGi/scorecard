@@ -43,6 +43,10 @@ Notes:
 | `4g` | medieval | Godot | assisted (Blender script execution) | none yet |
 | `5g` | scifi | Godot | assisted (Blender script execution) | none yet |
 | `6g` | free | Godot | assisted (Blender + image scripts) | none yet |
+| `7u` | companion | Unity | text-only (focus-companion raising sim; free denominator) | none yet |
+| `8u` | companion | Unity | assisted (Blender + image scripts) | none yet |
+| `7g` | companion | Godot | text-only (focus-companion raising sim; free denominator) | none yet |
+| `8g` | companion | Godot | assisted (Blender + image scripts) | none yet |
 
 Godot tracks use GDScript prompts/checks and an optional `--godot-path`
 headless import gate; assisted tracks execute

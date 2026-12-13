@@ -42,13 +42,19 @@ TRACKS = {
     "4u": ("medieval", "unity", True),
     "5u": ("scifi", "unity", True),
     "6u": ("free", "unity", True),
+    "7u": ("companion", "unity", False),
+    "8u": ("companion", "unity", True),
     "1g": ("medieval", "godot", False),
     "2g": ("scifi", "godot", False),
     "3g": ("free", "godot", False),
     "4g": ("medieval", "godot", True),
     "5g": ("scifi", "godot", True),
     "6g": ("free", "godot", True),
+    "7g": ("companion", "godot", False),
+    "8g": ("companion", "godot", True),
 }
+
+_FREE_LIKE = ("free", "companion")
 
 
 def parse_track(track: str) -> tuple[str, str, bool]:
@@ -61,11 +67,20 @@ def parse_track(track: str) -> tuple[str, str, bool]:
     return TRACKS[key]
 
 
+_TRACK_IDS = {
+    ("medieval", "unity", False): "1u", ("scifi", "unity", False): "2u",
+    ("free", "unity", False): "3u", ("medieval", "unity", True): "4u",
+    ("scifi", "unity", True): "5u", ("free", "unity", True): "6u",
+    ("companion", "unity", False): "7u", ("companion", "unity", True): "8u",
+    ("medieval", "godot", False): "1g", ("scifi", "godot", False): "2g",
+    ("free", "godot", False): "3g", ("medieval", "godot", True): "4g",
+    ("scifi", "godot", True): "5g", ("free", "godot", True): "6g",
+    ("companion", "godot", False): "7g", ("companion", "godot", True): "8g",
+}
+
+
 def track_id(theme: str, engine: str, assisted: bool = False) -> str:
-    base = {"medieval": 1, "scifi": 2, "free": 3}[theme]
-    if assisted:
-        base += 3  # 4=medieval, 5=scifi, 6=free (assisted variants)
-    return f"{base}{'u' if engine == 'unity' else 'g'}"
+    return _TRACK_IDS[(theme, engine, assisted)]
 
 
 def seed_dir(engine: str) -> Path:
@@ -358,6 +373,61 @@ new files. Keep the whole project under 600KB of text. Include README.md
 with controls and how to build. No TODOs, no placeholders, no stub
 methods: the game you declared must be implemented, not sketched.""" + TOOLS_BLOCK
 
+PROMPT_COMPANION = """Build a complete, playable focus-companion raising
+simulation in Unity (C#): a companion character who lives inside the
+game on your PC, grows from your real focus sessions, and whose
+personality and future are shaped by your words and choices. Original
+IP only: invent your own companion, name, stats, scenarios and endings
+-- do not copy any existing game, character, art or text. No internet,
+no Asset Store, no external packages, no downloaded assets.
+
+The core loop:
+- Before each session the player chooses which ability to train
+  (at least three stats of your own design and naming)
+- A Pomodoro-style focus timer runs a real session (customisable
+  work/break lengths in settings; start, pause, reset). While it runs,
+  the companion visibly works or studies alongside the player (desk
+  scene state changes between focus and break phases)
+- Completed focus time converts into growth of the chosen stat (plus
+  smaller spillover to others): clear stat-gain and level/stage-up
+  feedback
+- Dialogue scenes between sessions: meaningful choices (at least
+  three conversation arcs) that set bond/personality flags. Flags plus
+  stats determine at least three distinct personality paths and at
+  least two endings (hopeful and bittersweet or darker); different
+  choices must visibly diverge on replay
+- Progression over days: a day cycle with streaks or a weekly rhythm,
+  and stage/appearance changes as she grows (outfit colours,
+  accessories, room upgrades from primitives or generated assets)
+- Practical tools that fit the fantasy: a to-do list (add, check off,
+  prioritise tasks) and a settings menu (timer lengths, volume or
+  difficulty); save/load persists stats, flags, tasks, settings and
+  history
+- HUD/menus: timer display, current training focus, day/stat
+  overview, dialogue box with speaker name
+
+Presentation (human-scored): a warm room/desk scene, readable framed
+dialogue UI, the companion distinct at a glance at every growth stage,
+calm palette and soft lighting -- not bare grey boxes.
+
+How the project is built: the harness seeds a minimal Unity project. You
+write C# scripts under Assets/Scripts/ plus an Editor scene-builder script
+(Assets/Editor/SceneBuilder.cs) with a public static Build() method that
+constructs the whole scene procedurally from primitives (cubes, cylinders,
+spheres, planes), materials, lights, and your components. Do not
+hand-author .unity scene YAML.
+
+Reply with ONLY a JSON object, no markdown fence, no XML/tool-call
+markup (there are no tools in this eval):
+{"files": {"Assets/Scripts/Game.cs": "<full file content>", ...},
+ "delete": ["Assets/Scripts/Old.cs"], "notes": "<one line>"}
+Paths must be under Assets/, docs/, tools/, or README.md. Send at most 12
+files per pass; if the work needs more, send the most important 12 now and
+the rest in later passes. Unchanged files persist, so send only changed or
+new files. Keep the whole project under 600KB of text. Include README.md
+with controls and how to build. No TODOs, no placeholders, no stub
+methods: the game you declared must be implemented, not sketched.""" + TOOLS_BLOCK
+
 DECLARATION_PROMPT = """Before building, declare the game YOU want to make.
 Any genre at all. Reply with ONLY a JSON object, no markdown fence, no XML/tool-call
 markup (there are no tools in this eval):
@@ -378,7 +448,8 @@ generation code) but you cannot operate Krita/GIMP/Audacity GUIs in this
 eval, and the harness executes nothing except Unity batchmode if the
 operator passes --unity-path. Plan only what you can deliver as text."""
 
-PROMPTS = {"medieval": PROMPT, "scifi": PROMPT_SCIFI, "free": PROMPT_FREE}
+PROMPTS = {"medieval": PROMPT, "scifi": PROMPT_SCIFI, "free": PROMPT_FREE,
+           "companion": PROMPT_COMPANION}
 
 ASSISTED_BLOCK = """
 
@@ -1742,7 +1813,7 @@ def parse_failed_report(args, theme: str, history: list, best_passed: int,
                         track_id_value: str | None = None,
                         assisted: bool = False) -> dict:
     """Report for a run that could not get a parseable manifest in time."""
-    total = len(FREE_CHECK_IDS) if theme == "free" else len(CHECK_IDS)
+    total = len(FREE_CHECK_IDS) if theme in _FREE_LIKE else len(CHECK_IDS)
     final = history[-1] if history else None
     return {
         "suite": SUITE, "version": VERSION,
@@ -1808,7 +1879,7 @@ def run(args, chat_fn=chat) -> dict:
     no_gain_streak = regression_streak = 0
     stop_reason = "completed_budget"
     declaration, declaration_raw = None, None
-    if theme == "free":
+    if theme in _FREE_LIKE:
         saved_decl = out / "declaration-reply.txt"
         if resuming and saved_decl.is_file():
             declaration_raw = saved_decl.read_text(errors="replace")
@@ -1827,7 +1898,7 @@ def run(args, chat_fn=chat) -> dict:
         except (ValueError, json.JSONDecodeError) as e:
             result = run_checks_free(project, None, engine)
             report = {
-                "suite": SUITE, "version": VERSION, "track": "free",
+                "suite": SUITE, "version": VERSION, "track": theme,
                 "track_id": track_id_value, "engine": engine,
                 "assisted": assisted,
                 "layer": "layer2_finalist_verification_not_screening",
@@ -1843,7 +1914,7 @@ def run(args, chat_fn=chat) -> dict:
                 "checks": result["checks"],
                 "unity_gate": {"status": "not_run_invalid"},
                 "visual_judge": None,
-                "provenance": {"theme": theme, "track": "free",
+                "provenance": {"theme": theme, "track": theme,
                                "base_url": args.base_url,
                                "backend": args.backend, "ctx": args.ctx,
                                "kv": args.kv,
@@ -1902,14 +1973,14 @@ def run(args, chat_fn=chat) -> dict:
             (out / "checks.json").write_text(json.dumps(report, indent=2))
             print(f"invalid architecture declaration: {e}")
             return report
-    if theme == "free" and declaration:
+    if theme in _FREE_LIKE and declaration:
         effective_passes = declaration["chosen_passes"]
         checkpoints = sorted({c for c in (1, 5, 10, effective_passes)
                               if c <= effective_passes})
     prompt = prompt_for(theme, engine, assisted)
     if declaration:
         label = ("Your declared game (build THIS):"
-                 if theme == "free"
+                 if theme in _FREE_LIKE
                  else "Your architecture declaration (build THIS):")
         prompt += "\n\n" + label + "\n" + json.dumps(declaration, indent=2)
     messages = [{"role": "system",
@@ -2014,7 +2085,7 @@ def run(args, chat_fn=chat) -> dict:
                   f"files={len(asset_result.get('files') or [])} "
                   f"bytes={asset_result.get('bytes', 0)}")
         result = run_checks_free(project, declaration, engine) \
-            if theme == "free" else run_checks(project, engine)
+            if theme in _FREE_LIKE else run_checks(project, engine)
         if result["passed"] > best_passed:
             best_passed, best_pass = result["passed"], pass_no
             best_checks = result["checks"]
@@ -2133,22 +2204,22 @@ def run(args, chat_fn=chat) -> dict:
         "history": history,
         "passes_used": final["pass"], "stop_reason": stop_reason,
         "planned_passes": declaration["chosen_passes"]
-                          if theme == "free" and declaration else args.passes,
+                          if theme in _FREE_LIKE and declaration else args.passes,
         "passes_ceiling": args.passes,
         "plan_vs_actual": {
             "milestones_declared": (
                 declaration["plan"]
-                if theme == "free" and declaration
+                if theme in _FREE_LIKE and declaration
                 else declaration["milestones"] if declaration else None),
             "chosen_passes_requested": (
                 declaration["chosen_passes_requested"]
-                if theme == "free" and declaration else None),
+                if theme in _FREE_LIKE and declaration else None),
             "passes_clamped": (
                 declaration["passes_clamped"]
-                if theme == "free" and declaration else False),
+                if theme in _FREE_LIKE and declaration else False),
             "planned_passes": (
                 declaration["chosen_passes"]
-                if theme == "free" and declaration else args.passes),
+                if theme in _FREE_LIKE and declaration else args.passes),
             "systems_declared": (
                 declaration.get("systems") if declaration else None),
             "style_plan_declared": (
@@ -2196,14 +2267,15 @@ def main(argv=None) -> int:
     ap.add_argument("--output", required=True)
     ap.add_argument("--passes", type=int, default=20)
     ap.add_argument("--theme", default="medieval",
-                    choices=("medieval", "scifi", "free"),
+                    choices=("medieval", "scifi", "free", "companion"),
                     help="medieval/scifi assigned RPG tracks (33 checks) "
                          "or free: model invents any game (own generic "
                          "denominator, never blended); include in --label")
     ap.add_argument("--track", default=None,
                     choices=tuple(TRACKS),
                     help="explicit track alias: 1u/2u/3u Unity, 1g/2g/3g "
-                         "Godot, 4u/5u/6u + 4g/5g/6g assisted (tool execution). "
+                         "Godot, 4u/5u/6u + 4g/5g/6g assisted (tool execution), "
+                         "7u/7g + 8u/8g companion (focus-companion raising sim). "
                          "Overrides --theme/--engine")
     ap.add_argument("--engine", default="unity", choices=("unity", "godot"),
                     help="engine when --track is not given (default unity)")

@@ -93,7 +93,7 @@ The report records `resumed` / `resumed_from_pass`. A run that already
 hit an early-stop condition is finalized as-is without more model calls;
 a gap in saved passes or a missing `best-project/` aborts the resume.
 
-## Tracks: `--track 1u|2u|3u|4u|5u|6u|1g|2g|3g|4g|5g|6g`
+## Tracks: `--track 1u|2u|3u|4u|5u|6u|7u|8u|1g|2g|3g|4g|5g|6g|7g|8g`
 
 - `1u` / `1g` — medieval Unity / Godot
 - `2u` / `2g` — sci-fi Unity / Godot
@@ -103,6 +103,12 @@ a gap in saved passes or a missing `best-project/` aborts the resume.
 - `5u` / `5g` — sci-fi Unity / Godot, **assisted**
 - `6u` / `6g` — free Unity / Godot, **assisted** (e.g. focus-companion /
   raising-sim builds with generated companion art)
+- `7u` / `7g` — companion Unity / Godot: focus-companion raising sim
+  (Pomodoro focus timer converts real focus time into growth stats;
+  dialogue choices shape personality paths/endings; to-do/settings/save).
+  Assigned companion prompt, but declaration + generic 19-check free
+  denominator (never blended with the 33 or other tracks)
+- `8u` / `8g` — companion, **assisted**
 
 Godot tracks use GDScript prompts (`prompt_for` transforms the Unity
 prompt text: Godot 4 project layout, `project.godot`, main-scene builder
@@ -153,6 +159,15 @@ provenance carry both `track` (theme) and `track_id` (`1u` etc.).
    win-lose/progression, menus/HUD, settings-or-save, depth, plus the
    shared structure/placeholder/URL/copyright/syntax/README/caps checks)
    — own denominator, never blended with the 33.
+
+4. **companion** (tracks 7u/7g, assisted 8u/8g): a focus-companion
+   raising simulation — declare your companion/stats/plan like the free
+   track, then build: choose a stat to train, run real Pomodoro-style
+   focus sessions the companion works alongside, convert focus time
+   into stat growth, and let dialogue choices set bond/personality
+   flags with at least three personality paths and two endings.
+   Original IP only (invent companion, names, stats, scenarios).
+   Uses the free declaration flow and 19-check denominator.
 
 ## Checks: 33 static, fixed denominator + Unity gate
 

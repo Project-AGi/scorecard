@@ -128,8 +128,11 @@ class TestTrackAliases(unittest.TestCase):
         self.assertEqual(gs.parse_track("4g"), ("medieval", "godot", True))
         self.assertEqual(gs.parse_track("5u"), ("scifi", "unity", True))
         self.assertEqual(gs.parse_track("6g"), ("free", "godot", True))
+        self.assertEqual(gs.parse_track("7u"), ("companion", "unity", False))
+        self.assertEqual(gs.parse_track("7g"), ("companion", "godot", False))
+        self.assertEqual(gs.parse_track("8g"), ("companion", "godot", True))
         with self.assertRaises(ValueError):
-            gs.parse_track("7u")
+            gs.parse_track("9u")
 
     def test_track_id_from_theme_and_engine(self):
         self.assertEqual(gs.track_id("medieval", "unity"), "1u")
@@ -141,6 +144,8 @@ class TestTrackAliases(unittest.TestCase):
         self.assertEqual(gs.track_id("scifi", "godot", True), "5g")
         self.assertEqual(gs.track_id("free", "unity", True), "6u")
         self.assertEqual(gs.track_id("free", "godot", True), "6g")
+        self.assertEqual(gs.track_id("companion", "unity"), "7u")
+        self.assertEqual(gs.track_id("companion", "godot", True), "8g")
 
     def test_seed_dir_matches_engine(self):
         self.assertEqual(gs.seed_dir("unity"), gs.SEED)
@@ -217,7 +222,7 @@ class TestManifest(unittest.TestCase):
 
 class TestGodotAndAssisted(unittest.TestCase):
     def test_godot_prompts_have_no_unity_residue(self):
-        for theme in ("medieval", "scifi", "free"):
+        for theme in ("medieval", "scifi", "free", "companion"):
             text = gs.prompt_for(theme, "godot")
             for bad in ("Unity", "C#", ".cs", "SceneBuilder"):
                 self.assertNotIn(bad, text, f"{theme}: {bad}")
@@ -229,14 +234,14 @@ class TestGodotAndAssisted(unittest.TestCase):
         self.assertIn("Godot 4.x", decl)
 
     def test_unity_prompts_unchanged(self):
-        for theme in ("medieval", "scifi", "free"):
+        for theme in ("medieval", "scifi", "free", "companion"):
             self.assertIn("Unity", gs.prompt_for(theme, "unity"))
         self.assertEqual(gs.prompt_for("medieval", "unity"),
                          gs.PROMPTS["medieval"])
 
     def test_assisted_prompt_adds_tool_contract(self):
         for engine in ("unity", "godot"):
-            for theme in ("medieval", "scifi", "free"):
+            for theme in ("medieval", "scifi", "free", "companion"):
                 text = gs.prompt_for(theme, engine, assisted=True)
                 self.assertIn("tools/generate_assets.py", text)
                 self.assertIn("tools/generate_images.py", text)
@@ -331,6 +336,41 @@ class TestGodotAndAssisted(unittest.TestCase):
             self.assertEqual(bad["status"], "fail")
             self.assertTrue(bad["errors"])
 
+
+    def test_companion_7g_run_end_to_end(self):
+        decl = dict(DECL, chosen_passes=1)
+        manifest = {"files": {
+            "Assets/Scripts/scene_builder.gd":
+                "extends Node\n\nstatic func build() -> void:\n"
+                "    pass  # timer focus stats dialogue choice ending\n",
+            "Assets/Scripts/main.gd":
+                "extends Node\n# Pomodoro timer, focus pause restart, "
+                "settings, save load, to-do list, habit tracker\n"
+                "func _ready() -> void:\n    pass\n",
+            "README.md": "# Companion\n\nControls: WASD move, E talk, "
+                         "Space start/pause timer. Settings and save.\n",
+        }, "delete": [], "notes": "companion skeleton"}
+        replies = [json.dumps(decl), json.dumps(manifest)]
+
+        def fake_chat(*a):
+            return replies.pop(0), {}
+
+        with tempfile.TemporaryDirectory() as t:
+            args = SimpleNamespace(
+                output=str(Path(t) / "out"), resume=False, passes=20,
+                base_url="http://x/v1", model="m", label="m-gs-7g",
+                theme="companion", engine="godot", track="7g",
+                temperature=0.7, max_tokens=1000, backend="mock",
+                ctx="128k", kv="q4", harness="minimal",
+                unity_path=None, unity_timeout=10, godot_path=None,
+                godot_timeout=30, arch_declaration=False, publish=False)
+            report = gs.run(args, chat_fn=fake_chat)
+            self.assertEqual(report["track_id"], "7g")
+            self.assertEqual(report["theme"], "companion")
+            self.assertEqual(report["engine"], "godot")
+            self.assertEqual(report["total"], len(gs.FREE_CHECK_IDS))
+            self.assertEqual(report["declaration"]["title"], DECL["title"])
+            self.assertEqual(report["status"], "complete")
 
     def test_assisted_4g_run_records_assets_and_provenance(self):
         with tempfile.TemporaryDirectory() as t:
