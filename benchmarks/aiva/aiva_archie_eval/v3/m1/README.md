@@ -81,8 +81,10 @@ ASI is out of scope for v3 (his call 2026-12-03). Only Aidon.
   `AIVA_ARCHIE_MIN_P`.
 - **18 automated checks** (12 diagram + 6 prose) — see
   `archie_eval.py::static_checks`. The Mermaid render check uses `mmdc`
-  (mermaid-cli) when installed; when it is absent the check is recorded
-  as not-run (`ok: null`), never as a pass.
+  (mermaid-cli) when installed, passing a Puppeteer `--no-sandbox`
+  config (a bare `mmdc` cannot launch Chromium in this environment);
+  when `mmdc` is absent the check is recorded as not-run (`ok: null`),
+  never as a pass.
 - Fresh `../results/m1/<label>/` per run; rejected/failed-model runs go to
   `reject/` (kept forever, never bulk-deleted).
 

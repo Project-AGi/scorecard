@@ -261,7 +261,12 @@ def mermaid_render_check(mermaid_src: str) -> dict:
     """Render the diagram with `mmdc` (mermaid-cli) if installed.
 
     Mirrors the v2 browser check: when the tooling is absent the check is
-    recorded as not-run (ok None), never as a pass or a fail."""
+    recorded as not-run (ok None), never as a pass or a fail.
+
+    A Puppeteer config with `--no-sandbox` is passed explicitly: a bare
+    `mmdc` invocation fails to launch Chromium in this environment
+    (sandbox FATAL), which would record every diagram as a render
+    failure for infrastructure reasons, not syntax."""
     if not mermaid_src:
         return {"name": "mermaid_renders", "ok": False,
                 "detail": "no mermaid block to render"}
@@ -269,8 +274,12 @@ def mermaid_render_check(mermaid_src: str) -> dict:
         with tempfile.TemporaryDirectory() as td:
             src = Path(td) / "diagram.mmd"
             out = Path(td) / "diagram.svg"
+            cfg = Path(td) / "puppeteer-config.json"
             src.write_text(mermaid_src)
-            r = subprocess.run(["mmdc", "-i", str(src), "-o", str(out)],
+            cfg.write_text(json.dumps(
+                {"args": ["--no-sandbox", "--disable-setuid-sandbox"]}))
+            r = subprocess.run(["mmdc", "-p", str(cfg), "-i", str(src),
+                                "-o", str(out)],
                                capture_output=True, text=True, timeout=120)
             if r.returncode == 0 and out.exists() and out.stat().st_size > 0:
                 return {"name": "mermaid_renders", "ok": True,

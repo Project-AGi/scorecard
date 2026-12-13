@@ -14,9 +14,9 @@ same scale as the milestone maximum, but is not a rescaled checker fraction.
 | agents-a1-apex | t07 | 7 → 8 | 14 → 13 | 14 → 12 | 12 → 10 | 12 → 11 | 59 → 54 /79 | weak M1 and M4 |
 | agents-a1-apex | t10 | 6 → 7 | 13 → 11 | 12 → 9 | 13 → 11 | 13 → 13 | 57 → 51 /79 | M1/M3 omissions; deck solid |
 | occamy-1.0-apex | opt-t00 | 9 → 12 | 14 → 13 | 14 → 12 | 14 → 14 | 11 → 13 | 62 → 64 /79 | good prose; diagram/checker gaps |
-| agents-a1 | opt-t07 | 7 → 9 | 14 → 13 | 14 → 12 | 15 → 12 | 11 → 10 | 61 → 56 /79 | M1 lacks core architecture; M5 thin |
-| occamy-ornith | opt-t07 | 13 → 14 | 14 → 13 | 14 → 12 | 13 → 11 | 12 → 13 | 66 → 63 /79 | M4 diagram blank (parseM bug) |
-| cyber-tiel | opt-t00 | 11 → 13 | 14 → 14 | 15 → 14 | 13 → 13 | 4 → 2 | 57 → 56 /79 | M4 console error + broken restart, but the rendered page is strong; M5 is not a deck (JSON thinking blob) |
+| agents-a1 | opt-t07 | 8 → 9 | 14 → 13 | 14 → 12 | 15 → 12 | 11 → 10 | 62 → 56 /79 | M1 lacks core architecture; M5 thin |
+| occamy-ornith | opt-t07 | 14 → 14 | 14 → 13 | 14 → 12 | 13 → 11 | 12 → 13 | 67 → 63 /79 | M4 diagram blank (parseM bug) |
+| cyber-tiel | opt-t00 | 12 → 13 | 14 → 14 | 15 → 14 | 13 → 13 | 4 → 2 | 58 → 56 /79 | M4 console error + broken restart, but the rendered page is strong; M5 is not a deck (JSON thinking blob) |
 
 ### 128K sweep roll-up (2026-12-07, auto checker only)
 
@@ -29,17 +29,17 @@ M4 18 + M5 14).
 
 | Model | Opt temp | M1 /18 | M2 /14 | M3 /15 | M4 /18 | M5 /14 | Total | t0.0 / t0.7 / t1.0 |
 |---|---|---:|---:|---:|---:|---:|---:|---|
-| `inkling-gsq-iq3s` | t0.0 | 15 | 13 | 14 | 16 | 13 | **71** | 71 / 64 / 71 |
-| `qwen4-35b-gsq-sc117` | t0.7 | 14 | 13 | 15 | 16 | 12 | **70** | 67 / 70 / 67 |
-| `qwen4-35b-gsq-iq3xxs` | t0.0 | 14 | 13 | 15 | 14 | 13 | **69** | 69 / 66 / 62 |
-| `caveling-gsq` | t0.7 | 12 | 14 | 15 | 15 | 13 | **69** | 65 / 69 / 64 |
-| `qwen4-35b-udq4kxl` | t0.0 | 14 | 14 | 15 | 14 | 12 | **69** | 69 / 64 / 68 |
-| `swift` | t1.0 | 13 | 13 | 15 | 14 | 13 | **68** | 67 / 59 / 68 |
-| `occamy-ornith` | t0.7 | 13 | 14 | 14 | 13 | 12 | **66** | — / 66 / — |
+| `inkling-gsq-iq3s` | t0.0 | 16 | 13 | 14 | 16 | 13 | **72** | 72 / 65 / 72 |
+| `qwen4-35b-gsq-sc117` | t0.7 | 15 | 13 | 15 | 16 | 12 | **71** | 68 / 71 / 68 |
+| `qwen4-35b-gsq-iq3xxs` | t0.0 | 15 | 13 | 15 | 14 | 13 | **70** | 70 / 67 / 63 |
+| `caveling-gsq` | t0.7 | 12 | 14 | 15 | 15 | 13 | **69** | 66 / 69 / 65 |
+| `qwen4-35b-udq4kxl` | t0.0 | 15 | 14 | 15 | 14 | 12 | **70** | 70 / 65 / 69 |
+| `swift` | t1.0 | 14 | 13 | 15 | 14 | 13 | **69** | 68 / 60 / 69 |
+| `occamy-ornith` | t0.7 | 14 | 14 | 14 | 13 | 12 | **67** | — / 67 / — |
 | `occamy-1.0-apex` | t0.0 | 9 | 14 | 14 | 14 | 11 | **62** | 62 / — / — |
-| `agents-a1-apex` (uncensored SC117) | t0.0 | 7 | 14 | 14 | 15 | 11 | **61** | 61 / 60 / 57 |
-| `agents-a1` | t0.7 | 7 | 14 | 14 | 15 | 11 | **61** | — / 61 / — |
-| `cyber-tiel` | t0.0 | 11 | 14 | 15 | 13 | 4 | **57** | 57 / — / — |
+| `agents-a1-apex` (uncensored SC117) | t0.0 | 8 | 14 | 14 | 15 | 11 | **62** | 62 / 61 / 58 |
+| `agents-a1` | t0.7 | 8 | 14 | 14 | 15 | 11 | **62** | — / 62 / — |
+| `cyber-tiel` | t0.0 | 12 | 14 | 15 | 13 | 4 | **58** | 58 / — / — |
 
 Note (2026-12-08): `qwen4-35b-udq4kxl` m3@t0 completed (15/15), so t0.0
 totals 69/79 vs t1.0 68/79. Former `opt-t10` result dirs were renamed
@@ -136,3 +136,24 @@ Occamy Apex totals 62/67/66 at t0.0/t0.7/t1.0, Occamy Ornith 70/66/65,
 Agents-A1 61/61/62, Cyber-Tiel 57/57/57, and Caveling t0.0 is 67 rather
 than 65. Changing a battery temperature is a roster decision, so this
 record does not silently relabel the canonical cells.
+
+M1 mermaid rescore (2026-12-13): the M1 `mermaid_renders` check was
+not-run (`ok: null`) for all 48 M1 runs because `mmdc` was not installed
+when they were scored; since the score counts only `ok: true` out of 18,
+every run lost that point regardless of diagram validity (max 17/18).
+Fixed in the harness (`m1/archie_eval.py::mermaid_render_check` now
+passes a Puppeteer `--no-sandbox` config — a bare `mmdc` cannot launch
+Chromium in this environment) and re-scored offline from the saved
+`ARCHITECTURE.md` artifacts with mmdc 12.2.0: 42 diagrams render (+1
+each), 4 have invalid Mermaid syntax and now correctly record as failed
+(caveling-gsq opt-t07, cyber-tiel t10, occamy-1.0-apex opt-t00,
+occamy-ornith t00), 2 have no Mermaid block (unchanged). Original
+`*.checks.json` files are preserved; rescored reports sit beside them as
+`*.checks.rescored.json`, and the three SC117 sweep summaries have
+`summary.rescored.json` counterparts (winner temperatures unchanged).
+Tables above updated for the automated numbers only; human scores are
+unchanged. Corrections to earlier notes: SC117 M1 screens (t00 sweep)
+13/14/12 → 14/15/13 and temp totals 67/70/67 → 68/71/68. The finals
+`agents-a1-apex` rows retain their recorded values: the saved singles
+under those labels are the uncensored-swap artifacts (orig 7/8/9 →
+rescored 8/9/10), which the sweep row above reflects.
