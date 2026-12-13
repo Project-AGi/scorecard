@@ -1757,7 +1757,7 @@ class TestResultSelection(unittest.TestCase):
         finals = server.archie_finals()
         if finals:  # repo checkout, not an isolated fixture
             self.assertEqual(finals["qwen4-gsq-iq3xxs"]["total"], 71)
-            self.assertEqual(finals["qwen4-35b-gsq-sc117"]["total"], 72)
+            self.assertEqual(finals["qwen4-35b-gsq-sc117"]["total"], 71)
 
 
 if __name__ == "__main__":

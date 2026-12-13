@@ -374,6 +374,24 @@ def _find_node(graph: dict, substr: str) -> str | None:
     return None
 
 
+def _labelled_edges(src: str) -> list[tuple[str, str, str]]:
+    """(source_id, label, target_id) for lines carrying an edge label,
+    in the `A -->|"label"| B`, `A -->|label| B`, and `A -- "label" --> B`
+    forms. parse_mermaid discards labels; flow-validity checks that turn
+    on branch wording (attempts exhausted, reject/timeout) need them."""
+    out = []
+    for raw in src.splitlines():
+        line = raw.strip()
+        m = re.match(r'([A-Za-z_][\w]*)\s*(?:-->|-\.+-*>|==+>)\s*\|"?([^"|\n]*)"?\|\s*([A-Za-z_][\w]*)', line)
+        if m:
+            out.append((m.group(1), m.group(3), m.group(2).strip()))
+            continue
+        m = re.match(r'([A-Za-z_][\w]*)\s*--\s*(?:"([^"]*)"|([^\n>]*?))\s*--?>+\s*(?:\|[^|]*\|\s*)?([A-Za-z_][\w]*)', line)
+        if m:
+            out.append((m.group(1), m.group(4), (m.group(2) or m.group(3) or "").strip()))
+    return out
+
+
 def _reachable(graph: dict, start: str, target: str) -> bool:
     """True if target is reachable from start via >= 1 directed edge."""
     adj: dict[str, list[str]] = {}
@@ -461,24 +479,79 @@ def static_checks(md: str) -> list[dict]:
            if "sandbox" in label.lower()]
     rps = [nid for nid, label in graph["nodes"].items()
            if "repair" in label.lower()]
-    repair_ok = any(sb != rp and _reachable(graph, sb, rp)
-                    and _reachable(graph, rp, sb)
-                    for sb in sbs for rp in rps)
+    cycle_ok = any(sb != rp and _reachable(graph, sb, rp)
+                   and _reachable(graph, rp, sb)
+                   for sb in sbs for rp in rps)
+    # A cycle alone is not a bounded loop: the flow must also show where
+    # execution goes once attempts are used up. In the actual code the
+    # attempt loop returns RunReport("failed") directly at
+    # attempt == max_attempts (plan_run.py) — execution exhaustion does
+    # NOT route through the plan-repairs loop, which handles verification
+    # failures. Accept any of: an explicitly labelled exhaustion edge out
+    # of the loop; an attempts decision with a non-repair branch; or a
+    # failure decision branching to both repair and a terminal node.
+    elabels = _labelled_edges(diagram)
+
+    def _lab(nid: str) -> str:
+        return graph["nodes"].get(nid, "").lower()
+
+    _exh = re.compile(r"exhaust|out of (attempts|retries)|attempts exhausted"
+                      r"|retries exhausted|max\w* (reached|exceeded)"
+                      r"|retry limit|give up|no attempts|attempts (used|gone)"
+                      r"|exceeded", re.I)
+    _term = re.compile(r"report|final|fail|done|stop|give up|abort|escalat", re.I)
+    outs: dict[str, list[str]] = {}
+    for a, b in graph["edges"]:
+        outs.setdefault(a, []).append(b)
+    exhaustion_ok = (
+        any(_exh.search(lab) and "repair" not in _lab(dst)
+            for _, lab, dst in [(s, l, t) for s, t, l in elabels])
+        or any("attempt" in _lab(n) and len(outs.get(n, [])) >= 2
+               and any("repair" not in _lab(t) for t in outs[n])
+               for n in graph["nodes"])
+        or any(any("repair" in _lab(t) for t in outs.get(n, []))
+               and any(_term.search(_lab(t)) and "repair" not in _lab(t)
+                       for t in outs.get(n, []))
+               for n in graph["nodes"])
+    )
+    repair_ok = cycle_ok and exhaustion_ok
+    if repair_ok:
+        repair_detail = "repair loop present with attempts-exhausted exit"
+    elif cycle_ok:
+        repair_detail = ("repair loop has no attempts-exhausted exit (need a branch "
+                         "out of the loop when retries are used up, to report/final)")
+    else:
+        repair_detail = "repair loop missing (need a repair node with an edge back to Sandbox)"
     out.append({"name": "diagram_repair_loop",
                 "ok": repair_ok,
-                "detail": ("repair loop present (cycle back to Sandbox)" if repair_ok
-                           else "repair loop missing (need a repair node with an edge back to Sandbox)")})
-    # Gate before live: a path from ApprovalGate to live, and no path
-    # back (the gate is strictly upstream of live execution).
+                "detail": repair_detail})
+    # Gate before live: a path from ApprovalGate to live, no path back
+    # (the gate is strictly upstream of live execution), and a fail-closed
+    # exit — a reject/timeout branch from the gate (or its decision) to a
+    # node that is not live. Aidon's gate fails closed on timeout.
     gate = _find_node(graph, "approvalgate")
     live = _find_node(graph, "live")
-    gate_ok = (gate is not None and live is not None and gate != live
-               and _reachable(graph, gate, live)
-               and not _reachable(graph, live, gate))
+    order_ok = (gate is not None and live is not None and gate != live
+                and _reachable(graph, gate, live)
+                and not _reachable(graph, live, gate))
+    _failclosed = re.compile(r"reject|timeout|denied|decline|refus|expired"
+                             r"|not approved|fail(ed)? closed|timed out|cancel", re.I)
+    fail_closed_exit = any(
+        _failclosed.search(lab)
+        and re.search(r"gate|decision|approval|approve|ask", _lab(a))
+        and "live" not in _lab(b)
+        for a, lab, b in [(s, l, t) for s, t, l in elabels])
+    gate_ok = order_ok and fail_closed_exit
+    if gate_ok:
+        gate_detail = "gate before live, fail-closed exit present"
+    elif order_ok:
+        gate_detail = ("ApprovalGate orders before live but has no reject/timeout "
+                       "fail-closed branch to a non-live end")
+    else:
+        gate_detail = "ApprovalGate must reach live execution, with no path back"
     out.append({"name": "diagram_gate_before_live",
                 "ok": gate_ok,
-                "detail": ("gate before live" if gate_ok
-                           else "ApprovalGate must reach live execution, with no path back")})
+                "detail": gate_detail})
 
     # --- Prose (6) ---
     out.append({"name": "prose_present",

@@ -29,12 +29,12 @@ M4 18 + M5 14).
 
 | Model | Opt temp | M1 /18 | M2 /14 | M3 /15 | M4 /18 | M5 /14 | Total | t0.0 / t0.7 / t1.0 |
 |---|---|---:|---:|---:|---:|---:|---:|---|
-| `inkling-gsq-iq3s` | t0.0 | 16 | 13 | 14 | 16 | 13 | **72** | 72 / 65 / 72 |
-| `qwen4-35b-gsq-sc117` | t0.7 | 16 | 13 | 15 | 16 | 12 | **72** | 69 / 72 / 69 |
+| `inkling-gsq-iq3s` | t1.0 | 16 | 13 | 14 | 16 | 13 | **72** | 71 / 64 / 72 |
+| `qwen4-35b-gsq-sc117` | t0.7 | 15 | 13 | 15 | 16 | 12 | **71** | 67 / 71 / 69 |
 | `qwen4-35b-gsq-iq3xxs` | t0.0 | 16 | 13 | 15 | 14 | 13 | **71** | 71 / 68 / 64 |
 | `caveling-gsq` | t0.7 | 12 | 14 | 15 | 15 | 13 | **69** | 66 / 69 / 65 |
-| `qwen4-35b-udq4kxl` | t0.0 | 15 | 14 | 15 | 14 | 12 | **70** | 70 / 66 / 70 |
-| `swift` | t1.0 | 15 | 13 | 15 | 14 | 13 | **70** | 68 / 60 / 70 |
+| `qwen4-35b-udq4kxl` | t1.0 | 15 | 14 | 15 | 14 | 12 | **70** | 69 / 65 / 70 |
+| `swift` | t1.0 | 14 | 13 | 15 | 14 | 13 | **69** | 68 / 60 / 69 |
 | `occamy-ornith` | t0.7 | 15 | 14 | 14 | 13 | 12 | **68** | — / 68 / — |
 | `occamy-1.0-apex` | t0.0 | 9 | 14 | 14 | 14 | 11 | **62** | 62 / — / — |
 | `agents-a1-apex` (uncensored SC117) | t0.0 | 8 | 14 | 14 | 15 | 11 | **62** | 62 / 61 / 58 |
@@ -165,4 +165,24 @@ Fixed to accept any sandbox/repair node pair with a two-way cycle
 (regression test added), and all 48 runs re-scored again: 14 more runs
 gained the loop point (25 now pass it), including the canonical SC117
 t0.7 screen (15 → 16/18; screens 15/16/14, temp totals 69/72/69).
-Tables updated again; human scores unchanged.
+Tables updated again; human scores unchanged. Scorer tightening
+(same day): `diagram_repair_loop` now also requires an
+attempts-exhausted exit from the loop (explicit exhausted edge,
+attempts decision, plan-repairs exit, or failure branch to a terminal
+node), and `diagram_gate_before_live` requires a reject/timeout
+fail-closed branch — a cycle with no exit, or a gate with no closed
+exit, is not a valid Aidon flow. Re-scored again: 14 runs lost a point
+(25→14 pass the loop check; the canonical SC117 t0.7 screen is
+unaffected at 16/18 via its plan-repairs exit). Optimum temps flip for
+Inkling (t0.0-tie → t1.0 sole, 72) and UDQ (t0.0-tie → t1.0 sole, 70);
+SC117 remains t0.7 (68/72/69). Tables updated; human scores unchanged.
+Human-review correction (same day): the exhaustion acceptance above
+was too lenient — code review of Aidon shows execution attempts
+return `RunReport("failed")` directly at `attempt == max_attempts`
+(plan_run.py), before any plan repair, so a plan-repairs diamond exit
+does not credit execution exhaustion. Form D removed; only an
+execution-level exhausted exit counts. Re-scored again: exactly one
+run changes — the canonical SC117 t0.7 screen (16 → 15/18, matching
+the human deduction for the missing exhausted arrow), SC117 totals
+67/71/69, total 71. No optimum temps change. Ranking is now Inkling
+72 sole first, SC117/GSQ tied 71.

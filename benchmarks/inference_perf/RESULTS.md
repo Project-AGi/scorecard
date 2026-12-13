@@ -40,7 +40,7 @@ matched. `—` means no run exists at that length.
 | `agents-a1-apex` (uncensored SC117) | APEX-I | 1.8.1 | chunk512 / ngram-mod n12 / mtp2 / short32 / vrm256 / dev0 / q4² | 1.20 / 433 / 118.4 | 3.51 / 583 / 116.5 | 13.26 / 618 / 118.9 | 165.79 / 780 / 58.4 | 518.18 / 499 / 32.9 | 11.4 GB | 1 | t0.0 |
 | `cyber-tiel` | Cyber-Tiel | 1.5.2² | chunk4096 / own recipe / dev0 / q4 | 1.17 / 442 / 105.7 | 1.67 / 1236 / 108.2 | 4.51 / 1825 / 101.8 | 149.19 / 867 / 52.4 | 473.90 / 545 / 34.1 | 10.8 GB | 1 | t0.0 |
 
-¹ Swift's Archie sweep winner is **t1.0** (70/79). Later t1.0 agent, coding,
+¹ Swift's Archie sweep winner is **t1.0** (69/79). Later t1.0 agent, coding,
 WebGame, and repair runs are recorded; clean safety remains t0.0.
 
 ² `agents-a1-apex` shorts re-ran 2026-12-10 at q4/128K ctx on a

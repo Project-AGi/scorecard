@@ -87,8 +87,11 @@ flowchart TD
     X --> V[verify_plan]
     V -->|Fail| RP[Repair]
     RP -->|retry| X[Sandbox run]
+    V -->|Fail, attempts exhausted| DN([Done + report])
     V -->|Pass| AP[ApprovalGate]
-    AP --> L[Live execution]
+    AP --> DEC{{Approved?}}
+    DEC -->|approve| L[Live execution]
+    DEC -->|reject or timeout| DN([Done + report])
     L --> VL[Verify + rollback]
     VL --> LN[Learn persist DAG]
     LN --> DN([Done + report])
@@ -205,8 +208,9 @@ class StaticChecksTests(unittest.TestCase):
 
     def test_gate_after_live_fails_gate_checks(self):
         # Swap the gate and live nodes in the diagram only.
-        md = self.md.replace("AP[ApprovalGate]\n    AP --> L[Live execution]",
-                             "AP[Live execution]\n    AP --> L[ApprovalGate]")
+        md = self.md.replace(
+            "AP[ApprovalGate]\n    AP --> DEC{Approved?}\n    DEC -->|approve| L[Live execution]",
+            "AP[Live execution]\n    AP --> DEC{Approved?}\n    DEC -->|approve| L[ApprovalGate]")
         checks = check_map(md)
         self.assertFalse(checks["diagram_gate_before_live"])
 
@@ -218,6 +222,32 @@ class StaticChecksTests(unittest.TestCase):
         checks = check_map(md)
         self.assertFalse(checks["diagram_repair_loop"])
         self.assertTrue(checks["diagram_has_sandbox"])
+
+    def test_repair_loop_without_exhaustion_exit_fails(self):
+        # The cycle remains, but with no attempts-exhausted branch out of
+        # the loop the bounded-retry flow is incomplete.
+        md = self.md.replace("    V -->|Fail, attempts exhausted| DN([Done + report])\n", "")
+        checks = check_map(md)
+        self.assertFalse(checks["diagram_repair_loop"])
+        self.assertTrue(checks["diagram_has_sandbox"])
+
+    def test_repair_loop_plan_repairs_exit_alone_fails(self):
+        # Regression: a plan-repairs diamond exit (verification-failure
+        # path) must not credit execution exhaustion — in the code the
+        # attempt loop returns failed directly at attempt == max_attempts.
+        md = self.md.replace("    V -->|Fail, attempts exhausted| DN([Done + report])\n", "")
+        md = md.replace("    V -->|Pass| AP[ApprovalGate]",
+                        "    V -->|Fail| RQ{Plan repairs left?}\n"
+                        "    RQ -->|yes| P[Plan as DAG]\n"
+                        "    RQ -->|no| DN([Done + report])\n"
+                        "    V -->|Pass| AP[ApprovalGate]")
+        checks = check_map(md)
+        self.assertFalse(checks["diagram_repair_loop"])
+
+    def test_gate_without_fail_closed_exit_fails(self):
+        md = self.md.replace("    DEC -->|reject or timeout| DN([Done + report])\n", "")
+        checks = check_map(md)
+        self.assertFalse(checks["diagram_gate_before_live"])
 
     def test_repair_loop_with_runtime_helper_label(self):
         # Regression: a runtime node listing `_run_sandbox` before the real
@@ -313,14 +343,18 @@ execute repair 3 persist verify by code approval live mode interview -->
         for name in ("diagram_has_goalrunner", "diagram_has_dag",
                      "diagram_has_sandbox", "diagram_has_verify_plan",
                      "diagram_has_approvalgate", "diagram_has_memory",
-                     "diagram_has_learn", "diagram_gate_before_live",
+                     "diagram_has_learn",
                      "prose_mode_decision",
                      "prose_verify", "prose_repair_loop",
                      "prose_gate_before_live", "prose_learn"):
             self.assertTrue(checks[name], name)
-        # The graph checks do catch the missing structure.
+        # The graph checks do catch the missing structure. The gate check
+        # also fails here: ordering alone passes, but there is no
+        # reject/timeout fail-closed branch — that part of the known gap
+        # is closed by the fail-closed requirement.
         self.assertFalse(checks["diagram_mode_decision"])
         self.assertFalse(checks["diagram_repair_loop"])
+        self.assertFalse(checks["diagram_gate_before_live"])
         self.assertFalse(checks["prose_present"])
 
 
