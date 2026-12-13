@@ -88,7 +88,9 @@ side. Per-benchmark raw data and the exact protocol live in each suite's
 | Run | State |
 |---|---|
 | 1.6.1 recalibration chain (label-prefix `161`) | Complete: qwen4 → caveling-gsq-rco → inkling-2-mini → swift, including the idle-trio temp sweeps |
-| 128K/q4 finals | Canonical cells recorded for **eleven** models in `dashboard/result_selection.json`; GSQ is dropped (2026-12-11) and excluded from the current scorecard, leaving SC117 as the only Qwen4 candidate, while its historical results remain; per-suite `RESULTS.md` files and the 2026-12-11 snapshot in `BACKEND_SCREEN.md` are current. Human review remains missing where those reports say so. |
+| 128K/q4 finals | Canonical cells recorded for **eleven** models in `dashboard/result_selection.json`; GSQ is dropped (2026-12-11) and excluded from the current scorecard, leaving SC117 as the only Qwen4 candidate, while its historical results remain; per-suite `RESULTS.md` files and the 2026-12-12 snapshot in `BACKEND_SCREEN.md` are current. Human review remains missing where those reports say so. |
+| GameStudio v1 (Layer-2) | Complete for run tracks: qwen4-sc117 sci-fi 31/33 (PR #5), inkling free 16/19 (PR #9), swift free 19/19 (PR #10); qwen4 free invalid (preserved). Recorded in suite `RESULTS.md`. Medieval track outstanding. |
+| Creation v1 (Layer-2) | Complete: qwen4 kindred 11/13\* + kloise 12/13, inkling 13/13, swift 12/13 (PRs #1–#4). Recorded in suite `RESULTS.md`; human rubric pending. |
 | Outstanding manual gates | Human review of current Archie builds and of agent/safety; the GSQ inference sweep/TurboQuant rows reported done on the PC are historical evidence only, not a blocker; rate the sixth chat script. |
 | Known temp mismatch | Swift t1.0 agent/coding/WebGame/repair are recorded; clean safety remains t0.0 because t1.0 safety was token-cap incomplete. Tools/research/co-work sweeps landed at t0.0. |
 
