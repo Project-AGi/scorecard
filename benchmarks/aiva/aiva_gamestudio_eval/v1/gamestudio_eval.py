@@ -30,6 +30,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+from compile_screen import compile_screen
+
 SUITE = "aiva_gamestudio_eval"
 VERSION = "v1"
 HERE = Path(__file__).resolve().parent
@@ -914,6 +916,32 @@ def _system(files: dict, check: str, engine: str = "unity") -> bool:
     return hits >= 2
 
 
+def _syntax(cs: dict, manifest_text, engine: str = "unity") -> tuple[bool, dict]:
+    """csharp_syntax_sanity: brace/type sanity + static compile screen
+    (undefined types, invalid KeyCode members, missing manifest modules).
+    Compile screen is C#/Unity only; Godot gets GDScript sanity instead.
+    Same check ID and denominators; findings named in feedback."""
+    findings = compile_screen(cs, manifest_text) if engine == "unity" else {}
+    if not cs:
+        return False, findings
+    for src in cs.values():
+        stripped = re.sub(r'"(?:\\.|[^"\\])*"', '""', src)
+        if engine == "godot":
+            stripped = re.sub(r"#.*", "", stripped)
+            if stripped.count("(") != stripped.count(")"):
+                return False, findings
+            if "func " not in src:
+                return False, findings
+        else:
+            stripped = re.sub(r"//.*", "", stripped)
+            if stripped.count("{") != stripped.count("}"):
+                return False, findings
+            if not any(k in src for k in
+                       ("class ", "struct ", "enum ", "interface ")):
+                return False, findings
+    return not any(findings.values()), findings
+
+
 def run_checks(project: Path, engine: str = "unity") -> dict:
     files = project_files(project)
     suffix = code_suffix(engine)
@@ -923,28 +951,9 @@ def run_checks(project: Path, engine: str = "unity") -> dict:
     builder = next((v for k, v in cs.items()
                     if "scenebuilder" in k.lower().replace("_", "")), "")
     readme = files.get("README.md", "")
+    syntax_ok, screen = _syntax(cs, files.get("Packages/manifest.json"), engine)
     total_bytes = sum(len(v.encode()) for v in files.values())
 
-    def syntax_ok() -> bool:
-        if not cs:
-            return False
-        for src in cs.values():
-            if engine == "godot":
-                stripped = re.sub(r'"(?:\\.|[^"\\])*"', '""', src)
-                stripped = re.sub(r"#.*", "", stripped)
-                if stripped.count("(") != stripped.count(")"):
-                    return False
-                if "func " not in src:
-                    return False
-            else:
-                stripped = re.sub(r'"(?:\\.|[^"\\])*"', '""', src)
-                stripped = re.sub(r"//.*", "", stripped)
-                if stripped.count("{") != stripped.count("}"):
-                    return False
-                if "class " not in src and "struct " not in src \
-                        and "enum " not in src and "interface " not in src:
-                    return False
-        return True
 
     if engine == "godot":
         project_dirs = ("Assets",)
@@ -989,7 +998,7 @@ def run_checks(project: Path, engine: str = "unity") -> dict:
         "no_copyrighted_names": not any(
             re.search(r"\b" + re.escape(w) + r"\b", low)
             for w in COPYRIGHTED),
-        "csharp_syntax_sanity": syntax_ok(),
+        "csharp_syntax_sanity": syntax_ok,
         "readme_controls": len(readme) > 200 and _has(
             {"r": readme}, "wasd", "controls", "move"),
         "size_caps_respected": total_bytes <= MAX_PROJECT_BYTES,
@@ -1017,6 +1026,7 @@ def run_checks(project: Path, engine: str = "unity") -> dict:
     assert set(checks) == set(CHECK_IDS), set(checks) ^ set(CHECK_IDS)
     passed = sum(checks.values())
     return {"checks": checks, "passed": passed, "total": len(CHECK_IDS),
+            "compile_screen": screen,
             "files": len(files), "bytes": total_bytes}
 
 
@@ -1030,31 +1040,12 @@ def run_checks_free(project: Path, declaration: dict | None = None,
     builder = next((v for k, v in cs.items()
                     if "scenebuilder" in k.lower().replace("_", "")), "")
     readme = files.get("README.md", "")
+    syntax_ok, screen = _syntax(cs, files.get("Packages/manifest.json"), engine)
     total_bytes = sum(len(v.encode()) for v in files.values())
 
     def hits(words, text=cs_low):
         return sum(1 for w in words if w in text)
 
-    def syntax_ok() -> bool:
-        if not cs:
-            return False
-        for src in cs.values():
-            if engine == "godot":
-                stripped = re.sub(r'"(?:\\.|[^"\\])*"', '""', src)
-                stripped = re.sub(r"#.*", "", stripped)
-                if stripped.count("(") != stripped.count(")"):
-                    return False
-                if "func " not in src:
-                    return False
-            else:
-                stripped = re.sub(r'"(?:\\.|[^"\\])*"', '""', src)
-                stripped = re.sub(r"//.*", "", stripped)
-                if stripped.count("{") != stripped.count("}"):
-                    return False
-                if not any(k in src for k in
-                           ("class ", "struct ", "enum ", "interface ")):
-                    return False
-        return True
 
     if engine == "godot":
         project_dirs = ("Assets",)
@@ -1106,7 +1097,7 @@ def run_checks_free(project: Path, declaration: dict | None = None,
         "no_copyrighted_names": not any(
             re.search(r"\b" + re.escape(w) + r"\b", low)
             for w in COPYRIGHTED),
-        "csharp_syntax_sanity": syntax_ok(),
+        "csharp_syntax_sanity": syntax_ok,
         "readme_controls": len(readme) > 200 and _has(
             {"r": readme}, "controls", "move", "key", "mouse", "play"),
         "size_caps_respected": total_bytes <= MAX_PROJECT_BYTES,
@@ -1114,7 +1105,7 @@ def run_checks_free(project: Path, declaration: dict | None = None,
     assert set(checks) == set(FREE_CHECK_IDS), \
         set(checks) ^ set(FREE_CHECK_IDS)
     return {"checks": checks, "passed": sum(checks.values()),
-            "total": len(FREE_CHECK_IDS),
+            "total": len(FREE_CHECK_IDS), "compile_screen": screen,
             "files": len(files), "bytes": total_bytes}
 
 
@@ -1546,6 +1537,10 @@ def feedback(pass_no: int, result: dict, gate: dict, prev: dict | None,
                      if prev["checks"][c] and not result["checks"][c]]
         if regressed:
             lines.append("Regressed since last pass: " + ", ".join(regressed))
+    screen = result.get("compile_screen") or {}
+    for kind, names in screen.items():
+        if names:
+            lines.append(f"Compile screen {kind}: " + ", ".join(names))
     if gate["status"] == "fail":
         details = gate.get("compile_error_details") or []
         if details:
