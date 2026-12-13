@@ -62,6 +62,7 @@ def find_agi_repo():
 
 AGI_REPO = find_agi_repo()
 sys.path.insert(0, str(AGI_REPO / "capability" / "canvas" / "src"))
+sys.path.insert(0, str(AGI_REPO / "capability" / "canvas" / "v1" / "src"))
 sys.path.insert(0, str(AGI_REPO / "capability" / "imaging" / "src"))
 
 from canvas import DRAW_INSTRUCTIONS, DRAW_TOOL, engine, svg  # noqa: E402

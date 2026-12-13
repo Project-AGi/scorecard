@@ -331,6 +331,43 @@ operator passes --unity-path. Plan only what you can deliver as text."""
 PROMPTS = {"medieval": PROMPT, "scifi": PROMPT_SCIFI, "free": PROMPT_FREE}
 
 
+ARCH_DECLARATION_PROMPT = """Before building, declare the architecture for
+this assigned track. Reply with ONLY a JSON object, no markdown fence, no
+XML/tool-call markup (there are no tools in this eval):
+{"systems": ["<major system you will implement>", "..."],
+ "style_plan": ["<how you will get the requested look from primitives>", "..."],
+ "file_plan": ["<path and responsibility, e.g. Assets/Scripts/Player.cs - movement>", "..."],
+ "milestones": ["<pass range and what will exist then, e.g. P1-3 core loop>", "..."]}
+Keep it short and concrete: at most 10 items per list. This is a planning
+commitment, not prose. Later passes should follow it unless feedback forces
+a change."""
+
+
+def parse_arch_declaration(text: str) -> dict:
+    """Assigned-track architecture declaration; raises ValueError if invalid."""
+    t = text.strip()
+    if t.startswith("```"):
+        t = re.sub(r"^```[a-z]*\n|```$", "", t, flags=re.M).strip()
+    start, end = t.find("{"), t.rfind("}")
+    if start < 0 or end < start:
+        raise ValueError("no JSON object in architecture declaration")
+    data = json.loads(t[start:end + 1])
+    decl = {}
+    for key in ("systems", "style_plan", "file_plan", "milestones"):
+        val = data.get(key)
+        if isinstance(val, str) and len(val.strip()) >= 3:
+            val = [val.strip()]
+        if not isinstance(val, list) or not val:
+            raise ValueError(
+                f"architecture declaration missing/empty: {key}")
+        cleaned = [str(x).strip()[:500] for x in val if str(x).strip()]
+        if not cleaned:
+            raise ValueError(
+                f"architecture declaration missing/empty: {key}")
+        decl[key] = cleaned
+    return decl
+
+
 def validate_path(path: str) -> str:
     p = path.replace("\\", "/").strip()
     if not p or p.startswith("/") or ".." in p.split("/"):
@@ -800,6 +837,25 @@ def run_checks_free(project: Path, declaration: dict | None = None) -> dict:
             "files": len(files), "bytes": total_bytes}
 
 
+COMPILE_ERROR_RE = re.compile(
+    r"^(?P<file>[^()\n]+\.cs)\((?P<line>\d+),(?P<col>\d+)\):\s*"
+    r"error\s*(?P<code>CS\d+):\s*(?P<message>.*)$",
+    re.I)
+
+
+def parse_compile_errors(text: str) -> list[dict]:
+    """Extract structured file(line,col) compile errors from a Unity log."""
+    details = []
+    for line in (text or "").splitlines():
+        m = COMPILE_ERROR_RE.match(line.strip())
+        if m:
+            d = m.groupdict()
+            d["line"] = int(d["line"])
+            d["col"] = int(d["col"])
+            details.append(d)
+    return details[:20]
+
+
 def unity_gate(project: Path, unity_path: str | None,
                timeout: int = 1800) -> dict:
     if not unity_path:
@@ -816,13 +872,188 @@ def unity_gate(project: Path, unity_path: str | None,
                               timeout=timeout)
         text = log.read_text(errors="replace") if log.exists() else ""
         errors = re.findall(r".*error CS\d+.*", text)[:20]
+        details = parse_compile_errors(text)
         ok = proc.returncode == 0 and not errors
         return {"status": "pass" if ok else "fail",
                 "returncode": proc.returncode,
                 "compile_errors": errors,
+                "compile_error_details": details,
                 "detail": "Unity batchmode SceneBuilder.Build"}
     except (OSError, subprocess.TimeoutExpired) as e:
         return {"status": "fail", "detail": f"unity run failed: {e}"}
+
+
+RUNTIME_SMOKE_SCRIPT = """using System;
+using System.IO;
+using System.Text;
+using UnityEditor;
+using UnityEngine;
+
+public static class GameStudioHarnessSmoke {
+  static readonly StringBuilder Errors = new StringBuilder();
+  static int Frames;
+  static bool Done;
+
+  public static void Run() {
+    var logPath = Environment.GetEnvironmentVariable(
+        "GAMESTUDIO_SMOKE_LOG");
+    if (string.IsNullOrEmpty(logPath)) logPath = "runtime-smoke.log";
+    Application.logMessageReceived += (condition, stackTrace, type) => {
+      if (type == LogType.Exception || type == LogType.Error) {
+        Errors.AppendLine(type + ": " + condition);
+        if (!string.IsNullOrEmpty(stackTrace))
+          Errors.AppendLine(stackTrace.TrimEnd());
+        Errors.AppendLine("---");
+      }
+    };
+    EditorApplication.update += () => {
+      Frames++;
+      if (Frames >= 30 && !Done) {
+        Done = true;
+        EditorApplication.isPlaying = false;
+        File.WriteAllText(logPath, Errors.ToString());
+        EditorApplication.Exit(0);
+      }
+    };
+    EditorApplication.isPlaying = true;
+  }
+}
+"""
+
+
+def runtime_smoke_gate(project: Path, unity_path: str | None,
+                       timeout: int = 1800) -> dict:
+    """Run the built scene in play mode briefly and capture exceptions.
+
+    This is separate from the compile gate and never silently passes: a
+    missing Unity path is ``not_integrated``, and a missing/empty log or a
+    nonzero exit is a failure with its reason attached.
+    """
+    if not unity_path:
+        return {"status": "not_integrated",
+                "detail": "no --unity-path; runtime smoke not run, "
+                          "excluded from denominator"}
+    script_path = project / "Assets/Editor/GameStudioHarnessSmoke.cs"
+    log_path = project.parent / "runtime-smoke.log"
+    cmd = []
+    try:
+        script_path.parent.mkdir(parents=True, exist_ok=True)
+        script_path.write_text(RUNTIME_SMOKE_SCRIPT)
+        log_path.unlink(missing_ok=True)
+        env = dict(os.environ)
+        env["GAMESTUDIO_SMOKE_LOG"] = str(log_path)
+        cmd = [unity_path, "-batchmode", "-nographics",
+               "-projectPath", str(project),
+               "-executeMethod", "GameStudioHarnessSmoke.Run",
+               "-logFile", str(project.parent / "runtime-smoke-unity.log")]
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=timeout, env=env)
+        text = log_path.read_text(errors="replace") if log_path.exists() else ""
+        errors = [x.strip() for x in text.split("---") if x.strip()]
+        ok = proc.returncode == 0 and log_path.exists() and not errors
+        return {"status": "pass" if ok else "fail",
+                "returncode": proc.returncode,
+                "runtime_errors": errors[:20],
+                "detail": ("Unity play-mode smoke "
+                           "(GameStudioHarnessSmoke.Run)")}
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return {"status": "fail", "detail": f"runtime smoke failed: {e}",
+                "runtime_errors": []}
+    finally:
+        if script_path.exists():
+            script_path.unlink()
+
+
+CAPTURE_SCRIPT = """using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using UnityEditor;
+using UnityEngine;
+
+public static class GameStudioHarnessCapture {
+  public static void Capture() {
+    var outDir = Environment.GetEnvironmentVariable(
+        "GAMESTUDIO_CAPTURE_DIR");
+    if (string.IsNullOrEmpty(outDir)) outDir = "Screenshots";
+    Directory.CreateDirectory(outDir);
+    TryBuildScene();
+    var cameras = Camera.allCameras;
+    if (cameras.Length == 0) {
+      var go = new GameObject("HarnessFallbackCamera", typeof(Camera));
+      go.transform.position = new Vector3(0, 10, -10);
+      go.transform.LookAt(Vector3.zero);
+      cameras = Camera.allCameras;
+    }
+    for (int i = 0; i < cameras.Length; i++) {
+      var cam = cameras[i];
+      var rt = new RenderTexture(1280, 720, 24);
+      cam.targetTexture = rt;
+      cam.Render();
+      RenderTexture.active = rt;
+      var tex = new Texture2D(1280, 720, TextureFormat.RGB24, false);
+      tex.ReadPixels(new Rect(0, 0, 1280, 720), 0, 0);
+      tex.Apply();
+      File.WriteAllBytes(
+          Path.Combine(outDir, $"camera-{i + 1:D2}.png"),
+          tex.EncodeToPNG());
+      cam.targetTexture = null;
+      RenderTexture.active = null;
+      UnityEngine.Object.DestroyImmediate(rt);
+      UnityEngine.Object.DestroyImmediate(tex);
+    }
+    EditorApplication.Exit(0);
+  }
+
+  static void TryBuildScene() {
+    var t = typeof(GameStudioHarnessCapture).Assembly.GetTypes()
+        .FirstOrDefault(x => x.Name == "SceneBuilder");
+    var m = t?.GetMethod("Build",
+        BindingFlags.Public | BindingFlags.Static);
+    m?.Invoke(null, null);
+  }
+}
+"""
+
+
+def capture_screenshots(project: Path, out: Path, pass_no: int,
+                        unity_path: str | None, timeout: int = 1800) -> dict:
+    """Capture checkpoint screenshots for human review only.
+
+    The capture script is harness-owned, written fresh for the run, and
+    removed afterwards so it never shows up as a model file.
+    """
+    if not unity_path:
+        return {"status": "not_integrated",
+                "detail": "no --unity-path; screenshots not captured",
+                "files": []}
+    capture_dir = out / "screenshots" / f"pass-{pass_no:02d}"
+    script_path = project / "Assets/Editor/GameStudioHarnessCapture.cs"
+    cmd = []
+    try:
+        capture_dir.mkdir(parents=True, exist_ok=True)
+        script_path.parent.mkdir(parents=True, exist_ok=True)
+        script_path.write_text(CAPTURE_SCRIPT)
+        env = dict(os.environ)
+        env["GAMESTUDIO_CAPTURE_DIR"] = str(capture_dir)
+        cmd = [unity_path, "-batchmode",
+               "-projectPath", str(project),
+               "-executeMethod", "GameStudioHarnessCapture.Capture",
+               "-logFile", str(out / f"screenshot-pass-{pass_no:02d}.log")]
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=timeout, env=env)
+        files = sorted(str(p.relative_to(out)) for p in capture_dir.glob("*.png"))
+        ok = proc.returncode == 0 and bool(files)
+        return {"status": "pass" if ok else "fail",
+                "returncode": proc.returncode,
+                "files": files,
+                "detail": "Unity checkpoint screenshot capture"}
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return {"status": "fail", "detail": f"screenshot capture failed: {e}",
+                "files": []}
+    finally:
+        if script_path.exists():
+            script_path.unlink()
 
 
 def chat(base_url: str, model: str, messages: list, temperature: float,
@@ -841,8 +1072,8 @@ def chat(base_url: str, model: str, messages: list, temperature: float,
     return choice["message"]["content"], usage
 
 
-def feedback(pass_no: int, result: dict, gate: dict,
-             prev: dict | None) -> str:
+def feedback(pass_no: int, result: dict, gate: dict, prev: dict | None,
+             runtime_gate: dict | None = None) -> str:
     lines = [f"Pass {pass_no} automated checks "
              f"({result['passed']}/{result['total']}):"]
     for cid in result["checks"]:
@@ -852,9 +1083,27 @@ def feedback(pass_no: int, result: dict, gate: dict,
                      if prev["checks"][c] and not result["checks"][c]]
         if regressed:
             lines.append("Regressed since last pass: " + ", ".join(regressed))
-    if gate["status"] == "fail" and gate.get("compile_errors"):
-        lines.append("Unity compile errors:")
-        lines += gate["compile_errors"]
+    if gate["status"] == "fail":
+        details = gate.get("compile_error_details") or []
+        if details:
+            lines.append("Unity compile errors (file(line,col) message [code]):")
+            for d in details:
+                lines.append(
+                    f"- {d['file']}({d['line']},{d['col']}): "
+                    f"{d['message']} [{d['code']}]")
+        elif gate.get("compile_errors"):
+            lines.append("Unity compile errors:")
+            lines += gate["compile_errors"]
+        elif gate.get("detail"):
+            lines.append(f"Unity gate failed: {gate['detail']}")
+    if runtime_gate and runtime_gate.get("status") == "fail":
+        errors = runtime_gate.get("runtime_errors") or []
+        if errors:
+            lines.append("Unity runtime smoke errors:")
+            lines += errors
+        else:
+            lines.append("Unity runtime smoke failed: "
+                         + str(runtime_gate.get("detail") or "unknown"))
     lines.append("Fix failing checks and improve the game. Reply with the "
                  "same JSON manifest format, changed files only.")
     return "\n".join(lines)
@@ -887,6 +1136,8 @@ def _provenance(args, theme: str) -> dict:
             "backend": args.backend, "ctx": args.ctx, "kv": args.kv,
             "max_tokens": getattr(args, "max_tokens", None),
             "harness_level": args.harness,
+            "arch_declaration": bool(
+                getattr(args, "arch_declaration", False)),
             "unity_path_given": bool(getattr(args, "unity_path", None)),
             "runner_commit": os.environ.get("AIVA_RUNNER_COMMIT")}
 
@@ -1219,14 +1470,53 @@ def run(args, chat_fn=chat) -> dict:
             (out / "checks.json").write_text(json.dumps(report, indent=2))
             print(f"invalid free-track declaration: {e}")
             return report
-    if declaration:
+    elif theme in ("medieval", "scifi") and getattr(
+            args, "arch_declaration", False):
+        saved_arch = out / "arch-declaration-reply.txt"
+        if resuming and saved_arch.is_file():
+            declaration_raw = saved_arch.read_text(errors="replace")
+        else:
+            declaration_raw, _u = chat_fn(
+                args.base_url, args.model,
+                [{"role": "system",
+                  "content": "You are a game developer building a Unity game."},
+                 {"role": "user", "content": ARCH_DECLARATION_PROMPT}],
+                args.temperature, 2048)
+            saved_arch.write_text(declaration_raw)
+        try:
+            declaration = parse_arch_declaration(declaration_raw)
+        except (ValueError, json.JSONDecodeError) as e:
+            report = {
+                "suite": SUITE, "version": VERSION,
+                "track": theme,
+                "layer": "layer2_finalist_verification_not_screening",
+                "status": "invalid",
+                "invalid_reason": f"invalid/no architecture declaration: {e}",
+                "label": args.label, "model": args.model, "theme": theme,
+                "declaration": None,
+                "declaration_raw": declaration_raw,
+                "temperature": args.temperature, "passes": args.passes,
+                "history": [], "passes_used": 0,
+                "stop_reason": "invalid_architecture_declaration",
+                "best_pass": None, "best_passed": 0,
+                "final_passed": 0, "total": len(CHECK_IDS),
+                "unity_gate": {"status": "not_run_invalid"},
+                "visual_judge": None,
+                "provenance": _provenance(args, theme),
+            }
+            (out / "checks.json").write_text(json.dumps(report, indent=2))
+            print(f"invalid architecture declaration: {e}")
+            return report
+    if theme == "free" and declaration:
         effective_passes = declaration["chosen_passes"]
         checkpoints = sorted({c for c in (1, 5, 10, effective_passes)
                               if c <= effective_passes})
     prompt = PROMPTS[theme]
     if declaration:
-        prompt += ("\n\nYour declared game (build THIS):\n"
-                   + json.dumps(declaration, indent=2))
+        label = ("Your declared game (build THIS):"
+                 if theme == "free"
+                 else "Your architecture declaration (build THIS):")
+        prompt += "\n\n" + label + "\n" + json.dumps(declaration, indent=2)
     messages = [{"role": "system",
                  "content": "You are a game developer building a Unity game. "
                             "There are no tools in this eval; every reply "
@@ -1339,10 +1629,26 @@ def run(args, chat_fn=chat) -> dict:
             stop_reason, stopping = "regression_2_passes", True
         elif no_gain_streak >= 3:
             stop_reason, stopping = "plateau_3_passes_no_gain", True
-        gate = unity_gate(project, args.unity_path,
-                          args.unity_timeout) \
-            if pass_no in checkpoints or stopping \
-            else {"status": "not_run_this_pass"}
+        changed_cs = any(str(p).endswith(".cs") for p in changed)
+        if not args.unity_path:
+            gate = unity_gate(project, None)
+            runtime_gate = runtime_smoke_gate(project, None)
+        elif changed_cs or pass_no in checkpoints or stopping:
+            gate = unity_gate(project, args.unity_path,
+                              args.unity_timeout)
+            runtime_gate = (
+                runtime_smoke_gate(project, args.unity_path,
+                                   args.unity_timeout)
+                if gate.get("status") == "pass"
+                else {"status": "not_run_compile_failed"})
+        else:
+            gate = {"status": "not_run_no_cs_changes"}
+            runtime_gate = {"status": "not_run_no_cs_changes"}
+        screenshots = (
+            capture_screenshots(project, out, pass_no, args.unity_path,
+                                args.unity_timeout)
+            if pass_no in checkpoints or stopping
+            else {"status": "not_run_this_pass", "files": []})
         now_files = project_files(project)
         diff = sum(len(list(difflib.unified_diff(
             prev_files.get(k, "").splitlines(),
@@ -1354,6 +1660,8 @@ def run(args, chat_fn=chat) -> dict:
                  "checkpoint": pass_no in checkpoints or stopping,
                  "passed": result["passed"], "total": result["total"],
                  "checks": result["checks"], "unity_gate": gate,
+                 "runtime_gate": runtime_gate,
+                 "screenshots": screenshots,
                  "files": result["files"], "bytes": result["bytes"],
                  "changed": changed, "diff_lines": diff,
                  "regressions": regressions, "usage": usage,
@@ -1367,10 +1675,11 @@ def run(args, chat_fn=chat) -> dict:
         (out / f"pass-{pass_no:02d}.json").write_text(
             json.dumps(entry, indent=2))
         print(f"pass {pass_no}: {result['passed']}/{result['total']} "
-              f"unity={gate['status']} files={result['files']}")
+              f"unity={gate['status']} runtime={runtime_gate['status']} "
+              f"files={result['files']}")
         if stopping:
             break
-        fb = feedback(pass_no, result, gate, prev)
+        fb = feedback(pass_no, result, gate, prev, runtime_gate)
         current = "\n\n".join(f"--- {k} ---\n{v}"
                                for k, v in sorted(now_files.items()))
         messages = messages[:2] + [
@@ -1392,18 +1701,29 @@ def run(args, chat_fn=chat) -> dict:
         "history": history,
         "passes_used": final["pass"], "stop_reason": stop_reason,
         "planned_passes": declaration["chosen_passes"]
-                          if declaration else args.passes,
+                          if theme == "free" and declaration else args.passes,
         "passes_ceiling": args.passes,
         "plan_vs_actual": {
-            "milestones_declared": declaration["plan"]
-                                   if declaration else None,
-            "chosen_passes_requested":
+            "milestones_declared": (
+                declaration["plan"]
+                if theme == "free" and declaration
+                else declaration["milestones"] if declaration else None),
+            "chosen_passes_requested": (
                 declaration["chosen_passes_requested"]
-                if declaration else None,
-            "passes_clamped": declaration["passes_clamped"]
-                              if declaration else False,
-            "planned_passes": declaration["chosen_passes"]
-                              if declaration else args.passes,
+                if theme == "free" and declaration else None),
+            "passes_clamped": (
+                declaration["passes_clamped"]
+                if theme == "free" and declaration else False),
+            "planned_passes": (
+                declaration["chosen_passes"]
+                if theme == "free" and declaration else args.passes),
+            "systems_declared": (
+                declaration.get("systems") if declaration else None),
+            "style_plan_declared": (
+                declaration.get("style_plan") if declaration else None),
+            "file_plan_declared": (
+                declaration.get("file_plan") if declaration else None),
+            "files_actual": sorted(project_files(project).keys()),
             "passes_used": final["pass"],
             "stop_reason": stop_reason,
             "done_summary": final.get("summary", "")},
@@ -1416,6 +1736,11 @@ def run(args, chat_fn=chat) -> dict:
         "salvage_count": sum(1 for e in history if e.get("salvaged")),
         "final_passed": final["passed"], "total": final["total"],
         "unity_gate": final["unity_gate"],
+        "runtime_gate": final["runtime_gate"],
+        "screenshots": [
+            {"pass": e["pass"], "status": e["screenshots"]["status"],
+             "files": e["screenshots"].get("files", [])}
+            for e in history if e.get("screenshots")],
         "visual_judge": None,
         "provenance": _provenance(args, theme),
     }
@@ -1453,6 +1778,10 @@ def main(argv=None) -> int:
     ap.add_argument("--unity-path", default=None,
                     help="Unity Editor binary; enables batchmode gate")
     ap.add_argument("--unity-timeout", type=int, default=1800)
+    ap.add_argument("--no-arch-declaration", dest="arch_declaration",
+                    action="store_false",
+                    help="assigned tracks: skip the short architecture "
+                         "declaration pre-pass (default: enabled)")
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--no-push", action="store_true",
                     help="do not publish the best project to "

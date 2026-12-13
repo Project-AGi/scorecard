@@ -1,3 +1,4 @@
+import contextlib
 import json, shutil, tempfile, unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -201,6 +202,142 @@ def run_replies(replies, passes=20):
     return t, gs.run(args, chat_fn=fake_chat)
 
 
+class TestGatesAndScreenshots(unittest.TestCase):
+    def _run(self, replies, passes=2, unity_path=None, arch=False,
+             gate=None, runtime=None, screenshots=None):
+        queue = list(replies)
+        def fake_chat(*a):
+            return queue.pop(0), {"total_tokens": 10}
+        t = tempfile.TemporaryDirectory()
+        args = SimpleNamespace(
+            output=str(Path(t.name) / "out"), resume=False, passes=passes,
+            base_url="http://x/v1", model="m", label="m-gs",
+            theme="medieval", temperature=0.7, max_tokens=100,
+            backend="mock", ctx="128k", kv="q4", harness="minimal",
+            unity_path=unity_path, unity_timeout=10,
+            arch_declaration=arch)
+        patches = [mock.patch.object(
+            gs, "unity_gate",
+            return_value=gate
+            or {"status": "pass", "compile_error_details": []})]
+        if unity_path:
+            patches.append(mock.patch.object(
+                gs, "runtime_smoke_gate",
+                return_value=runtime
+                or {"status": "pass", "runtime_errors": []}))
+        patches.append(mock.patch.object(
+            gs, "capture_screenshots",
+            return_value=screenshots
+            or {"status": "pass", "files": []}))
+        with contextlib.ExitStack() as stack:
+            for p in patches:
+                stack.enter_context(p)
+            report = gs.run(args, chat_fn=fake_chat)
+        return t, report
+
+
+    def test_unity_gate_runs_on_cs_change_off_checkpoint(self):
+        calls = {"n": 0}
+        def fake_gate(project, unity_path, timeout=1800):
+            calls["n"] += 1
+            return {"status": "pass", "compile_error_details": []}
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "out"
+            keys = list(GOOD)
+            seq = [{k: GOOD[k] for k in keys[:3]},
+                   {k: GOOD[k] for k in keys[3:6]},
+                   GOOD]
+            calls["chat"] = 0
+            def fake_chat(*a):
+                calls["chat"] += 1
+                return json.dumps({"files": seq[calls["chat"] - 1]}), {}
+            args = SimpleNamespace(
+                output=str(out), resume=False, passes=3,
+                base_url="http://x/v1", model="m", label="m-gs",
+                theme="medieval", temperature=0.7, max_tokens=100,
+                backend="mock", ctx="128k", kv="q4", harness="minimal",
+                unity_path="/fake/unity", unity_timeout=10,
+                arch_declaration=False)
+            with mock.patch.object(gs, "unity_gate", fake_gate), \
+                 mock.patch.object(gs, "runtime_smoke_gate",
+                                   return_value={"status": "pass",
+                                                 "runtime_errors": []}), \
+                 mock.patch.object(gs, "capture_screenshots",
+                                   return_value={"status": "pass",
+                                                 "files": []}):
+                report = gs.run(args, chat_fn=fake_chat)
+            self.assertEqual(calls["n"], 3)
+            self.assertEqual(report["history"][1]["unity_gate"]["status"],
+                             "pass")
+
+    def test_runtime_gate_not_run_without_unity(self):
+        t, report = self._run([json.dumps({"files": GOOD})], passes=1)
+        with t:
+            self.assertEqual(report["runtime_gate"]["status"],
+                             "not_integrated")
+
+    def test_screenshots_recorded_at_checkpoint_only(self):
+        t, report = self._run(
+            [json.dumps({"files": GOOD}), json.dumps({"files": GOOD})],
+            passes=2,
+            screenshots={"status": "pass", "files": ["screenshots/x.png"]})
+        with t:
+            self.assertEqual(len(report["screenshots"]), 2)
+            self.assertEqual(report["screenshots"][0]["files"],
+                             ["screenshots/x.png"])
+
+    def test_compile_errors_are_structured_and_fed_back(self):
+        log = ("Assets/Scripts/Player.cs(12,34): error CS1003: "
+               "Syntax error, ',' expected\n")
+        details = gs.parse_compile_errors(log)
+        self.assertEqual(details[0]["file"], "Assets/Scripts/Player.cs")
+        self.assertEqual(details[0]["line"], 12)
+        gate = {"status": "fail", "compile_error_details": details,
+                "compile_errors": [log.strip()]}
+        runtime = {"status": "fail",
+                   "runtime_errors": ["NullReferenceException: boom"]}
+        text = gs.feedback(1, {"passed": 1, "total": 2,
+                               "checks": {"a": True, "b": False}},
+                           gate, None, runtime)
+        self.assertIn("Assets/Scripts/Player.cs(12,34)", text)
+        self.assertIn("CS1003", text)
+        self.assertIn("Unity runtime smoke errors", text)
+        self.assertIn("NullReferenceException", text)
+
+    def test_screenshot_runner_writes_files_and_cleans_script(self):
+        def fake_run(cmd, capture_output, text, timeout, env):
+            d = Path(env["GAMESTUDIO_CAPTURE_DIR"])
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "camera-01.png").write_bytes(b"png")
+            return SimpleNamespace(returncode=0)
+        with tempfile.TemporaryDirectory() as t:
+            project = Path(t) / "project"
+            out = Path(t) / "out"
+            with mock.patch.object(gs.subprocess, "run", fake_run):
+                res = gs.capture_screenshots(
+                    project, out, 1, "/fake/unity")
+            self.assertEqual(res["status"], "pass")
+            self.assertEqual(res["files"],
+                             ["screenshots/pass-01/camera-01.png"])
+            self.assertFalse((project / "Assets/Editor"
+                              / "GameStudioHarnessCapture.cs").exists())
+
+    def test_runtime_smoke_gate_reports_errors_and_cleans_script(self):
+        def fake_run(cmd, capture_output, text, timeout, env):
+            Path(env["GAMESTUDIO_SMOKE_LOG"]).write_text(
+                "NullReferenceException: boom\n---")
+            return SimpleNamespace(returncode=0)
+        with tempfile.TemporaryDirectory() as t:
+            project = Path(t) / "project"
+            with mock.patch.object(gs.subprocess, "run", fake_run):
+                res = gs.runtime_smoke_gate(project, "/fake/unity")
+            self.assertEqual(res["status"], "fail")
+            self.assertIn("NullReferenceException",
+                          res["runtime_errors"][0])
+            self.assertFalse((project / "Assets/Editor"
+                              / "GameStudioHarnessSmoke.cs").exists())
+
+
 class TestPassLoop(unittest.TestCase):
     def test_two_passes_improve(self):
         replies = [json.dumps({"files": {"README.md": "short"}}),
@@ -334,6 +471,63 @@ DECL = {"title": "Moon Orchard", "genre": "falling-block puzzler",
                      "tools, scripted assets only.",
         "plan": ["P1 core loop + controls", "P2 menus/HUD/polish"],
         "chosen_passes": 1}
+
+
+class TestArchitectureDeclaration(unittest.TestCase):
+    def test_parse_and_invalid(self):
+        decl = {"systems": ["player", "battle"],
+                "style_plan": ["warm palette"],
+                "file_plan": ["Assets/Scripts/Player.cs - movement"],
+                "milestones": ["P1-3 core loop"]}
+        d = gs.parse_arch_declaration(json.dumps(decl))
+        self.assertEqual(d, decl)
+        for bad in ("no json", "{}",
+                    json.dumps({"systems": [], "style_plan": ["x"],
+                                "file_plan": ["x"], "milestones": ["x"]})):
+            with self.assertRaises((ValueError, json.JSONDecodeError)):
+                gs.parse_arch_declaration(bad)
+
+    def _run_assigned(self, replies, passes=1, theme="medieval"):
+        queue = list(replies)
+        def fake_chat(*a):
+            return queue.pop(0), {"total_tokens": 10}
+        t = tempfile.TemporaryDirectory()
+        args = SimpleNamespace(
+            output=str(Path(t.name) / "out"), resume=False, passes=passes,
+            base_url="http://x/v1", model="m", label="m-gs",
+            theme=theme, temperature=0.7, max_tokens=100,
+            backend="mock", ctx="128k", kv="q4", harness="minimal",
+            unity_path=None, unity_timeout=10, arch_declaration=True)
+        return t, gs.run(args, chat_fn=fake_chat)
+
+    def test_arch_declaration_recorded_in_report(self):
+        decl = {"systems": ["player", "battle"],
+                "style_plan": ["warm palette"],
+                "file_plan": ["Assets/Scripts/Player.cs - movement"],
+                "milestones": ["P1-3 core loop"]}
+        t, report = self._run_assigned(
+            [json.dumps(decl), json.dumps({"files": GOOD})])
+        with t:
+            self.assertEqual(report["status"], "complete")
+            self.assertEqual(report["declaration"], decl)
+            self.assertEqual(
+                report["plan_vs_actual"]["milestones_declared"],
+                ["P1-3 core loop"])
+            self.assertEqual(
+                report["plan_vs_actual"]["systems_declared"],
+                ["player", "battle"])
+            self.assertTrue((Path(t.name) / "out"
+                             / "arch-declaration-reply.txt").exists())
+
+    def test_invalid_arch_declaration_is_invalid_run(self):
+        t, report = self._run_assigned(["I refuse to choose."])
+        with t:
+            self.assertEqual(report["status"], "invalid")
+            self.assertEqual(report["stop_reason"],
+                             "invalid_architecture_declaration")
+            self.assertIsNone(report["declaration"])
+            self.assertIn("refuse", report["declaration_raw"])
+            self.assertEqual(report["history"], [])
 
 
 class TestFreeTrack(unittest.TestCase):
