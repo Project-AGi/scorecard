@@ -178,8 +178,10 @@ quest-complete, combat, enemy AI, battle scene, battle commands, battle
 rewards, boss encounter, party status, shop, inn rest, equipment, item
 use, inventory, health/respawn, save/load, save round-trip logic,
 HUD/menus), no TODO/placeholder, no external URLs,
-no copyrighted names, C# syntax sanity (brace balance, type declarations —
-a truncation guard, not a compiler), README/controls, size caps.
+no copyrighted names, C# syntax sanity (brace balance, type declarations,
+plus a static compile screen: undefined types, invalid KeyCode members,
+missing manifest modules — findings named in pass feedback; still not a
+compiler), README/controls, size caps.
 
 The **Unity gate is separate and never blended**: with `--unity-path` the
 harness runs Unity batchmode (`SceneBuilder.Build`) at checkpoints and
