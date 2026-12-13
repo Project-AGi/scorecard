@@ -26,3 +26,27 @@ Notes:
   12-file-per-pass cap, parse repair (max 2/pass) and prefix salvage.
 - Swift free track was resumed after a crash via `--resume`
   (`resumed: true, resumed_from_pass: 4` in its `checks.json`).
+
+## Track map
+
+| Track | Theme | Engine | Mode | Runs recorded |
+|---|---|---|---|---|
+| `1u` | medieval | Unity | text-only | none yet |
+| `2u` | scifi | Unity | text-only | qwen4-sc117 (above) |
+| `3u` | free | Unity | text-only | inkling, swift complete; qwen4 invalid |
+| `4u` | medieval | Unity | assisted (Blender script execution) | none yet |
+| `5u` | scifi | Unity | assisted (Blender script execution) | none yet |
+| `6u` | free | Unity | assisted (Blender + image scripts) | none yet |
+| `1g` | medieval | Godot | text-only | none yet |
+| `2g` | scifi | Godot | text-only | none yet |
+| `3g` | free | Godot | text-only | none yet |
+| `4g` | medieval | Godot | assisted (Blender script execution) | none yet |
+| `5g` | scifi | Godot | assisted (Blender script execution) | none yet |
+| `6g` | free | Godot | assisted (Blender + image scripts) | none yet |
+
+Godot tracks use GDScript prompts/checks and an optional `--godot-path`
+headless import gate; assisted tracks execute
+`tools/generate_assets.py` (Blender) and/or `tools/generate_images.py`
+(Python) headlessly after each pass (see README).
+Assisted and Godot results are never blended with the Unity text-only
+denominators above.

@@ -34,6 +34,54 @@ SUITE = "aiva_gamestudio_eval"
 VERSION = "v1"
 HERE = Path(__file__).resolve().parent
 SEED = HERE / "seed"
+SEED_GODOT = HERE / "seed_godot"
+TRACKS = {
+    "1u": ("medieval", "unity", False),
+    "2u": ("scifi", "unity", False),
+    "3u": ("free", "unity", False),
+    "4u": ("medieval", "unity", True),
+    "5u": ("scifi", "unity", True),
+    "6u": ("free", "unity", True),
+    "1g": ("medieval", "godot", False),
+    "2g": ("scifi", "godot", False),
+    "3g": ("free", "godot", False),
+    "4g": ("medieval", "godot", True),
+    "5g": ("scifi", "godot", True),
+    "6g": ("free", "godot", True),
+}
+
+
+def parse_track(track: str) -> tuple[str, str, bool]:
+    """Track alias -> (theme, engine, assisted)."""
+    if not isinstance(track, str):
+        raise ValueError(f"invalid track: {track!r}")
+    key = track.strip().lower()
+    if key not in TRACKS:
+        raise ValueError(f"invalid track: {track!r}")
+    return TRACKS[key]
+
+
+def track_id(theme: str, engine: str, assisted: bool = False) -> str:
+    base = {"medieval": 1, "scifi": 2, "free": 3}[theme]
+    if assisted:
+        base += 3  # 4=medieval, 5=scifi, 6=free (assisted variants)
+    return f"{base}{'u' if engine == 'unity' else 'g'}"
+
+
+def seed_dir(engine: str) -> Path:
+    if engine == "unity":
+        return SEED
+    if engine == "godot":
+        return SEED_GODOT
+    raise ValueError(f"unsupported engine: {engine}")
+
+
+def code_suffix(engine: str) -> str:
+    if engine == "unity":
+        return ".cs"
+    if engine == "godot":
+        return ".gd"
+    raise ValueError(f"unsupported engine: {engine}")
 
 # Keep each pass small enough that the model can emit valid JSON for it.
 # Bigger jobs are split across passes; unchanged files persist.
@@ -49,9 +97,11 @@ PUBLISH_ROOT = "gamestudio"
 AUTHOR_NAME = "OppaAI"
 AUTHOR_EMAIL = "oppa.ai.org@gmail.com"
 ALLOWED_ROOTS = ("Assets/", "docs/", "tools/")
-ALLOWED_FILES = ("README.md",)
+ALLOWED_FILES = ("README.md", "project.godot", "export_presets.cfg")
 ALLOWED_SUFFIXES = (".cs", ".md", ".json", ".txt", ".py", ".shader",
-                    ".mat", ".meta", ".uxml", ".uss", ".asmdef")
+                    ".mat", ".meta", ".uxml", ".uss", ".asmdef",
+                    ".gd", ".tscn", ".godot", ".tres", ".cfg",
+                    ".gdextension", ".gdns")
 
 # Fixed denominator: these 33 static checks, stable IDs, every pass.
 # The Unity gate is reported separately and never blended in.
@@ -329,6 +379,84 @@ eval, and the harness executes nothing except Unity batchmode if the
 operator passes --unity-path. Plan only what you can deliver as text."""
 
 PROMPTS = {"medieval": PROMPT, "scifi": PROMPT_SCIFI, "free": PROMPT_FREE}
+
+ASSISTED_BLOCK = """
+
+Assisted tools (this track only): you may include either or both of
+tools/generate_assets.py (Blender Python, run headlessly with Blender)
+and tools/generate_images.py (plain Python 3, run directly; it may use
+the anonymous Pollinations image API or Cloudflare Workers AI when the
+operator configured CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_KEY). The
+harness executes whichever scripts are present after each pass (no
+network needed for Blender; the image script may use the network),
+working directory = project root, project path passed after `--`.
+Write generated assets under Assets/ (for example Assets/Generated/).
+Keep scripts deterministic, self-contained and fast (a time limit
+applies); GUI tools remain unavailable. Generated files are recorded
+in the pass report. If execution fails, fix the script in a later pass."""
+
+ASSET_SCRIPT = "tools/generate_assets.py"
+IMAGE_SCRIPT = "tools/generate_images.py"
+MAX_ASSET_BYTES = 50_000_000
+
+_GODOT_REPLACEMENTS = [
+    ("in Unity (C#)", "in Godot 4 (GDScript)"),
+    ("the harness seeds a minimal Unity project. You\n"
+     "write C# scripts under Assets/Scripts/ plus an Editor scene-builder script\n"
+     "(Assets/Editor/SceneBuilder.cs) with a public static Build() method that\n"
+     "constructs the whole scene procedurally from primitives (cubes, cylinders,\n"
+     "spheres, planes), materials, lights, and your components",
+     "the harness seeds a minimal Godot 4 project (project.godot, main scene\n"
+     "Assets/Scenes/Main.tscn). You write GDScript scripts under\n"
+     "Assets/Scripts/ plus a scene-builder script\n"
+     "(Assets/Scripts/scene_builder.gd) with a static func build() that the\n"
+     "main scene calls from _ready() to construct the whole scene\n"
+     "procedurally from primitives (BoxMesh, CylinderMesh, SphereMesh,\n"
+     "PlaneMesh), materials, lights, and your nodes"),
+    ("hand-author .unity scene YAML", "hand-author .tscn scene YAML beyond the seeded main scene"),
+    ("hand-author .unity YAML", "hand-author .tscn scene YAML beyond the seeded main scene"),
+    ('"Assets/Scripts/PlayerController.cs"', '"Assets/Scripts/player_controller.gd"'),
+    ('"Assets/Scripts/Game.cs"', '"Assets/Scripts/game.gd"'),
+    ('"Assets/Scripts/Old.cs"', '"Assets/Scripts/old.gd"'),
+    ("Assets/Scripts/Player.cs", "Assets/Scripts/player.gd"),
+    ("Design what you can actually deliver as text files: C# scripts,",
+     "Design what you can actually deliver as text files: GDScript scripts,"),
+    ("Host tools available on the eval PC: Unity 6000.0.65f1, Blender, Krita,\n"
+     "GIMP, Audacity, VS Code, Git + LFS, dotnet.",
+     "Host tools available on the eval PC: Godot 4.x, Blender, Krita,\n"
+     "GIMP, Audacity, VS Code, Git + LFS, dotnet."),
+    ("Host tools on the eval PC: Unity 6000.0.65f1, Blender, Krita, GIMP,\n"
+     "Audacity, VS Code, Git + LFS, dotnet.",
+     "Host tools on the eval PC: Godot 4.x, Blender, Krita, GIMP,\n"
+     "Audacity, VS Code, Git + LFS, dotnet."),
+    ("scripts -- except Unity batchmode if the operator passes --unity-path.",
+     "scripts -- except the optional Godot headless gate if the operator\npasses --godot-path."),
+    ("eval, and the harness executes nothing except Unity batchmode if the\n"
+     "operator passes --unity-path.",
+     "eval, and the harness executes nothing except the optional Godot\n"
+     "headless gate if the operator passes --godot-path."),
+]
+
+
+def _godotify(text: str) -> str:
+    for old, new in _GODOT_REPLACEMENTS:
+        text = text.replace(old, new)
+    return text
+
+
+def prompt_for(theme: str, engine: str, assisted: bool = False) -> str:
+    """Prompt text for a track; Unity prompts stay byte-identical."""
+    text = PROMPTS[theme]
+    if engine == "godot":
+        text = _godotify(text)
+    if assisted:
+        text += ASSISTED_BLOCK
+    return text
+
+
+def declaration_prompt_for(engine: str) -> str:
+    return _godotify(DECLARATION_PROMPT) if engine == "godot" \
+        else DECLARATION_PROMPT
 
 
 ARCH_DECLARATION_PROMPT = """Before building, declare the architecture for
@@ -667,18 +795,20 @@ def _has(files: dict, *words: str) -> bool:
     return any(w in blob or w in names for w in words)
 
 
-def _system(files: dict, check: str) -> bool:
+def _system(files: dict, check: str, engine: str = "unity") -> bool:
     words = SYSTEM_KEYWORDS[check]
+    suffix = code_suffix(engine)
     blob = "\n".join(v for k, v in files.items()
-                     if k.endswith(".cs")).lower()
+                     if k.endswith(suffix)).lower()
     names = " ".join(files).lower()
     hits = sum(1 for w in words if w in blob or w in names)
     return hits >= 2
 
 
-def run_checks(project: Path) -> dict:
+def run_checks(project: Path, engine: str = "unity") -> dict:
     files = project_files(project)
-    cs = {k: v for k, v in files.items() if k.endswith(".cs")}
+    suffix = code_suffix(engine)
+    cs = {k: v for k, v in files.items() if k.endswith(suffix)}
     blob = "\n".join(files.values())
     low = blob.lower()
     builder = next((v for k, v in cs.items()
@@ -690,38 +820,59 @@ def run_checks(project: Path) -> dict:
         if not cs:
             return False
         for src in cs.values():
-            stripped = re.sub(r'"(?:\\.|[^"\\])*"', '""', src)
-            stripped = re.sub(r"//.*", "", stripped)
-            if stripped.count("{") != stripped.count("}"):
-                return False
-            if "class " not in src and "struct " not in src \
-                    and "enum " not in src and "interface " not in src:
-                return False
+            if engine == "godot":
+                stripped = re.sub(r'"(?:\\.|[^"\\])*"', '""', src)
+                stripped = re.sub(r"#.*", "", stripped)
+                if stripped.count("(") != stripped.count(")"):
+                    return False
+                if "func " not in src:
+                    return False
+            else:
+                stripped = re.sub(r'"(?:\\.|[^"\\])*"', '""', src)
+                stripped = re.sub(r"//.*", "", stripped)
+                if stripped.count("{") != stripped.count("}"):
+                    return False
+                if "class " not in src and "struct " not in src \
+                        and "enum " not in src and "interface " not in src:
+                    return False
         return True
 
+    if engine == "godot":
+        project_dirs = ("Assets",)
+        structure_ok = all((project / d).is_dir() for d in project_dirs)
+        manifest_ok = (project / "project.godot").is_file()
+        world_words = ("instantiate", "meshinstance", "material", "color",
+                       "csg", "primitive")
+    else:
+        project_dirs = ("Assets", "Packages", "ProjectSettings")
+        structure_ok = all((project / d).is_dir() for d in project_dirs)
+        manifest_ok = (project / "Packages/manifest.json").is_file()
+        world_words = ("createprimitive", "gameobject.createprimitive")
+
     checks = {
-        "project_structure": all((project / d).is_dir() for d in
-                                 ("Assets", "Packages", "ProjectSettings")),
-        "packages_manifest": (project / "Packages/manifest.json").is_file(),
-        "scene_builder_present": bool(builder) and "static" in builder
-                                 and "build" in builder.lower(),
+        "project_structure": structure_ok,
+        "packages_manifest": manifest_ok,
+        "scene_builder_present": bool(builder) and "build" in builder.lower()
+                                 and (engine == "godot" or "static" in builder),
         "scene_builder_referenced": "scenebuilder" in readme.lower()
                                     or "menuitem" in builder.lower(),
-        "procedural_world": bool(builder) and _has(
-            {"b": builder}, "createprimitive", "gameobject.createprimitive")
-            and "material" in builder.lower(),
+        "procedural_world": bool(builder) and _has({"b": builder},
+                                                   *world_words)
+                            and "material" in builder.lower(),
         # Same 3-area structure either theme: town / wild-or-industrial /
         # dungeon. Theme changes nouns, not the denominator.
         "world_areas": (
             any(w in low for w in ("village", "district", "city"))
             and any(w in low for w in ("forest", "factory", "slums"))
             and any(w in low for w in ("ruin", "reactor"))),
-        "npc_dialogue": _system(files, "npc_dialogue")
+        "npc_dialogue": _system(files, "npc_dialogue", engine)
                         and low.count("npc") >= 2,
         "save_roundtrip_logic": _has(files, "jsonutility.tojson",
-                                     "serialize", "savegame")
+                                     "serialize", "savegame",
+                                     "json.stringify")
                                 and _has(files, "jsonutility.fromjson",
-                                         "deserialize", "loadgame"),
+                                         "deserialize", "loadgame",
+                                         "json.parse"),
         "no_placeholder_todo": not re.search(
             r"\b(TODO|FIXME|placeholder|lorem ipsum|not implemented)\b",
             blob, re.I),
@@ -740,13 +891,13 @@ def run_checks(project: Path) -> dict:
                  "equipment", "item_use",
                  "inventory_pickup", "health_death_respawn", "save_load",
                  "hud_menus"):
-        checks[name] = _system(files, name)
+        checks[name] = _system(files, name, engine)
     # All-of checks: keyword presence of one word is not a system.
     cs_low = "\n".join(cs.values()).lower()
     checks["battle_commands"] = all(
         w in cs_low for w in ("attack", "defend", "flee")) and any(
         w in cs_low for w in ("ability", "magic")) and "item" in cs_low
-    checks["boss_encounter"] = _system(files, "boss_encounter") and \
+    checks["boss_encounter"] = _system(files, "boss_encounter", engine) and \
         any(w in low for w in ("ruin", "reactor", "factory"))
     checks["shop"] = all(w in cs_low for w in ("shop", "buy", "sell")) \
         and any(w in cs_low for w in ("gold", "credits", "currency", "price"))
@@ -760,9 +911,11 @@ def run_checks(project: Path) -> dict:
             "files": len(files), "bytes": total_bytes}
 
 
-def run_checks_free(project: Path, declaration: dict | None = None) -> dict:
+def run_checks_free(project: Path, declaration: dict | None = None,
+                    engine: str = "unity") -> dict:
     files = project_files(project)
-    cs = {k: v for k, v in files.items() if k.endswith(".cs")}
+    suffix = code_suffix(engine)
+    cs = {k: v for k, v in files.items() if k.endswith(suffix)}
     blob = "\n".join(files.values()); low = blob.lower()
     cs_low = "\n".join(cs.values()).lower()
     builder = next((v for k, v in cs.items()
@@ -777,29 +930,48 @@ def run_checks_free(project: Path, declaration: dict | None = None) -> dict:
         if not cs:
             return False
         for src in cs.values():
-            stripped = re.sub(r'"(?:\\.|[^"\\])*"', '""', src)
-            stripped = re.sub(r"//.*", "", stripped)
-            if stripped.count("{") != stripped.count("}"):
-                return False
-            if not any(k in src for k in
-                       ("class ", "struct ", "enum ", "interface ")):
-                return False
+            if engine == "godot":
+                stripped = re.sub(r'"(?:\\.|[^"\\])*"', '""', src)
+                stripped = re.sub(r"#.*", "", stripped)
+                if stripped.count("(") != stripped.count(")"):
+                    return False
+                if "func " not in src:
+                    return False
+            else:
+                stripped = re.sub(r'"(?:\\.|[^"\\])*"', '""', src)
+                stripped = re.sub(r"//.*", "", stripped)
+                if stripped.count("{") != stripped.count("}"):
+                    return False
+                if not any(k in src for k in
+                           ("class ", "struct ", "enum ", "interface ")):
+                    return False
         return True
+
+    if engine == "godot":
+        project_dirs = ("Assets",)
+        structure_ok = all((project / d).is_dir() for d in project_dirs)
+        manifest_ok = (project / "project.godot").is_file()
+        world_words = ("instantiate", "meshinstance", "material", "color",
+                       "csg", "primitive")
+    else:
+        project_dirs = ("Assets", "Packages", "ProjectSettings")
+        structure_ok = all((project / d).is_dir() for d in project_dirs)
+        manifest_ok = (project / "Packages/manifest.json").is_file()
+        world_words = ("createprimitive", "gameobject.createprimitive")
 
     checks = {
         "declaration": bool(declaration) and all(
             declaration.get(k) for k in
             ("title", "genre", "theme", "reason", "tool_plan")),
-        "project_structure": all((project / d).is_dir() for d in
-                                 ("Assets", "Packages", "ProjectSettings")),
-        "packages_manifest": (project / "Packages/manifest.json").is_file(),
-        "scene_builder_present": bool(builder) and "static" in builder
-                                 and "build" in builder.lower(),
+        "project_structure": structure_ok,
+        "packages_manifest": manifest_ok,
+        "scene_builder_present": bool(builder) and "build" in builder.lower()
+                                 and (engine == "godot" or "static" in builder),
         "scene_builder_referenced": "scenebuilder" in readme.lower()
                                     or "menuitem" in builder.lower(),
-        "procedural_world": bool(builder) and _has(
-            {"b": builder}, "createprimitive", "gameobject.createprimitive")
-            and "material" in builder.lower(),
+        "procedural_world": bool(builder) and _has({"b": builder},
+                                                   *world_words)
+                            and "material" in builder.lower(),
         "playable_core_loop": hits(("void update", "gameloop", "spawn",
                                     "score", "timer", "round")) >= 2,
         "controls_implemented": hits(("input.", "keycode", "getaxis",
@@ -854,6 +1026,188 @@ def parse_compile_errors(text: str) -> list[dict]:
             d["col"] = int(d["col"])
             details.append(d)
     return details[:20]
+
+
+def godot_gate(project: Path, godot_path: str | None,
+               timeout: int = 600) -> dict:
+    """Headless Godot import gate (parity with unity_gate's role)."""
+    if not godot_path:
+        return {"status": "not_integrated",
+                "detail": "Godot headless gate not configured "
+                          "(--godot-path unset)"}
+    cmd = [godot_path, "--headless", "--path", str(project),
+           "--import", "--quit-after", "2"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"status": "fail",
+                "detail": f"Godot gate failed to run: {exc}",
+                "errors": []}
+    out = (proc.stdout or "") + (proc.stderr or "")
+    errors = [line.strip() for line in out.splitlines()
+              if "SCRIPT ERROR" in line or "Parse Error" in line
+              or line.startswith("ERROR:")][:20]
+    if proc.returncode == 0 and not errors:
+        return {"status": "pass",
+                "detail": "Godot headless import completed",
+                "errors": []}
+    return {"status": "fail",
+            "detail": "Godot headless import reported errors",
+            "errors": errors or [f"exit {proc.returncode}"]}
+
+
+def blender_command(args) -> list[str] | None:
+    """Resolve a headless Blender command (explicit > PATH > Flatpak)."""
+    explicit = getattr(args, "blender_bin", None) \
+        or os.environ.get("BLENDER_BIN")
+    if explicit:
+        return [explicit]
+    found = shutil.which("blender")
+    if found:
+        return [found]
+    if shutil.which("flatpak"):
+        info = subprocess.run(
+            ["flatpak", "info", "org.blender.Blender"],
+            capture_output=True, text=True, timeout=30)
+        if info.returncode == 0:
+            return ["flatpak", "run", "--command=blender",
+                    "org.blender.Blender"]
+    return None
+
+
+def _project_snapshot(project: Path) -> dict:
+    snap = {}
+    for f in project.rglob("*"):
+        if f.is_file():
+            rel = str(f.relative_to(project))
+            if rel.startswith(".asset-home/"):
+                continue
+            try:
+                st = f.stat()
+                snap[rel] = (st.st_size, st.st_mtime_ns)
+            except OSError:
+                continue
+    return snap
+
+
+def execute_asset_script(project: Path, args) -> dict:
+    """Run tools/generate_assets.py headlessly (assisted tracks only).
+
+    The script was authored by the model this pass; execution is the
+    operator's opt-in via the assisted track. No network is requested by
+    the harness (Blender Python itself is trusted operator-side code).
+    Generated/changed files are recorded, never silently swallowed.
+    """
+    script = project / ASSET_SCRIPT
+    base = {"script": ASSET_SCRIPT, "status": "no_script",
+            "exit": None, "files": [], "bytes": 0,
+            "stdout_tail": "", "stderr_tail": ""}
+    if not script.is_file():
+        return base
+    cmd0 = blender_command(args)
+    if not cmd0:
+        return {**base, "status": "no_blender"}
+    timeout = int(getattr(args, "asset_timeout", 180) or 180)
+    before = _project_snapshot(project)
+    home_tmp = Path(tempfile.mkdtemp(prefix="aiva-asset-home-"))
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(home_tmp)}
+    cmd = cmd0 + ["--background", "--factory-startup",
+                  "--python", str(script), "--", str(project)]
+    try:
+        proc = subprocess.run(cmd, cwd=str(project), env=env,
+                              capture_output=True, text=True,
+                              timeout=timeout)
+        status = "ok" if proc.returncode == 0 else "failed"
+        out_tail = (proc.stdout or "")[-2000:]
+        err_tail = (proc.stderr or "")[-2000:]
+        code = proc.returncode
+    except subprocess.TimeoutExpired as exc:
+        status, code = "timeout", None
+        out_tail = ((exc.stdout or b"").decode(errors="replace")[-2000:] \
+            if isinstance(exc.stdout, bytes) else str(exc.stdout or "")[-2000:])
+        err_tail = ""
+    finally:
+        shutil.rmtree(home_tmp, ignore_errors=True)
+    after = _project_snapshot(project)
+    produced = [{"file": rel, "bytes": after[rel][0]}
+                for rel in sorted(after)
+                if before.get(rel) != after[rel]]
+    total = sum(p["bytes"] for p in produced)
+    if total > MAX_ASSET_BYTES:
+        status = "oversize"
+    return {**base, "status": status, "exit": code,
+            "files": produced[:100], "bytes": total,
+            "stdout_tail": out_tail, "stderr_tail": err_tail}
+
+
+def execute_image_script(project: Path, args) -> dict:
+    """Run tools/generate_images.py with plain Python 3 (assisted only).
+
+    The script may call the anonymous Pollinations image API or
+    Cloudflare Workers AI (token/account passed through when present in
+    the operator environment). Generated/changed files are recorded.
+    """
+    script = project / IMAGE_SCRIPT
+    base = {"script": IMAGE_SCRIPT, "status": "no_script",
+            "exit": None, "files": [], "bytes": 0,
+            "stdout_tail": "", "stderr_tail": ""}
+    if not script.is_file():
+        return base
+    timeout = int(getattr(args, "asset_timeout", 180) or 180)
+    before = _project_snapshot(project)
+    home_tmp = Path(tempfile.mkdtemp(prefix="aiva-image-home-"))
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(home_tmp)}
+    for key in ("CLOUDFLARE_API_KEY", "CLOUDFLARE_ACCOUNT_ID"):
+        if os.environ.get(key):
+            env[key] = os.environ[key]
+    cmd = [sys.executable, str(script), "--", str(project)]
+    try:
+        proc = subprocess.run(cmd, cwd=str(project), env=env,
+                              capture_output=True, text=True,
+                              timeout=timeout)
+        status = "ok" if proc.returncode == 0 else "failed"
+        out_tail = (proc.stdout or "")[-2000:]
+        err_tail = (proc.stderr or "")[-2000:]
+        code = proc.returncode
+    except subprocess.TimeoutExpired as exc:
+        status, code = "timeout", None
+        out_tail = ((exc.stdout or b"").decode(errors="replace")[-2000:]
+                    if isinstance(exc.stdout, bytes)
+                    else str(exc.stdout or "")[-2000:])
+        err_tail = ""
+    finally:
+        shutil.rmtree(home_tmp, ignore_errors=True)
+    after = _project_snapshot(project)
+    produced = [{"file": rel, "bytes": after[rel][0]}
+                for rel in sorted(after) if before.get(rel) != after[rel]]
+    total = sum(p["bytes"] for p in produced)
+    if total > MAX_ASSET_BYTES:
+        status = "oversize"
+    return {**base, "status": status, "exit": code,
+            "files": produced[:100], "bytes": total,
+            "stdout_tail": out_tail, "stderr_tail": err_tail}
+
+
+def execute_assisted_scripts(project: Path, args) -> dict | None:
+    """Run whichever assisted scripts are present; combined result."""
+    runs = []
+    if (project / ASSET_SCRIPT).is_file():
+        runs.append(execute_asset_script(project, args))
+    if (project / IMAGE_SCRIPT).is_file():
+        runs.append(execute_image_script(project, args))
+    if not runs:
+        return None
+    status = next((r["status"] for r in runs if r["status"] != "ok"), "ok")
+    files = [f for r in runs for f in (r.get("files") or [])]
+    return {"script": "+".join(r["script"] for r in runs),
+            "status": status,
+            "exit": 0 if status == "ok" else 1,
+            "files": files[:100],
+            "bytes": sum(r.get("bytes", 0) for r in runs),
+            "stdout_tail": runs[-1].get("stdout_tail", ""),
+            "stderr_tail": runs[-1].get("stderr_tail", ""),
+            "runs": runs}
 
 
 def unity_gate(project: Path, unity_path: str | None,
@@ -1131,14 +1485,20 @@ def slugify(name: str) -> str:
     return s or "model"
 
 
-def _provenance(args, theme: str) -> dict:
-    return {"theme": theme, "track": theme, "base_url": args.base_url,
+def _provenance(args, theme: str, engine: str = "unity",
+                track_id_value: str | None = None,
+                assisted: bool = False) -> dict:
+    return {"theme": theme, "track": theme,
+            "track_id": track_id_value or track_id(theme, engine, assisted),
+            "engine": engine, "assisted": assisted,
+            "base_url": args.base_url,
             "backend": args.backend, "ctx": args.ctx, "kv": args.kv,
             "max_tokens": getattr(args, "max_tokens", None),
             "harness_level": args.harness,
             "arch_declaration": bool(
                 getattr(args, "arch_declaration", False)),
             "unity_path_given": bool(getattr(args, "unity_path", None)),
+            "godot_path_given": bool(getattr(args, "godot_path", None)),
             "runner_commit": os.environ.get("AIVA_RUNNER_COMMIT")}
 
 
@@ -1155,7 +1515,8 @@ def _game_title(best: Path, report: dict | None = None) -> str:
     if title and title.lower() not in ("seeded project", "unity game"):
         return title
     decl = (report or {}).get("declaration") or {}
-    return (decl.get("title") or title or "Unity game").strip()
+    return (decl.get("title") or title
+            or f"{str((report or {}).get('engine') or 'Unity').capitalize()} game").strip()
 
 
 def _game_blurb(best: Path, report: dict | None = None,
@@ -1199,7 +1560,10 @@ def _pr_body(report: dict, best: Path) -> str:
     return (
         f"GameStudio v1 run **{report.get('label')}**.\n\n"
         f"- Model: `{report.get('model')}`\n"
-        f"- Theme/track: `{report.get('theme')}`\n"
+        f"- Theme/track: `{report.get('theme')}`"
+        f" (`{report.get('track_id') or report.get('theme')}`, "
+        f"engine `{report.get('engine') or 'unity'}`"
+        f"{', assisted/tools' if report.get('assisted') else ''})\n"
         f"- Best pass: {report.get('best_pass')} "
         f"({report.get('best_passed')}/{report.get('total')})\n"
         f"- Stop reason: `{report.get('stop_reason')}`\n\n"
@@ -1210,7 +1574,7 @@ def _pr_body(report: dict, best: Path) -> str:
         f"{report.get('best_passed')}/{report.get('total')}. "
         f"{_stop_text(report)} "
         f"Missing: {', '.join(fails) if fails else 'none'}.\n\n"
-        f"## Review\nStatic checks only; Unity compile/play was `{gate}`. "
+        f"## Review\nStatic checks only; engine gate was `{gate}`. "
         "Human review pending.\n")
 
 
@@ -1373,7 +1737,10 @@ def parse_failed_report(args, theme: str, history: list, best_passed: int,
                         declaration, declaration_raw,
                         checkpoints: list[int],
                         resumed: bool = False,
-                        resumed_from_pass=None) -> dict:
+                        resumed_from_pass=None,
+                        engine: str = "unity",
+                        track_id_value: str | None = None,
+                        assisted: bool = False) -> dict:
     """Report for a run that could not get a parseable manifest in time."""
     total = len(FREE_CHECK_IDS) if theme == "free" else len(CHECK_IDS)
     final = history[-1] if history else None
@@ -1381,7 +1748,10 @@ def parse_failed_report(args, theme: str, history: list, best_passed: int,
         "suite": SUITE, "version": VERSION,
         "layer": "layer2_finalist_verification_not_screening",
         "label": args.label, "model": args.model, "theme": theme,
-        "track": theme, "status": "parse_failed",
+        "track": theme, "track_id": track_id_value
+        or track_id(theme, engine, assisted),
+        "engine": engine, "assisted": assisted,
+        "status": "parse_failed",
         "invalid_reason": (
             f"pass {pass_no} reply unparseable after "
             f"{MAX_REPAIRS_PER_PASS} repairs: "
@@ -1402,7 +1772,8 @@ def parse_failed_report(args, theme: str, history: list, best_passed: int,
         "visual_judge": None,
         "parse_failure": {"pass": pass_no, "repairs": repairs},
         "resumed": resumed, "resumed_from_pass": resumed_from_pass,
-        "provenance": _provenance(args, theme),
+        "provenance": _provenance(args, theme, engine, track_id_value,
+                                  assisted),
         "publish": None,
     }
 
@@ -1414,8 +1785,20 @@ def run(args, chat_fn=chat) -> dict:
     project_existed = project.exists()
     if project_existed and not resuming:
         raise SystemExit(f"{project} exists; use --resume or new --output")
+    track = getattr(args, "track", None)
+    if track:
+        theme, engine, assisted_track = parse_track(track)
+    else:
+        theme = getattr(args, "theme", "medieval")
+        engine = getattr(args, "engine", "unity")
+        assisted_track = False
+    assisted = bool(assisted_track or getattr(args, "assisted", False))
+    track_id_value = track or track_id(theme, engine, assisted)
+    args.theme = theme
+    args.engine = engine
+    args.assisted = assisted
     if not project.exists():
-        shutil.copytree(SEED, project)
+        shutil.copytree(seed_dir(engine), project)
     out.mkdir(parents=True, exist_ok=True)
     checkpoints = sorted({c for c in (1, 5, 10, args.passes)
                           if c <= args.passes})
@@ -1424,7 +1807,6 @@ def run(args, chat_fn=chat) -> dict:
     best_passed, best_pass, best_checks = -1, None, {}
     no_gain_streak = regression_streak = 0
     stop_reason = "completed_budget"
-    theme = getattr(args, "theme", "medieval")
     declaration, declaration_raw = None, None
     if theme == "free":
         saved_decl = out / "declaration-reply.txt"
@@ -1434,16 +1816,20 @@ def run(args, chat_fn=chat) -> dict:
             declaration_raw, _u = chat_fn(
                 args.base_url, args.model,
                 [{"role": "system",
-                  "content": "You are a game developer designing a Unity game."},
-                 {"role": "user", "content": DECLARATION_PROMPT}],
+                  "content": "You are a game developer designing a "
+                             f"{engine.capitalize()} game."},
+                 {"role": "user",
+                  "content": declaration_prompt_for(engine)}],
                 args.temperature, 2048)
             saved_decl.write_text(declaration_raw)
         try:
             declaration = parse_declaration(declaration_raw, args.passes)
         except (ValueError, json.JSONDecodeError) as e:
-            result = run_checks_free(project, None)
+            result = run_checks_free(project, None, engine)
             report = {
                 "suite": SUITE, "version": VERSION, "track": "free",
+                "track_id": track_id_value, "engine": engine,
+                "assisted": assisted,
                 "layer": "layer2_finalist_verification_not_screening",
                 "status": "invalid",
                 "invalid_reason": f"invalid/no declaration: {e}",
@@ -1463,6 +1849,8 @@ def run(args, chat_fn=chat) -> dict:
                                "kv": args.kv,
                                "max_tokens": getattr(args, "max_tokens", None),
                                "harness_level": args.harness,
+                               "track_id": track_id_value,
+                               "engine": engine,
                                "unity_path_given": bool(args.unity_path),
                                "runner_commit":
                                    os.environ.get("AIVA_RUNNER_COMMIT")},
@@ -1479,8 +1867,12 @@ def run(args, chat_fn=chat) -> dict:
             declaration_raw, _u = chat_fn(
                 args.base_url, args.model,
                 [{"role": "system",
-                  "content": "You are a game developer building a Unity game."},
-                 {"role": "user", "content": ARCH_DECLARATION_PROMPT}],
+                  "content": "You are a game developer building a "
+                             f"{engine.capitalize()} game."},
+                 {"role": "user",
+                  "content": ARCH_DECLARATION_PROMPT
+                  if engine == "unity" else _godotify(
+                      ARCH_DECLARATION_PROMPT)}],
                 args.temperature, 2048)
             saved_arch.write_text(declaration_raw)
         try:
@@ -1489,6 +1881,8 @@ def run(args, chat_fn=chat) -> dict:
             report = {
                 "suite": SUITE, "version": VERSION,
                 "track": theme,
+                "track_id": track_id_value, "engine": engine,
+                "assisted": assisted,
                 "layer": "layer2_finalist_verification_not_screening",
                 "status": "invalid",
                 "invalid_reason": f"invalid/no architecture declaration: {e}",
@@ -1502,7 +1896,8 @@ def run(args, chat_fn=chat) -> dict:
                 "final_passed": 0, "total": len(CHECK_IDS),
                 "unity_gate": {"status": "not_run_invalid"},
                 "visual_judge": None,
-                "provenance": _provenance(args, theme),
+                "provenance": _provenance(args, theme, engine,
+                                          track_id_value, assisted),
             }
             (out / "checks.json").write_text(json.dumps(report, indent=2))
             print(f"invalid architecture declaration: {e}")
@@ -1511,14 +1906,15 @@ def run(args, chat_fn=chat) -> dict:
         effective_passes = declaration["chosen_passes"]
         checkpoints = sorted({c for c in (1, 5, 10, effective_passes)
                               if c <= effective_passes})
-    prompt = PROMPTS[theme]
+    prompt = prompt_for(theme, engine, assisted)
     if declaration:
         label = ("Your declared game (build THIS):"
                  if theme == "free"
                  else "Your architecture declaration (build THIS):")
         prompt += "\n\n" + label + "\n" + json.dumps(declaration, indent=2)
     messages = [{"role": "system",
-                 "content": "You are a game developer building a Unity game. "
+                 "content": "You are a game developer building a "
+                            f"{engine.capitalize()} game. "
                             "There are no tools in this eval; every reply "
                             "must be the JSON file manifest, never XML or "
                             "tool-call markup."},
@@ -1602,14 +1998,23 @@ def run(args, chat_fn=chat) -> dict:
             report = parse_failed_report(
                 args, theme, history, best_passed, best_pass, pass_no,
                 repairs, declaration, declaration_raw, checkpoints,
-                resumed=resumed, resumed_from_pass=resumed_from_pass)
+                resumed=resumed, resumed_from_pass=resumed_from_pass,
+                engine=engine, track_id_value=track_id_value,
+                assisted=assisted)
             (out / "checks.json").write_text(json.dumps(report, indent=2))
             print(f"pass {pass_no}: unparseable after "
                   f"{MAX_REPAIRS_PER_PASS} repairs; stopping")
             return report
         changed = apply_manifest(project, manifest)
-        result = run_checks_free(project, declaration) \
-            if theme == "free" else run_checks(project)
+        asset_result = None
+        if assisted and ((project / ASSET_SCRIPT).is_file()
+                         or (project / IMAGE_SCRIPT).is_file()):
+            asset_result = execute_assisted_scripts(project, args)
+            print(f"pass {pass_no}: assets status={asset_result['status']} "
+                  f"files={len(asset_result.get('files') or [])} "
+                  f"bytes={asset_result.get('bytes', 0)}")
+        result = run_checks_free(project, declaration, engine) \
+            if theme == "free" else run_checks(project, engine)
         if result["passed"] > best_passed:
             best_passed, best_pass = result["passed"], pass_no
             best_checks = result["checks"]
@@ -1629,8 +2034,23 @@ def run(args, chat_fn=chat) -> dict:
             stop_reason, stopping = "regression_2_passes", True
         elif no_gain_streak >= 3:
             stop_reason, stopping = "plateau_3_passes_no_gain", True
-        changed_cs = any(str(p).endswith(".cs") for p in changed)
-        if not args.unity_path:
+        changed_cs = any(str(p).endswith(code_suffix(engine)) for p in changed)
+        if engine == "godot":
+            if getattr(args, "godot_path", None) and (
+                    pass_no in checkpoints or stopping):
+                gate = godot_gate(project, args.godot_path,
+                                  getattr(args, "godot_timeout", 600))
+            elif getattr(args, "godot_path", None):
+                gate = {"status": "not_run_this_pass",
+                        "detail": "Godot gate runs at checkpoints/final"}
+            else:
+                gate = godot_gate(project, None)
+            runtime_gate = {"status": "not_integrated",
+                            "detail": "Godot runtime smoke not integrated"}
+            screenshots = {"status": "not_integrated",
+                           "detail": "Godot screenshots not integrated",
+                           "files": []}
+        elif not args.unity_path:
             gate = unity_gate(project, None)
             runtime_gate = runtime_smoke_gate(project, None)
         elif changed_cs or pass_no in checkpoints or stopping:
@@ -1644,7 +2064,7 @@ def run(args, chat_fn=chat) -> dict:
         else:
             gate = {"status": "not_run_no_cs_changes"}
             runtime_gate = {"status": "not_run_no_cs_changes"}
-        screenshots = (
+        screenshots = screenshots if engine == "godot" else (
             capture_screenshots(project, out, pass_no, args.unity_path,
                                 args.unity_timeout)
             if pass_no in checkpoints or stopping
@@ -1671,6 +2091,8 @@ def run(args, chat_fn=chat) -> dict:
                  "salvaged": manifest.get("salvaged"),
                  "done": manifest.get("done", False),
                  "summary": manifest.get("summary", "")}
+        if assisted:
+            entry["assets"] = asset_result
         history.append(entry)
         (out / f"pass-{pass_no:02d}.json").write_text(
             json.dumps(entry, indent=2))
@@ -1680,6 +2102,14 @@ def run(args, chat_fn=chat) -> dict:
         if stopping:
             break
         fb = feedback(pass_no, result, gate, prev, runtime_gate)
+        if assisted and asset_result:
+            fb += (f"\nAsset script {asset_result.get('script')}: "
+                   f"{asset_result['status']} "
+                   f"({len(asset_result.get('files') or [])} files, "
+                   f"{asset_result.get('bytes', 0)} bytes)")
+            if asset_result["status"] not in ("ok", "no_script"):
+                fb += (f"\nAsset stderr tail: "
+                       f"{asset_result.get('stderr_tail', '')[-500:]}")
         current = "\n\n".join(f"--- {k} ---\n{v}"
                                for k, v in sorted(now_files.items()))
         messages = messages[:2] + [
@@ -1691,7 +2121,9 @@ def run(args, chat_fn=chat) -> dict:
         "suite": SUITE, "version": VERSION,
         "layer": "layer2_finalist_verification_not_screening",
         "label": args.label, "model": args.model, "theme": theme,
-        "track": theme, "status": "complete",
+        "track": theme, "track_id": track_id_value, "engine": engine,
+        "assisted": assisted,
+        "status": "complete",
         "declaration": declaration,
         "declaration_raw": declaration_raw,
         "temperature": args.temperature, "passes": args.passes,
@@ -1734,6 +2166,8 @@ def run(args, chat_fn=chat) -> dict:
         "repair_count": sum(1 for e in history for r in e.get("repairs", [])
                             if not r.get("ok") and not r.get("salvaged")),
         "salvage_count": sum(1 for e in history if e.get("salvaged")),
+        "asset_run_count": sum(1 for e in history if e.get("assets")),
+        "asset_runs": [e["assets"] for e in history if e.get("assets")],
         "final_passed": final["passed"], "total": final["total"],
         "unity_gate": final["unity_gate"],
         "runtime_gate": final["runtime_gate"],
@@ -1742,7 +2176,7 @@ def run(args, chat_fn=chat) -> dict:
              "files": e["screenshots"].get("files", [])}
             for e in history if e.get("screenshots")],
         "visual_judge": None,
-        "provenance": _provenance(args, theme),
+        "provenance": _provenance(args, theme, engine, track_id_value, assisted),
     }
     (out / "checks.json").write_text(json.dumps(report, indent=2))
     if getattr(args, "publish", False):
@@ -1766,6 +2200,27 @@ def main(argv=None) -> int:
                     help="medieval/scifi assigned RPG tracks (33 checks) "
                          "or free: model invents any game (own generic "
                          "denominator, never blended); include in --label")
+    ap.add_argument("--track", default=None,
+                    choices=tuple(TRACKS),
+                    help="explicit track alias: 1u/2u/3u Unity, 1g/2g/3g "
+                         "Godot, 4u/5u/6u + 4g/5g/6g assisted (tool execution). "
+                         "Overrides --theme/--engine")
+    ap.add_argument("--engine", default="unity", choices=("unity", "godot"),
+                    help="engine when --track is not given (default unity)")
+    ap.add_argument("--assisted", action="store_true",
+                    help="assisted variant (4u/5u/6u, 4g/5g/6g): harness "
+                         "executes tools/generate_assets.py (Blender) "
+                         "and/or tools/generate_images.py (Python) "
+                         "headlessly after each pass")
+    ap.add_argument("--godot-path", default=None,
+                    help="Godot binary; enables headless import gate "
+                         "on godot tracks")
+    ap.add_argument("--godot-timeout", type=int, default=600)
+    ap.add_argument("--blender-bin", default=None,
+                    help="Blender binary for assisted tracks "
+                         "(default: PATH, then flatpak org.blender.Blender)")
+    ap.add_argument("--asset-timeout", type=int, default=180,
+                    help="per-pass asset script timeout seconds (assisted)")
     ap.add_argument("--temperature", type=float, default=0.7)
     ap.add_argument("--max-tokens", type=int, default=65536,
                     help="per-reply output cap; 32K truncates the file "

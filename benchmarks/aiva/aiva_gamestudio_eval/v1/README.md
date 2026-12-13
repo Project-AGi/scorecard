@@ -93,13 +93,44 @@ The report records `resumed` / `resumed_from_pass`. A run that already
 hit an early-stop condition is finalized as-is without more model calls;
 a gap in saved passes or a missing `best-project/` aborts the resume.
 
-## Themes: `--theme medieval|scifi|free`
+## Tracks: `--track 1u|2u|3u|4u|5u|6u|1g|2g|3g|4g|5g|6g`
 
-Tracks 1–2: same systems, same 33 checks and denominator — theme changes
-only the prompt's world, visuals, and nouns. Track 3 (free) has its own
-generic denominator. Never compare or blend tracks as one number; put
-the theme in `--label` (recorded in provenance too). Run order: assigned
-medieval + sci-fi first for comparison, free last, once per finalist.
+- `1u` / `1g` — medieval Unity / Godot
+- `2u` / `2g` — sci-fi Unity / Godot
+- `3u` / `3g` — free Unity / Godot
+- `4u` / `4g` — medieval Unity / Godot, **assisted** (same game as 1u/1g,
+  plus tool execution, below)
+- `5u` / `5g` — sci-fi Unity / Godot, **assisted**
+- `6u` / `6g` — free Unity / Godot, **assisted** (e.g. focus-companion /
+  raising-sim builds with generated companion art)
+
+Godot tracks use GDScript prompts (`prompt_for` transforms the Unity
+prompt text: Godot 4 project layout, `project.godot`, main-scene builder
+script, no C#/.unity wording) and engine-branched checks (`.gd` code,
+`project.godot` manifest). An optional headless import gate runs when
+`--godot-path` is given (checkpoints/final only); without it the gate
+reports `not_integrated`, at parity with Unity runs without `--unity-path`.
+
+**Assisted tracks (4u/5u/6u, 4g/5g/6g):** the theme prompt plus a tool
+contract — the model may include `tools/generate_assets.py` (Blender
+Python, executed headlessly with Blender) and/or
+`tools/generate_images.py` (plain Python 3, run directly; may use the
+anonymous Pollinations image API or Cloudflare Workers AI when the
+operator configured its env vars), which the harness executes after
+each pass (working directory = project root, project path passed
+after `--`). Generated/changed files are recorded per pass
+(`assets` in the pass entry; `asset_run_count`/`asset_runs` in the
+report) and failures are fed back in the next pass prompt. Blender
+resolution: `--blender-bin` → `$BLENDER_BIN` → `blender` on PATH →
+Flatpak `org.blender.Blender`. Per-pass timeout `--asset-timeout`
+(default 180s), output recorded up to 50MB. Assisted results are a
+separate variant — never blended with text-only track scores. Note:
+assisted execution runs model-authored code on the operator's machine;
+only run it where that is acceptable.
+
+`--theme medieval|scifi|free` is still accepted for existing runs. If
+`--track` is given it overrides `--theme` and `--engine`. The report and
+provenance carry both `track` (theme) and `track_id` (`1u` etc.).
 
 1. **medieval** (default): storybook village / forest / ruins, shop, inn,
    chibi party, warm painterly palette.

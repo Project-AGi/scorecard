@@ -116,6 +116,80 @@ def make_project(tmp, files):
     return proj
 
 
+class TestTrackAliases(unittest.TestCase):
+    def test_parse_track_aliases(self):
+        self.assertEqual(gs.parse_track("1u"), ("medieval", "unity", False))
+        self.assertEqual(gs.parse_track("2u"), ("scifi", "unity", False))
+        self.assertEqual(gs.parse_track("3u"), ("free", "unity", False))
+        self.assertEqual(gs.parse_track("4u"), ("medieval", "unity", True))
+        self.assertEqual(gs.parse_track("1g"), ("medieval", "godot", False))
+        self.assertEqual(gs.parse_track("2g"), ("scifi", "godot", False))
+        self.assertEqual(gs.parse_track("3g"), ("free", "godot", False))
+        self.assertEqual(gs.parse_track("4g"), ("medieval", "godot", True))
+        self.assertEqual(gs.parse_track("5u"), ("scifi", "unity", True))
+        self.assertEqual(gs.parse_track("6g"), ("free", "godot", True))
+        with self.assertRaises(ValueError):
+            gs.parse_track("7u")
+
+    def test_track_id_from_theme_and_engine(self):
+        self.assertEqual(gs.track_id("medieval", "unity"), "1u")
+        self.assertEqual(gs.track_id("medieval", "godot"), "1g")
+        self.assertEqual(gs.track_id("free", "godot"), "3g")
+        self.assertEqual(gs.track_id("medieval", "unity", True), "4u")
+        self.assertEqual(gs.track_id("medieval", "godot", True), "4g")
+        self.assertEqual(gs.track_id("scifi", "unity", True), "5u")
+        self.assertEqual(gs.track_id("scifi", "godot", True), "5g")
+        self.assertEqual(gs.track_id("free", "unity", True), "6u")
+        self.assertEqual(gs.track_id("free", "godot", True), "6g")
+
+    def test_seed_dir_matches_engine(self):
+        self.assertEqual(gs.seed_dir("unity"), gs.SEED)
+        self.assertEqual(gs.seed_dir("godot"), gs.SEED_GODOT)
+
+    def test_godot_code_suffix(self):
+        self.assertEqual(gs.code_suffix("unity"), ".cs")
+        self.assertEqual(gs.code_suffix("godot"), ".gd")
+
+    def test_track_recorded_in_report(self):
+        def fake_chat(*a):
+            return json.dumps({"files": {"README.md": "# game\n"}}), {}
+        t = tempfile.TemporaryDirectory()
+        args = SimpleNamespace(
+            output=str(Path(t.name) / "out"), resume=False, passes=1,
+            base_url="http://x/v1", model="m", label="m-gs",
+            theme="medieval", temperature=0.7, max_tokens=100,
+            backend="mock", ctx="128k", kv="q4", harness="minimal",
+            unity_path=None, unity_timeout=10, track="1g")
+        try:
+            report = gs.run(args, chat_fn=fake_chat)
+            self.assertEqual(report["track_id"], "1g")
+            self.assertEqual(report["engine"], "godot")
+            self.assertEqual(report["theme"], "medieval")
+        finally:
+            t.cleanup()
+
+    def test_godot_checks_use_gd_code(self):
+        files = {
+            "Assets/Scripts/SceneBuilder.gd": """
+static func build() -> void:
+    var m = MeshInstance3D.new()
+    m.material = StandardMaterial3D.new()
+    m.material.color = Color(1, 1, 1)
+""",
+            "README.md": "# SceneBuilder\n\nControls: WASD move, mouse orbit, E talk/interact, left click attack, Esc pause menu.\n",
+        }
+        with tempfile.TemporaryDirectory() as t:
+            proj = Path(t) / "project"
+            shutil.copytree(gs.SEED_GODOT, proj)
+            gs.apply_manifest(proj, {"files": files, "delete": []})
+            r = gs.run_checks(proj, engine="godot")
+            self.assertEqual(r["total"], len(gs.CHECK_IDS))
+            self.assertTrue(r["checks"]["scene_builder_present"])
+            self.assertTrue(r["checks"]["procedural_world"])
+            self.assertTrue(r["checks"]["packages_manifest"])
+            self.assertTrue(r["checks"]["project_structure"])
+
+
 class TestManifest(unittest.TestCase):
     def test_parse_and_write(self):
         m = gs.parse_manifest(json.dumps(
@@ -139,6 +213,169 @@ class TestManifest(unittest.TestCase):
         m = gs.parse_manifest("```json\n" + json.dumps(
             {"files": {"README.md": "hi"}}) + "\n```")
         self.assertIn("README.md", m["files"])
+
+
+class TestGodotAndAssisted(unittest.TestCase):
+    def test_godot_prompts_have_no_unity_residue(self):
+        for theme in ("medieval", "scifi", "free"):
+            text = gs.prompt_for(theme, "godot")
+            for bad in ("Unity", "C#", ".cs", "SceneBuilder"):
+                self.assertNotIn(bad, text, f"{theme}: {bad}")
+            self.assertIn("GDScript", text)
+            self.assertIn("project.godot", text)
+            self.assertNotIn("generate_assets", text)
+        decl = gs.declaration_prompt_for("godot")
+        self.assertNotIn("Unity", decl)
+        self.assertIn("Godot 4.x", decl)
+
+    def test_unity_prompts_unchanged(self):
+        for theme in ("medieval", "scifi", "free"):
+            self.assertIn("Unity", gs.prompt_for(theme, "unity"))
+        self.assertEqual(gs.prompt_for("medieval", "unity"),
+                         gs.PROMPTS["medieval"])
+
+    def test_assisted_prompt_adds_tool_contract(self):
+        for engine in ("unity", "godot"):
+            for theme in ("medieval", "scifi", "free"):
+                text = gs.prompt_for(theme, engine, assisted=True)
+                self.assertIn("tools/generate_assets.py", text)
+                self.assertIn("tools/generate_images.py", text)
+                self.assertIn("Assisted tools", text)
+
+    def test_godot_builder_without_static_passes(self):
+        files = {
+            "Assets/Scripts/scene_builder.gd":
+                "func build() -> void:\n    print('built')\n",
+            "README.md": "# SceneBuilder\n\nControls: WASD move, E interact.\n",
+        }
+        with tempfile.TemporaryDirectory() as t:
+            proj = Path(t) / "project"
+            shutil.copytree(gs.SEED_GODOT, proj)
+            gs.apply_manifest(proj, {"files": files, "delete": []})
+            r = gs.run_checks(proj, engine="godot")
+            self.assertTrue(r["checks"]["scene_builder_present"])
+
+    def test_execute_asset_script_with_fake_blender(self):
+        with tempfile.TemporaryDirectory() as t:
+            proj = Path(t) / "project"
+            (proj / "tools").mkdir(parents=True)
+            (proj / "tools" / "generate_assets.py").write_text(
+                "import sys\nfrom pathlib import Path\n"
+                "root = Path(sys.argv[1])\n"
+                "out = root / 'Assets' / 'Generated' / 'hello.txt'\n"
+                "out.parent.mkdir(parents=True, exist_ok=True)\n"
+                "out.write_text('generated\\n')\n")
+            fake = Path(t) / "fake_blender.py"
+            fake.write_text(
+                "#!/usr/bin/env python3\n"
+                "import sys\n"
+                "args = sys.argv[1:]\n"
+                "script = args[args.index('--python') + 1]\n"
+                "root = args[args.index('--') + 1]\n"
+                "sys.argv = [script, root]\n"
+                "exec(compile(open(script).read(), script, 'exec'))\n")
+            fake.chmod(0o755)
+            args = SimpleNamespace(blender_bin=str(fake), asset_timeout=30)
+            result = gs.execute_asset_script(proj, args)
+            self.assertEqual(result["status"], "ok", result)
+            self.assertEqual(result["files"],
+                             [{"file": "Assets/Generated/hello.txt",
+                               "bytes": 10}])
+            self.assertTrue(
+                (proj / "Assets" / "Generated" / "hello.txt").exists())
+
+    def test_execute_asset_script_missing_script(self):
+        with tempfile.TemporaryDirectory() as t:
+            proj = Path(t) / "project"
+            proj.mkdir()
+            args = SimpleNamespace(blender_bin="/bin/true", asset_timeout=5)
+            self.assertEqual(
+                gs.execute_asset_script(proj, args)["status"], "no_script")
+
+    def test_execute_image_and_combined_scripts(self):
+        with tempfile.TemporaryDirectory() as t:
+            proj = Path(t) / "project"
+            (proj / "tools").mkdir(parents=True)
+            (proj / "tools" / "generate_images.py").write_text(
+                "import sys\nfrom pathlib import Path\n"
+                "root = Path(sys.argv[-1])\n"
+                "out = root / 'Assets' / 'Generated' / 'img.txt'\n"
+                "out.parent.mkdir(parents=True, exist_ok=True)\n"
+                "out.write_text('img\\n')\n")
+            args = SimpleNamespace(asset_timeout=30)
+            result = gs.execute_assisted_scripts(proj, args)
+            self.assertIsNotNone(result)
+            self.assertEqual(result["status"], "ok", result)
+            self.assertEqual(result["script"], "tools/generate_images.py")
+            self.assertEqual(result["files"],
+                             [{"file": "Assets/Generated/img.txt",
+                               "bytes": 4}])
+            self.assertEqual(len(result["runs"]), 1)
+
+    def test_godot_gate(self):
+        with tempfile.TemporaryDirectory() as t:
+            ok_bin = Path(t) / "godot-ok"
+            ok_bin.write_text("#!/bin/sh\nexit 0\n")
+            ok_bin.chmod(0o755)
+            bad_bin = Path(t) / "godot-bad"
+            bad_bin.write_text(
+                "#!/bin/sh\necho 'SCRIPT ERROR: broken' \nexit 1\n")
+            bad_bin.chmod(0o755)
+            proj = Path(t) / "project"
+            proj.mkdir()
+            self.assertEqual(
+                gs.godot_gate(proj, None)["status"], "not_integrated")
+            self.assertEqual(
+                gs.godot_gate(proj, str(ok_bin), 30)["status"], "pass")
+            bad = gs.godot_gate(proj, str(bad_bin), 30)
+            self.assertEqual(bad["status"], "fail")
+            self.assertTrue(bad["errors"])
+
+
+    def test_assisted_4g_run_records_assets_and_provenance(self):
+        with tempfile.TemporaryDirectory() as t:
+            fake = Path(t) / "fake_blender.py"
+            fake.write_text(
+                "#!/usr/bin/env python3\nimport sys\nargs = sys.argv[1:]\n"
+                "script = args[args.index('--python') + 1]\n"
+                "root = args[args.index('--') + 1]\n"
+                "sys.argv = [script, root]\n"
+                "exec(compile(open(script).read(), script, 'exec'))\n")
+            fake.chmod(0o755)
+            manifest = {"files": {
+                "Assets/Scripts/scene_builder.gd":
+                    "extends Node\n\nstatic func build() -> void:\n"
+                    "    print('built')\n",
+                "tools/generate_assets.py":
+                    "import sys\nfrom pathlib import Path\n"
+                    "root = Path(sys.argv[1])\n"
+                    "out = root / 'Assets' / 'Generated' / 'hello.txt'\n"
+                    "out.parent.mkdir(parents=True, exist_ok=True)\n"
+                    "out.write_text('generated\\n')\n",
+                "README.md": "# Game\n\nControls: WASD move, E talk.\n",
+            }, "delete": [], "notes": "test"}
+
+            def fake_chat(*a):
+                return json.dumps(manifest), {}
+
+            args = SimpleNamespace(
+                output=str(Path(t) / "out"), resume=False, passes=1,
+                base_url="http://x/v1", model="m", label="m-gs-4g",
+                theme="medieval", engine="godot", assisted=True,
+                track="4g", temperature=0.7, max_tokens=1000,
+                backend="mock", ctx="128k", kv="q4", harness="minimal",
+                unity_path=None, unity_timeout=10, godot_path=None,
+                godot_timeout=30, blender_bin=str(fake), asset_timeout=30,
+                arch_declaration=False, publish=False)
+            report = gs.run(args, chat_fn=fake_chat)
+            self.assertEqual(report["track_id"], "4g")
+            self.assertTrue(report["assisted"])
+            self.assertTrue(report["provenance"]["assisted"])
+            self.assertEqual(report["asset_runs"][0]["status"], "ok")
+            gen = (Path(args.output) / "best-project" / "Assets"
+                   / "Generated" / "hello.txt")
+            self.assertTrue(gen.exists())
+            self.assertEqual(report["asset_run_count"], 1)
 
 
 class TestChecks(unittest.TestCase):
