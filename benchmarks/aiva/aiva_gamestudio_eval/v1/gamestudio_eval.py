@@ -490,6 +490,13 @@ deliver as text."""
 PROMPTS = {"medieval": PROMPT, "scifi": PROMPT_SCIFI, "free": PROMPT_FREE,
            "companion": PROMPT_COMPANION}
 
+# Declaration calls are JSON-only, but thinking models spend much of the
+# reply on reasoning before any content: at a 2048 cap qwen4-sc117 burned
+# all 2048 tokens reasoning (finish=length, empty/truncated content) and
+# the run was invalidated. 8192 leaves room for reasoning + JSON; models
+# that answer directly still stop at EOS.
+DECLARATION_MAX_TOKENS = 8192
+
 ASSISTED_BLOCK = """
 
 Assisted tools (this track only): you may include either or both of
@@ -1924,7 +1931,7 @@ def run(args, chat_fn=chat) -> dict:
                              f"{engine.capitalize()} game."},
                  {"role": "user",
                   "content": declaration_prompt_for(engine, theme)}],
-                args.temperature, 2048)
+                args.temperature, DECLARATION_MAX_TOKENS)
             saved_decl.write_text(declaration_raw)
         try:
             declaration = parse_declaration(declaration_raw, args.passes)
@@ -1977,7 +1984,7 @@ def run(args, chat_fn=chat) -> dict:
                   "content": ARCH_DECLARATION_PROMPT
                   if engine == "unity" else _godotify(
                       ARCH_DECLARATION_PROMPT)}],
-                args.temperature, 2048)
+                args.temperature, DECLARATION_MAX_TOKENS)
             saved_arch.write_text(declaration_raw)
         try:
             declaration = parse_arch_declaration(declaration_raw)

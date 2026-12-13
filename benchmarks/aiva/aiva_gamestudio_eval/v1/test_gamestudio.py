@@ -381,9 +381,11 @@ class TestGodotAndAssisted(unittest.TestCase):
         }, "delete": [], "notes": "companion skeleton"}
         replies = [json.dumps(decl), json.dumps(manifest)]
         seen = []
+        seen_max_tokens = []
 
         def fake_chat(*a):
             seen.append(a[2] if len(a) > 2 else None)
+            seen_max_tokens.append(a[4] if len(a) > 4 else None)
             return replies.pop(0), {}
 
         with tempfile.TemporaryDirectory() as t:
@@ -408,6 +410,11 @@ class TestGodotAndAssisted(unittest.TestCase):
             decl_prompt = seen[0][-1]["content"]
             self.assertIn("focus-companion raising simulation", decl_prompt)
             self.assertNotIn("Any genre at all", decl_prompt)
+            # Thinking models burn the declaration reply on reasoning;
+            # the cap must leave room for reasoning + the JSON itself.
+            self.assertEqual(seen_max_tokens[0],
+                             gs.DECLARATION_MAX_TOKENS)
+            self.assertGreaterEqual(gs.DECLARATION_MAX_TOKENS, 8192)
 
     def test_assisted_4g_run_records_assets_and_provenance(self):
         with tempfile.TemporaryDirectory() as t:

@@ -20,7 +20,8 @@ const STAGE_BODY_COLORS := [
 ]
 const STAGE_SCALE := [0.75, 0.95, 1.15, 1.4]
 
-const SAVE_PATH := "user://lumen_lamp_save.json"
+const SCENE_BUILDER := preload("res://Assets/Scripts/scene_builder.gd")
+const SAVE_SYSTEM := preload("res://Assets/Scripts/save_system.gd")
 
 var refs := {}
 var state := {}
@@ -30,8 +31,6 @@ var timer_running := false
 var chosen_stat := "focus"
 var arc_index := 0
 var arc_step := 0
-var arc_pending := {}
-var toast_timer_active := false
 var wing_phase := 0.0
 var avi_bob := 0.0
 var chime_focus := null
@@ -42,7 +41,7 @@ var audio := null
 # ---------------- lifecycle ----------------
 
 func _ready() -> void:
-	refs = scene_builder_refs()
+	refs = SCENE_BUILDER.build(self)
 	state = load_state()
 	_build_audio()
 	_bind_buttons()
@@ -51,6 +50,8 @@ func _ready() -> void:
 	_refresh_train_buttons()
 	timer_remaining = float(state.settings.focus_minutes) * 60.0
 	timer_phase = "ready"
+	timer_running = false
+	refs.toast_timer.timeout.connect(_on_toast_timer_timeout)
 	_update_timer_label()
 
 func _process(delta: float) -> void:
@@ -69,7 +70,7 @@ func _animate_avi(delta: float) -> void:
 	elif timer_phase == "break":
 		speed = 3.0
 	wing_phase += delta * speed
-	 avi_bob += delta * 2.2
+	avi_bob += delta * 2.2
 	var avi := refs.get("avi")
 	if avi == null:
 		return
@@ -80,7 +81,7 @@ func _animate_avi(delta: float) -> void:
 		wl.rotation_degrees = Vector3(0, 0, 18 + flap)
 	if wr:
 		wr.rotation_degrees = Vector3(0, 0, -18 - flap)
-	 avi.position.y = 1.72 + sin(avi_bob) * 0.05
+	avi.position.y = 1.72 + sin(avi_bob) * 0.05
 	var lamp_light := refs.get("lamp_light")
 	if lamp_light:
 		var base := 2.2
@@ -90,24 +91,16 @@ func _animate_avi(delta: float) -> void:
 			base = 1.4
 		lamp_light.light_energy = base + sin(wing_phase * 0.5) * 0.25
 
-# ---------------- scene builder ----------------
-
-func scene_builder_refs() -> Dictionary:
-	var builder := load("res://Assets/Scripts/scene_builder.gd")
-	return builder.build(self)
-
 # ---------------- save / load ----------------
 
 func load_state() -> Dictionary:
-	var save_system := load("res://Assets/Scripts/save_system.gd")
-	var s := save_system.load()
+	var s := SAVE_SYSTEM.load()
 	if s == null:
-		s = save_system.default_state()
+		s = SAVE_SYSTEM.default_state()
 	return s
 
 func persist() -> void:
-	var save_system := load("res://Assets/Scripts/save_system.gd")
-	save_system.save(state)
+	SAVE_SYSTEM.save(state)
 
 # ---------------- audio ----------------
 
@@ -182,7 +175,7 @@ func _refresh_train_buttons() -> void:
 		var active := (k == chosen_stat)
 		var style := b.get_theme_style_override("normal")
 		if style == null:
-			return
+			continue
 		var s := style.duplicate()
 		if active:
 			s.bg_color = Color(0.55, 0.38, 0.22)
@@ -249,7 +242,6 @@ func _grant_session() -> void:
 	var s := state.stats
 	var old_stage := _stage_index()
 	s[chosen_stat] = int(s[chosen_stat]) + 1
-	# spillover
 	for k in ["focus", "charm", "curiosity"]:
 		if k != chosen_stat:
 			s[k] = int(s[k]) + (1 if randf() < 0.35 else 0)
@@ -282,7 +274,7 @@ func _apply_stage_visuals() -> void:
 	var scale := STAGE_SCALE[idx]
 	var avi := refs.get("avi")
 	if avi:
-		 avi.scale = Vector3(scale, scale, scale)
+		avi.scale = Vector3(scale, scale, scale)
 	var wing_mat := refs.get("wing_mat")
 	if wing_mat:
 		wing_mat.albedo_color = STAGE_WING_COLORS[idx]
@@ -295,11 +287,9 @@ func _apply_stage_visuals() -> void:
 	if accessory:
 		accessory.visible = idx >= 1
 		accessory.scale = Vector3(1.0 + idx * 0.25, 1.0 + idx * 0.25, 1.0 + idx * 0.25)
-	# room upgrades
 	var lamp_light := refs.get("lamp_light")
 	if lamp_light:
 		lamp_light.light_energy = 2.2 + idx * 0.5
-	# stage label
 	refs.stage_label.text = STAGE_NAMES[idx]
 
 # ---------------- HUD ----------------
@@ -423,7 +413,7 @@ func _show_arc_step() -> void:
 	for j in range(step.choices.size()):
 		var c := step.choices[j]
 		var b := _make_choice_button(c.label)
-		b.pressed.connect(_on_choice.bind(i, j))
+		b.pressed.connect(_on_choice.bind(arc_index, j))
 		refs.choice_container.add_child(b)
 
 func _on_choice(arc_i: int, choice_j: int) -> void:
@@ -530,9 +520,9 @@ func _on_task_add(input: LineEdit) -> void:
 	persist()
 	_on_tasks()
 
-func _on_task_toggle(i: int) -> void:
+func _on_task_toggle(checked: bool, i: int) -> void:
 	var task := state.tasks[i]
-	task.done = not task.done
+	task.done = checked
 	if task.done:
 		state.stats[chosen_stat] = int(state.stats[chosen_stat]) + 1
 		state.bond = int(state.bond) + 3
@@ -614,7 +604,7 @@ func _add_setting_row(label_text: String, key: String, min_v: float, max_v: floa
 	row.add_child(val_label)
 	refs.modal_body.add_child(row)
 
-func _on_setting_changed(v: float, key: String, val_label: Label) -> void:
+func _on_setting_changed(key: String, val_label: Label, v: float) -> void:
 	if key == "daily_goal":
 		state.daily_goal = int(v)
 		val_label.text = str(int(v))
@@ -775,16 +765,10 @@ func _show_ending(ending: String) -> void:
 	body.add_child(restart)
 
 func _on_restart() -> void:
-	var save_system := load("res://Assets/Scripts/save_system.gd")
-	save_system.delete_save()
+	SAVE_SYSTEM.delete_save()
 	get_tree().reload_current_scene()
 
 # ---------------- toast timer ----------------
 
 func _on_toast_timer_timeout() -> void:
 	refs.toast.visible = false
-
-# ---------------- toast timer wiring ----------------
-
-func _ready_toast() -> void:
-	refs.toast_timer.timeout.connect(_on_toast_timer_timeout)
