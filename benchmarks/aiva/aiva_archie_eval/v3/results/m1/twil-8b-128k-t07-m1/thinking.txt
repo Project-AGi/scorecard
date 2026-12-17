@@ -1,0 +1,231 @@
+We are given a pinned snapshot of the Aidon codebase, including the README and the signatures (without bodies) of the 24 flow-critical files.
+
+We are to write a single Markdown file `ARCHITECTURE.md` that documents Aidon's goal-execution architecture.
+
+Requirements:
+- Include a Mermaid `flowchart` (TD direction) showing the goal-execution flow from the user's goal to completion. Use decision diamonds for branching and show cycles if any.
+- Include prose (at least 150 words) describing the architecture in own words.
+- Headings: `# Architecture`, `## Diagram`, `## How it works` (or equivalent).
+
+Constraints:
+- Mermaid syntax must be valid.
+- No invented components or connections. Only use what is in the snapshot.
+- Do not describe other systems (AuRoRA, CNC, TIC, HRM) — only Aidon.
+
+We are to return ONLY the Markdown file contents, no markdown fences, no commentary.
+
+Approach:
+
+We need to understand the flow from the user's goal to completion. We have the file signatures and the README. We must rely on the provided signatures and the README description.
+
+From the README, we know the main capabilities and the overall process:
+
+Aidon takes a goal, then:
+1. Chooses a mode (Plan mode default, Ask mode for guided interview).
+2. Researches and recalls (web search, YouTube, past episodes, knowledge).
+3. Plans (steps, deliverables, criteria, as a DAG).
+4. Sandboxes execution (execute in Modal Sandbox, Docker, subprocess, or VM over SSH), verify by code (optional model second opinion), repair failed steps (max 3 attempts).
+5. Human approval (one decision card before any live action, fail-closed on timeout).
+6. Live execution (execute only what was approved, verify, rollback on failure).
+7. Learn (persist DAG and new skills).
+
+From the file signatures, we can identify key components:
+
+- `src/agentic/loop.py`: `GoalRunner` class, which runs the goal.
+- `src/agentic/interview.py`: `InterviewRunner` for Ask mode.
+- `src/agentic/planning.py`: `PlanningMixin` for plan construction.
+- `src/agentic/dag.py`: `DAG` class for workflow representation.
+- `src/agentic/dag_executor.py`: `DAGExecutor` for executing the DAG.
+- `src/agentic/plan_run.py`: `PlanRunMixin` for plan validation and execution coordination.
+- `src/agentic/verify.py`: `verify_plan` for verification.
+- `src/interface/approval.py`: `ApprovalGate` for human approval.
+- `src/capabilities/sandbox.py`: `Sandbox` for isolated execution.
+- `src/capabilities/tools.py`: `ToolRegistry` for tool calls.
+- `src/memory/memory.py`: `Memory` for storing and recalling knowledge.
+
+We must map the flow:
+
+1. User input (goal) comes in via CLI, WebUI, messaging, etc. (handled by `src/system/main.py` and `src/interface`).
+2. The `GoalRunner` (in `loop.py`) is the central orchestrator.
+3. Depending on mode, it may interview the user (via `InterviewRunner` in `interview.py`) to produce a verified spec (if Ask mode).
+4. Then it plans using `PlanningMixin` (in `planning.py`), which builds a DAG (using `DAG` from `dag.py`).
+5. The DAG is then executed in a sandbox (using `Sandbox` from `sandbox.py` and `ToolRegistry` from `tools.py`). The execution is coordinated by `DAGExecutor` (in `dag_executor.py`).
+6. Before live execution, the `ApprovalGate` (from `approval.py`) asks for human approval (a decision card). This is a decision point (diamond in the flowchart).
+7. If approved, the live execution happens (using the sandbox and tools). If not approved or timeout, it fails closed.
+8. After execution, the plan is verified (using `verify_plan` from `verify.py`). If verification fails, it may repair (up to 3 attempts).
+9. On success, the DAG is saved (in `dag_store.py` and via `DAGLibrary` in `memory`? but note `DagStore` in `dag_store.py` for the WebUI). Also, skills/tools are learned (via `skill_lifecycle.py` and `plugins.py`).
+
+We must note cycles: The description says "Adaptive DAG: Aidon edits its own workflow, by task, not by tool list." and "A tool plugin is a directory with a manifest and module files: it is tested in the sandbox first, scanned for unsafe patterns, and adopted only on human approval". Also, "Skills follow a candidate → validated → trusted lifecycle".
+
+However, the flow from goal to completion in one run might not have cycles? But the description of "Adapt a saved workflow to a new goal" (in `adapt.py`) suggests that when adapting, the agent might revisit the plan. But for the flow of a single goal execution, we can show the main path and note that adaptation might happen during planning.
+
+We are to show the flow from the user's goal to completion. We'll outline the main steps and include the approval decision.
+
+Decision diamonds: 
+- Mode selection (Plan vs Ask) — but the README says Plan mode is default, Ask mode is for guided interview. This might be decided early.
+- Human approval (before live execution) — a clear decision point.
+
+Cycles: 
+- The agent might loop during planning and replanning (if it fails and repairs), but that is within the plan execution phase. We can show a loop for repair if needed, but note the max repairs (MAX_PLAN_REPAIRS). Also, the adaptation of DAG from experience might happen at the start of planning.
+
+Given the constraints (only real components and connections from the snapshot), we must base the diagram on the provided files.
+
+Let's sketch the flow (in Mermaid TD direction, meaning top to bottom):
+
+- Start: User Goal
+- Then: Choose mode (Plan mode by default, Ask mode if selected) — but note that the mode might be selected by the user or via spec. We can represent it as a decision: if Ask mode then interview, else proceed to plan.
+- Interview (if Ask mode): InterviewRunner produces verified spec.
+- Plan: PlanningMixin creates DAG (using memory and research).
+- Adapt DAG: Adapt (from `adapt.py`) might adjust the DAG from past experience.
+- Execute in sandbox: Sandbox runs the steps (using ToolRegistry). The execution is done by DAGExecutor.
+- Decision: Human approval (via ApprovalGate). If approved, proceed to live execution; if not, stop (or retry? but note the approval card fails closed on timeout). However, the approval is for each live action? The README says "one decision card before any live action". So it might be per step? But the diagram should be high-level. We can show a single approval point before the live execution phase.
+- Live execution: Execute the approved steps (using Sandbox and ToolRegistry).
+- Verify: Verify the plan and deliverables (using `verify_plan`). If fails, repair (loop back to execute with repair? but max 3 attempts).
+- Learn: Save DAG (DagStore) and learn skills (skill_lifecycle).
+
+But note: the `GoalRunner.run` method (in `loop.py`) is the main entry. It handles the loop.
+
+We must keep it simple and accurate to the provided signatures.
+
+Proposed flowchart nodes (each node is a component/file, as per the requirement to name the real component/file):
+
+- `User Goal` (input)
+- `GoalRunner` (in `loop.py`) — orchestrates the run
+- `Mode Selection` (internal to GoalRunner, but we can call it `ModeRouter`? However, the signatures don't have a file named exactly that. We have `router.py` and `semantic_router.py` and `clef_router.py`. But the README says "Choose Ask mode for a guided interview". We'll use `GoalRunner` for the mode decision as well, since it's inside `GoalRunner`. Alternatively, we can have a node for `InterviewRunner` if in Ask mode, and `PlanningMixin` if in Plan mode. But note: Plan mode might also interview? The README says "Plan mode is the default; users can choose Ask mode for a guided interview". So in Plan mode, it might still do a minimal interview? We'll follow the README: in Ask mode, it does interview; otherwise, it goes to plan.
+
+We'll use the following nodes (as per file names):
+
+- `User Goal` (input)
+- `GoalRunner` (`src/agentic/loop.py`)
+- `InterviewRunner` (`src/agentic/interview.py`) — for Ask mode
+- `PlanningMixin` (`src/agentic/planning.py`) — for creating the DAG
+- `DAG` (`src/agentic/dag.py`) — the workflow as a DAG
+- `AdaptDAG` (function in `adapt.py`) — but it's a function, not a class. We can call it `Adapt` and refer to `adapt.py`.
+- `DAGExecutor` (`src/agentic/dag_executor.py`) — execute the DAG in sandbox
+- `Sandbox` (`src/capabilities/sandbox.py`) — isolated execution
+- `ToolRegistry` (`src/capabilities/tools.py`) — call tools
+- `ApprovalGate` (`src/interface/approval.py`) — human approval decision
+- `DAGExecutor` (again for live execution after approval) — but note the sandbox execution might be in two phases: sandbox testing (for tools/skills) and live execution? The README says: "execute in Modal Sandbox, Docker, subprocess, or on a VM over SSH, verify by code (with an optional model second opinion, off by default), repair only failed steps, at most 3 attempts". So the sandbox execution happens before approval? The approval is for live action. Let me re-read:
+
+"5. Approve (you) — one decision card before any live action, fail-closed on timeout"
+
+So the sandbox execution might be part of the plan validation (which is sandboxed and verified) and then the live execution (which requires approval). The README says: "Sandbox — execute in Modal Sandbox, Docker, subprocess, or on a VM over SSH, verify by code ...". Then "Approve (you)" and then "Live".
+
+But the approval is before live execution. So the sandboxed execution (for testing tools and steps) might happen before approval? The approval is for the live action. So we can have:
+
+- After planning, the agent tests the tools in sandbox (without approval) and then when it's ready to do the real task (live), it asks for approval.
+
+However, the `GoalRunner` flow might be:
+
+1. Run (in `loop.py`): 
+   - `_chat_goal_with_memory` (chat with memory)
+   - plan (using `PlanningMixin`)
+   - then execute (in sandbox) and then approve?
+
+Looking at the signatures, we have `PlanExecutionMixin` and `RunFinalizationMixin` in `plan_run.py`, and `RunSupportMixin` in `run_support.py`. But we don't have the bodies.
+
+Given the complexity, we'll stick to the high-level steps from the README and the provided file names.
+
+We'll structure the flow as:
+
+1. User Goal
+2. GoalRunner (in loop.py) — starts the run
+3. Mode selection (inside GoalRunner) — if Ask mode, go to InterviewRunner; else, go to PlanningMixin.
+4. InterviewRunner (if Ask mode) — produces verified spec.
+5. PlanningMixin — builds DAG (using memory and research).
+6. AdaptDAG (from adapt.py) — adapts DAG from past experience.
+7. DAGExecutor (in dag_executor.py) — executes the DAG in sandbox (this includes testing tools and possibly repairing if needed). Note: this sandboxed execution might be part of the plan validation, not requiring approval yet.
+8. ApprovalGate — asks for human approval for live execution.
+9. If approved, then live execution (again via DAGExecutor? or via PlanRunMixin? The README says live execution after approval). We'll show live execution as a step that uses Sandbox and ToolRegistry.
+10. After live execution, verify_plan (from verify.py) — checks deliverables.
+11. If verification fails, repair (loop back to step 7 or 8? but note max attempts). We'll show a loop from step 7 to step 9 (approval) if repair is needed? But the approval might be for the repaired plan? The README says "repair only failed steps", so it might redo the same steps with repair.
+
+However, to keep it simple and accurate, we'll show:
+
+- After planning, the agent executes in sandbox (step 7) and then asks for approval (step 8). If approved, it executes live (step 9). Then verifies (step 10). If verification fails, it repairs (step 7 again) and then asks for approval again? But the approval might be per run? The README says "one decision card before any live action", so it might be for the entire live execution of the DAG? We'll assume one approval for the live execution of the plan.
+
+But note: the `ApprovalGate` is in `approval.py` and it asks for a decision. It might be called once per run? The README says "one decision card before any live action", which could be per step or per run. Given the flow, we'll show one approval decision for the live execution of the DAG.
+
+We'll include a loop for repair if verification fails:
+
+- After live execution and verification, if fails, then repair (modify DAG) and go back to sandbox execution (step 7) and then approval again.
+
+But to avoid too many details, we'll show the main path and a loop for repair if needed.
+
+Mermaid flowchart (TD direction, top to bottom):
+
+```mermaid
+flowchart TD
+    A[User Goal] --> B[GoalRunner (loop.py)]
+    B --> C{Mode Selection?}
+    C -->|Ask mode| D[InterviewRunner (interview.py)]
+    C -->|Plan mode| E[PlanningMixin (planning.py)]
+    D --> F[Verified Spec]
+    E --> F
+    F --> G[AdaptDAG (adapt.py)]
+    G --> H[DAG (dag.py)]
+    H --> I[DAGExecutor (dag_executor.py)]
+    I --> J[Sandbox (sandbox.py)]
+    J --> K[ToolRegistry (tools.py)]
+    K --> L[Sandboxed Execution]
+    L --> M[ApprovalGate (approval.py)]
+    M --> N{Approve?}
+    N -->|Approve| O[Live Execution (Sandbox & ToolRegistry)]
+    N -->|Reject/Timeout| P[Fail Closed]
+    O --> Q[Verification (verify.py)]
+    Q --> R{Success?}
+    R -->|Success| S[Save DAG (DagStore)]
+    R -->|Failure| T[Repair DAG (adapt.py)]
+    T --> G
+    G --> H
+    H --> I
+    I --> J
+    J --> K
+    K --> L
+    L --> M
+```
+
+But note: the sandboxed execution (L) might happen before approval? The README says sandbox execution is part of the plan, and then approval is before live execution. So:
+
+- The agent creates the DAG and executes it in a sandbox (to test tools and verify without risk). Then, when it's ready to do the real task (live), it asks for approval.
+
+So the flow:
+
+- After planning and adaptation, the agent runs the DAG in sandbox (L) — this is safe.
+- Then it asks for approval (M). If approved, it runs the same DAG in live execution (O). If not, it stops.
+
+But the sandboxed execution might be part of the plan validation. The `PlanRunMixin` in `plan_run.py` might handle that. We don't have the body, so we rely on the README.
+
+We'll adjust:
+
+```mermaid
+flowchart TD
+    A[User Goal] --> B[GoalRunner (loop.py)]
+    B --> C{Mode Selection?}
+    C -->|Ask mode| D[InterviewRunner (interview.py)]
+    C -->|Plan mode| E[PlanningMixin (planning.py)]
+    D --> F[Verified Spec]
+    E --> F
+    F --> G[AdaptDAG (adapt.py)]
+    G --> H[DAG (dag.py)]
+    H --> I[DAGExecutor (dag_executor.py)]
+    I --> J[Sandboxed Execution (sandbox.py & tools.py)]
+    J --> K[ApprovalGate (approval.py)]
+    K --> L{Approve?}
+    L -->|Approve| M[Live Execution (sandbox.py & tools.py)]
+    L -->|Reject/Timeout| N[Fail Closed]
+    M --> O[Verification (verify.py)]
+    O --> P{Success?}
+    P -->|Success| Q[Save DAG (DagStore)]
+    P -->|Failure| R[Repair DAG (adapt.py)]
+    R --> G
+    G --> H
+    H --> I
+    I --> J
+    J --> K
+    K --> L
+```
+
+Note: The sandboxed execution (J) and live execution (M) both use the same sandbox infrastructure (Sandbox and ToolRegistry), but sandboxed execution is for testing and live execution is for the real run. We don't have separate nodes for Sandbox and ToolRegistry because the DAGExecutor uses them. We can keep it as "Sandboxed Execution" for clarity.
+
+But the requirement says: "use the real component/file"
