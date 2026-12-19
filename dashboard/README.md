@@ -74,7 +74,27 @@ under a different id instead).
 Scorecard models are filtered by weights ownership. Mark a model
 **Mark Current** or **Mark archived** in its row (or bulk-mark every
 visible row under All/Unregistered); the decision persists
-to local `dashboard/models.json` (gitignored). The Current view
+to local `dashboard/models.json` (gitignored, may hold local
+`path`/`notes`). The tracked `dashboard/models.registry.json` is the
+sanitized base registry (canonical `id` + `owned` only — never local
+paths/notes), so Current/Archived marks survive a fresh clone; local
+`models.json` overrides it (a local mark wins, local path/notes merge
+in). After marking, click **Export registry for git** (Scorecard tab)
+to regenerate the tracked file, then:
+
+```bash
+git add dashboard/models.registry.json
+git commit -m "chore: update model registry"
+git push
+```
+
+Result model ids are canonicalized through an explicit alias map
+(`MODEL_ALIASES` in `server.py`, e.g. `spark` -> `spark-x2.6-4b`,
+`twil` -> `twil-8b`, `zaya` -> `zaya1.5-8b-diffusion`,
+`agentsa1` -> `agents-a1-4b`); raw result paths are preserved.
+Distinct weights never merge: `agents-a1` / `agents-a1-4b` /
+`agents-a1-apex`, `caveling` / `caveling-gsq`, and `inkling` /
+`inkling-gsq-iq3s` stay separate rows. The Current view
 (default) shows strictly models marked as weights still on disk —
 unregistered models are hidden there and nothing is guessed current;
 All, Unregistered and Archived views are one click away for marking.
@@ -213,6 +233,7 @@ runs against your model endpoint.
 | `GET/POST /api/settings` | model dirs setting |
 | `GET /api/models-overview` | Current cards + radar axes + pareto metrics; `?versions=&include=&unregistered=1` |
 | `GET /api/models` | local Current-weights registry |
+| `POST /api/models/export-registry` | regenerate tracked sanitized `models.registry.json` (id + owned only) |
 | `POST /api/models` | `{model, owned, path?, notes?}` mark Current/archived (persisted to gitignored `models.json`) |
 | `GET /api/status` | current run, queue, history, log tail, elapsed, ETA, live resources |
 | `GET /api/optima` | per-model Archie optimum temp + source |

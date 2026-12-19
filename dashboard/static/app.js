@@ -560,6 +560,18 @@ async function setModelOwned(model, owned, ev) {
   }
 }
 window.setModelOwned = setModelOwned;
+window.exportRegistry = async () => {
+  try {
+    const out = await api("/api/models/export-registry",
+      {method: "POST", body: "{}"});
+    $("registryMsg").textContent =
+      `Exported ${out.path}: ${out.models} models ` +
+      `(${out.current} Current, ${out.archived} Archived). ` +
+      `Now: ${out.commands.join(" && ")}`;
+  } catch (e) {
+    $("registryMsg").textContent = "Registry export failed: " + e.message;
+  }
+};
 window.bulkMarkVisible = async owned => {
   const models = visibleModels();
   if (!confirm(`Mark ${models.length} visible model(s) ` +

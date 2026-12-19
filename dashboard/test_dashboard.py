@@ -1871,5 +1871,95 @@ class TestResultSelection(unittest.TestCase):
             self.assertEqual(finals["qwen4-35b-gsq-sc117"]["total"], 71)
 
 
+class TestModelAliasesTrackedRegistry(unittest.TestCase):
+    def test_alias_map_exact_and_distinct_weights_unmerged(self):
+        cases = {
+            "agentsa1": "agents-a1-4b",
+            "lfm3": "lfm3-1.7b",
+            "minicpm": "minicpm5-2b",
+            "minicpm15": "minicpm5-15b-a2.5b",
+            "nanbeige": "nanbeige4.3-3b",
+            "neohorse": "neohorse-1-4b",
+            "qwen4-gsq-iq3xxs-sc117": "qwen4-35b-gsq-sc117",
+            "spark": "spark-x2.6-4b",
+            "twil": "twil-8b",
+            "zaya": "zaya1.5-8b-diffusion",
+            "inkling-archie": "inkling",
+            "bonsai-restaurant-32k": "bonsai",
+        }
+        for raw, canon in cases.items():
+            self.assertEqual(server.canonical_model_id(raw), canon, raw)
+        # Distinct weights / quants never merge.
+        for mid in ("agents-a1", "agents-a1-4b", "agents-a1-apex",
+                    "caveling", "caveling-gsq", "inkling",
+                    "inkling-gsq-iq3s", "qwen4", "qwen4-gsq-iq3xxs",
+                    "unknown-model"):
+            self.assertEqual(server.canonical_model_id(mid), mid)
+
+    def test_parse_result_canonicalizes_and_preserves_raw_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            d = (root / "benchmarks/aiva/aiva_demo_eval/v1/results"
+                 / "spark-x2.6-4b-128k-t07-demo")
+            d.mkdir(parents=True)
+            f = d / "spark-x2.6-4b-128k-t07-demo.checks.json"
+            f.write_text(json.dumps({
+                "model": "spark", "label": "spark-x2.6-4b-128k-t07-demo",
+                "score": 90, "passed": 9, "total": 10}))
+            run = server.parse_result(f, root)
+            self.assertEqual(run["model"], "spark-x2.6-4b")
+            self.assertEqual(run["model_variant"], "spark")
+            self.assertIn("spark-x2.6-4b-128k-t07-demo", run["path"])
+            card = server.scorecard([run], {"spark-x2.6-4b": {
+                "owned": True, "path": "", "notes": ""}})
+            self.assertEqual(card["models"], ["spark-x2.6-4b"])
+            self.assertTrue(card["registry"]["spark-x2.6-4b"]["owned"])
+            self.assertIn("spark-x2.6-4b", card["composite"])
+
+    def test_tracked_registry_base_local_override_and_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dash = Path(tmp)
+            local = dash / "models.json"
+            tracked = dash / "models.registry.json"
+            tracked.write_text(json.dumps({"models": [
+                {"id": "twil-8b", "owned": False},
+                {"id": "spark", "owned": True},
+            ]}))
+            # Fresh clone: no local file, archived persists, alias id
+            # in tracked file canonicalizes.
+            registry = server.load_model_registry(local)
+            self.assertFalse(registry["twil-8b"]["owned"])
+            self.assertTrue(registry["spark-x2.6-4b"]["owned"])
+            # Local mark + path/notes override/merge.
+            server.set_model_owned("twil", True, local,
+                                   "/local/twil.gguf", "local note")
+            registry = server.load_model_registry(local)
+            self.assertTrue(registry["twil-8b"]["owned"])
+            self.assertEqual(registry["twil-8b"]["path"],
+                             "/local/twil.gguf")
+            self.assertEqual(registry["twil-8b"]["notes"], "local note")
+            # Export strips paths/notes, canonical ids only.
+            out = server.export_tracked_registry(local)
+            self.assertEqual(out["models"], 2)
+            self.assertIn("git add dashboard/models.registry.json",
+                          out["commands"])
+            rows = json.loads(tracked.read_text())["models"]
+            self.assertEqual(rows, [
+                {"id": "spark-x2.6-4b", "owned": True},
+                {"id": "twil-8b", "owned": True},
+            ])
+            self.assertNotIn("/local/", tracked.read_text())
+            self.assertNotIn("local note", tracked.read_text())
+
+    def test_export_button_in_ui(self):
+        html = (Path(server.__file__).parent / "static"
+                / "index.html").read_text()
+        js = (Path(server.__file__).parent / "static"
+              / "app.js").read_text()
+        self.assertIn("Export registry for git", html)
+        self.assertIn("/api/models/export-registry", js)
+
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
