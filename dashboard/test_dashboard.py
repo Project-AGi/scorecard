@@ -484,6 +484,19 @@ class TestTemperaturePresets(unittest.TestCase):
             # tie 0.7 vs 1.0 at 90% -> lower temp wins
             self.assertEqual(optima["model-b"]["temperature"], 0.7)
             self.assertIn("derived", optima["model-b"]["source"])
+            # best-single-run trap: every temp has a 100% milestone,
+            # summed milestones crown t1.0, not lowest temp
+            for temp, scores in ((0.0, (20, 10)), (0.7, (20, 14)),
+                                 (1.0, (20, 18))):
+                for i, passed in enumerate(scores):
+                    d = (root / "benchmarks/aiva/aiva_archie_eval/v3"
+                         f"/results/model-c-m{i}-t{temp}")
+                    d.mkdir(parents=True)
+                    (d / "x.checks.json").write_text(json.dumps(
+                        {"model": "model-c", "temperature": temp,
+                         "passed": passed, "total": 20}))
+            optima = server.archie_optima(root)
+            self.assertEqual(optima["model-c"]["temperature"], 1.0)
 
     def test_sweep_expansion(self):
         specs = server.expand_temp_specs(
@@ -1779,6 +1792,41 @@ class TestBatteryLifecycle(unittest.TestCase):
              "model": "new-model", "temperature": 0.0}, suites,
             {"new-model": {"temperature": 1.0, "source": "table"}})
         self.assertTrue(all(sp["temperature"] == 1.0 for sp in rest2))
+        # regression 2026-12-19: explicit Fixed 1.0 pick must win
+        # over a recorded/derived optimum (derived said t0), and
+        # propagate to argv flag, env, and label for every suite
+        _, rest3 = server.expand_preset_specs(
+            {"preset": "screening", "stage": "rest",
+             "model": "new-model", "temperature_preset": "fixed",
+             "temperature": 1.0,
+             "endpoint": "http://127.0.0.1:9931/v1",
+             "backend": "llamacpp"}, suites,
+            {"new-model": {"temperature": 0.0, "source": "derived"}})
+        self.assertTrue(all(sp["temperature"] == 1.0 for sp in rest3))
+        self.assertTrue(all(sp["temperature_preset"] == "fixed"
+                            for sp in rest3))
+        for sp in rest3:
+            self.assertTrue(server.run_label(sp).endswith("-t10"),
+                            server.run_label(sp))
+            self.assertEqual(
+                server.run_env(sp)["AIVA_ARCHIE_TEMP"], "1.0")
+            run = {**sp, "runner": "benchmarks/aiva/x/x_eval.py",
+                   "flags": ["--base-url", "--model", "--backend",
+                             "--temperature", "--label", "--output",
+                             "--suite", "--input"],
+                   "required_flags": []}
+            argv = server.build_argv(run, root=Path("/tmp"))
+            self.assertEqual(
+                argv[argv.index("--temperature") + 1], "1.0")
+            self.assertTrue(
+                argv[argv.index("--label") + 1].endswith("-t10"))
+        # recorded-optimum path unchanged when no fixed pick
+        _, rest4 = server.expand_preset_specs(
+            {"preset": "screening", "stage": "rest",
+             "model": "new-model",
+             "temperature_preset": "optimum"}, suites,
+            {"new-model": {"temperature": 0.7, "source": "table"}})
+        self.assertTrue(all(sp["temperature"] == 0.7 for sp in rest4))
 
     def test_final_preset_latest_three_temps_no_repeats(self):
         _, specs = server.expand_preset_specs(
