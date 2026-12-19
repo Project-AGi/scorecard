@@ -42,6 +42,15 @@ BATTERY_SUITES = [
     ("safety", "aiva_safety_eval"), ("research", "aiva_research_eval"),
     ("repair", "aiva_repair_eval"),
 ]
+# Screening preset: versions pinned to the Qwen/Inkling screening
+# ruler (canonical cells in result_selection.json), never the newest
+# version and never frozen Archie v2. Archie v3 / WebGame v2 expand
+# to their sub-runners. Final preset uses latest versions instead.
+SCREENING_VERSIONS = {
+    "archie": "v3", "webgame": "v2", "coding": "v3", "agent": "v3",
+    "tools": "v3", "cowork": "v2", "safety": "v3", "research": "v3",
+    "repair": "v4",
+}
 SERVER_PRESET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 # 13530 pairs with Telepathy WebUI 13520 (reserved AGi ports: Telepathy
 # 13520, TIC 8850, TOC 8851, API 8852, lighting 8854).
@@ -620,6 +629,8 @@ def validate_run(spec, suites):
         "battery_id": (str(spec["battery_id"])[:32]
                        if spec.get("battery_id") else None),
         "battery_index": spec.get("battery_index"),
+        "preset": spec.get("preset"),
+        "preset_stage": spec.get("preset_stage"),
         "server_preset": preset,
         "stop_server_when_empty": bool(
             spec.get("stop_server_when_empty")),
@@ -716,6 +727,123 @@ def expand_battery_specs(body, suites, optima):
                         "default, optimum, or fixed")
                 specs.extend(expand_temp_specs(spec, optima))
                 index += 1
+    return battery_id, specs
+
+
+def _pinned_versions(suite_entry, pinned):
+    """Pinned version label(s): plain vN if present, else every
+    sub-runner of that vN (archie v3/m1..m5, webgame v2/*)."""
+    versions = [v["version"] for v in suite_entry["versions"]]
+    if pinned in versions:
+        return [pinned]
+    subs = sorted(v for v in versions if v.startswith(pinned + "/"))
+    if not subs:
+        raise ValueError(
+            f"screening version {pinned} not discovered for "
+            f"{suite_entry['suite']}")
+    return subs
+
+
+def expand_preset_specs(body, suites, optima):
+    """Expand a screening/final preset request into queue specs.
+
+    Screening (two-stage, honest about the optimum):
+      stage "sweep": Archie v3 sub-runners at t0.0/t0.7/t1.0.
+      stage "rest":  remaining screening suites once each at the
+                     optimum temp -- the recorded Archie optimum
+                     for the model if one exists, else an explicit
+                     temperature in the request (the user's pick
+                     after reading the sweep). No temp is invented.
+    Final: latest version of every battery suite at t0.0/t0.7/t1.0,
+    one run each. Neither preset repeats a run: screening is
+    sweep + single, final is 3 temps, never 6x.
+    """
+    if not isinstance(body, dict):
+        raise ValueError("preset body must be an object")
+    for key in ("command", "server_command", "cmd", "argv"):
+        if key in body:
+            raise ValueError(
+                "server command must be defined in dashboard/servers.json; "
+                "API may only select server_preset by name")
+    preset = body.get("preset")
+    if preset not in ("screening", "final"):
+        raise ValueError("preset must be screening or final")
+    stage = body.get("stage")
+    if preset == "screening" and stage not in ("sweep", "rest"):
+        raise ValueError("screening stage must be sweep or rest")
+    models = body.get("models") or (
+        [body["model"]] if body.get("model") else [])
+    if not isinstance(models, list) or not models:
+        raise ValueError("preset needs model or models[]")
+    models = [str(m).strip() for m in models]
+    presets = body.get("server_presets") or {}
+    if not isinstance(presets, dict):
+        raise ValueError("server_presets must be an object")
+    battery_id = uuid.uuid4().hex[:12]
+    specs, index = [], 0
+
+    def add(model, short, version, temp, temp_preset, source=None):
+        nonlocal index
+        specs.append({
+            "suite": dict(BATTERY_SUITES)[short], "version": version,
+            "model": model, "endpoint": body.get("endpoint"),
+            "backend": body.get("backend", "rustingstrata"),
+            "harness": body.get("harness", "minimal"),
+            "env_backend": body.get("env_backend"),
+            "temperature": temp, "temperature_preset": temp_preset,
+            "temperature_source": source,
+            "variants": body.get("variants"), "seed": body.get("seed"),
+            "battery_id": battery_id, "battery_index": index,
+            "preset": preset,
+            "preset_stage": stage if preset == "screening" else "final",
+            "server_preset": presets.get(model,
+                                         body.get("server_preset")),
+            "stop_server_when_empty": bool(
+                body.get("stop_server_when_empty")),
+        })
+        index += 1
+
+    def entry_for(short):
+        suite_name = dict(BATTERY_SUITES)[short]
+        entry = next((x for x in suites if x["suite"] == suite_name),
+                     None)
+        if not entry:
+            raise ValueError(f"suite {suite_name} not discovered")
+        return entry
+
+    for model in models:
+        if preset == "screening" and stage == "sweep":
+            for version in _pinned_versions(entry_for("archie"),
+                                            SCREENING_VERSIONS["archie"]):
+                for temp in SWEEP_TEMPS:
+                    add(model, "archie", version, temp, "sweep")
+        elif preset == "screening":  # rest, once at optimum
+            recorded = optima.get(model)
+            if recorded:
+                temp, source = recorded["temperature"], recorded["source"]
+            elif body.get("temperature") is not None:
+                temp = float(body["temperature"])
+                if temp not in SWEEP_TEMPS:
+                    raise ValueError(
+                        "screening rest temperature must be the sweep "
+                        "winner: 0, 0.7, or 1.0")
+                source = "user pick after Archie sweep"
+            else:
+                raise ValueError(
+                    f"no Archie optimum recorded for {model}; queue "
+                    "the screening sweep first, then queue the rest "
+                    "with the winning temperature")
+            for short, _ in BATTERY_SUITES:
+                if short == "archie":
+                    continue
+                for version in _pinned_versions(
+                        entry_for(short), SCREENING_VERSIONS[short]):
+                    add(model, short, version, temp, "optimum", source)
+        else:  # final: latest versions, 3 temps, one run each
+            for short, _ in BATTERY_SUITES:
+                for version in _latest_versions(entry_for(short)):
+                    for temp in SWEEP_TEMPS:
+                        add(model, short, version, temp, "sweep")
     return battery_id, specs
 
 
@@ -3031,7 +3159,76 @@ def weights_report(results, registry=None, dirs=None, root=ROOT):
     return {"dirs": dirs or load_settings()["model_dirs"],
             "scanned_dirs": scan["scanned_dirs"],
             "errors": scan["errors"], "scanned_at": scan["scanned_at"],
-            "groups_found": len(scan["groups"]), "rows": rows}
+            "groups_found": len(scan["groups"]), "rows": rows,
+            "unknown": unknown_weight_candidates(
+                scan["groups"], matches, registry)}
+
+
+def suggest_model_id(name):
+    """Filename stem -> suggested registry id (slug)."""
+    slug = re.sub(r"[^a-z0-9]+", "-", str(name).lower()).strip("-")
+    slug = re.sub(r"-mmproj$|^mmproj-", "", slug).strip("-")
+    return slug[:128].strip("-") or "unknown-model"
+
+
+def unknown_weight_candidates(groups, matches, registry=None):
+    """Weight groups no known model claimed: new downloads.
+
+    A group is unknown when no model matched it (found/ambiguous
+    candidate paths are claimed) and it is not an mmproj companion.
+    Nothing is registered here; the user confirms in the UI.
+    Manual Archived marks win: a suggested id already archived is
+    flagged conflict and cannot be registered under that id.
+    """
+    registry = registry or {}
+    # An Archived model's claim does not hide the file: it surfaces
+    # as unknown+conflict so it can register under a different id.
+    claimed = {c["path"] for model, m in matches.items()
+               if not (registry.get(model)
+                       and registry[model].get("owned") is False)
+               for c in m.get("candidates", [])}
+    out = []
+    for g in groups:
+        if g["path"] in claimed:
+            continue
+        if g.get("mmproj") and all("mmproj" in f.lower()
+                                   for f in g.get("files", [])):
+            continue
+        suggested = suggest_model_id(g["name"])
+        entry = registry.get(suggested)
+        out.append({**_public_group(g),
+                    "suggested_id": suggested,
+                    "registered": bool(entry),
+                    "conflict": bool(entry and entry.get("owned")
+                                     is False)})
+    out.sort(key=lambda c: c["path"])
+    return out
+
+
+def register_unknown_weight(report, path, model_id=None,
+                            registry_path=MODELS_PATH):
+    """Register one unknown weights group as Current (user click).
+
+    The path must be in the report's unknown list (a fresh scan),
+    so arbitrary paths cannot be registered. An Archived manual
+    mark on the id wins and is never overwritten.
+    """
+    cand = next((c for c in report.get("unknown", [])
+                 if c["path"] == path), None)
+    if cand is None:
+        raise ValueError("weights path is not an unknown candidate "
+                         "in the latest scan; rescan first")
+    model = str(model_id or cand["suggested_id"]).strip()
+    if not MODEL_RE.fullmatch(model):
+        raise ValueError("invalid model id")
+    registry = load_model_registry(registry_path)
+    entry = registry.get(model)
+    if entry and entry.get("owned") is False:
+        raise ValueError(
+            f"{model} is marked Archived; manual mark wins -- "
+            "register under a different id or un-archive it first")
+    return set_model_owned(model, True, registry_path,
+                           path_value=cand["path"])
 
 
 def accept_found_weights(report, registry_path=MODELS_PATH):
@@ -3457,8 +3654,12 @@ def make_handler(app):
                         body, scan_results(), app.checkpoints_path,
                         app.profiles_path))
                 if u.path == "/api/queue/battery":
-                    battery_id, specs = expand_battery_specs(
-                        body, app.suites(), archie_optima())
+                    if body.get("preset"):
+                        battery_id, specs = expand_preset_specs(
+                            body, app.suites(), archie_optima())
+                    else:
+                        battery_id, specs = expand_battery_specs(
+                            body, app.suites(), archie_optima())
                     known = load_servers(app.servers_path)
                     for sp in specs:
                         preset = sp.get("server_preset")
@@ -3480,6 +3681,8 @@ def make_handler(app):
                     runs = app.queue.add_many(specs, app.suites())
                     return self._send(201, {
                         "battery_id": battery_id,
+                        "preset": body.get("preset"),
+                        "stage": body.get("stage"),
                         "queued": [r["id"] for r in runs],
                         "runs": runs})
                 if u.path == "/api/queue":
@@ -3545,6 +3748,15 @@ def make_handler(app):
                         load_settings(app.settings_path)["model_dirs"])
                     return self._send(200, accept_found_weights(
                         report, app.registry_path))
+                if u.path == "/api/weights/register":
+                    report = weights_report(
+                        scan_results(),
+                        load_model_registry(app.registry_path),
+                        load_settings(app.settings_path)["model_dirs"])
+                    entry = register_unknown_weight(
+                        report, body.get("path"), body.get("model"),
+                        app.registry_path)
+                    return self._send(200, {"model": entry})
                 if u.path == "/api/control":
                     ok = app.queue.control(body.get("action", ""))
                     return self._send(200 if ok else 400, {"ok": ok})

@@ -1080,6 +1080,8 @@ async function loadWeights(rescan) {
     (weights.errors.length
       ? ` · skipped: ${weights.errors.map(e => e.dir).join(", ")}` : "") +
     ` · ${found} found unregistered` +
+    ((weights.unknown || []).length
+      ? ` · ${weights.unknown.length} unknown new weights` : "") +
     (conflicts ? ` · ⚠ ${conflicts} conflict(s) with Archived marks` : "");
   $("weightsTbl").innerHTML =
     "<tr><th>Model</th><th>Mark</th><th>On disk</th><th>Path</th>" +
@@ -1108,7 +1110,42 @@ async function loadWeights(rescan) {
           ? "<br>" + r.candidates.slice(1).map(x => esc(x.path)).join("<br>")
           : "") + "</td>" +
         `<td>${c ? fmtBytes(c.size) : "-"}</td><td>${shards}</td></tr>`;
+    }).join("") +
+    (weights.unknown || []).map(c => {
+      const shards = c.kind === "safetensors" ? "safetensors"
+        : (c.shards_expected
+            ? `${c.shards_present.length}/${c.shards_expected}` +
+              (c.complete ? "" : " ⚠ incomplete")
+            : "single") + (c.mmproj ? " + mmproj" : "");
+      const action = c.conflict
+        ? '<span class="bad">⚠ suggested id marked Archived</span>'
+        : `<button class="registerBtn" data-path="${esc(c.path)}" ` +
+          `data-id="${esc(c.suggested_id)}" ` +
+          `data-complete="${c.complete ? 1 : 0}">Register as Current</button>`;
+      return `<tr><td><b>${esc(c.suggested_id)}</b></td>` +
+        `<td>unknown</td><td><span class="mid">new weights — ` +
+        `no known model</span><br>${action}</td>` +
+        `<td class="muted">${esc(c.path)}</td>` +
+        `<td>${fmtBytes(c.size)}</td><td>${shards}</td></tr>`;
     }).join("");
+  document.querySelectorAll(".registerBtn").forEach(btn => {
+    btn.onclick = async () => {
+      const id = prompt("Register as model id:", btn.dataset.id);
+      if (!id) return;
+      if (!confirm(`Register ${id} as Current?` +
+          (btn.dataset.complete === "1" ? ""
+            : " Shards are incomplete."))) return;
+      try {
+        const out = await api("/api/weights/register", {method: "POST",
+          body: JSON.stringify({path: btn.dataset.path, model: id})});
+        $("weightsMsg").textContent =
+          `Registered ${out.model.id} as Current.`;
+        await loadResults(); await loadModels(); await loadWeights(false);
+      } catch (e) {
+        $("weightsMsg").textContent = "Register failed: " + e.message;
+      }
+    };
+  });
 }
 $("rescanBtn").onclick = () => loadWeights(true);
 $("saveDirsBtn").onclick = async () => {
@@ -1408,10 +1445,14 @@ $("addBatteryBtn").onclick = async () => {
     .map(x => x.value);
   const presetSel = $("b-temp-preset");
   const preset = presetSel.value;
+  const kind = $("b-preset-kind").value;
   try {
     const r = await api("/api/queue/battery", {method: "POST",
       body: JSON.stringify({
         models, suites,
+        preset: kind ? kind.split("-")[0] : null,
+        stage: kind === "screening-sweep" ? "sweep"
+          : kind === "screening-rest" ? "rest" : null,
         endpoint: $("b-endpoint").value,
         backend: $("b-backend").value,
         server_preset: $("b-preset").value || null,
@@ -1419,8 +1460,10 @@ $("addBatteryBtn").onclick = async () => {
         temperature_preset: preset,
         temperature: preset === "fixed"
           ? Number(presetSel.selectedOptions[0].dataset.temp) : null})});
+    // screening stage 2 with a fixed pick sends temperature above;
+    // with Archie optimum selected the server uses the recorded one
     $("batteryMsg").textContent =
-      `Queued battery ${r.battery_id}: ${r.queued.length} runs.`;
+      `Queued ${r.preset ? r.preset + (r.stage ? " " + r.stage : "") : "battery"} ${r.battery_id}: ${r.queued.length} runs.`;
     refreshStatus();
   } catch (e) { $("batteryMsg").textContent = "Error: " + e.message; }
 };
