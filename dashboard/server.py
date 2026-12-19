@@ -106,7 +106,23 @@ def runner_flags(path):
         src = path.read_text(errors="ignore")
     except OSError:
         return set()
-    return set(re.findall(r'add_argument\(\s*"(--[a-z0-9-]+)"', src))
+    return set(re.findall(
+        r"add_argument\(\s*['\"](--[a-z0-9-]+)['\"]", src))
+
+
+def runner_required_flags(path):
+    """Flags argparse marks required=True (single- or multi-line)."""
+    try:
+        src = path.read_text(errors="ignore")
+    except OSError:
+        return set()
+    out = set()
+    for m in re.finditer(
+            r"add_argument\(\s*['\"](--[a-z0-9-]+)['\"]([^)]*)\)",
+            src, re.S):
+        if "required=True" in m.group(2):
+            out.add(m.group(1))
+    return out
 
 
 def discover_suites(root=ROOT):
@@ -124,6 +140,7 @@ def discover_suites(root=ROOT):
                 "version": label,
                 "runner": str(r.relative_to(root)),
                 "flags": sorted(runner_flags(r)),
+                "required_flags": sorted(runner_required_flags(r)),
             })
 
         for vdir in sorted(suite_dir.iterdir()):
@@ -658,6 +675,7 @@ def validate_run(spec, suites):
         "id": uuid.uuid4().hex[:12],
         "suite": suite["suite"], "version": ver["version"],
         "runner": ver["runner"], "flags": ver["flags"],
+        "required_flags": ver.get("required_flags", []),
         "model": model, "endpoint": endpoint, "backend": backend,
         "harness": harness, "env_backend": env_backend,
         "temperature": num("temperature", 0, 2),
@@ -674,6 +692,8 @@ def validate_run(spec, suites):
                        if spec.get("battery_id") else None),
         "battery_index": spec.get("battery_index"),
         "preset": spec.get("preset"),
+        "repair_suite": spec.get("repair_suite"),
+        "repair_input": spec.get("repair_input"),
         "preset_stage": spec.get("preset_stage"),
         "server_preset": preset,
         "stop_server_when_empty": bool(
@@ -826,7 +846,8 @@ def expand_preset_specs(body, suites, optima):
     battery_id = uuid.uuid4().hex[:12]
     specs, index = [], 0
 
-    def add(model, short, version, temp, temp_preset, source=None):
+    def add(model, short, version, temp, temp_preset, source=None,
+            extra=None):
         nonlocal index
         specs.append({
             "suite": dict(BATTERY_SUITES)[short], "version": version,
@@ -844,8 +865,33 @@ def expand_preset_specs(body, suites, optima):
                                          body.get("server_preset")),
             "stop_server_when_empty": bool(
                 body.get("stop_server_when_empty")),
+            **(extra or {}),
         })
         index += 1
+
+    def source_label(model, short, version, temp):
+        return re.sub(r"[^A-Za-z0-9._-]", "-",
+                      f"{model}-{short}-{version}-{_temp_tag(temp)}")
+
+    def add_repair(model, version, temp, temp_preset, source,
+                   archie_version, webgame_versions):
+        """Repair is 4 sub-runs (m4/hero/pacman/restaurant), each
+        repairing that scenario's output dir from this preset."""
+        web = {v.split("/", 1)[1]: v for v in webgame_versions
+               if "/" in v}
+        inputs = {"archie": (
+            "benchmarks/aiva/aiva_archie_eval/"
+            f"{archie_version.split('/')[0]}/results/m4/"
+            + source_label(model, "archie", archie_version, temp))}
+        for scen in ("hero", "pacman", "restaurant"):
+            if scen in web:
+                inputs[scen] = (
+                    "benchmarks/aiva/aiva_webgame_eval/"
+                    f"{web[scen].split('/')[0]}/results/"
+                    + source_label(model, "webgame", web[scen], temp))
+        for scen, inp in inputs.items():
+            add(model, "repair", version, temp, temp_preset, source,
+                extra={"repair_suite": scen, "repair_input": inp})
 
     def entry_for(short):
         suite_name = dict(BATTERY_SUITES)[short]
@@ -882,12 +928,31 @@ def expand_preset_specs(body, suites, optima):
                     continue
                 for version in _pinned_versions(
                         entry_for(short), SCREENING_VERSIONS[short]):
-                    add(model, short, version, temp, "optimum", source)
+                    if short == "repair":
+                        add_repair(
+                            model, version, temp, "optimum", source,
+                            f"{SCREENING_VERSIONS['archie']}/m4",
+                            _pinned_versions(
+                                entry_for("webgame"),
+                                SCREENING_VERSIONS["webgame"]))
+                    else:
+                        add(model, short, version, temp,
+                            "optimum", source)
         else:  # final: latest versions, 3 temps, one run each
+            archie_latest = _latest_versions(entry_for("archie"))
+            webgame_latest = _latest_versions(entry_for("webgame"))
+            archie_m4 = next(
+                (v for v in archie_latest if v.endswith("/m4")),
+                archie_latest[0] if archie_latest else "v3/m4")
             for short, _ in BATTERY_SUITES:
                 for version in _latest_versions(entry_for(short)):
                     for temp in SWEEP_TEMPS:
-                        add(model, short, version, temp, "sweep")
+                        if short == "repair":
+                            add_repair(model, version, temp, "sweep",
+                                       None, archie_m4,
+                                       webgame_latest)
+                        else:
+                            add(model, short, version, temp, "sweep")
     return battery_id, specs
 
 
@@ -1067,8 +1132,76 @@ class ManagedServer:
                 f"{cfg['startup_timeout_s']:.0f}s; stopped it")
 
 
+def _temp_tag(temp):
+    return f"t{round(float(temp) * 10):02d}"
+
+
+def run_label(run):
+    """Result label: model-suite-version[-repair suite]-tXX.
+
+    The temp tag is load-bearing: a 3-temp sweep queued as three
+    runs must not write three results over one label/output dir.
+    """
+    short = run["suite"].replace("aiva_", "").replace("_eval", "")
+    label = f"{run['model']}-{short}-{run['version']}"
+    if run.get("repair_suite") and short == "repair":
+        label += f"-{run['repair_suite']}"
+    if run.get("temperature") is not None:
+        label += f"-{_temp_tag(run['temperature'])}"
+    return re.sub(r"[^A-Za-z0-9._-]", "-", label)
+
+
+def run_output_dir(run, root=ROOT):
+    """--output dir: <version>/results[/<sub>] beside the runner.
+
+    Archie keeps results/m1..m5 (sub dir exists on disk); WebGame
+    keeps flat results/. The runner writes <output>/<label>/...
+    """
+    runner_dir = (root / run["runner"]).parent
+    version = str(run["version"])
+    if "/" in version:
+        version_dir, sub = runner_dir.parent, version.split("/", 1)[1]
+    else:
+        version_dir, sub = runner_dir, None
+    out = version_dir / "results"
+    if sub and (out / sub).is_dir():
+        out = out / sub
+    return out
+
+
+def repair_input_dir(run, root=ROOT):
+    """Default repair input: this model's Archie m4 output dir."""
+    if run.get("repair_input"):
+        return root / run["repair_input"]
+    temp = run.get("temperature")
+    tag = _temp_tag(temp) if temp is not None else "t00"
+    label = re.sub(r"[^A-Za-z0-9._-]", "-",
+                   f"{run['model']}-archie-v3-m4-{tag}")
+    return (root / "benchmarks/aiva/aiva_archie_eval/v3/results/m4"
+            / label)
+
+
+def run_env(run):
+    """Subprocess env: pinned temp for runners with no --temperature.
+
+    Most runners resolve temperature from AIVA_ARCHIE_TEMP in
+    --single-run mode; without this a queued t0.7 silently ran t0.
+    """
+    env = dict(os.environ)
+    if run.get("temperature") is not None:
+        env["AIVA_ARCHIE_TEMP"] = str(run["temperature"])
+    return env
+
+
 def build_argv(run, root=ROOT):
-    """Allowlisted argv: only flags the runner itself declares."""
+    """Allowlisted argv: only flags the runner itself declares.
+
+    Every screening runner requires --output (and --label); most
+    also need --single-run plus AIVA_ARCHIE_TEMP (see run_env) to
+    run once at the queued temperature instead of their internal
+    0/0.7/1.0 sweep + repeats. Repair additionally requires
+    --suite/--input.
+    """
     flags = set(run.get("flags") or [])
     argv = [sys.executable, str(root / run["runner"])]
 
@@ -1084,8 +1217,21 @@ def build_argv(run, root=ROOT):
     add("--temperature", run.get("temperature"))
     add("--variants", run.get("variants"))
     add("--seed", run.get("seed"))
-    label = f"{run['model']}-{run['suite'].replace('aiva_', '').replace('_eval', '')}-{run['version']}"
-    add("--label", re.sub(r"[^A-Za-z0-9._-]", "-", label))
+    add("--label", run_label(run))
+    add("--output", run_output_dir(run, root))
+    if "--suite" in flags:
+        add("--suite", run.get("repair_suite") or "archie")
+    if "--input" in flags:
+        add("--input", repair_input_dir(run, root))
+    if run.get("temperature") is not None and "--single-run" in flags:
+        argv.append("--single-run")
+    missing = [f for f in (run.get("required_flags") or [])
+               if f not in argv]
+    if missing:
+        raise ValueError(
+            f"runner {run['runner']} requires {missing} but the "
+            f"dashboard cannot supply them; refusing to queue a "
+            f"run that would exit 2")
     return argv
 
 
@@ -1512,8 +1658,12 @@ class Queue:
                                 f"{run['model']!r}, served "
                                 f"{pre['served_models']!r}")
                         self._cancel_requested = False
+                        if run.get("temperature") is not None:
+                            log("dashboard: AIVA_ARCHIE_TEMP="
+                                f"{run['temperature']}")
                         self.proc = subprocess.Popen(
                             argv, cwd=str(self.root),
+                            env=run_env(run),
                             stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True,
                             start_new_session=True)

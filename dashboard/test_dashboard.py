@@ -84,6 +84,97 @@ class TestQueueValidation(unittest.TestCase):
                 server.validate_run(self.spec(**bad), self.suites)
 
 
+class TestRunnerArgv(unittest.TestCase):
+    """Regression: queued Glimmer Archie sweep all exited 2 --
+    runners require --output, dashboard never passed it, and the
+    queued temperature never reached runners without a
+    --temperature flag (no --single-run, no AIVA_ARCHIE_TEMP)."""
+
+    def _root(self, tmp):
+        root = Path(tmp)
+        # Archie-like: single quotes, required --output/--label,
+        # --single-run, no --temperature; results/m5 exists.
+        m5 = root / "benchmarks/aiva/aiva_archie_eval/v3/m5"
+        (root / "benchmarks/aiva/aiva_archie_eval/v3/results/m5"
+         ).mkdir(parents=True)
+        m5.mkdir(parents=True)
+        (m5 / "slides_eval.py").write_text(
+            "import argparse\np=argparse.ArgumentParser()\n"
+            "p.add_argument('--base-url', required=True)\n"
+            "p.add_argument('--model', required=True)\n"
+            "p.add_argument('--label', required=True)\n"
+            "p.add_argument('--output', required=True)\n"
+            "p.add_argument('--backend')\n"
+            "p.add_argument('--single-run', action='store_true')\n")
+        # Repair-like: also requires --suite/--input.
+        rp = root / "benchmarks/aiva/aiva_repair_eval/v4"
+        rp.mkdir(parents=True)
+        (rp / "repair_eval.py").write_text(
+            "import argparse\np=argparse.ArgumentParser()\n"
+            "p.add_argument('--base-url', required=True)\n"
+            "p.add_argument('--model', required=True)\n"
+            "p.add_argument('--label', required=True)\n"
+            "p.add_argument('--output', required=True)\n"
+            "p.add_argument('--suite', required=True)\n"
+            "p.add_argument('--input', required=True)\n"
+            "p.add_argument('--backend')\n")
+        return root
+
+    def test_archie_argv_output_single_run_env_label(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._root(tmp)
+            suites = server.discover_suites(root)
+            run = server.validate_run(
+                {"suite": "aiva_archie_eval", "version": "v3/m5",
+                 "model": "glimmer", "backend": "llamacpp",
+                 "temperature": 0.7}, suites)
+            argv = server.build_argv(run, root)
+            self.assertIn("--output", argv)
+            self.assertTrue(argv[argv.index("--output") + 1].endswith(
+                "aiva_archie_eval/v3/results/m5"))
+            self.assertIn("--single-run", argv)
+            self.assertNotIn("--temperature", argv)
+            self.assertEqual(
+                argv[argv.index("--label") + 1],
+                "glimmer-archie-v3-m5-t07")
+            self.assertEqual(server.run_env(run)["AIVA_ARCHIE_TEMP"],
+                             "0.7")
+            # every required flag is present (dry argparse check)
+            for f in run["required_flags"]:
+                self.assertIn(f, argv)
+
+    def test_repair_argv_suite_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._root(tmp)
+            suites = server.discover_suites(root)
+            run = server.validate_run(
+                {"suite": "aiva_repair_eval", "version": "v4",
+                 "model": "glimmer", "temperature": 1.0,
+                 "repair_suite": "restaurant",
+                 "repair_input": "benchmarks/aiva/"
+                 "aiva_webgame_eval/v2/results/"
+                 "glimmer-webgame-v2-restaurant-t10"}, suites)
+            argv = server.build_argv(run, root)
+            self.assertEqual(argv[argv.index("--suite") + 1],
+                             "restaurant")
+            self.assertTrue(argv[argv.index("--input") + 1].endswith(
+                "glimmer-webgame-v2-restaurant-t10"))
+            self.assertEqual(argv[argv.index("--label") + 1],
+                             "glimmer-repair-v4-restaurant-t10")
+            for f in run["required_flags"]:
+                self.assertIn(f, argv)
+
+    def test_unbuildable_required_flag_refused(self):
+        run = {"runner": "x_eval.py", "suite": "aiva_demo_eval",
+               "version": "v1", "model": "m",
+               "endpoint": "http://127.0.0.1:8080/v1",
+               "backend": "rustingstrata", "harness": "minimal",
+               "flags": ["--mystery"], "required_flags": ["--mystery"],
+               "temperature": None}
+        with self.assertRaises(ValueError):
+            server.build_argv(run, Path("/tmp"))
+
+
 class TestHttpSmoke(unittest.TestCase):
     def test_endpoints_and_auth(self):
         from http.server import ThreadingHTTPServer
@@ -1670,9 +1761,18 @@ class TestBatteryLifecycle(unittest.TestCase):
             ("aiva_coding_eval", "v3"), ("aiva_agent_eval", "v3"),
             ("aiva_tools_eval", "v3"), ("aiva_cowork_eval", "v2"),
             ("aiva_safety_eval", "v3"), ("aiva_research_eval", "v3"),
+            # repair expands to its sub-runs (fixture webgame has
+            # hero+restaurant, so archie/hero/restaurant inputs)
+            ("aiva_repair_eval", "v4"), ("aiva_repair_eval", "v4"),
             ("aiva_repair_eval", "v4")])
         self.assertTrue(all(sp["temperature"] == 0.7 for sp in rest))
-        self.assertEqual(len(got), len(set(got)))  # never 6x
+        self.assertEqual(
+            [sp["repair_suite"] for sp in rest
+             if sp["suite"] == "aiva_repair_eval"],
+            ["archie", "hero", "restaurant"])
+        self.assertTrue(all(
+            sp["repair_input"].endswith("-t07") for sp in rest
+            if sp["suite"] == "aiva_repair_eval"))
         # recorded optimum wins over request temperature
         _, rest2 = server.expand_preset_specs(
             {"preset": "screening", "stage": "rest",
@@ -1684,8 +1784,8 @@ class TestBatteryLifecycle(unittest.TestCase):
         _, specs = server.expand_preset_specs(
             {"preset": "final", "model": "cand"},
             battery_suites_fixture(), {})
-        keys = [(sp["suite"], sp["version"], sp["temperature"])
-                for sp in specs]
+        keys = [(sp["suite"], sp["version"], sp["temperature"],
+                 sp.get("repair_suite")) for sp in specs]
         self.assertEqual(len(keys), len(set(keys)))  # one run each
         by_suite = {}
         for sp in specs:
@@ -1699,7 +1799,7 @@ class TestBatteryLifecycle(unittest.TestCase):
         self.assertEqual(by_suite["aiva_archie_eval"],
                          {(v, t) for v in ("v3/m1", "v3/m2")
                           for t in (0.0, 0.7, 1.0)})
-        self.assertEqual(len(specs), 30)  # 10 version-runs x 3 temps
+        self.assertEqual(len(specs), 30)  # webgame latest plain: repair=archie only
 
     def test_battery_rejects_command_in_body(self):
         with self.assertRaises(ValueError):
