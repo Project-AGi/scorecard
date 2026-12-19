@@ -50,6 +50,27 @@ with reasons, resource table (JSON link small, never a raw dump).
 Queue and history persist in `dashboard/state.json` (gitignored),
 per-run logs in `dashboard/logs/` (gitignored).
 
+Battery card presets lock the protocol so no agent improvises it:
+**Screening stage 1** queues the Archie v3 temp sweep (m1-m5 at
+0 / 0.7 / 1.0, 15 runs; frozen Archie v2 is never offered);
+**Screening stage 2** queues the remaining screening suites once
+each at the optimum temp (10 runs: WebGame v2 hero/pacman/
+restaurant, Coding/Agent/Tools/Research/Safety v3, Cowork v2,
+Repair v4 -- the Qwen/Inkling screening ruler, not newest
+versions). Stage 2 uses the recorded Archie optimum when one
+exists, else the fixed temp you pick after reading the sweep; it
+refuses to invent one. **Final candidate** queues latest versions
+at 3 temps, one run each (39 runs). No preset repeats a run --
+never the 6x sweep+repeats expansion. The plain battery remains
+latest versions, checked suites, one temperature choice.
+
+Weights scan also surfaces **unknown** groups -- .gguf/safetensors
+matching no known model -- with a suggested id from the filename,
+size, path and shard completeness. Register as Current is one
+click plus confirmation (id editable); nothing auto-registers,
+and a manual Archived mark on the suggested id wins (register
+under a different id instead).
+
 Scorecard models are filtered by weights ownership. Mark a model
 **Mark Current** or **Mark archived** in its row (or bulk-mark every
 visible row under All/Unregistered); the decision persists
@@ -202,7 +223,8 @@ runs against your model endpoint.
 | `GET /api/run/<id>` | queue/history run + matched result + estimate + log |
 | `GET /api/servers` | configured/managed server presets and battery suites |
 | `POST /api/queue` | add run (validated spec) |
-| `POST /api/queue/battery` | expand and queue a validated model battery |
+| `POST /api/queue/battery` | expand and queue a validated battery, or `{preset: screening\|final, stage: sweep\|rest}` preset |
+| `POST /api/weights/register` | `{path, model?}` register an unknown weights group as Current |
 | `POST /api/queue/<id>/move` | `{delta: -1|1}` reorder |
 | `POST /api/queue/<id>/remove` | remove queued run |
 | `POST /api/control` | `{action: start|pause|cancel}` |

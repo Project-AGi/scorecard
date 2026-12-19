@@ -814,6 +814,55 @@ class TestWeightsScan(unittest.TestCase):
             with self.assertRaises(ValueError):
                 server.save_settings({"model_dirs": [123]}, path)
 
+
+    def test_unknown_weights_detect_and_register(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = self.fixture(tmp)
+            (d / "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf") \
+                .write_bytes(b"x" * 500)
+            registry_path = Path(tmp) / "models.json"
+            results = [{"model": m} for m in
+                       ("qwen4-gsq-iq3xxs", "swift")]
+            report = server.weights_report(results, {}, [str(d)])
+            unknown = {c["suggested_id"]: c
+                       for c in report["unknown"]}
+            self.assertIn("muse-glimmer-1-5-30b-int4-q4-k", unknown)
+            cand = unknown["muse-glimmer-1-5-30b-int4-q4-k"]
+            self.assertEqual(cand["size"], 500)
+            self.assertTrue(cand["complete"])
+            # claimed weights are not unknown
+            self.assertNotIn("swift-1-5-qwen3-8-27b-ud-iq3-s",
+                             unknown)
+            # nothing auto-registered
+            self.assertEqual(
+                server.load_model_registry(registry_path), {})
+            entry = server.register_unknown_weight(
+                report, cand["path"], None, registry_path)
+            self.assertTrue(entry["owned"])
+            registry = server.load_model_registry(registry_path)
+            self.assertEqual(
+                registry["muse-glimmer-1-5-30b-int4-q4-k"]["path"],
+                cand["path"])
+            # arbitrary path cannot register
+            with self.assertRaises(ValueError):
+                server.register_unknown_weight(
+                    report, "/etc/passwd", "x", registry_path)
+            # manual Archived mark wins
+            server.set_model_owned("brand-new-9b-q4", False,
+                                   registry_path)
+            (d / "Brand-New-9B-Q4.gguf").write_bytes(b"x" * 10)
+            report = server.weights_report(results, server.load_model_registry(registry_path), [str(d)])
+            cand2 = next(c for c in report["unknown"]
+                         if c["suggested_id"] == "brand-new-9b-q4")
+            self.assertTrue(cand2["conflict"])
+            with self.assertRaises(ValueError):
+                server.register_unknown_weight(
+                    report, cand2["path"], None, registry_path)
+            # ...but a different id may register the same file
+            entry = server.register_unknown_weight(
+                report, cand2["path"], "brand-new-9b", registry_path)
+            self.assertTrue(entry["owned"])
+
     def test_weights_and_refresh_api_ui(self):
         from http.server import ThreadingHTTPServer
         with tempfile.TemporaryDirectory() as tmp:
@@ -1559,13 +1608,13 @@ def battery_suites_fixture():
              "flags": ["--model", "--base-url"]} for v in versions]}
     return [
         entry("aiva_archie_eval", ["v2", "v3/m1", "v3/m2"]),
-        entry("aiva_webgame_eval", ["v1", "v2"]),
+        entry("aiva_webgame_eval", ["v1", "v2/hero", "v2/restaurant", "v3"]),
         entry("aiva_coding_eval", ["v3", "v4"]),
-        entry("aiva_agent_eval", ["v4"]),
-        entry("aiva_tools_eval", ["v4"]),
+        entry("aiva_agent_eval", ["v3", "v4"]),
+        entry("aiva_tools_eval", ["v3", "v4"]),
         entry("aiva_cowork_eval", ["v2"]),
-        entry("aiva_safety_eval", ["v4"]),
-        entry("aiva_research_eval", ["v4"]),
+        entry("aiva_safety_eval", ["v3", "v4"]),
+        entry("aiva_research_eval", ["v3", "v4"]),
         entry("aiva_repair_eval", ["v3", "v4"]),
     ]
 
@@ -1589,6 +1638,68 @@ class TestBatteryLifecycle(unittest.TestCase):
             ("model-b", "aiva_coding_eval", "v4")])
         self.assertTrue(all(sp["battery_id"] == bid for sp in specs))
         self.assertTrue(all(sp["temperature"] == 0.0 for sp in specs))
+
+
+    def test_screening_preset_sweep_then_rest_pinned(self):
+        suites = battery_suites_fixture()
+        # stage 1: Archie v3 sub-runners x 3 temps, never frozen v2
+        _, sweep = server.expand_preset_specs(
+            {"preset": "screening", "stage": "sweep",
+             "model": "new-model"}, suites, {})
+        self.assertEqual(len(sweep), 6)  # 2 fixture milestones x 3
+        self.assertTrue(all(sp["suite"] == "aiva_archie_eval"
+                            and sp["version"].startswith("v3/")
+                            for sp in sweep))
+        self.assertEqual(sorted({sp["temperature"] for sp in sweep}),
+                         [0.0, 0.7, 1.0])
+        # stage 2 without recorded optimum or pick: refused, no
+        # invented temp
+        with self.assertRaises(ValueError):
+            server.expand_preset_specs(
+                {"preset": "screening", "stage": "rest",
+                 "model": "new-model"}, suites, {})
+        # stage 2 with user pick: rest once at optimum, pinned
+        # Qwen/Inkling versions, no Archie, no repeats
+        _, rest = server.expand_preset_specs(
+            {"preset": "screening", "stage": "rest",
+             "model": "new-model", "temperature": 0.7}, suites, {})
+        got = [(sp["suite"], sp["version"]) for sp in rest]
+        self.assertEqual(got, [
+            ("aiva_webgame_eval", "v2/hero"),
+            ("aiva_webgame_eval", "v2/restaurant"),
+            ("aiva_coding_eval", "v3"), ("aiva_agent_eval", "v3"),
+            ("aiva_tools_eval", "v3"), ("aiva_cowork_eval", "v2"),
+            ("aiva_safety_eval", "v3"), ("aiva_research_eval", "v3"),
+            ("aiva_repair_eval", "v4")])
+        self.assertTrue(all(sp["temperature"] == 0.7 for sp in rest))
+        self.assertEqual(len(got), len(set(got)))  # never 6x
+        # recorded optimum wins over request temperature
+        _, rest2 = server.expand_preset_specs(
+            {"preset": "screening", "stage": "rest",
+             "model": "new-model", "temperature": 0.0}, suites,
+            {"new-model": {"temperature": 1.0, "source": "table"}})
+        self.assertTrue(all(sp["temperature"] == 1.0 for sp in rest2))
+
+    def test_final_preset_latest_three_temps_no_repeats(self):
+        _, specs = server.expand_preset_specs(
+            {"preset": "final", "model": "cand"},
+            battery_suites_fixture(), {})
+        keys = [(sp["suite"], sp["version"], sp["temperature"])
+                for sp in specs]
+        self.assertEqual(len(keys), len(set(keys)))  # one run each
+        by_suite = {}
+        for sp in specs:
+            by_suite.setdefault(sp["suite"], set()).add(
+                (sp["version"], sp["temperature"]))
+        # latest versions only, exactly 3 temps per version
+        self.assertEqual(by_suite["aiva_coding_eval"],
+                         {("v4", t) for t in (0.0, 0.7, 1.0)})
+        self.assertEqual(by_suite["aiva_webgame_eval"],
+                         {("v3", t) for t in (0.0, 0.7, 1.0)})
+        self.assertEqual(by_suite["aiva_archie_eval"],
+                         {(v, t) for v in ("v3/m1", "v3/m2")
+                          for t in (0.0, 0.7, 1.0)})
+        self.assertEqual(len(specs), 30)  # 10 version-runs x 3 temps
 
     def test_battery_rejects_command_in_body(self):
         with self.assertRaises(ValueError):
