@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Little Olive Bistro</title>
+<style>
+  body { margin:0; font-family:Arial, sans-serif; background:#f5e6d3; display:flex; flex-direction:column; align-items:center; } 
+  #game-container { position:relative; width:1440px; height:900px; }
+  canvas { display:block; background: linear-gradient(135deg, #e8c46c 0%, #d2b48c 100%); }
+  #game-status {
+    position:absolute; top:10px; left:10px; font-size:18px; color:#5a3e2b;
+    padding:5px 10px; border-radius:4px; background:rgba(0,0,0,0.3);
+    white-space:nowrap;
+  }
+  .controls {
+    margin-top:20px; text-align:center;
+    display:flex; gap:10px; flex-wrap:wrap;
+  }
+  button {
+    padding:10px 20px; font-size:16px; border:none; border-radius:4px;
+    background:#8b5e3c; color:#fff; cursor:pointer;
+  }
+  button:hover { background:#a0522d; }
+  #start-day { font-weight:bold; }
+  #pause-game { font-weight:bold; }
+  #restart-game { font-weight:bold; }
+  #serve-order { font-weight:bold; }
+  .table-btn {
+    display:inline-block; margin:5px; padding:8px 16px; font-size:16px;
+    background:#c2a38b; color:#5a3e2b; border-radius:4px; cursor:pointer;
+  }
+  .table-btn:active { background:#a06050; }
+  .menu-btn {
+    display:inline-block; margin:5px; padding:8px 16px; font-size:16px;
+    background:#8b5e3c; color:#fff; border-radius:4px; cursor:pointer;
+  }
+  .menu-btn:hover { background:#a0522d; }
+  #status-hud {
+    position:absolute; top:10px; left:10px; font-size:14px; color:#fff;
+    background:rgba(0,0,0,0.5); padding:5px 10px; border-radius:4px;
+  }
+</style>
+</head>
+<body>
+<div id="game-container">
+  <canvas id="gameCanvas" width="1440" height="900"></canvas>
+  <div id="game-status" data-phase="welcome" data-cash="100" data-day="1" data-served="0" data-lost="0" data-clock="0" data-reputation="100" data-waiting="1"></div>
+  <div class="controls">
+    <button id="start-day">Start Day</button>
+    <button id="pause-game">Pause</button>
+    <button id="restart-game">Restart</button>
+    <button id="serve-order">Serve Order</button>
+  </div>
+  <div id="status-hud" data-phase="welcome" data-cash="100" data-day="1" data-served="0" data-lost="0" data-clock="0" data-reputation="100" data-waiting="1"></div>
+</div>
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+// Game state
+let cash = 100;
+let day = 1;
+let served = 0;
+let lost = 0;
+let reputation = 100;
+let clock = 0;
+let waitingCustomers = 1; // number of customers waiting to be seated
+let currentDayStartTime = 0; // for display
+
+// Table data (buttons)
+const tables = [
+  { id: 'table-1', data-table: '1', state: 'free', patience: 30, order: '' },
+  { id: 'table-2', data-table: '2', state: 'free', patience: 30, order: '' },
+  { id: 'table-3', data-table: '3', state: 'free', patience: 30, order: '' },
+  { id: 'table-4', data-table: '4', state: 'free', patience: 30, order: '' },
+];
+
+// Menu dishes
+const dishes = [
+  { id: 'soup', name: 'Soup', price: 8, time: 3 },
+  { id: 'pasta', name: 'Pasta', price: 12, time: 3 },
+  { id: 'salad', name: 'Salad', price: 9, time: 2 },
+];
+
+// Customer data (one waiting)
+let waitingCustomer = {
+  id: 'cust-1',
+  patience: 30,
+  order: 'soup', // default
+  seated: false,
+};
+
+// State for status element
+let phase = 'welcome'; // welcome, running, paused, ended
+
+// Function to update HUD elements
+function updateHUD() {
+  document.getElementById('game-status').dataset.phase = phase;
+  document.getElementById('game-status').dataset.cash = cash;
+  document.getElementById('game-status').dataset.day = day;
+  document.getElementById('game-status').dataset.served = served;
+  document.getElementById('game-status').dataset.lost = lost;
+  document.getElementById('game-status').dataset.clock = Math.floor(clock);
+  document.getElementById('game-status').dataset.reputation = reputation;
+  document.getElementById('game-status').dataset.waiting = waitingCustomers;
+
+  document.getElementById('status-hud').dataset.phase = phase;
+  document.getElementById('status-hud').dataset.cash = cash;
+  document.getElementById('status-hud').dataset.day = day;
+  document.getElementById('status-hud').dataset.served = served;
+  document.getElementById('status-hud').dataset.lost = lost;
+  document.getElementById('status-hud').dataset.clock = Math.floor(clock);
+  document.getElementById('status-hud').dataset.reputation = reputation;
+  document.getElementById('status-hud').dataset.waiting = waitingCustomers;
+}
+
+// Animation loop
+function animate() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Background gradient
+  ctx.fillStyle = '#e8c46c';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Floor (simple tiled pattern)
+  ctx.fillStyle = '#d2b48c';
+  for(let x=0; x<canvas.width; x+=40) {
+    for(let y=0; y<canvas.height; y+=40) {
+      if (x%40 < 5 || y%40 < 5) ctx.fillRect(x, y, 40, 40);
+    }
+  }
+
+  // Walls (simplified)
+  ctx.fillStyle = '#c2a38b';
+  ctx.fillRect(0, 0, canvas.width, 100);
+  ctx.fillRect(0, 0, 100, canvas.height);
+  // Draw a door at side
+  ctx.fillStyle = '#8b5e3c';
+  ctx.fillRect(0, canvas.height-120, canvas.width, 120);
+
+  // Table (center)
+  const tableX = (canvas.width - 120) / 2;
+  const tableY = 200;
+  ctx.fillStyle = '#8b5e3c';
+  ctx.fillRect(tableX-20, tableY-20, 40, 40);
+  // Wooden counters (a simple line)
+  ctx.strokeStyle = '#6b4226';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(tableX-20, tableY-20);
+  ctx.lineTo(tableX+20, tableY-20);
+  ctx.stroke();
+
+  // Chairs (simple)
+  ctx.fillStyle = '#5a3e2b';
+  ctx.fillRect(tableX-5, tableY-5, 10, 10);
+  ctx.fillRect(tableX+15, tableY-5, 10, 10);
+
+  // Chef and server (simple figures)
+  // Chef left side
+  ctx.fillStyle = '#8b5e3c';
+  ctx.beginPath();
+  ctx.arc(tableX-30, tableY+50, 12, 0, Math.PI*2);
+  ctx.fill();
+  // Server right side
+  ctx.fillStyle = '#5a3e2b';
+  ctx.beginPath();
+  ctx.arc(tableX+30, tableY+50, 12, 0, Math.PI*2);
+  ctx.fill();
+
+  // Food items (pasta, soup, salad)
+  ctx.fillStyle = '#d2b48c';
+  ctx.fillRect(tableX-5, tableY-10, 10, 10); // pasta
+  ctx.fillRect(tableX-5, tableY+20, 10, 10); // salad
+  ctx.fillRect(tableX-5, tableY+50, 10, 10); // soup
+
+  // Customer (waiting) - small figure near left
+  ctx.fillStyle = '#5a3e2b';
+  ctx.beginPath();
+  ctx.arc(80, 150, 8, 0, Math.PI*2);
+  ctx.fill();
+
+  // Update status HUD text
+  updateHUD();
+}
+
+// Draw waiting customer bubble/text
+function drawCustomer() {
+  // We'll just draw a simple circle with a face
+  ctx.fillStyle = '#5a3e2b';
+  ctx.beginPath();
+  ctx.arc(80, 150, 8, 0, Math.PI*2);
+  ctx.fill();
+  // Add a smile
+  ctx.fillStyle = '#f4a460';
+  ctx.beginPath();
+  ctx.arc(84, 148, 4, 0, Math.PI*2);
+  ctx.fill();
+}
+
+// Game functions
+function startDay() {
+  if(phase === 'running') {
+    phase = 'running';
+    updateHUD();
+  } else {
+    phase = 'welcome';
+    phase = 'running';
+    // Reset state
+    cash = 100;
+    day = 1;
+    served = 0;
+    lost = 0;
+    reputation = 100;
+    waitingCustomers = 1;
+    waitingCustomer = { id: 'cust-1', patience: 30, order: 'soup', seated: false };
+    // Reset tables
+    tables.forEach(t => { t.state = 'free'; t.patient = t.patience; });
+    // Reset customer waiting
+    waitingCustomers = 0;
+    waitingCustomer.seated = false;
+    // Restore phase? We'll treat welcome as pause? Actually after start day we go to running.
+    // We'll set phase = 'running' and update HUD.
+    updateHUD();
+  }
+}
+
+function togglePause() {
+  if(phase === 'running') {
+    phase = 'paused';
+    updateHUD();
+  } else if(phase === 'paused') {
+    phase = 'running';
+    updateHUD();
+  }
+}
+
+function restartGame() {
+  cash = 100;
+  day = 1;
+  served = 0;
+  lost = 0;
+  reputation = 100;
+  waitingCustomers = 1;
+  waitingCustomer = { id: 'cust-1', patience: 30, order: 'soup', seated: false };
+  tables.forEach(t => { t.state = 'free'; t.patient = t.patience; });
+  phase = 'welcome';
+  updateHUD();
+}
+
+function selectTable(tableId) {
+  // Find the table with matching id
+  let idx = tables.findIndex(t => t.id === tableId);
+  if(idx === -1) return;
+  const table = tables[idx];
+  // If table is free, seat waiting customer
+  if(table.state === 'free') {
+    // Seat customer
+    waitingCustomers--;
+    waitingCustomer.seated = true;
+    // Set table state to ordered (customer waiting, not yet chosen dish)
+    table.state = 'ordered';
+    table.data-state = 'ordered'; // we will set later via JS
+    // Choose a dish for the customer (default if none)
+    // For simplicity we will set order to table's order? Actually we need to set data-order attribute.
+    // We'll set order to the dish they want. For now default to soup.
+    // The waitingCustomer.order default is 'soup'.
+    // We'll set the button's data-order attribute to the dish we assign.
+    // For this simple version, we just set the table's data-order to "soup" and let customer order later.
+    // We'll also set waitingCustomer.order = table.order (or default).
+    // Let's assign order based on table? Eh.
+    table.data-order = 'soup';
+    // Show order bubble? We'll just draw later.
+    // Reset patience? No.
+    // Update HUD: served? Not yet.
+    // Update table button attributes.
+    updateHUD();
+    // Start cooking timer for that dish.
+    // We'll schedule a timer later.
+  } else {
+    // Table occupied, maybe we need to serve? Not in this simple flow.
+    // For now do nothing.
+  }
+  // After selecting a free table, we might need to present the customer with a dish choice.
+  // For simplicity, we will set waitingCustomer.seated = true and table state "ordered". Then later user can pick dish via menu button.
+}
+
+function serveOrder() {
+  // Find first table that is ordered and not yet ready? For simplicity, find the first table with state 'ordered'.
+  let servedTable = null;
+  for(const t of tables) {
+    if(t.state === 'ordered' && t.state !== 'cooking' && t.state !== 'ready') {
+      servedTable = t;
+      break;
+    }
+  }
+  if(servedTable) {
+    // Mark as ready? Actually we need to serve after cooking.
+    // For now, we can directly mark served.
+    servedTable.state = 'served'; // but we need to map to allowed states "free|ordered|cooking|ready|eating". Not "served". We'll treat "eating" as served? The spec mentions "eating". So we can use "eating" for served.
+    servedTable.state = 'eating';
+    // Remove customer
+    waitingCustomers--;
+    // Customer pays: cash += price of order
+    const dishId = waitingCustomer.order;
+    const dish = dishes.find(d => d.id === dishId);
+    if(dish) {
+      cash += dish.price;
+    }
+    // served count
+    served++;
+    // lost? No.
+    // Reputation? Maybe increase by 5.
+    reputation = Math.min(100, reputation + 5);
+    // Update waiting customers to 0
+    waitingCustomers = 0;
+    // Update HUD
+    updateHUD();
+    // Choose the dish button? The button data-order should be dish id.
+    servedTable.data-order = dishId;
+    // Mark table as free after serving
+    servedTable.state = 'free';
+    // Update customer state: they ate, paid, left. We can set them as served.
+    waitingCustomer.seated = false;
+    waitingCustomer.patience = 0;
+    // No more cooking.
+  }
+}
+
+// Initialize game
+function init() {
+  updateHUD();
+  // Set initial state of tables
+  tables.forEach(t => { t.state = 'free'; });
+  // Start loop
+  requestAnimationFrame(animate);
+  // Set initial phase welcome, clock 0.
+  // Wait for start button.
+}
+
+// Event listeners
+document.getElementById('start-day').addEventListener('click', startDay);
+document.getElementById('pause-game').addEventListener('click', togglePause);
+document.getElementById('restart-game').addEventListener('click', restartGame);
+document.getElementById('serve-order').addEventListener('click', serveOrder);
+
+// Set up table buttons
+const tableBtns = document.querySelectorAll('.table-btn');
+tableBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    const id = btn.dataset.table; // e.g., "1"
+    // Map id to actual table id: "1" -> "table-1"
+    const tableId = `table-${id}`;
+    selectTable(tableId);
+  });
+});
+
+// Set up menu buttons
+document.querySelectorAll('.menu-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const dishId = btn.dataset.dish; // soup, pasta, salad
+    // Show dish for waiting customer if any
+    if(waitingCustomer && waitingCustomer.order === '')
+      waitingCustomer.order = dishId;
+    // If a customer is seated and not yet cooking, we can start cooking? We'll just set order to dish.
+    // Also set table button's data-order? Not needed.
+  });
+});
+
+// Initialize game
+init();
+
+// Animation loop (continuous)
+animate();
+</script>
+</body>
+</html>
+</html>

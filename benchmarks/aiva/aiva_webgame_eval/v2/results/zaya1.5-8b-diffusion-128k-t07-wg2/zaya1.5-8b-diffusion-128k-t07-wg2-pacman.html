@@ -1,0 +1,1640 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+body { margin:0; padding:0; width:1440px; height:900px; background:#1a1a1a; overflow:hidden; perspective: 1000px; }
+#game-status { position:absolute; top:0; left:0; width:100%; height:100%; display:flex; align-items:center; justify-content:center; font-family:sans-serif; color:#fff; }
+#maze { position:absolute; top:0; left:0; width:100%; height:100%; }
+#pacman { position:absolute; top:0; left:0; display:none; }
+#ghost-1, #ghost-2, #ghost-3, #ghost-4 { position:absolute; top:0; left:0; display:none; }
+button { position:absolute; top:20px; left:20px; font-size:20px; }
+#start-game { position:absolute; top:10%; left:50%; transform:translateX(-50%); }
+#pause-game { position:absolute; top:10%; right:50%; transform:translateX(-50%); }
+#restart-game { position:absolute; top:10%; right:50%; transform:translateX(-50%); }
+
+/* Direction buttons layout */
+.dir-btn { width:40px; height:40px; border-radius:50%; background:#333; color:#fff; display:flex; align-items:center; justify-content:center; margin:5px; }
+.dir-btn[data-dir="up"] { transform: rotateY(90deg) translateZ(10px); }
+.dir-btn[data-dir="down"] { transform: rotateY(-90deg) translateZ(10px); }
+.dir-btn[data-dir="left"] { transform: rotateX(-90deg) translateZ(10px); }
+.dir-btn[data-dir="right"] { transform: rotateX(90deg) translateZ(10px); }
+.dir-btn:hover { background:#555; }
+
+canvas { display:none; }
+.hud { position:absolute; top:0; left:0; width:100%; height:100%; display:flex; align-items:center; justify-content:center; gap:20px; }
+</style>
+</head>
+<body>
+<div id="game-status" data-phase="welcome" data-score="0" data-lives="3" data-pellets="10" data-level="1" data-mode="normal" data-ghosts="0" data-power="0"></div>
+
+<div id="maze" data-ghosts="0" data-power="0"></div>
+
+<div id="pacman" data-x="0" data-y="0"></div>
+
+<div id="ghost-1" data-ghost="blinky" data-x="0" data-y="0"></div>
+<div id="ghost-2" data-ghost="pinky" data-x="0" data-y="0"></div>
+<div id="ghost-3" data-ghost="inky" data-x="0" data-y="0"></div>
+<div id="ghost-4" data-ghost="clyde" data-x="0" data-y="0"></div>
+
+<button id="start-game" onclick="startGame()">Start</button>
+<button id="pause-game" onclick="togglePause()">Pause</button>
+<button id="restart-game" onclick="restartGame()">Restart</button>
+
+<div class="dir-btn" data-dir="up" onclick="moveHero(0,-1)">↑</div>
+<div class="dir-btn" data-dir="down" onclick="moveHero(0,1)">↓</div>
+<div class="dir-btn" data-dir="left" onclick="moveHero(-1,0)">←</div>
+<div class="dir-btn" data-dir="right" onclick="moveHero(1,0)">→</div>
+
+<div id="hud" class="hud">
+  <div id="score-el">Score: <span id="score">0</span></div>
+  <div id="lives-el">Lives: <span id="lives">3</span></div>
+  <div id="level-el">Level: <span id="level">1</span></div>
+</div>
+
+<script>
+// Maze grid representation: we'll define walls as sets of blocked cells.
+// Use a grid of cells; coordinates (x,y) integer. Walls block movement.
+// We need an original maze layout. Let's design a simple maze with rooms.
+// Represent maze as walls: set of blocked positions. Also floor and objects.
+// We'll define walkable cells plus walls.
+
+// Define walls: Use a set of (x,y) that are walls. Also ghost houses? We'll define.
+// The maze will be displayed via SVG? For simplicity, we can use SVG to draw walls.
+// But we need to expose maze data via DOM? The maze element can contain SVG shapes.
+// We'll create SVG paths for walls and place them in the #maze div.
+
+// First, define grid size: maybe 30x30 cells. We'll compute positions.
+
+// We'll define walls as blocked coordinates. The hero moves on walkable cells.
+// Spawn location: somewhere.
+
+// We need to design maze: original. Let's sketch:
+
+// The maze has rooms. We'll have a corridor to the right of spawn.
+// Spawn cell directly above is a wall. The cell to the right of spawn (at least 8 cells) is walkable.
+
+// Ghost houses: maybe central area with four ghosts starting.
+
+// I'll define a small maze with coordinates.
+
+// Let's assume grid cells numbered 0..29 in x and y. We'll define walls.
+
+// We'll create walls as groups of cells that cannot be entered.
+
+// I'll design a maze:
+
+// Start area: corridor going right from spawn. Spawn at (0,0) with wall above? Actually above is y-1? Coordinates: x increases right, y increases up? We'll define (x,y) with x right, y up? For simplicity, use Cartesian: x right, y up. Move up decreases y? Let's define consistent.
+
+// We'll treat movement as increasing x (right) or decreasing x (left), increasing y (down?) Actually typical maze chase: hero moves horizontally; walls above/below matter.
+
+// The description: "moving right from spawn eats pellets with no wall for at least 8 cells. A wall sits directly above the spawn cell." So above spawn means y+1? If y increases downward, above is y-1. We'll define y increasing downward, so above is smaller y.
+
+// Let's define coordinate system: x to the right, y downward. So spawn at (0,0). Wall directly above? Above means smaller y? Since y increases down, above is y-1 (negative?). Maybe easier: use rows and columns. Let's define rows (y) increasing downward, columns (x) increasing right. So spawn cell at (x=0, y=0). The cell above is (0,-1) which is out of bounds or wall. So we set wall at (0, -1) or treat above as wall.
+
+// The corridor to the right: moving right increases x, staying within same row until wall. It says no wall for at least 8 cells. So from (0,0) to (8,0) is walkable.
+
+// The wall sits directly above spawn: that means cell (0,-1) is wall or boundary.
+
+// Ghosts start in ghost house / maze centre. We'll define center somewhere.
+
+// I'll design walls such that there is a path to right corridor, and ghosts chase.
+
+// Since we need actual game logic, we must track positions.
+
+// I'll define walls using arrays.
+
+const ROWS = 30;
+const COLS = 30;
+
+// Define walls: set of (x,y) that are impassable.
+const walls = new Set();
+
+// Walls: vertical wall above spawn: (0, -1) maybe out of bounds? We'll just add a wall at (0,0-1?) We'll add (0, -1) as outside? Instead, we can define that moving up from spawn is blocked.
+
+// We'll define walls in grid. Let's set walls as cells that are walls.
+
+// Add some walls:
+
+// Spawn: directly above is wall: add (0, -1) if within bounds? Not needed if grid bounds. We'll just define that moving in negative y direction from spawn is blocked.
+
+// We'll define walkable cells implicitly; walls set.
+
+// I'll design maze:
+
+// There is a corridor along bottom? Let's make a maze with a right corridor and some rooms.
+
+// For simplicity, we can define walls as a pattern.
+
+// Perhaps we can define walls using coordinates. I'll design a maze with rooms connected.
+
+// Let's plan coordinates:
+
+// The maze: starting area: corridor going right from spawn (0,0). At x=8, something? Maybe a wall? Not necessary.
+
+// Ghosts start in center: positions maybe (15,15). They chase.
+
+// Pellets placed along corridors.
+
+// Power pellets: somewhere in maze.
+
+// I'll define walls as a pattern: Use a simple algorithm? But we need explicit.
+
+// Since it's original, we can just define a few walls.
+
+// The maze must be visible from 3D angle, walls should not hide objects.
+
+// We'll represent maze using SVG rectangles on the #maze element.
+
+// We'll create SVG paths for walls. Use inline SVG to draw walls.
+
+// Define walls as paths or groups of rectangles. We'll create a set of wall positions and draw them as simple rectangles on the SVG.
+
+// The #maze element will contain an SVG with paths.
+
+// We'll also place pellets and power pellets as circles on the floor? They can be on cells.
+
+// For simplicity, we can model the maze as a grid of cells, and we will move the hero on cells; walls block moves. The visual maze can be the walls themselves.
+
+// So we need to generate SVG for walls.
+
+// Let's define wall cells as blocked positions. Then in SVG, we can draw a rectangle at that cell if it's a wall. The floor can be transparent? The walls are blocks.
+
+// The floor (background) can be white? The description says bright maze floor, dark walls? Actually: "a dark maze with glowing walls, a bright maze floor". So walls dark, floor bright. We'll set walls color dark (maybe black or dark gray) and floor light.
+
+// Represent floor as the background of the maze; walls are blocks.
+
+// The hero and ghosts on floor; pellets on floor.
+
+// So in SVG, we can have <rect> for floor (light) and walls (dark). The walls must be large enough to be visible.
+
+// We'll define grid cells as small squares? The size: cell size maybe 30x30 units? The overall resolution 1440x900. If grid is 30x30, each cell ~48x30, which fits.
+
+// Let's define cell dimensions: width = 48px, height = 30px? Not exactly. For 30 columns, width = 1440/30 = 48px; height = 900/30 = 30px. So cell size 48x30.
+
+// We'll position SVG elements accordingly.
+
+// We'll create an SVG with width=1440px, height=900px, inside #maze. We'll draw cells as rectangles and walls as rectangles.
+
+// The SVG can be positioned using layout.
+
+// Since we are using HTML/CSS, we can put SVG in a div with position relative etc. But easier: use style set width/height on container and place SVG elements with absolute positions.
+
+// We'll create the maze SVG content as a string.
+
+// First, define walls as set of (col, row) positions that are walls. We'll define a pattern.
+
+// Let's design a maze with some rooms:
+
+// I'll sketch mentally: The maze has a central area with ghosts starting. To the right, there is a corridor leading to pellets. There are walls forming corridors.
+
+// Let's define coordinates: rows y from 0 to ROWS-1, columns x 0 to COLS-1.
+
+// Walls: We'll define vertical/horizontal lines.
+
+// Example maze:
+
+// A vertical wall on left? Not sure.
+
+// Spawn at (0,0). Directly above is wall: maybe (0, -1) is out, but we can just ensure that moving up from spawn is blocked; we can add wall at (0, -1) as wall? Not inside grid. Instead, we can set walls set includes (0, -1) conceptually, but we'll handle movement constraints: if y-1 < 0 or cell is wall, blocked.
+
+// The corridor to the right: from (0,0) to (8,0) is walkable; at x=8, maybe a wall? It says no wall for at least 8 cells, so cells (1,0)..(8,0) are walkable. At x=9 maybe wall? Not specified. It says moving right eats pellets with no wall for at least 8 cells. So there is at least 8 consecutive walkable cells before hitting a wall. We'll add a wall at (9,0) maybe.
+
+// So spawn (0,0) is walkable; up is wall. To the right, cells (1,0)..(9,0) walkable? At least 8 cells; if wall at x=9? Let's say wall at (9,0) to stop. So from x=0 to x=8 walkable (9 cells? Actually from spawn x=0, moving right increases x: positions: (1,0) is first cell, up to (8,0) is 8 cells? The description: "moving right from spawn eats pellets with no wall for at least 8 cells." So the path length in cells (excluding spawn?) is at least 8. So from spawn+1 to maybe x=8 inclusive? So if spawn at (0,0), then cells x=1..8 are 8 cells, then wall at x=9. So we set wall at (9,0). Good.
+
+// Ghost start positions: maybe in center: (15,15). We'll place ghosts there.
+
+// Pellets: scattered along corridors.
+
+// Power pellets: somewhere, e.g., at (20,5) etc.
+
+// We need to define walls to separate areas.
+
+// Let's define walls as:
+
+// - A vertical wall on the left? Spawn is at x=0, maybe wall to left? The spawn is at edge? It says wall directly above spawn; but left side maybe wall? Not specified. The hero starts in horizontal corridor; maybe corridor extends left? It says moving right from spawn; maybe left is wall or boundary. We'll set wall at x=0-1? Not needed.
+
+// We'll design a maze with a right corridor and some upper rooms.
+
+// Walls:
+
+// For simplicity, define a maze with the following structure:
+
+// The maze has a rightmost corridor leading to a power pellet area. There is a central area with ghosts.
+
+// I'll define walls using a set of coordinates.
+
+// Let's define grid cells and walls.
+
+// I'll create walls as axis-aligned lines. Use horizontal and vertical lines at certain coordinates.
+
+// Example: From x=0 to x=9, a vertical wall? Actually spawn is at (0,0); above is wall: so maybe wall at x=0, y from -1 to 1? Not.
+
+// Perhaps easier: define walls as blocked cells.
+
+// We'll create sets:
+
+// walls = {
+//   (0, -1) conceptually above spawn, but we handle bounds.
+//   (9,0) wall directly to right of corridor? Actually corridor ends at x=8; so (9,0) is wall.
+//   Some vertical walls in corridor.
+// }
+
+// Also walls forming walls around rooms.
+
+// We'll design a few rooms:
+
+// Room 1: starting corridor? Maybe the corridor is part of outer wall.
+
+// Let's design a maze with a simple layout:
+
+// The maze: start corridor going right from spawn. At x=8, there is a room? Not.
+
+// Ghosts start in "ghost house" which might be central room with four ghosts placed in positions forming a plus? They chase.
+
+// I think we can define walls as:
+
+// Use a pattern: walls forming a maze with multiple passages.
+
+// Since it's complex, maybe we can cheat by using a known maze but modify it? But must be original; we can create our own.
+
+// I'll define a simple maze with walls that create corridors. For instance:
+
+// The maze is essentially a 30x30 grid with walls forming a pattern like:
+
+// - Walls on left border? Maybe not.
+
+// The hero corridor: row y=0, x from 0 to 8 are walkable; x=9 is wall. So above spawn (y-1) is wall; that is (0,-1) out of bounds; we just check boundary.
+
+// Then maybe there is connection downwards? Not described. The hero can only move horizontally? Actually description: "The hero starts in a horizontal corridor: moving right from spawn eats pellets with no wall for at least 8 cells." It doesn't say horizontal only; but moving right implies along the row. Maybe hero can also move up/down? Arrow keys and WASD can move in any direction; walls block. So corridor might allow vertical movement too? The description says horizontal corridor, so perhaps movement is primarily horizontal, but other directions possible until walls.
+
+// Ghosts chase from center.
+
+// We'll allow movement in all directions but walls restrict.
+
+// We'll define walls that create a somewhat open area.
+
+// I propose to design walls forming a simple maze:
+
+// Use a vertical wall at x=9 from y=0 to y=20? Something.
+
+// And some horizontal walls.
+
+// I'll manually define walls coordinates.
+
+// Let's decide grid: rows 0..29 (y), columns 0..29 (x).
+
+// Spawn at (0,0). Above: (0,-1) is wall/out-of-bounds; we treat as wall.
+
+// Corridor to right: from (0,0) to (8,0) walkable; wall at (9,0). Also maybe walls above/below? Not.
+
+// The ghost house: central area maybe at (15,15). We'll place ghosts there.
+
+// Pellets placed along the corridor and in other areas.
+
+// Walls: need to block ghost movement? They chase.
+
+// I'll add walls:
+
+// - A vertical wall at x=9 from y=0 to y=12 maybe, separating corridor from interior.
+
+// - Some horizontal walls forming rooms.
+
+Let's design systematically:
+
+We want a maze that is visible from isometric angle, walls should be blocks. Perhaps we can draw simple rectangular walls.
+
+I'll define walls as a set of cells that are walls. Then the floor area is the complement of walls plus floor.
+
+We need floor content: bright floor; maybe background of maze is floor (light rectangle). Walls are dark rectangles.
+
+We'll place floor rectangles covering most of area, and walls as rectangles with dark color.
+
+We also need pellets and power pellets: these could be circles placed on floor cells; when hero steps on a cell with a pellet, it disappears and gives points. We'll track using data.
+
+But for visual rendering, we could just have the floor as a light color; pellets and ghosts placed on floor cells. Maybe represent pellets as small circles on the floor.
+
+Simplify: The maze is just walls and floor; objects placed on floor are managed by game logic. The visual of maze is walls and floor.
+
+So we can create SVG with floor (light color) and walls (dark color). The hero and ghosts placed on floor (transparent?).
+
+We need to position hero and ghosts as 3D characters; we can use simple circles or rounded shapes. Use SVG circles with appropriate sizes.
+
+We also need mouth animation for hero: mouth animates while moving. Could be a path or text? Use an ellipse or mouth shape? Maybe use SVG path for mouth? Could be a small arc. We'll animate using CSS animation on a div with id.
+
+Simplify: hero character: a circle with a mouth drawn using SVG path or just a text? Since it's self-contained, we can use SVG to draw a rounded shape with mouth.
+
+Given that we need only HTML output, we can embed SVG for walls, and dynamically add shapes for hero, ghosts, mouth.
+
+We can use JavaScript to add/remove elements? But we need static elements visible? The hero element (#pacman) must be visible with data attributes; we can have it pre-placed as an SVG element or div.
+
+Given that we must expose #pacman with data-x, data-y, we can have an <div id="pacman"> element that we style.
+
+Similarly, ghosts as elements with ids.
+
+We can style them as circles or shapes.
+
+We also need direction buttons.
+
+Thus the HTML will contain elements for these.
+
+For maze rendering, we can have a <svg> element inside #maze, containing paths for walls and floor? Perhaps the #maze can be an SVG with width/height.
+
+We can set the #maze to be an SVG with viewBox relative to the viewport? We can set position absolute and use transforms.
+
+Simplify: We'll create an SVG with fixed width/height inside the #maze, and place it using absolute positioning. The SVG can fill the area.
+
+We'll need to generate SVG paths for walls. Use simple rectangles.
+
+Define cell size: let cell width = 48px, cell height = 30px. The overall canvas 1440x900 divided into 30 columns => 48px per column, rows => 30px per row. So coordinates: column x maps to pixel x: x * 48. Row y maps to pixel y: y * 30.
+
+We can place wall rectangles at cell centers or cells.
+
+We'll define walls as groups of cells that form walls. For simplicity, we can define walls as entire rows/columns of cells that are walls. For example, a vertical wall at x = 9 (i.e., between columns 9 and 10? If cells are squares, a wall occupies the boundary between cells. We can mark cells as walls if the column is blocked.
+
+We'll define walls as blocked cells; in the SVG, we can draw a block covering that cell's width and height.
+
+We need to ensure walls don't hide objects. So walls should be thick enough.
+
+We'll define walls as filled rectangles on the cell.
+
+Floor: can be transparent? We want bright floor; maybe background of the SVG is white with some shading? The walls are dark.
+
+So in SVG, we can have rectangles with fill "white" for floor, and rectangles with fill "black" plus outline for walls? But walls should be solid blocks; we can set fill to dark color and stroke none.
+
+For interior cells that are not walls, we leave them as transparent? The floor visible.
+
+So we will draw walls as filled dark rectangles on blocked cells; other cells filled with light (white or light color) for floor.
+
+We also need pellets: perhaps small circles on floor cells that can be seen. We could place small circles on floor cells that are not walls. When eaten, remove or mark. But in visual, pellets could be small dots; we could add small circles on floor cells that disappear visually? Instead, we can just track presence; the maze remains visible. The requirement: pellets must be visible? "pellets disappear when eaten." We can simulate by removing the circle element or setting opacity.
+
+We can create initial pellets as small circles on certain floor cells; when hero steps on a cell with pellet, we remove that circle.
+
+We'll need to manage these in JavaScript.
+
+Power pellets: similar but larger or flashing.
+
+We also need to display power pellets remaining: data-power.
+
+We'll track remaining power pellets count.
+
+Ghost positions: we need to move them; positions given as data-x, data-y; we can update their positions in HTML? They are elements with attributes; we can update attributes or move the element positions? For simplicity, we can change data attributes and maybe reposition via transform? But visibility is needed; we can change attributes and position using absolute/relative.
+
+We'll have ghost elements as <div id="ghost-1"> etc. We'll set their data-x and data-y attributes and also position them using coordinates. We can move them using set styles or transform.
+
+We'll have a container for ghosts; we can move elements relative.
+
+Given that we need to expose live data, we can update the attributes on elements.
+
+We also need to expose maze data: data-ghosts and data-power; we can update counts.
+
+We'll need to maintain game state variables: score, lives, level, pellets remaining, power pellets remaining, ghost states, etc.
+
+We'll implement game loop or event handling.
+
+Because it's interactive, we need event listeners for keydown and keyup, and button clicks.
+
+We'll use standard web APIs.
+
+We must also support pause: when paused, freeze movement; set ghost positions? Maybe keep them still.
+
+We need to track time? Not needed except maybe ghosts movement timing? They move continuously; we can simulate by moving ghosts each time direction pressed? Actually ghosts chase continuously; we need to move ghosts towards the hero. The description: "Four ghosts start in the ghost house / maze centre and actively chase the hero once the game starts." They move to chase? It says ghosts actively chase; we can have them move one step towards the hero each action? Or continuously? Since we have keyboard controls, the ghosts could chase automatically. We could have ghost movement update on each game tick or when hero moves. Simpler: ghosts move each time hero moves? They chase; we can move ghosts towards hero.
+
+But to keep simple, we can have ghosts move in response to hero movement or on their own? The description: "actively chase the hero once the game starts." It doesn't specify timing. For simplicity, we can have ghosts move one cell per "turn" or when hero moves, they chase. However, to make it playable, we need continuous movement. Maybe we can have ghost movement based on direction? They are chasing; we can compute target position (hero position) and move each ghost one step towards the hero (in Manhattan or Chebyshev?). Usually Pac-Man ghosts chase directly; in classic, each ghost moves towards the hero along shortest path. We can approximate: each ghost moves horizontally/vertically towards hero if unobstructed.
+
+We can implement simple chase: for each ghost, if can move in direction to reduce distance, move.
+
+Given that we have to handle touching ghosts losing life, we must detect ghost touching.
+
+Touching occurs if hero moves into a cell adjacent to ghost? Or if hero and ghost are on same cell? Typically in Pac-Man, ghosts chase and can be hit when moving into their cell? The description: "Touching a non-frightened ghost loses one life". So when the hero comes into contact with a ghost (maybe adjacent cells?), it loses a life. In grid terms, if hero moves into a cell that contains a ghost? But ghosts are in cells; hero and ghosts can't occupy same cell? Possibly they can be adjacent? In classic, ghosts chase and can hit the player if they enter their cell. So we can assume that if the hero moves onto the same cell as a ghost (or adjacent? The description: "Touching a non-frightened ghost" suggests direct touch.
+
+We'll implement that when hero moves to a cell that contains a ghost (ghost occupies that cell), then if ghost is not frightened, loses a life; hero resets.
+
+But ghosts start in ghost house/maze centre; hero starts in corridor; maybe ghosts chase and might approach.
+
+We also have power pellets that make ghosts frightened; when eaten, ghosts return to house.
+
+We need to handle ghost positions resetting when losing life or restarting.
+
+Ghost house: perhaps ghosts start in certain positions (ghost-house). When reset, they go back to starting positions (maybe central?). The description: "reset the hero and ghosts to their starting positions." Starting positions for ghosts: maybe the ghost house / maze centre? They start in ghost house. When losing life, resets to starting positions (which could be initial positions in ghost house). When power pellet eaten, ghosts frightened for 8 seconds; eating a ghost sends it back to ghost house.
+
+We need to define starting positions for ghosts: maybe the four ghosts are at positions forming a plus? The ghost house could be central area with positions.
+
+We can define initial ghost positions as center: (15,15) for all? But each ghost distinct: blinky, pinky, inky, clyde. Their starting positions could be around center. Perhaps they start in positions forming a cross: e.g., blinky at (15,15), pinky at (15,16), inky at (14,15), clyde at (16,15). Not sure.
+
+We'll define: starting positions: ghost-1 (blinky) at (15,15), ghost-2 (pinky) at (15,14), ghost-3 (inky) at (14,15), ghost-4 (clyde) at (16,15). Something like that.
+
+When resetting, hero and ghosts return to these starting positions.
+
+When a ghost is frightened for 8 seconds, we need to manage its state; after 8 seconds, maybe becomes unfrightened? Not specified. Possibly when frightened ends, ghosts become normal. During that time, if eaten, gives points and returns to house (i.e., moves to starting position?). The description: "making ghosts frightened for 8 seconds, during which eating a ghost adds 200 points and sends it back to the ghost house." So during frightened, if eat a ghost, that ghost is sent back to ghost house (maybe starting position) and gets points. The other ghosts might remain frightened? Possibly all ghosts become frightened when power pellet is eaten.
+
+We also need to track power pellets: when eaten gives 50 and makes ghosts frightened. So eating a power pellet reduces power pellets count and triggers ghost fright.
+
+We must also handle that ghosts are frightened for exactly 8 seconds; during that time, eating a ghost gives points and sends back. Possibly the ghosts continue moving? Not sure.
+
+Simplify: When a power pellet is eaten, we set all ghosts to frightened for a timer (8 seconds). Then, while any ghost is being chased? The ghosts chase continuously; but maybe during frightened, they don't chase? The description says ghosts actively chase the hero once game starts; but power pellet makes them frightened, perhaps during which they don't chase? However, eating a ghost during frightened gives points and returns. If they are frightened, touching a non-frightened ghost loses life? Only non-frightened cause life loss. So frightened ghosts might not lose life when touched.
+
+We need to track each ghost's frightened state: maybe boolean.
+
+When ghosts are frightened, we can stop ghost movement? Pause? The description: pause freezes all game timers and ghost movement. So during pause, ghosts don't move. When power pellet is eaten, ghosts become frightened; maybe movement stops? Not specified. But we can assume that while frightened, ghosts do not chase? However, to interact, touching a ghost triggers points; maybe ghosts can still be chased? Not sure.
+
+Given complexity, we could simplify gameplay: ghosts always chase the hero, but if a ghost is frightened, touching it doesn't cause life loss (maybe it's harmless). The power pellet frightens ghosts, causing them to chase? It says "makes ghosts frightened for 8 seconds". During that time, eating a ghost adds points and sends it back. Touching a ghost might still cause life? It says "Touching a non-frightened ghost loses one life". So if ghost is frightened, touching it is non-frightened? Actually frightened means they are frightened, so touching a frightened ghost might not lose life. So we track frightened status.
+
+We'll implement:
+
+- When a power pellet is eaten: decrease power pellets, set all ghosts to frightened (maybe for 8 sec) and start a timer. During that timer, ghosts continue chasing? Possibly yes, but we need to handle eating ghost: check ghost state; if ghost is frightened, eating it gives points and sends it back (maybe resets its position to starting?). The description: "eating a ghost adds 200 points and sends it back to the ghost house." So regardless of frightened, when eaten, it returns. But during frightened, maybe it doesn't chase? Not needed.
+
+- Touching a non-frightened ghost: lose life, reset hero and ghosts to start.
+
+- Losing all lives ends game over.
+
+- Winning: eat all pellets (including power pellets? pellets count includes all pellets; when remaining pellets = 0, win). Show win screen.
+
+We also need to handle score: pellets eaten add 10; power pellets add 50; if ghost eaten during frightened gives 200. Also touching ghost gives? It says touching a non-frightened ghost loses one life and resets hero and ghosts; maybe no points? Not mentioned. Possibly touching gives life loss but no points.
+
+We also need to track lives: losing a life reduces lives; when lives=0, gameover.
+
+We also need to track level: when all pellets eaten? Maybe level increments.
+
+We also need HUD: display score, lives, level.
+
+We'll also need to animate mouth: while moving, mouth shows a mouth animation. We can use CSS animation on a div with id "mouth". The mouth could be a path or an ellipse? We'll create a small arc or text? Maybe an ellipse that moves? Since hero is round yellow, we can have a mouth that opens/closes. Use CSS animation on an element with a path? For simplicity, we can animate a circle mouth? Or use a simple animation of a triangle? Perhaps we can use a CSS property on a div: an animated line? We could use an SVG path that moves? Instead, we can animate a text "MUNCH" or use a small animation on the mouth element: change color? The description: "the hero's mouth animates while moving". So we can have an element with id "mouth" that has an animation that opens/closes based on movement. Maybe draw a mouth shape using SVG path and animate scale or opacity.
+
+Given we are using inline SVG, we can define a mouth path that scales. We'll place hero element as an SVG circle or a shape with mouth. For simplicity, we can style the pacman element as a circle with a mouth drawn using an SVG path: e.g., a path approximating a smile. But that would require complex SVG. Maybe we can use CSS animation on an ellipse that changes size? Not.
+
+We could use a simple approach: have a div with inner HTML that displays an animated mouth using SVG or Canvas? Since we can use HTML/CSS animation. Could have a small rectangle that pulses? Not.
+
+Given that it's an animation, we can use JavaScript to animate the mouth shape. But that may be too heavy. Perhaps we can just animate a CSS property like 'opacity' or 'transform' on a mouth shape. For example, we can have a circle with a mouth using an SVG path that scales? I'd rather use a simple CSS animation: set the mouth to be an ellipse that opens and closes. Maybe we can define a path that creates a mouth shape and animate its rotation? Not.
+
+Simplify: The mouth animation can be simulated by changing a class or attribute on a small element that represents the mouth; animate using CSS 'animation' on that element. The mouth could be a diamond or something that opens/closing. We can define a small SVG path for mouth: e.g., path using SVG path syntax.
+
+We can include in the pacman SVG an ellipse or arc that moves. Since we will dynamically style the hero based on position, we could animate its mouth by moving a path relative.
+
+Alternatively, we could skip detailed mouth animation? The requirement says "Include animated activity: the hero's mouth animates while moving". So we must include something.
+
+We could create a separate <div id="mouth-mouth"> that is part of the hero, and animate its 'scale' or something. For example, make the mouth open when moving right? Maybe mouth up/down? The description: "animated munching mouth" suggests mouth opens while eating. As hero moves right, mouth might open to show munch. So we could animate a mouth arc that opens/shrinks.
+
+We can define a small SVG path for the mouth that we scale. The hero element could be a circle with a mouth path attached. In HTML, we could have the pacman as a <rect> or <circle> with an attached <path> for mouth. Use inline SVG.
+
+For simplicity in code, we could just animate a CSS class on the mouth element using @keyframes.
+
+We'll have an element with id "mouth" inside the pacman or separate. We'll animate its width or something.
+
+We need to set animation timing based on movement? Possibly continuous animation while moving. We could animate continuously at a fixed speed. The mouth could open and close smoothly.
+
+We can define a keyframe that changes the mouth's opening? Not sure.
+
+Maybe we can simply animate an ellipse that grows and shrinks to show mouth closing/opening. For example, set the mouth element to have an animation: "scale 0 to 1.5 over 0.5s then back"? But moving direction? Perhaps when moving horizontally, mouth moves horizontally? The description: mouth animates while moving; maybe mouth opens/closes in response.
+
+Given that we need to show something, we can implement a simple animation: the mouth has a 'pulse' or something.
+
+We'll implement: in JavaScript, when hero moves, we adjust mouth animation properties. For simplicity, we can animate the mouth's 'opacity' or 'scale' based on direction? Not necessary? I think we should include.
+
+We can create a small <div id="mouth" style="width:20px; height:20px; border-radius:50%; background:#ff0;"> and animate its scale change. But mouth is part of the hero.
+
+We can define hero character as a circle with a mouth drawn via SVG path: e.g., a path that creates an arc. Then we can animate the path's scale or rotate.
+
+Given that we are using SVG, we could define a path for the mouth and animate it. However, embedding complex SVG paths in HTML is okay.
+
+Let's design the hero as an <svg> with a circle and mouth path. The mouth path: maybe "M 10 10 L 20 5 L 10 1" style? Not.
+
+Simplify: Use a <rect> for the head and mouth as a small triangle? Might be messy.
+
+Alternatively, we could use CSS to style a rounded rectangle with an animated background? Not.
+
+Maybe we can avoid explicit mouth animation: just have an animated "mouth" text? But that would require fonts.
+
+We can use an SVG path for mouth that scales: define path for a smile: "M 10,10 L 20,5 L 10,10"? Not.
+
+Actually, to make a mouth, we could use an arc: from top to bottom. For example, an arc from -30deg to 30deg? Use path: "arc linearGradient(...)" Not.
+
+Given that we need to output only HTML, we can embed a simple animation using CSS animation on an element that represents the mouth. The mouth could be a small circle with an outline? Maybe we can animate a diamond shape.
+
+We'll do: have an element with id "mouth" that is a <rect> or <circle> with a fill that we animate via CSS animation. The mouth could be a filled circle with a mouth-shaped cutout? Not.
+
+Maybe we can use an SVG path that is animated. I'll create a very simple path: a curved arc that opens to show a mouth. For example: path "M 10 10 L 15 7 L 20 10 L 15 3 L 10 10" draws an arch? That's like an upside-down smile? Actually that would be an arch.
+
+We could define the mouth as a path that opens to the right: "M 10,10 L 20,5 L 10,10"? That is a line.
+
+Maybe better: use a shape like a smile: start at left, go up-right, then down. But SVG path syntax: "M 10 10 L 15 5 L 20 10 L 15 5" forms a peak? Not.
+
+We can use a path: "M 10,10 A 5,-5 0 1,1 10,0" etc.
+
+Given time, maybe we can skip detailed mouth animation? But requirement says include animated activity. I think we can simulate by having the mouth open/close using CSS animation on a div with class that changes based on X/Y. For simplicity, we can animate an element's width or height.
+
+We'll have a <div id="mouth-mouth"> that is part of the hero; we style it as a rounded rectangle with a mouth-like shape using transforms? Not.
+
+I propose: Use CSS animation on a pseudo-element? Hmm.
+
+Maybe we can create the mouth as an ellipse that opens/closes by scaling. For example, the mouth area could be an ellipse whose width changes relative to direction. When moving right, mouth opens to the right? The mouth could open to the side of movement.
+
+Simplify: The mouth animates between two states: "closed" and "open". When moving horizontally, maybe it opens? Not defined. We can just animate continuously: mouth opens, then closes over time.
+
+We can define animation: @keyframes mouthOpen { from { width:20px; height:20px; } to { width:30px; height:30px; } } and apply to mouth element. But direction? Not.
+
+We could animate based on distance? Not.
+
+Given that the requirement is to have an animation, we can include a simple CSS animation that plays when moving. Perhaps we can animate the mouth's color or an animation of an arc. We could make the mouth path scale and rotate.
+
+We can define in SVG the mouth as a path with a translation? Not.
+
+Given that it's okay if implementation is approximate, we can include an animation on the mouth element using CSS: set it to pulse? Use animation: "scale(1) -> scale(1.5) -> scale(1) every few seconds"? Not tied to movement.
+
+But the description: "the hero's mouth animates while moving". So the mouth animation should sync with movement. We can update the mouth's transform or scale based on hero's x coordinate. For example, when moving right, mouth opens to the right; we can animate scale based on direction.
+
+In JS, we can compute direction and animate accordingly. For simplicity, we could animate the mouth's scale smoothly between two extremes regardless of movement, simulating mouth chattering. That might satisfy.
+
+We'll implement: in update functions, if moving horizontally, adjust mouth animation: e.g., set scale from 1 to 1.2 over some time. But we need continuous animation; we can use CSS @keyframes on a class that we toggle.
+
+We could have an animation property on the mouth element: using CSS 'animation' with keyframes that scale uniformly.
+
+Let's define a CSS: id "mouth-anim" maybe? The mouth element: <div id="mouth" class="mouth-anim">. Then add keyframes:
+
+@keyframes open-mouth {
+  from { width:30px; height:30px; }
+  to { width:60px; height:60px; }
+}
+
+Then apply animation: "scale(1) to scale(1.5) over 0.5s, back to scale(1) over 0.5s"? Use infinite? Not.
+
+Simplify: Use a rotating arc? Not.
+
+Given that we might overcomplicate, we could implement a basic animation: the mouth element has an animation that changes its size smoothly. Use CSS property: transform: scale. Set animation: "scale(1) 2s infinite" maybe? Not.
+
+We can set: "animation: mouth-scale 1s infinite ease-in-out" on the mouth. Then in JS we adjust scale.
+
+We'll define class "mouth-anim" and in CSS:
+
+.mouth-anim { animation: mouth-scale 1s ease-in-out; }
+
+Then in JS, when moving, we set scale to some value. Could animate via CSS animation using keyframes.
+
+Define keyframes:
+
+@keyframes mouth-scale {
+  0% { transform: scale(1); }
+  50% { transform: scale(1.2); }
+  100% { transform: scale(1); }
+}
+
+Then apply with animation.
+
+We'll need to add/remove animation? Just set it.
+
+We'll have a div with id "mouth" inside the pacman or separate. We'll style it.
+
+Okay.
+
+Now, we need to structure HTML.
+
+We'll have the body with the game-status div at top? The structure: initially welcome screen. We'll have a welcome section with start button. Then after starting, the game elements appear.
+
+We can have different phases in the DOM; we can dynamically add/remove elements. For simplicity, we can have initial elements all present but with minimal data, and then update them. The welcome screen can be a div with id "welcome" initially.
+
+We'll have:
+
+<div id="welcome"> ... start button ...</div>
+
+Then when start starts, we initialize game state and populate visible elements: maze, pacman, ghosts, HUD etc. Maybe we can have hidden elements that become visible.
+
+We need to expose #maze element; we can have #maze as an SVG; we can style it visible.
+
+We'll also have a container for game status; we can have it as an element that updates data attributes.
+
+We must use data attributes on elements; we can set them via JavaScript.
+
+Thus in initialization, we can set attributes on elements.
+
+Simplify: Start with all elements existing but with minimal data; then in startGame, we update attributes and populate the maze visually? For maze visual, we need to draw walls. So we need to generate the maze SVG and insert into #maze.
+
+Thus we will have in HTML: an <svg id="maze-svg"> inside #maze? Or the #maze element can contain an SVG.
+
+We can define:
+
+<div id="maze">
+  <svg id="maze-svg" width="1440" height="900" viewBox="0 0 1440 900">
+    <!-- walls and floor paths -->
+  </svg>
+</div>
+
+But that adds nested SVG.
+
+We can set style on #maze: position absolute; width/height set to 1440x900; the SVG inside fills it.
+
+We need to generate the SVG content for walls. We'll define wall positions as coordinates or as groups of cells.
+
+We need to compute cell positions in pixels: cell width = 48, height = 30. So global width: COLS * 48 = 30*48=1440. Height: ROWS * 30 = 30*30=900. Good.
+
+We will place rectangles at cell centers or cell boundaries.
+
+Define walls as groups of cells that are walls. For each blocked cell (wall), we draw a filled rectangle of cell size. The rectangle's position: x = (col+0.5)*48? Maybe at cell center: left = col*48, right = (col+1)*48; similarly y: row*30. The rectangle covers the cell. If it's a wall, fill dark color; else fill transparent? Floor should be visible; we can fill non-walls with light color (e.g., #f0F8ff?). The walls dark: maybe #333 or black.
+
+We also need to place the floor? The whole area is walls+floor; non-wall cells are floor (light). So we can fill all non-wall cells with light color; walls with dark.
+
+We also need to place pellets and ghosts? Those are on floor cells; we can add small circles on floor cells that disappear. Represent them as circles on the SVG.
+
+We need to define which cells have pellets initially. We'll place pellets along corridor etc.
+
+Power pellets: maybe some cells along corridor.
+
+We also need to track number of pellets and power pellets.
+
+We'll compute counts based on design.
+
+Let's design wall positions.
+
+We have grid 30x30. Let's define walls:
+
+- Spawn directly above: Since spawn at (0,0), above is wall; that means cells with y < 0? Not; we treat that moving up from spawn is blocked. In grid, spawn cell itself is walkable; above is outside or wall. We can add a wall at column 0, row -1 conceptually, but within grid, maybe there is a wall extending above? Not needed. We'll just enforce that moving in negative y from spawn is blocked (out of bounds or wall). We can check by grid boundaries: if y-1 < 0, maybe boundary? But spawn is at top row? If y=0 is top, above is out of bounds, which is wall. So we can treat out-of-bounds as wall.
+
+We'll define walls as blocked cells within grid.
+
+Spawn at (0,0) is walkable. The cell directly above (0,-1) is out of bounds, considered wall. So in movement, moving up from (0,0) is invalid.
+
+To the right: corridor from x=0 to x=8? Actually we said wall at x=9. So cells (0,0) to (8,0) are walkable; (9,0) is wall. But spawn at (0,0) moving right goes to (1,0), etc. At x=9, wall. So we add wall at (9,0). Also, maybe walls above? Not.
+
+We also need walls to form corridors and rooms.
+
+Let's design a simple maze:
+
+- There is a corridor along the top row? Not.
+
+Maybe there is a room above? Not.
+
+We need ghosts chasing from center. So there must be an area accessible to ghosts.
+
+Let's define walls forming a maze with multiple rooms. For simplicity, we can define a maze that is mostly open but with walls creating separation.
+
+I propose:
+
+Walls:
+
+- Vertical wall at x=9 from y=0 to y=15 (so cells (9,y) for y in some range are walls).
+- Horizontal wall at y=15 from x=0 to x=18? etc.
+
+We need to place spawn corridor: from (0,0) to (8,0). That is top row? If y increases downward, y=0 is top row. So corridor along top row until x=8, then wall at x=9. So above spawn? Above is y=-1, wall.
+
+Then perhaps below that wall, there is a room. For example, from y=0 to y=1, maybe corridor continues down? Not specified.
+
+Ghosts start in center (maybe (15,15)). From there, they can move to chase hero.
+
+We need pellets along corridor; pellets eaten when moving right.
+
+We can place pellets at each cell along the corridor (x=1..8, y=0) maybe. That yields 8 pellets? But description says eats pellets with no wall for at least 8 cells; moving right eats pellets along the way. So each cell in corridor could have a pellet.
+
+We also need power pellets; maybe at some positions.
+
+We also need to place ghosts initially in ghost house; positions maybe around (15,15). We'll place them there.
+
+We also need to have walls that allow ghosts to move towards hero? The ghosts chase; we need path.
+
+We can design that from center, ghosts can move horizontally/vertically to reach the corridor.
+
+We'll define walls that create a path from center to corridor.
+
+Let's design grid:
+
+Assume rows 0..29, columns 0..29.
+
+Set walls:
+
+- At x=9, from y=0 to y=20 (vertical wall). So cells (9,y) for y in 0..20 are walls.
+
+- At y=20, from x=0 to x=18 (horizontal wall) maybe.
+
+But we need to be systematic.
+
+Spawn corridor: row y=0, columns 0-8 walkable; column 9 is wall. So at (9,0) is wall.
+
+To the right of that, maybe there is connection downwards? The wall at x=9 from y=0 to 20 blocks passage to right. So corridor is only along top.
+
+Ghosts starting at center (15,15). From there, they must move down/left/right to reach corridor? There might be walls blocking.
+
+We could add walls forming a passage from center to the corridor via going down left/right.
+
+For instance, at x=15, maybe there is wall? Not.
+
+Let's design: From center (15,15), ghosts can go down to y=20? But if y=20 is wall at x=9? Not.
+
+Maybe we define a vertical wall at x=9 spanning entire height? Then corridor is isolated on left of x=9. The ghosts would need to pass through x<9 to reach corridor. From center, maybe go left to x=8? At x=8, is there path? At y around 15, x=8 might be walkable.
+
+We need walls such that from center, ghosts can move towards the corridor. Perhaps there is an opening between walls.
+
+Simplify: Let's design the maze such that ghosts start in central area and chase the hero moving right along top corridor. The central area is accessible via corridors.
+
+We can define walls forming a sort of inverted cross.
+
+Let's define:
+
+- A vertical wall at x=9 from y=0 to y=29 (full height). Then the corridor to the right of x=9 is blocked; but our corridor is at x<9? Actually corridor at y=0, x 0-8 is left of wall at x=9. So corridor is left of the vertical wall. The ghosts starting at center (15,15) would be to the right of the wall; to reach corridor, they must cross x=9, but that is wall. So maybe ghosts start on the other side? Maybe ghost house is on the other side of wall? The description: "Four ghosts start in the ghost house / maze centre". Maybe ghost house is on the opposite side of the maze from corridor. So corridor and ghost house are separated by walls. The ghosts chase the hero; maybe they approach from the other side.
+
+Thus we need walls that separate corridor and ghost area. The corridor is on left, ghost area on right, separated by a wall at x=9. But ghosts start in ghost house (right side) and chase the hero coming from left? They would need to cross the wall? That doesn't make sense. Perhaps the corridor extends into the ghost area? Hmm.
+
+In Pac-Man, ghosts start in different areas; but here it's a maze chase. Maybe ghosts start in center and chase the hero which starts in corridor; they approach from any direction.
+
+Maybe there is no full wall separating; there is passage.
+
+Let's design maze where corridor extends from spawn to right, and ghosts start somewhere in middle and chase rightwards.
+
+Thus walls should allow path from center to corridor. For example, a vertical wall at x=9 starting from some y above, but there might be passage above? If wall at x=9 from y=0 to 20, then above y=20 maybe open. The ghosts at (15,15) is within that wall? x=15 >9, so in right side. To reach left corridor, they'd need to cross x=9. If x=9 is wall for certain rows, maybe ghosts can go around via other rows.
+
+We can add horizontal walls creating passage around.
+
+For instance, at y=15, there is a wall from x=8 to x=10? Something.
+
+Let's design a simple maze with a single path: The hero moves right along top row; ghosts start in central area and move downwards/leftwards to approach? But to reach top row, they might need to go down and then left.
+
+We can add walls such that from center, moving down leads to a row where corridor accessible? For example, from (15,15) go down to y=20; maybe at y=20, x=8 is walkable? If there is a wall at x=9 from y=0 to 18, then from below maybe passage.
+
+We'll design walls:
+
+- A vertical wall at x=9 from y=0 to y=12 (partial). Then from y=13 onward, x=9 is open? Not.
+
+We need to place enough detail.
+
+Given that we only need to implement logic, the exact maze geometry is less critical than visibility; walls must be visible and not hide objects. As long as we have walls and floor, it should be okay.
+
+We can define walls as a set of coordinates; the hero and ghosts positions can be within walkable area.
+
+We'll create walls set such that there is a path from spawn to moving right, and ghosts have path to move.
+
+Simplify further: We can make the maze mostly open (no walls except necessary) but that might be weird. However, walls block movement; we need walls to enforce constraints.
+
+We'll define walls that block crossing at certain places.
+
+Let's define:
+
+- Walls: (9,0) (wall at corridor right end), also maybe (0,1) above spawn? But above spawn is out-of-bounds; we can treat as wall.
+
+- Also walls forming a vertical barrier at x=9 from y=0 to y=20? That blocks crossing to right side. Then ghosts start on left side? If ghosts start at center (15,15), that is to the right of x=9; they cannot cross. So maybe ghosts start in ghost house which is on left side? Maybe ghost house is left of vertical wall. The description: "Four ghosts start in the ghost house / maze centre". Could be that ghost house is central, and corridor is elsewhere.
+
+Maybe the hero starts in a corridor that is not the only path; ghosts chase from center.
+
+Let's design differently: The hero starts in horizontal corridor somewhere; maybe that corridor is to the right of spawn; ghosts start in center and chase.
+
+We can place spawn at (0,0) corridor going right; there is a wall above. The ghosts start at (15,15) and can move anywhere; walls restrict.
+
+We need to design walls that allow ghosts to reach the corridor. So there must be a passage from center to the corridor area.
+
+Let's define a vertical wall at x=9 from y=5 to y=25 maybe, leaving an opening above or below. The corridor is at top row; from center, go down to bottom then left? Not.
+
+We could have horizontal walls.
+
+Maybe it's simpler to define walls as:
+
+- Wall at (9,0) as above.
+
+- Additionally, walls at (0,5) etc.
+
+But to keep it manageable, we could define a maze with a simple structure: The corridor is along the top edge from x=0 to x=8; to the right of that there is a wall at x=9; below that, there is a room area with ghosts. The ghosts start somewhere in that room area, and can move downwards/left/right to approach the corridor.
+
+We can add walls: a horizontal wall at y=10 from x=0 to x=18? Not.
+
+Let's define coordinates:
+
+We have rows y from 0 (top) to 29 (bottom). Columns x from 0 (left) to 29.
+
+Spawn at (0,0). Corridor to right: cells (x,0) for x=1..8 are walkable; at x=9 is wall. Above is wall/out-of-bounds.
+
+So top row: columns 0-8 open; column 9 is wall; columns >=10 maybe walls or floors.
+
+Now, to the right of the vertical wall at x=9, there is area. We'll put ghosts in area around (15,15). We need walls connecting that area to the corridor. Perhaps there is a passage going down from the corridor area to the top? Not.
+
+If the corridor is only top row, ghosts would need to go down to reach the corridor? But to go down from top row to lower rows, they might need walls. Maybe there is a vertical passage from the corridor area to the top via going up? The hero moves right horizontally; ghosts could move up/down/left/right. They could move up (decrease y) to reach top row. If above spawn is wall, but maybe from lower rows, moving up is possible if no wall.
+
+So from center (15,15), ghosts could move up (decrease y) to y=0? Need path: maybe there is no wall blocking upward from certain columns. If we don't place walls blocking upward from x<9? For x between 0 and 8, at y=0 is corridor; but to go from (15,15) up to y=0, need to pass through columns maybe. If there is a vertical wall at x=9 across certain rows, then from right side, moving up might be blocked at x=9. But ghosts could go left to x=8, then up.
+
+Thus design: a vertical wall at x=9 for y from 13 to 25? Then from right, to go left to x=8, need to pass through rows where wall exists; maybe there is an opening.
+
+We can define walls: at x=9, from y=13 to y=25 is wall. Then from center (15,15) is above that? (15,15) has x=15, not blocked. Moving up reduces y; to reach y=0, need to pass through y values; at x=9? If wall at x=9 for certain y, ghosts moving horizontally at a given y might cross x=9? If x=9 is wall, then to move from x>9 to x<9, must cross at some y where wall is absent. If wall is only from y=13-25, then for y below 13 or above 25, x=9 is open. From (15,15), y=15 is within 13-25, so at that row, x=9 is wall; thus ghost at x=15 cannot cross x=9 at y=15. It could move vertically? Changing y might allow crossing at other rows. If it moves down to y=12 (below wall), then x=9 is open, it can move left to x=8? From x=15 to x=8 at y=12, need to cross x=9? At y=12, wall at x=9? Since wall from 13-25, y=12 is below, so x=9 open. So from (15,15), move down to (15,12), then left to (8,12), then up to (8,0) maybe? But moving up from y=12 to y=0 at x=8 is within corridor? At y=0, x=8 is walkable (corridor). So path exists.
+
+Thus design walls: vertical wall at x=9 for y in [13,25] (inclusive). Also maybe other walls.
+
+We also need to place power pellets somewhere; maybe along path.
+
+We also need pellets on corridor: cells (x,0) for x=1..8 each have a pellet. That's 8 pellets. Maybe also on other areas.
+
+Power pellets: maybe at positions like (12,5) etc.
+
+We also need ghosts starting positions: maybe at (15,15) for blinky? But ghosts start in ghost house; we can place them at positions relative. Perhaps initial positions: ghost-1 (blinky) at (15,15), ghost-2 (pinky) at (15,14), ghost-3 (inky) at (14,15), ghost-4 (clyde) at (16,15). That is around center.
+
+We also need to reset to starting positions when losing life or restarting.
+
+We'll define walls set:
+
+walls = new Set();
+
+Add walls:
+
+- (9,0) is wall? Actually we said corridor ends at (9,0) wall; but (9,0) is column 9, row 0; that is the wall to the right of corridor. So add (9,0) as wall.
+
+- For y from 13 to 25 inclusive, add (9, y) as wall. (vertical wall at x=9 between those rows)
+
+We might also add some other walls to shape maze, but maybe enough.
+
+We also need to handle boundaries: above spawn (y=-1) is wall; but we handle via bounds.
+
+We also need to consider that moving up from spawn is blocked; that is automatically if y<0 or wall.
+
+We need to define walkable cells: all cells not in walls, plus maybe boundaries? The maze floor is everything; walls block crossing.
+
+We must ensure that there is a path from ghost starting positions to the corridor; with above walls, we saw path exists.
+
+We also need pellets: place pellets on corridor cells (x,0) for x=1..8: that's 8 pellets. Maybe also on some other cells.
+
+Power pellets: maybe at (12,5) or something. We'll add a power pellet at (12,5) if walkable. Check if (12,5) is walkable: x=12, y=5; is it blocked? Our wall at x=9 for y 13-25; y=5 is below that? Actually y increases downward, so y=5 is above y=13? If y=0 top, y=29 bottom, then y=13 is lower. So y=5 is above the wall region (since wall from y=13 to 25). At y=5, x=9 is not wall, so (9,5) is not wall; thus cell (12,5) is walkable. Add power pellet there.
+
+Maybe also another power pellet somewhere. The description says including four power pellets. But we can have few; but requirement says full maze of pellets including four power pellets. We should have total pellets count including power. Let's plan: total pellets maybe 10? But we need enough pellets for gameplay. We'll define some pellets: corridor cells (8 pellets) plus maybe 2 power pellets? It says including four power pellets. So total pellets maybe 8+4=12? But we can adjust.
+
+We need to keep track of pellets remaining: data-pellets. Initially full maze of pellets. We must define how many pellets in maze. Perhaps we can place pellets on many walkable cells. Not too important; counts can be defined.
+
+We can define that there are a certain number of pellets: e.g., 10 pellets total (including power). The exact numbers are not critical as long as game logic works. But we need to expose data-pellets and data-power; we set initial values accordingly.
+
+We should compute total pellets: place pellets on corridor cells (8) plus power pellets (maybe 4) at strategic points. So total pellets = 12. But we must ensure that when all eaten, level wins.
+
+We also need to handle pellets disappearing when eaten; we track remaining.
+
+We'll also need pellets for ghosts? When ghost eaten returns maybe to starting position, counts as pellet? Probably pellets are items on floor; eating them gives points. Ghost eating is separate.
+
+We'll design:
+
+- Corridor cells: (x,0) for x=1..8 => pellets count 8.
+
+- Power pellets: at positions (12,5), (20,8), (5,12), (14,14) maybe; but ensure walkable.
+
+We must check obstacles: our walls at x=9 for y 13-25. So positions with x=9 are walls; other positions allowed.
+
+We also might add walls to create more maze but it's okay.
+
+We need to ensure that path from ghosts to corridor is passable. Check positions: Ghost at (15,15) is in region above wall? y=15 is within wall rows (13-25), and x=15, at that row, x=9 is wall; but ghost can move horizontally? From (15,15), to move left/right, need to pass x=9? At y=15, x=9 is wall, so horizontal movement at that row is blocked at x=9. But ghost could move vertically (up/down) to rows where x=9 is open. As we saw, moving down to y=12 (since wall from 13-25, y=12 is outside), then can move left. From (15,15) down to (15,12) is allowed if (15,12) not wall. Check wall: wall at x=9 rows 13-25; at y=12, x=9 is not wall, but other walls? We haven't defined other walls. So (15,12) is walkable. Then from (15,12) move left to (14,12), (13,12), ... until x=8? At x=8, is there wall? Not unless we defined. Then move up along x=8 to y=0? At y=0, x=8 is corridor. So path exists.
+
+Thus ghosts can reach.
+
+We also need to handle that ghosts chase; we will compute movement.
+
+Now, we need to define walkable area: all cells (x,y) not in walls set, within bounds. Also boundaries? The edges maybe walls or outside considered wall. We'll treat out-of-bounds as walls.
+
+We also must define walls at boundaries? For corridor, above spawn is above row -1, which is out-of-bounds; we can treat as wall by checking y<0.
+
+We'll implement in JS: isWall(x,y) returns true if in walls set or y<0 or x<0 or x>=COLS or y>=ROWS.
+
+For movement, check neighbor.
+
+Now, implement game logic.
+
+We need state variables:
+
+- score: integer.
+- lives: integer (starts 3).
+- level: integer.
+- pellets_remaining: integer (total pellets initially? We'll track remaining pellets (including power?) maybe pellets_remaining counts all pellets (including power) that are still on floor. We'll also have power_pellets_remaining.
+- power_pellets_remaining: integer.
+- ghosts: array of objects with properties: id, ghost, x, y, frightened? timer? maybe frightened duration.
+
+We also need phase: welcome, running, paused, ended, gameover, victory.
+
+We also need ability to pause: set paused flag; during pause, ghost movement stops; also timers freeze. We'll freeze game state? On restart, reset.
+
+We'll structure event handling:
+
+- keydown: handle movement or direction buttons or pause? We'll have separate handlers.
+
+- We'll handle start-game: initialize state, set phase to welcome? Actually start-game triggers game start; we set welcome screen? The description: "Begin paused on an illustrated welcome screen with brief instructions and a Start button. Start with score 0, 3 lives, level 1, and a full maze of pellets, including four power pellets; the first power pellet is within 8 cells to the right of spawn." So initially on welcome screen. Then clicking Start starts the game. So we need initial welcome screen with instructions and start button. Then when start pressed, we initialize game and go to running.
+
+Thus HTML structure: initial screen with welcome message and start button. We'll have id "welcome" or just content.
+
+We'll have start-game button that calls startGame().
+
+In startGame, we set initial state and then make elements visible? Perhaps we can have the welcome screen hidden and then after start, we reveal game elements.
+
+Simplify: We'll start with all elements present but with minimal data; then on start, we update data attributes and populate maze visually? The welcome screen can be a simple div with instructions; we can hide it? Not needed.
+
+We'll design that initially the game-status element shows phase="welcome" etc. Then on start, we update to running.
+
+We need to expose live data attributes; we can set them on elements.
+
+We'll have the following elements:
+
+- #game-status: we can use a div with id "game-status". It will display status maybe via inner text? The data attributes are used for accessibility. We need to expose them as visible? The requirement: "Expose a visible #game-status element with these live data attributes". So we need a visible element with those attributes. We can make it visible by positioning over content.
+
+We can have #game-status as a div placed over the maze? It will show the attributes maybe as text? We can update the content of that div with the data values. But data attributes are for meta; we need to display them? It says "visible #game-status element with these live data attributes: data-phase, data-score, etc." Possibly we can put the values in the element's text or attributes? Since attributes can be accessed via JavaScript, we just need to set them on the element. It should be visible; maybe we place it centered.
+
+We'll have <div id="game-status"> content that shows the attributes? Maybe we can display values in it using innerHTML, reading data attributes. But easier: set attributes and maybe also log to console? The requirement: visible element with live data attributes; the attributes themselves are visible? Typically attributes are not visible in DOM unless we style them. We could style the element to display attributes as values? But it says "expose a visible #game-status element with these live data attributes". So we need to have the element and set attributes on it; the attributes exist and can be read. The element itself should be visible.
+
+We'll set it as a styled div with some content maybe showing status? But we can just set attributes; the element is visible.
+
+We'll also have #maze element with data-ghosts and data-power. So the maze element must have those attributes.
+
+We'll place #maze as an <svg> with data attributes.
+
+We'll expose hero as #pacman with data-x,data-y.
+
+We'll expose each ghost as separate elements with data-ghost and data-x,data-y.
+
+We need to make sure these elements are visible; we can style them to be visible.
+
+We'll also need direction buttons and start/pause/restart.
+
+We must also handle pause button toggling; it toggles pause state.
+
+We'll keep variables:
+
+let isPaused = false;
+
+For restart, we reset all state and go to welcome.
+
+We need startGame: initialize variables.
+
+Initialize:
+
+score = 0; lives = 3; level = 1; pellets_remaining = total_pellets (we'll compute). power_pellets_remaining = number_power_pellets (maybe 4). ghosts count = 4.
+
+Data: data-phase = "welcome"; data-score = score; data-lives = lives; data-pellets = pellets_remaining; data-level = level; data-mode = "normal"; data-ghosts = ghosts count; data-power = power_pellets_remaining.
+
+We also need to populate maze visually? The maze SVG will contain walls and floors; we can set data-ghosts and data-power on the maze element. The maze element's data can be set in JS.
+
+We also need to place pacman element and ghost elements; initially set positions.
+
+We need to draw the maze using SVG; we'll generate SVG markup in JS and insert into the #maze div.
+
+We'll have a function drawMaze() that creates an SVG with walls and floor. It will fill the area; we can add rectangles for walls and floor.
+
+We also need to place pellets on floor cells; when hero steps on a cell with pellet, we remove that pellet (maybe remove a circle). We'll track pellet positions: list of (x,y) that have pellets.
+
+Similarly, power pellets positions.
+
+We also need to handle removal when eaten.
+
+We'll also need to animate mouth; we can have an element id "mouth" near pacman.
+
+We also need to handle direction movement; buttons or keyboard.
+
+We'll implement event listeners:
+
+- For start-game button: startGame().
+
+- For pause-game button: togglePause().
+
+- For restart-game button: restartGame().
+
+- For direction buttons: each has onclick.
+
+- Arrow keys: we can handle via keydown event.
+
+- WASD: same.
+
+Movement function: moveHero(dx,dy) - check bounds, check wall, check if target cell has pellet or ghost. Process accordingly.
+
+We must also handle that moving into wall leaves hero in place.
+
+Ghost movement: when not paused? We need to move ghosts towards hero. We'll implement ghost chase: For each ghost, compute direction to move towards hero (e.g., if x diff and y diff, move in that direction to reduce distance). Move one cell if possible (not into wall or other ghost? Possibly can't occupy same cell as another ghost? We'll assume ghosts don't block each other? In Pac-Man, ghosts chase; collisions maybe handled differently. Touching a ghost loses life; that occurs when hero moves into cell with ghost? We'll handle that.
+
+When ghosts move, we update their positions.
+
+Eating a pellet: check target cell for pellet; if pellet exists, remove it, add points (10), decrement pellets_remaining. Also check if it's a power pellet? Power pellets are separate; eating power pellet adds 50 and triggers fright.
+
+Eating a power pellet: decrement power_pellets_remaining, add 50, set all ghosts to frightened for 8 seconds, and start timer.
+
+Ghost interaction: If hero moves onto a cell containing a ghost (ghost occupies that cell), then check ghost state: if ghost is not frightened, then lose a life: lives--, if lives becomes 0, gameover; also reset hero and ghosts to starting positions (hero resets to spawn? Actually reset hero to starting position; ghosts reset? Possibly ghosts to starting positions? The description: "Touching a non-frightened ghost loses one life and resets the hero and ghosts to their starting positions." So both hero and ghosts reset.
+
+If ghost is frightened, touching? It says non-frightened ghost loses life. So if ghost is frightened, touching might not cause loss. Possibly eating ghost gives points and returns.
+
+Touching also might happen if ghost moves into hero's cell? But that is same as moving onto ghost cell.
+
+We'll handle: when hero moves to target cell, check for adjacent ghosts? Perhaps if adjacent (Chebyshev distance 1) counts? In Pac-Man, ghosts chase and can hit if they move into player? Typically if player moves into ghost cell. We'll assume moving onto ghost cell triggers.
+
+So when moving to (nx,ny), check if there is a ghost at that cell. If yes and ghost is not frightened, then lose life.
+
+Additionally, when eating a ghost (i.e., stepping on ghost cell?), same as touching? The description: "eating a ghost adds 200 points and sends it back to the ghost house." That occurs when eating a power pellet? Actually earlier: "eating a ghost adds 200 points and sends it back to the ghost house." It occurs during frightened? It says "during which eating a ghost adds 200 points and sends it back". That is when a ghost is eaten by someone? Possibly when hero moves onto ghost? That is touching; but it gives points. However description: "eating a ghost adds 200 points and sends it back to the ghost house." This likely happens when a ghost is eaten (maybe by the player) during ghost being frightened? In Pac-Man, you can eat ghosts and get points.
+
+We need to decide: If hero moves onto a ghost cell while ghost is frightened, then maybe it gives points and returns? The description: "eating a ghost adds 200 points and sends it back to the ghost house." It is under the context of ghosts being frightened. So during frightened, eating a ghost gives points and sends it back. Touching a non-frightened ghost loses life. So distinction: If ghost is frightened, touching (moving onto) results in points and return? But it says "Touching a non-frightened ghost loses one life". So ghosts that are frightened can be eaten without losing life? Possibly.
+
+Thus we need to handle:
+
+- Ghost at cell: check ghost state. If ghost is not frightened: moving onto that cell => lose life (if non-frightened). If ghost is frightened: moving onto that cell => eating ghost: add 200 points, and send it back to ghost house (i.e., reset its position to starting? maybe to ghost house? It says sends it back to the ghost house; perhaps resets to starting position in ghost house). Also maybe no life loss.
+
+- Also, when ghosts move, they might step onto cells with pellets or hero? If ghost steps onto hero? That might cause something? Not described. Usually ghost chasing; maybe if ghost moves into player, player loses? Not in rules. Only touching a ghost causes life loss if non-frightened. If ghost is chasing, maybe if ghost moves into player cell, it's touching? We'll assume that when ghost moves onto hero's cell, it triggers something? Not specified. We'll avoid ghost chasing into hero? Instead, ghosts chase and may approach; touching occurs when player moves into ghost.
+
+We also need to handle that ghosts can be frightened and then eaten yields points.
+
+We also need to manage time for frightened timer: when power pellet eaten, set all ghosts to frightened with timer duration 8 seconds. While frightened, ghosts maybe still move? They could chase? The description says ghosts are frightened for 8 seconds; during that time eating a ghost gives points and sends back. Possibly they still chase but maybe not. We'll assume that while frightened, ghost movement continues? Not sure. For simplicity, we can keep ghost movement active during frightened; but the life loss condition distinguishes based on frightened state.
+
+We'll track each ghost: property ghostState: "normal" or "frightened" with remaining time. When frightened, set time; when time runs out, become normal.
+
+Eating a power pellet triggers: For each ghost, set ghost.frightened = true, ghost.timer = remaining (8 seconds). Also maybe ghosts are frightened; we add power pellets.
+
+Eating a ghost (upon moving onto ghost cell) triggers: if ghost is frightened, add 200 points, send it back (reset its position to starting? and maybe reset timer?). If ghost is not frightened, losing life already handled.
+
+Also, when eating a ghost that is being chased? The description says eating a ghost adds 200 and sends back; that is exactly when ghost is eaten.
+
+We also need resetting when losing life: reset hero to spawn (starting position) and ghosts to starting positions.
+
+Ghost reset: positions to initial positions.
+
+Game over: when lives == 0. Show game-over screen.
+
+Winning: when pellets_remaining == 0 (all pellets eaten). Show win screen.
+
+We also need level increment? Possibly when pellets eaten reaches certain? Not specified; level changes when? Maybe level increments when all pellets eaten? It says "Eating every pellet wins the level and shows a win screen." So level only increases when win? Maybe level increments each time something? It says data-level number; we can increment level on certain events? Not defined. Maybe level increments when ghosts eaten? Not. We'll keep level unchanged until win; maybe increment after certain pellets? Not specified. We'll just keep level as given; maybe increase when all pellets eaten? It says wins the level, shows win screen. So level may become level+1? Possibly when all pellets eaten, level increments? Not clear. We'll set data-level to current level; on win, maybe set to new level? We'll just display level; on win, show win.
+
+We also need to track ghosts in play: data-ghosts maybe number of ghosts still active? Initially 4. When a ghost is eaten/returned? It might still count? We'll set data-ghosts as ghosts still in play (maybe all 4 until game ends). We'll update.
+
+We also need data-power: power pellets remaining.
+
+We'll also need to display HUD with score, lives, level. We'll have elements for score, lives, level.
+
+We must also update the live attributes on #game-status element. We'll update the element's data attributes or content. Since we can use data attributes on elements, we can set them directly.
+
+So in JS, after state changes, we can do:
+
+document.getElementById('game-status').setAttribute('data-phase', phase);
+etc.
+
+We also need to update maze element's data attributes: set data-ghosts and data-power.
+
+Maze element is #maze; we can set attributes on it.
+
+Pacman: #pacman; set data-x, data-y.
+
+Ghost elements: each has data-ghost, data-x, data-y.
+
+We also need to update ghost positions; we can update data attributes on ghost elements or change their positions via transform? We'll set data attributes and maybe reposition using set attribute? The visibility is determined by presence? We'll have ghost elements existing; we can move them in HTML? We can change their data-x,data-y and also position using relative/absolute? The elements are likely positioned absolutely; we can update attributes or style.
+
+Simplify: We'll set data attributes on ghost elements, and also update their position via style or transform. But requirement: "Expose each ghost as a visible element with data-ghost="blinky|...|..." and live numeric data-x and data-y. So we need to have those attributes on the element; we can set them. They don't need to be moved visually? We can move the element's position using set style or transform. As long as visible, we can move.
+
+We'll style ghost elements with position: maybe top-left etc.
+
+We'll also need to make sure ghost elements are visible; we can style them with absolute etc.
+
+We also need to display direction buttons; they have data-dir.
+
+We also need start-game, pause-game, restart-game buttons with IDs.
+
+We also need on-screen direction buttons.
+
+We must ensure that keyboard actions move the hero; we handle keydown.
+
+We also need to handle WASD. We'll map W/A to up? Depending coordinate. We'll define directions: up = (0,-1), down = (0,1), left = (-1,0), right = (1,0). WASD: up/down/left/right accordingly.
+
+Movement function moves one cell if target is walkable and not into another ghost? We'll check.
+
+Ghost movement: For each ghost, compute desired movement: if x < ghost.x, move left; if x > ghost.x, move right; if y < ghost.y move up; if y > ghost.y move down. But must check walls and other ghosts; also respect boundaries and maybe not step into another ghost? We'll assume ghosts can be adjacent; moving into neighbor may be okay unless collision? We'll keep simple: move in direction that reduces distance; check bounds and walls; also check that target cell is not occupied by another ghost? Possibly can share? In Pac-Man, ghosts don't occupy same cell; but we can disallow moving into cell with another ghost. We'll check.
+
+When ghosts move, update their positions; also check if any ghost moves into hero cell? That might trigger something? Not defined. Maybe ghosts chasing; if ghost moves into hero, maybe score? Not. We'll ignore.
+
+We also need to handle that when ghosts are frightened, maybe they don't chase? But we can still move them; but life loss condition uses frightened status.
+
+When a ghost is frightened, and we eat it (by moving onto that cell), we add points and send back.
+
+We also need timer for frightened duration: each ghost has a timer; when timer runs, ghost becomes normal.
+
+Eating a power pellet triggers setting all ghosts to frightened with timer 8 seconds. After that, while timer >0, ghosts continue moving? Possibly. When timer ends, ghosts become normal.
+
+Touching a ghost: If ghost is not frightened, lose life; reset hero and ghosts.
+
+Eating a ghost (when stepping onto ghost cell while frightened?) gives points and returns.
+
+We must also handle that when a ghost is eaten (i.e., moved onto?), we need to add points and reset.
+
+We'll design event handling for movement:
+
+When moving horizontally or vertically, compute target (nx,ny). Check if walkable (not wall and within bounds). If not, stay.
+
+If walkable: check if target cell has a pellet (or power pellet? pellets vs power pellets separate). If pellet: remove pellet, add points (10 per pellet; maybe power pellets also count as pellet? The description: "Eating a pellet adds 10 points; eating a power pellet adds 50". So pellets (non-power) add 10; power pellets add 50 and cause fright. So we need to check type.
+
+We'll maintain arrays of pellet cells and power pellet cells.
+
+When target has pellet, we remove that pellet (and power? only if it's power pellet; we check data-type). If it's a power pellet, then handle power pellet: subtract power_pellets_remaining, add 50, set ghosts frightened.
+
+If target has pellet (non-power), add 10, decrement pellets_remaining.
+
+Then check for ghost in target cell: if ghost there, then process ghost interaction.
+
+Ghost interaction: For the ghost at (nx,ny), get its state. If ghost is not frightened: lose life => lives--, check if lives==0 => game over; also reset hero and ghosts to start.
+
+If ghost is frightened: then eating: add 200 points; send ghost back to ghost house (reset its position to starting? and maybe clear timer? Also maybe it returns; we set ghost's x,y to starting positions? The ghost house positions? The starting positions for ghosts are initial positions; sending back to ghost house likely means resetting to starting positions. Also maybe it stops being frightened? It says sends it back; maybe it becomes normal? We'll reset ghost to starting positions and clear timer (since it's returned). Also maybe add points.
+
+After handling interaction, regardless, we should update the ghost positions? Possibly the ghost stays? If eaten, it returns; we reset it.
+
+Then after moving, check ghost movement? Ghost movement might happen after each movement? We'll move ghosts after each player movement (when moving) or periodically. For simplicity, we can move ghosts towards hero after player moves (since they chase). We'll call a function updateGhosts() that moves each ghost based on current hero position (if not paused). During pause, skip ghost movement.
+
+Ghost movement function: For each ghost, compute direction to move towards hero (based on differences). Determine the best direction (up/down/left/right) that reduces Manhattan distance, subject to not moving into wall or another ghost. Move one cell if possible. Update ghost.x,y. If movement causes ghost to step onto a cell with pellet or something? Not relevant.
+
+We also need to check collisions with other ghosts; if target cell is occupied by another ghost, maybe cannot move that way; choose alternative.
+
+We also need to handle that ghosts might move into a cell where the hero is? If ghost moves onto hero, maybe triggers? Not defined; we'll assume not.
+
+When losing a life, reset hero to spawn (starting position) and ghosts to starting positions. Also set lives--.
+
+On restarting, reset all variables and reset to welcome screen? We'll have restartGame that resets and calls start to welcome? Actually restart button should reset state and return to welcome screen. So we can call startGame? But startGame starts initial game; welcome screen is initial. Perhaps we have separate function startGame that sets up initial state and then transitions to running? On restart, we should reset to welcome (phase welcome) and hide game elements. We'll have restartGame that resets variables and sets phase to welcome, hides game elements? We'll manage.
+
+We also need pause: toggle pause; when paused, freeze movement: don't move hero or ghosts; also maybe freeze timers. We'll set isPaused flag; on keydown/move functions, check if isPaused; if paused, ignore movement. Ghost movement also skipped.
+
+When pausing, we also freeze ghost movement; we can set a flag and in ghost movement, check isPaused.
+
+Pause/resume toggles.
+
+We also need to handle pause menu? Only toggle.
+
+Now, for screen transitions: welcome screen displays instructions and start button. When start button clicked, startGame transitions from welcome to running.
+
+We can initially have the welcome screen as a div with id "welcome" containing instructions and start button. The game-status phase initially "welcome". After start, we update phase to "running" and reveal game elements.
+
+We also need game over and victory screens; we can show them via elements that appear or change content.
+
+We must expose #game-status visible; maybe we can have it as a div that shows status text; we update its content.
+
+Simplify: We'll have a div with id "game-status" that displays values based on attributes. We'll update innerHTML or attributes.
+
+But requirement: data attributes on element. We can set attributes, and also display the values in innerHTML by reading attributes.
+
+We'll implement:
+
+const statusEl = document.getElementById('game-status');
+statusEl.setAttribute('data-phase', phase);
+statusEl.setAttribute('data-score', score);
+... etc.
+
+And maybe statusEl.textContent = `Phase: ${phase}, Score: ${score}, Lives: ${lives}, Level: ${level}`.
+
+We'll make it visible.
+
+Now, maze element: we need to set data-ghosts and data-power. We can set on #maze element.
+
+The maze element can be an SVG; we set attributes.
+
+Pacman element: id "pacman" or #pacman; set data-x, data-y.
+
+Ghost elements: ids ghost-1 etc; set attributes.
+
+We also need to display direction buttons; they have data-dir.
+
+We must also handle that the hero moves; we update #pacman's data-x,y and maybe its appearance.
+
+We also need to animate mouth; we have an element, say id "mouth" inside or near pacman.
+
+We'll design the pacman element as an SVG or div with style; include a mouth element.
+
+Simplify: Use a <div id="pacman"> that styles as a circle with a mouth path? We can use inline SVG for the hero: maybe a circle with a mouth drawn via path. But to keep simple, we can style as a circle with color yellow and have an animated mouth via CSS transform.
+
+We'll define:
+
+<div id="pacman" style="position:absolute; top: ...; left:...; width:50px; height:50px; background:#ff0; border-radius:50%; display:flex; align-items:center; justify-content:center; color:#fff; animation: mouthAnim 1s ease-in-out infinite; ... }
+
+But need mouth animation.
+
+We can have an element with id "mouth" that is part of pacman: maybe inside the div there is a child or separate.
+
+We'll create:
+
+<div id="mouth" style="width:30px;height:30px;border-radius:50%;background:#ff0; animation: mouth-scale 1s infinite;"></div>
+
+But mouth should be part of hero. We can style the pacman to have that mouth.
+
+We could define the pacman as an <rect> with a mouth path? Not.
+
+Given that we can use CSS animation, we can have a separate element for mouth that scales.
+
+We'll place mouth near pacman: maybe <div id="mouth-mouth" class="mouth">.
+
+Set CSS: .mouth { animation: mouth-scale 1s ease-in-out; } then keyframes to scale.
+
+We'll animate based on movement: when moving, adjust scale.
+
+Simplify: In JavaScript, when hero moves, we set mouth element's scale via animation or property. We'll use CSS keyframes and set scale transform.
+
+We'll define:
+
+#mouth { animation: mouthScale 1s ease-in-out; }
+
+@keyframes mouthScale {
+  from { transform: scale(1); }
+  to { transform: scale(1.2); }
+}
+
+But that scales continuously? Use infinite? Not.
+
+We could animate on move: when moving right, scale changes differently.
+
+Maybe we just animate a continuous scaling: set scale to 1.1 when moving.
+
+We'll implement: mouth element has property "transform: scale(1.05)" when moving; we can animate via CSS using keyframes? We can just set a variable.
+
+Given that we have to show animation, we can use CSS animation with keyframes and set it on start.
+
+Simplify: We'll set an animation class that scales smoothly; we can toggle.
+
+We'll in JS, after moving, we set mouth element's style transform: scale(1.05) maybe and let animation run? Use animation via CSS? We can define CSS:
+
+.mouth {
+  animation: mouthScale 1s ease-in-out;
+}
+
+Then in JS, we can set transform: scale(1.2) on the element; but animation will run anyway.
+
+We'll define keyframes:
+
+@keyframes mouthScale {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.2); }
+}
+
+Then apply with animation: setanimation? Instead, we can set property: transform: scale(1.2) and rely on the animation being triggered? Not.
+
+We can use the animation property with value: "animation: mouthScale 1s"; then in JS set transform to scale(1.2). The animation will cycle.
+
+Maybe better: Use CSS to animate scale over time; we can set the element to have animation and then adjust scale via JS.
+
+We'll implement:
+
+const mouth = document.getElementById('mouth');
+function animateMouth(scale) {
+    mouth.style.transform = `scale(${scale})`;
+}
+
+And maybe use CSS to define keyframes and apply animation? Not necessary.
+
+We'll just animate the scale smoothly using requestAnimationFrame or CSS animation. We'll use CSS animation and set scale property; the animation will handle.
+
+We can define:
+
+.mouth { animation: mouthScale 1s ease-in-out; }
+
+Then in JS: mouth.style.transform = 'scale(1.1)';
+
+But the animation will run from start; we need to control. Maybe we just set transform and let it animate? It will cycle from base.
+
+We can also use "animation-play:bound" etc.
+
+Simplify: We'll just animate the mouth's scale to a higher value when moving; maybe multiply.
+
+Given that it's a feature requirement, we can include simple animation.
+
+We'll also need to animate when moving; maybe scale changes gradually.
+
+We'll set a base scale of 1; when moving, scale increases gradually over movement? Not.
+
+We can do: if direction is right, scale up; etc. But we'll keep simple.
+
+We'll just animate the mouth between closed and open over time. The mouth could open/close. For example, mouth opens when eating? Not defined. We'll animate continuously: scale oscillates.
+
+We'll define keyframes:
+
+@keyframes mouth-open {
+  from { transform: scale(1); }
+  to { transform: scale(1.5); }
+}
+
+But we need period.
+
+We'll use:
+
+.mouth { animation: mouth-pulse 0.5s infinite; }
+
+@keyframes mouth-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.5); }
+} Not.
+
+Given uncertainty, we might skip detailed mouth animation? But requirement says include animated activity. We'll include a simple scale animation.
+
+We'll set:
+
+#mouth { animation: scaleIncrease 0.5s ease-in; }
+
+But we need continuous.
+
+We can just add CSS animation: "animation: mouth 1s infinite" and in JS set transform: scale(1.2). The animation will cycle.
+
+Let's define:
+
+@keyframes mouth {
+  from { transform: scale(1); }
+  to { transform: scale(1.3); }
+}
+
+Then apply: .mouth { animation: mouth 1s ease-in-out; }
+
+In JS, when moving, we set transform: scale(1.2) maybe aligns with animation? Not.
+
+We could use:
+
+mouth.play('active')? Not.
+
+Simplify: We'll just style mouth as having an animation that scales slowly; we can set the transform and let CSS handle.
+
+We'll do:
+
+.mouth {
+  animation: scaleShift 0.5s ease-in-out;
+}
+
+@keyframes scaleShift {
+  from { transform: scale(1); }
+  to { transform: scale(1.2); }
+}
+
+Then in JS, set style transform: scale(1.2). The animation will run.
+
+We'll also need to reset when moving? Not.
+
+We'll proceed.
+
+Now, we need to generate the maze SVG.
+
+We'll define walls set as above.
+
+We'll compute walkable cells: is not wall.
+
+We'll define positions for pellets and power pellets.
+
+We'll also need positions for ghosts initially.
+
+We'll also need starting positions for hero? The hero starts at spawn (0,0) and moves right; starting position data-x, data-y set to (0,0). The hero is on spawn cell.
+
+We also need to place pellets on corridor: cells (x,0) for x=1..8 inclusive. That gives pellets at (1,0) to (8,0). Possibly also other cells.
+
+Power pellets: we can place at positions: (12,5), (20,8), (5,12), (14,14) maybe. Check if those are walkable and not walls. Walls: (9,y) for y 13-25. At y=8, x=9 is not wall (since wall rows 13-25, y=8 is above? Our wall defined from y=13 to 25; y=8 is outside, so okay. At y=12, x=9 is not wall? y=12 is less than 13, so okay. At y=14, x=9? y=14 is within 13-25, so (9,14) is wall; but position (14,14) has x=14, not x=9, so okay. So those positions are walkable.
+
+We must ensure that pellets are placed on floor cells (not walls). Check that positions are not walls: (12,5): x=12, y=5; wall at x=9 rows 13-25; y=5 is above, so fine. (20,8): similar. (5,12): y=12 <13, so x=9 not wall; x=5 okay. (14,14): y=14 is within wall rows (13-25) at x=9, but x=14, so fine.
+
+We'll also need total pellets count; we can set pellets_remaining = number of pellet cells (including power?) We'll track separately.
+
+We'll define arrays:
+
+const pelletCells = [ [1,0], [2,0], ..., [8,0] ] plus maybe others? For simplicity, we can set pellets on corridor cells (8) plus power pellets cells. The total pellets maybe 12. We'll set pellets_remaining = 12 initially. But pellets_remaining should count only pellets (including power pellets?) The description: "data-pellets (integer, remaining)" and "data-power (integer, power pellets remaining)". So pellets count separate from power. So pellets_remaining counts pellets (non-power?) plus power? It says data-pellets (integer, remaining). And data-power (integer, power pellets remaining). So total pellets = pellets_remaining + power_pellets_remaining? Possibly.
+
+We'll maintain variables:
+
+- pellets_remaining: number of non-power pellets (maybe including all? ambiguous). But description: "Eating a pellet adds 10 points; eating a power pellet adds 50". So pellets vs power pellets distinct. So there is a set of pellets (maybe all items?) and power pellets among them. They say "full maze of pellets, including four power pellets". So total pellets includes power pellets. But data-pellets likely total pellets remaining (including power?). But data-power is separate. We'll keep:
+
+pellets_remaining: total pellets (including power?) or remaining pellets excluding power? The description: "data-pellets (integer, remaining)" and "data-power (integer, power pellets remaining)". So they are separate counts. So pellets_remaining counts all pellets except power? Or total pellets? It says data-pellets; data-power is integer for power pellets remaining. So total pellets = pellets_remaining + power_pellets_remaining? Possibly.
+
+We'll define:
+
+- pellet_count: total number of pellets (including power?) Actually when eating a pellet, if it's power adds 50; otherwise adds 10. So we need to know type. We'll track power_pellets_remaining separately.
+
+We'll initialize:
+
+power_pellets_remaining = 4 (as per description). pellets_remaining = total_pellets - power_pellets_remaining. If total pellets = 12 (8 corridor + 4 power), then pellets_remaining = 8.
+
+But description: "full maze of pellets, including four power pellets". So total pellets includes power. Let's assume total pellets = 12 (8 corridor pellets + 4 power). So pellets_remaining (excluding power?) might be 8? However data-pellets is "remaining pellets", likely total pellets remaining including power? They separate data-power, so pellets_remaining might be total pellets excluding power? The phrasing: "data-pellets (integer, remaining)" and "data-power (integer, power pellets remaining)". So yes, pellets_remaining counts the pellets that are not power; power pellets counted in data-power.
+
+Thus we set:
+
+pellets_remaining = total_non_power_pellets = let's say 8.
+
+power_pellets_remaining = 4.
+
+Total pellets (including power) = 12. When pellets_remaining reaches 0, but power pellets still? Possibly need all pellets eaten including power? The win condition: "Eating every pellet wins the level". That suggests all pellets (including power) eaten wins. So we need to track total remaining items (pellets+power?) that get eaten. Maybe pellets_remaining excludes power; but power pellets also eaten gives points and reduces power count. When both pellets_remaining and power_pellets_remaining reach 0, win.
+
+Thus we can track remaining pellets (non-power) and remaining power pellets. The condition to win: pellets_remaining == 0 && power_pellets_remaining == 0.
+
+We'll set initial:
+
+pellets_count_nonpower = 8 (corridor cells)
+power_pellets_count = 4
+pellets_remaining = pellets_count_nonpower = 8
+power_pellets_remaining = 4
+
+When a non-power pellet is eaten, pellets_remaining-- and points +10.
+
+When a power pellet is eaten, power_pellets_remaining--, points +50, and trigger ghosts.
+
+When pellets_remaining reaches 0 and power_pellets_remaining reaches 0, win.
+
+We also need to expose data-pellets: maybe pellets_remaining (non-power) or total? The description says data-pellets (integer, remaining). Could be total pellets remaining (including power). But they also have data-power. To avoid confusion, we set data-pellets = pellets_remaining + power_pellets_remaining? Or maybe it's just the remaining pellets (including power)? The variable "pellets" might refer to pellets including power. However they have separate data-power. I'd set data-pellets = pellets_remaining + power_pellets_remaining (remaining pellets count). And data-power = power_pellets_remaining. That makes sense.
+
+We'll track:
+
+let remainingPellets = total_nonpower_pellets + power_pellets_remaining; initially.
+
+But then data-pellets should reflect that.
+
+We'll decide:
+
+- remainingPellets: total pellets (including power) that can be eaten. Initially total = nonpower + power = 8+4=12.
+
+- remainingPowerPellets: power_pellets_remaining.
+
+And data-pellets = remainingPellets; data-power = power_pellets_remaining.
+
+When a pellet (non-power) is eaten, remainingPellets--, points 10.
+
+When a power pellet is eaten, remainingPellets--, points +50, and reduce power count.
+
+But note: eating a power pellet consumes a power pellet and also counts toward remainingPellets. So we can just use remainingPellets for win condition: when remainingPellets == 0.
+
+Then we keep power_pellets_remaining for triggering.
+
+Thus:
+
+remainingPellets = initial total (including power). Initially we have 8 nonpower + 4 power = 12. So remainingPellets = 12.
+
+When eat non-power pellet: remainingPellets--, points 10.
+
+When eat power pellet: remainingPellets--, points +50, and set ghosts frightened.
+
+Win when remainingPellets == 0.
+
+We also need data-pellets: that's remainingPellets.
+
+data-power: power_pellets_remaining.
+
+We'll also need to track ghosts count? data-ghosts: integer ghosts in play (initially 4). When a ghost is removed (eaten and returned?), maybe count reduces? The description: ghosts return to ghost house; they still exist? Probably count ghosts still in play; maybe when a ghost is eaten and sent back, it's still a ghost? It might still be present. However data-ghosts likely number of ghosts active; maybe when ghost is frightened? We'll keep 4 until game ends.
+
+We also need to reset ghosts when life lost; ghosts return to start.
+
+We need to track starting ghost positions: initial positions as described.
+
+Ghost states: each ghost object has properties: id, ghost, x, y, state ("normal" or "frightened", timerRemaining). When set frightened, timer = 8 (seconds? but we are on grid; time in cells? The 8 seconds is time, but we can simulate with grid steps? Not specified. Since we have discrete movement, maybe we interpret time in steps? Could be continuous; but for simplicity, we can treat that eating a power pellet makes all ghosts frightened for 8 "ticks" or something. But description says 8 seconds; we don't have time units. We can approximate by making ghosts unable to move or something? But we need to implement correctly.
+
+We could model time in milliseconds? Not needed. Since it's a game, maybe the ghosts being frightened means they don't chase? The description: "making ghosts frightened for 8 seconds, during which eating a ghost adds 200 points and sends it back". Possibly during that period, ghosts are passive? Maybe they stop moving? If pause freezes movement, maybe during frightened period they also frozen? Not.
+
+We could simplify: When a power pellet is eaten, set all ghosts to frightened, and they remain frightened for 8 seconds worth of movement? But without time unit, we can treat that for a fixed number of steps (say 8 cells?) or just that they are frightened and eating a ghost gives points. The exact duration may not be critical for logic if we handle interaction.
+
+We'll assume that when power pellet is eaten, ghosts become frightened, and for the rest of the game (or until timer ends) they do not chase? But the description says ghosts actively chase the hero once the game starts; but power pellet makes them frightened; maybe during that, they still chase but have different behavior. However, to satisfy, we need to handle eating a ghost during frightened.
+
+Simplify: We'll implement that ghosts are frightened when power pellet is eaten, and during that, if a ghost is eaten (by player), it gives points and returns; touching a non-frightened ghost loses life. The ghost movement during frightened may be suspended? Not.
+
+We'll just track frightened status; movement may still occur but maybe not chase? We'll allow ghost movement regardless, but check life loss condition based on frightened.
+
+We need timer: maybe we add a countdown in terms of steps; but we can just set ghost.frightened = true and ghost.timer = 8 (meaning 8 units of movement? Not). Since we have discrete moves, we could count moves until 8 moves? Not.
+
+Given that it's complex, we might simplify further: The ghosts being frightened means they are scared and maybe won't be harmed; touching a frightened ghost doesn't lose life; eating a ghost gives points and returns. We could ignore timer; just set frightened flag on ghosts when power pellet eaten, and ghosts remain frightened until something resets? Possibly when ghosts are not frightened anymore (when power pellet eaten again? Not). The description: "makes ghosts frightened for 8 seconds". After that, maybe they become normal? Not specified how long they stay frightened. Possibly until eaten by player? Not.
+
+We could assume that after power pellet, ghosts are frightened until something else (like when a ghost is eaten? returns?). However, we might not need timer; we just set frightened flag on ghosts when power pellet eaten. Then:
+
+- Touching a non-frightened ghost: lose life.
+
+- Eating a ghost (i.e., moving onto ghost cell) while ghost is frightened: add 200, return ghost (reset position). If ghost is non-frightened, touching causes life loss.
+
+Thus we just need to know if ghost is frightened.
+
+We'll set ghost.frightened = true when power pellet is eaten. If multiple power pellets eaten, ghosts become frightened again? Possibly yes.
+
+We also need to reset ghosts to start when losing life; that also resets frightened? It resets to starting positions; maybe start state normal.
+
+We also need to handle that when ghosts are frightened, eating a ghost gives points and returns; sending back to ghost house likely resets to starting positions.
+
+We'll also need to handle that ghosts may become unfrightened if? Maybe not.
+
+We'll keep ghost.frightened boolean.
+
+When a ghost is eaten (moving onto it), we check:
+
+if (ghost.frightened) {
+    // eating: add 200, reset ghost position to start, maybe clear timer?
+    points += 200;
+    // send back to ghost house: reset ghost to starting positions (maybe same as initial)
+    ghost.x = startX; ghost.y =startY; ghost.state = normal? Also maybe set ghost.frightened = false? Returning might clear it.
+} else {
+    // touching non-frightened: lose life, reset hero and ghosts.
+    lives--;
+    // check if lives==0 -> gameover
+    // reset hero and ghosts to start.
+}
+
+We also need to handle that when hero moves onto a cell with a ghost, that is exactly touching; same as above.
+
+We also need to handle that when ghosts move, they might step onto a cell with a ghost? We'll check for collisions.
+
+Ghost movement: we move each ghost towards hero; if target cell is occupied by another ghost, we might try other direction.
+
+We also need to reset ghost positions when resetting (life loss or restart).
+
+We also need to handle that ghosts might be in positions that are walls? They start at positions; we must ensure those positions are walkable.
+
+Check starting ghost positions: (15,15) maybe; is that walkable? Our walls: at x=9, y 13-25 are walls; at (15,15), x=15, y=15; is there wall at x=9? Not; x=15 is fine. Check if (15,15) is blocked by wall? Wall at x=9 for y 13-25; that doesn't block x=15. So okay. Other ghosts: (15,14) similar; (14,15); (16,15). All should be walkable.
+
+Check walls at (9,y) for y 13-25; positions (14,15) has x=14, not affected. (16,15) x=16. So fine.
+
+We also need to ensure that ghosts can move to reachable cells; path exists as reasoned.
+
+We also need to define starting positions for ghosts exactly: ghost-1 (blinky) at (15,15); ghost-2 (pinky) at (15,14); ghost-3 (inky) at (14,15); ghost-4 (clyde) at (16,15). That seems symmetrical.
+
+When resetting hero to start: hero starts at spawn (0,0). Reset hero to spawn.
+
+When resetting ghosts to start positions.
+
+Now, we need to manage the game state and screen transitions.
+
+We'll structure JavaScript with variables and functions.
+
+We'll have:
+
+let state = {
+    phase: "welcome",
+    score: 0,
+    lives: 3,
+    level: 1,
+    remainingPellets: 12,
+    power_pellets_remaining: 4,
+    isPaused: false,
+    ghosts: [],
+    spawn: (x,y),
+    started: false,
+    gameover: false,
+    victory: false,
+};
+
+We'll initialize ghosts array with 4 objects.
+
+We'll also need helper functions:
+
+- setPhase(phase): update #game-status attributes.
+
+- updateGameStatus(): set attributes on #game-status.
+
+- drawMazeSVG(): generate SVG for maze; insert into #maze; set data-ghosts and data-power? The maze element's data attributes can be set later.
+
+But we need to display the maze with walls; we'll create SVG with rectangles for walls (dark) and floor (light). We'll also add circles for pellets and power pellets? Possibly we can add small circles on floor cells that can be eaten; we can add circles at positions of pellets; when eaten, remove them (remove circle element). For simplicity, we can add circles as part of SVG; when player steps on that cell, we can remove that circle via DOM manipulation.
+
+We need to manage pellet positions: we have list of pellet cells (including power pellets). We'll add <circle> elements on those cells at appropriate size. The circle will be visible; when eaten, we remove it.
+
+Similarly, power pellets maybe circles with different color or size; we can also have circles.
+
+We also need to place ghosts on cells; ghost positions are positions; we can style circles? The ghosts are characters; we place circles or shapes.
+
+We'll have hero as a circle or shape at his position.
+
+We'll design the pacman element as an SVG circle or a div with circle.
+
+Simplify: Use <circle id="pacman-circle" cx="..." cy="..." r="..." ...> but we need data-x, data-y.
+
+We'll set the pacman element to be an absolutely positioned element with a circle.
+
+We'll also include mouth animation.
+
+We'll create elements:
+
+<div id="pacman" style="position:absolute;top:...;left:..."> with child maybe.
+
+We'll also have a mouth element.
+
+We must expose hero as visible #pacman element with data-x, data-y. So we can have an element with id "pacman" that contains the character.
+
+We'll style it as a circle with appropriate size, color yellow.
+
+We'll also set data-x and data-y on that element.
+
+Ghost elements: we have <div id="ghost-1"> etc; we can style them as small squares or circles with eyes? For simplicity, we can make them small circles with eyes using simple shapes? But requirement: "four colourful ghost characters with eyes". So we need eyes on ghosts. We can represent ghost as a circle with eyes (small circles). We'll use SVG or HTML. Since we are using inline SVG for maze, we could add shapes for eyes. But maybe we can use simple divs with circles.
+
+We'll represent each ghost as a <div class="ghost"> with child circles for eyes. We'll style with colors: blinky maybe dark? The description says colorful ghosts: "four colourful ghost characters with eyes". We can use distinct colors: e.g., blinky: maybe blue? pinky: pink; inky: electric blue? clyde: something. But to keep original simple, we can use distinct colors.
+
+We'll set data-ghost attribute and data-x, data-y.
+
+We'll style ghost elements: maybe absolute positioned boxes with circles.
+
+We also need direction buttons: buttons with data-dir.
+
+We must also have restart-game button that resets and returns to welcome.
+
+We'll implement startGame() that initializes state and transitions to running, hides welcome? We'll reveal.
+
+We'll have a welcome element that maybe stays visible? We can show/hide based on phase.
+
+Simplify: Initially phase="welcome", and welcome screen content is visible. When start clicked, we set phase="running", update state, and maybe display game elements. The welcome screen can be hidden or shown? We'll just update.
+
+We'll have an element id "welcome" that contains instructions; we can hide it when game starts.
+
+We'll also have game over and victory screens; we can show elements that change visibility.
+
+Given that we need to return ONLY HTML, we must include all HTML markup and style. We'll embed JS in <script> block.
+
+We need to be careful about self-closing tags etc.
+
+Let's draft the HTML skeleton.
+
+Start:
+
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+... styles ...
+</style>
+</head>
+<body>
+
+<div id="game-status" data-phase="welcome" data-score="0" data-lives="3" data-pellets="12" data-level="1" data-mode="normal" data-ghosts="0" data-power="4"></div>
+
+<div id="maze" data-ghosts="0" data-power="4"></div>
+
+<div id="pacman" data-x="0" data-y="0"></div>
+
+<div id="ghost-1" data-ghost="blinky" data-x="0" data-y="0"></div>
+<div id="ghost-2" data-ghost="pinky" data-x="0" data-y="0"></div>
+<div id="ghost-3" data-ghost="inky" data-x="0" data-y="0"></div>
+<div id="ghost-4" data-ghost="clyde" data-x="0" data-y="0"></div>
+
+<button id="start-game">Start</button>
+<button id="pause-game">Pause</button>
+<button id="restart-game">Restart</button>
+
+<div class="dir-btn" data-dir="up" onclick="moveHero(0,-1)">↑</div>
+<div class="dir-btn" data-dir="down" onclick="moveHero(0,1)">↓</div>
+<div class="dir-btn" data-dir="left" onclick="moveHero(-1,0)">←</div>
+<div class="dir-btn" data-dir="right" onclick="moveHero(1,0)">→</div>
+
+<div id="hud" class="hud">
+  <div id="

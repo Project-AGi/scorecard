@@ -1,0 +1,369 @@
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dot Muncher</title>
+  <style>
+    body { margin: 0; overflow: hidden; background: #1a1a2e; }
+    canvas { display: block; width: 1440px; height: 900px; }
+    svg.hud { width: 1440px; height: 900px; position: absolute; top: 0; left: 0; }
+    .welcome-screen { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 800px; text-align: center; }
+    .welcome-buttons { position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%); width: 400px; }
+    .controls { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); width: 400px; }
+    #game-status { position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%); font-family: Arial, sans-serif; font-size: 24px; }
+    #maze { position: absolute; left: 50px; top: 50px; transform: translate(-50%, -50%); }
+    #pacman { position: absolute; left: 50px; top: 50px; transform: translate(-50%, -50%); }
+    #ghosts { position: absolute; left: 50px; top: 50px; transform: translate(-50%, -50%); }
+    button { font-size: 28px; padding: 16px 32px; }
+    button:hover { background-color: #3a3a5a; }
+    #game-canvas { background: #1a1a2e; }
+  </style>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+  <svg id="hud" width="1440" height="900"></svg>
+  <div id="maze"></div>
+  <div id="pacman"></div>
+  <div id="ghosts"></div>
+  <div id="game-status" data-phase="welcome" data-score="0" data-lives="3" data-pellets="100" data-level="1" data-mode="normal"></div>
+  <div class="welcome-buttons"><button id="start-game">Start</button></div>
+  <div id="controls"><button data-dir="up">Up</button><button data-dir="down">Down</button><button data-dir="left">Left</button><button data-dir="right">Right</button></div>
+  <div id="buttons"><button id="pause-game">Pause</button><button id="restart-game">Restart</button></div>
+
+  <script>
+    // Game state
+    const game = {
+      isPaused: false,
+      isRunning: true,
+      phase: 'welcome',
+      score: 0,
+      lives: 3,
+      level: 1,
+      pellets: 100,
+      powerPellets: 4,
+      maze: [],
+      hero: { x: 0, y: 0 },
+      ghosts: [
+        { x: 0, y: 0, speed: 1, speedY: 0, color: 'pink' },
+        { x: 0, y: 0, speed: 1, speedY: 0, color: 'blinky' },
+        { x: 0, y: 0, speed: 1, speedY: 0, color: 'inky' },
+        { x: 0, y: 0, speed: 1, speedY: 0, color: 'clyde' }
+      ],
+      ghostHouse: { x: 0, y: 0 },
+      frightenedGhosts: [],
+      startX: 0,
+      startY: 0
+    };
+
+    // Maze layout (isometric 2D grid)
+    game.maze = [
+      // Floor (0)
+      [0, 0, 0, 0, 0, 0, 0, 0, 0],
+      [0, 0, 0, 0, 0, 0, 0, 0, 0],
+      [0, 0, 0, 0, 0, 0, 0, 0, 0],
+      [0, 0, 0, 0, 0, 0, 0, 0, 0],
+      [0, 0, 0, 0, 0, 0, 0, 0, 0],
+      [0, 0, 0, 0, 0, 0, 0, 0, 0],
+      [0, 0, 0, 0, 0, 0, 0, 0, 0],
+      [0, 0, 0, 0, 0, 0, 0, 0, 0],
+      [0, 0, 0, 0, 0, 0, 0, 0, 0]
+    ];
+
+    // Initialize maze with walls
+    for (let i = 0; i < game.maze.length; i++) {
+      for (let j = 0; j < game.maze[i].length; j++) {
+        if (game.maze[i][j] === 0) {
+          game.maze[i][j] = 1;
+        }
+      }
+    }
+
+    // Place spawn
+    game.startX = 4;
+    game.startY = 4;
+    game.hero.x = game.startX;
+    game.hero.y = game.startY;
+    game.ghostHouse.x = 4;
+    game.ghostHouse.y = 4;
+
+    // Place power pellet at (12, 4)
+    game.maze[12][4] = 2;
+    game.pellets = 80;
+
+    // Initialize hero and ghosts
+    game.hero = { x: game.startX, y: game.startY };
+    game.ghosts = [
+      { x: 4, y: 4, speed: 1, speedY: 0, color: 'pink' },
+      { x: 4, y: 4, speed: 1, speedY: 0, color: 'blinky' },
+      { x: 4, y: 4, speed: 1, speedY: 0, color: 'inky' },
+      { x: 4, y: 4, speed: 1, speedY: 0, color: 'clyde' }
+    ];
+
+    // Canvas and SVG setup
+    const canvas = document.getElementById('game-canvas');
+    const ctx = canvas.getContext('2d');
+    const hud = document.getElementById('hud');
+    const mazeEl = document.getElementById('maze');
+    const pacmanEl = document.getElementById('pacman');
+    const ghostsEl = document.getElementById('ghosts');
+    const statusEl = document.getElementById('game-status');
+
+    // Game loop
+    function update() {
+      if (game.isPaused) return;
+      game.maze.forEach((row, y) => {
+        row.forEach((cell, x) => {
+          if (cell === 2 && game.pellets > 0) {
+            // Power pellet
+            game.pellets--;
+            game.powerPellets--;
+            if (game.pellets === 0) game.phase = 'victory';
+          }
+        });
+      });
+
+      // Move hero
+      const key = getKey();
+      if (key) {
+        game.hero.x += key === 'ArrowLeft' || key === 'a' ? -1 : (key === 'ArrowRight' || key === 'd' ? 1 : 0);
+        game.hero.y += key === 'ArrowDown' || key === 's' ? 1 : (key === 'ArrowUp' || key === 'w' ? -1 : 0);
+        if (game.hero.x < 0 || game.hero.x >= game.maze[0].length || game.hero.y < 0 || game.hero.y >= game.maze[0].length) {
+          game.hero.x = game.startX;
+          game.hero.y = game.startY;
+        }
+        if (game.hero.x > game.maze[0].length - 1 || game.hero.y > game.maze[0].length - 1) {
+          game.hero.x = game.startX;
+          game.hero.y = game.startY;
+        }
+      }
+
+      // Move ghosts
+      game.ghosts.forEach(ghost => {
+        ghost.x += ghost.speed * (game.isPaused ? 0 : 1);
+        ghost.y += ghost.speedY * (game.isPaused ? 0 : 1);
+        if (ghost.x < 0 || ghost.y < 0 || ghost.x >= game.maze[0].length || ghost.y >= game.maze[0].length) {
+          ghost.x = game.ghostHouse.x;
+          ghost.y = game.ghostHouse.y;
+        }
+      });
+
+      // Update status
+      statusEl.setAttribute('data-phase', game.phase);
+      statusEl.setAttribute('data-score', game.score);
+      statusEl.setAttribute('data-lives', game.lives);
+      statusEl.setAttribute('data-pellets', game.pellets);
+      statusEl.setAttribute('data-level', game.level);
+      statusEl.setAttribute('data-mode', 'frightened');
+
+      // Update maze and pacman
+      mazeEl.innerHTML = '';
+      game.maze.forEach((row, y) => {
+        row.forEach((cell, x) => {
+          const cellClass = 'cell';
+          if (cell === 1) cellClass += ' wall';
+          if (cell === 2) cellClass += ' power';
+          mazeEl.innerHTML += `<div class="${cellClass}" style="transform: translate(0px, 0px);"></div>`;
+        });
+      });
+
+      pacmanEl.innerHTML = `
+        <svg width="60" height="60" viewBox="0 0 60 60">
+          <circle cx="30" cy="30" r="28" fill="#FFD700" stroke="#FFFFFF" stroke-width="2"/>
+          <circle cx="30" cy="30" r="20" fill="none" stroke="#FFD700" stroke-width="2"/>
+          <path d="M30 30 C30 30, 40 30, 40 20 C40 20, 50 30, 50 30 C50 30, 60 20, 60 30 C60 30, 50 30, 50 20 C50 30, 40 30, 40 30 C40 30, 30 30, 30 30" fill="none" stroke="#FFD700" stroke-width="2"/>
+        </svg>
+      `;
+
+      ghostsEl.innerHTML = game.ghosts.map(ghost => `
+        <div class="ghost" style="left:${ghost.x}px;top:${ghost.y}px;background:${ghost.color};border-radius:50%;width:40px;height:40px;">
+          <div class="ghost-eye"></div>
+        </div>
+      `).join('');
+
+      requestAnimationFrame(update);
+    }
+
+    function draw() {
+      if (!game.isRunning) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Draw walls
+      game.maze.forEach((row, y) => {
+        row.forEach((cell, x) => {
+          if (cell === 1) {
+            ctx.strokeStyle = '#3a3a5a';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            // Isometric drawing
+            ctx.moveTo(x * 30, y * 30);
+            ctx.lineTo(x * 30 + 20, y * 30 + 20);
+            ctx.lineTo((x + 1) * 30, y * 30 + 20);
+            ctx.closePath();
+            ctx.stroke();
+          }
+        });
+      });
+
+      // Draw floor
+      game.maze.forEach((row, y) => {
+        row.forEach((cell, x) => {
+          if (cell === 0) {
+            ctx.fillStyle = '#4a4a8a';
+            ctx.fillRect(x * 30, y * 30, 30, 30);
+          }
+        });
+      });
+
+      // Draw floor highlights
+      game.maze.forEach((row, y) => {
+        row.forEach((cell, x) => {
+          if (cell === 0) {
+            ctx.fillStyle = '#3a3a5a';
+            ctx.fillRect(x * 30 + 5, y * 30 + 5, 20, 20);
+          }
+        });
+      });
+
+      // Draw pellets
+      game.maze.forEach((row, y) => {
+        row.forEach((cell, x) => {
+          if (cell === 0) {
+            // Small pellets
+            ctx.fillStyle = '#FFD700';
+            ctx.beginPath();
+            ctx.arc(x * 30 + 15, y * 30 + 15, 8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        });
+      });
+
+      // Draw power pellets
+      game.maze.forEach((row, y) => {
+        row.forEach((cell, x) => {
+          if (cell === 2) {
+            ctx.fillStyle = '#FF6B6B';
+            ctx.beginPath();
+            ctx.arc(x * 30 + 15, y * 30 + 15, 8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        });
+      });
+
+      // Draw hero
+      ctx.save();
+      ctx.translate(game.hero.x * 30, game.hero.y * 30);
+      ctx.rotate(-Math.PI / 4);
+      ctx.beginPath();
+      ctx.arc(0, 0, 28, 0, Math.PI * 2);
+      ctx.fillStyle = '#FFD700';
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 215, 0, 0.5)';
+      ctx.beginPath();
+      ctx.arc(0, 0, 20, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Draw ghosts
+      game.ghosts.forEach(ghost => {
+        ctx.save();
+        ctx.translate(ghost.x * 30, ghost.y * 30);
+        ctx.rotate(-Math.PI / 4);
+        ctx.beginPath();
+        ctx.arc(0, 0, 20, 0, Math.PI * 2);
+        ctx.fillStyle = ghost.color;
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
+        ctx.beginPath();
+        ctx.arc(0, 0, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      });
+    }
+
+    function getKey() {
+      const keys = window.matchMedia('(display: touch)').matches ? ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'] : ['KeyLeft', 'KeyRight', 'KeyUp', 'KeyDown'];
+      const keysMap = { 'ArrowLeft': 'a', 'ArrowRight': 'd', 'ArrowUp': 'w', 'ArrowDown': 's' };
+      for (let key of keys) {
+        if (event && (event.key === key || (event.metaKey && event.key === keysMap[key]))) return key;
+      }
+      return null;
+    }
+
+    // Event listeners
+    document.getElementById('start-game').addEventListener('click', () => {
+      if (game.phase === 'welcome') {
+        game.isPaused = false;
+        game.isRunning = true;
+        game.phase = 'running';
+        statusEl.setAttribute('data-phase', 'running');
+        update();
+      }
+    });
+
+    document.getElementById('pause-game').addEventListener('click', () => {
+      if (game.isRunning) {
+        game.isPaused = true;
+        game.isRunning = false;
+        statusEl.setAttribute('data-phase', 'paused');
+        update();
+      }
+    });
+
+    document.getElementById('restart-game').addEventListener('click', () => {
+      game.phase = 'welcome';
+      game.isPaused = false;
+      game.isRunning = true;
+      game.score = 0;
+      game.lives = 3;
+      game.level = 1;
+      game.pellets = 100;
+      game.powerPellets = 4;
+      game.maze = [
+        [0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0]
+      ];
+      for (let i = 0; i < game.maze.length; i++) {
+        for (let j = 0; j < game.maze[i].length; j++) {
+          if (game.maze[i][j] === 0) {
+            game.maze[i][j] = 1;
+          }
+        }
+      }
+      game.hero = { x: game.startX, y: game.startY };
+      game.ghosts = [
+        { x: game.ghostHouse.x, y: game.ghostHouse.y, speed: 1, speedY: 0, color: 'pink' },
+        { x: game.ghostHouse.x, y: game.ghostHouse.y, speed: 1, speedY: 0, color: 'blinky' },
+        { x: game.ghostHouse.x, y: game.ghostHouse.y, speed: 1, speedY: 0, color: 'inky' },
+        { x: game.ghostHouse.x, y: game.ghostHouse.y, speed: 1, speedY: 0, color: 'clyde' }
+      ];
+      game.pellets = 80;
+      game.powerPellets = 4;
+      statusEl.setAttribute('data-phase', 'welcome');
+      update();
+    });
+
+    document.querySelectorAll('[data-dir]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const dir = btn.getAttribute('data-dir');
+        const key = dir === 'up' ? 'ArrowUp' : dir === 'down' ? 'ArrowDown' : dir === 'left' ? 'ArrowLeft' : 'ArrowRight';
+        event = { key: key };
+        update();
+      });
+    });
+
+    // Game loop
+    let event = null;
+    requestAnimationFrame(update);
+  </script>
+</body>
+</html>
+```

@@ -1,0 +1,790 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Hero's Trial</title>
+<style>
+  :root {
+    --bg: #0a0a12;
+    --stone: #3a3a4a;
+    --gold: #d4af37;
+    --red: #c0392b;
+    --red-glow: #e74c3c;
+    --hp: #2ecc71;
+    --hp-low: #e74c3c;
+    --text: #f0f0f0;
+    --font: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+  body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--font); overflow: hidden; height: 100vh; width: 100vw; display: flex; justify-content: center; align-items: center; }
+  #app { width: 100%; max-width: 800px; height: 100%; max-height: 600px; position: relative; display: flex; flex-direction: column; }
+  #game-arena { flex: 1; position: relative; overflow: hidden; background: #111; border-radius: 8px; box-shadow: inset 0 0 60px #000; }
+  canvas { display: block; width: 100%; height: 100%; }
+  
+  /* HUD */
+  #hud {
+    display: flex; justify-content: space-between; align-items: flex-end;
+    padding: 8px 12px; background: linear-gradient(to bottom, rgba(0,0,0,0.8), transparent);
+    border-bottom: 2px solid var(--stone); font-size: 14px; font-weight: bold;
+    letter-spacing: 1px; text-shadow: 0 2px 4px #000; z-index: 10;
+  }
+  .stat-group { display: flex; flex-direction: column; gap: 2px; }
+  .bar-container { width: 120px; height: 10px; background: #333; border: 1px solid #555; border-radius: 4px; overflow: hidden; position: relative; }
+  .bar-fill { height: 100%; background: var(--hp); width: 100%; transition: width 0.2s, background 0.2s; }
+  .bar-fill.low { background: var(--hp-low); }
+  .stat-label { font-size: 10px; color: #aaa; text-transform: uppercase; }
+  .stat-val { font-size: 16px; color: var(--gold); }
+  
+  /* Controls */
+  #controls {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 10px 12px; background: #1a1a20; border-top: 2px solid var(--stone);
+    z-index: 10;
+  }
+  .btn-group { display: flex; gap: 6px; }
+  button {
+    background: #333; color: #ddd; border: 1px solid #555; border-radius: 6px;
+    padding: 8px 16px; font-size: 13px; font-weight: bold; cursor: pointer;
+    text-transform: uppercase; letter-spacing: 1px; transition: all 0.1s;
+    font-family: var(--font);
+  }
+  button:active { background: #555; transform: scale(0.96); }
+  button#attack-enemy { color: var(--red-glow); border-color: var(--red-glow); font-size: 12px; padding: 6px 12px; }
+  button#pause-game { font-size: 18px; padding: 6px 12px; }
+  
+  /* D-PAD */
+  .dpad { display: grid; grid-template-columns: 60px 60px 60px; grid-template-rows: 60px 60px 60px; gap: 6px; }
+  .dpad-btn { width: 60px; height: 60px; border-radius: 12px; background: #2a2a35; border: 1px solid #444; display: flex; align-items: center; justify-content: center; font-size: 20px; color: #ccc; }
+  .dpad-btn:active { background: #444; }
+  .dpad-btn.up { grid-column: 2; grid-row: 1; }
+  .dpad-btn.left { grid-column: 1; grid-row: 2; }
+  .dpad-btn.down { grid-column: 2; grid-row: 2; }
+  .dpad-btn.right { grid-column: 3; grid-row: 2; }
+  .dpad-btn.center { visibility: hidden; }
+
+  /* Overlays */
+  .overlay {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    background: rgba(0,0,0,0.85); z-index: 20;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    backdrop-filter: blur(5px);
+  }
+  .overlay h1 { font-size: 32px; color: var(--gold); text-transform: uppercase; letter-spacing: 4px; margin-bottom: 8px; text-align: center; text-shadow: 0 0 20px rgba(212, 175, 55, 0.5); }
+  .overlay h2 { font-size: 20px; color: #fff; margin-bottom: 20px; text-align: center; }
+  .overlay p { font-size: 13px; color: #ccc; text-align: center; max-width: 80%; line-height: 1.6; margin-bottom: 24px; }
+  .overlay button { background: var(--red); color: #fff; border: none; font-size: 16px; padding: 12px 32px; margin-top: 12px; width: 200px; }
+  .overlay button:hover { background: #ff6b6b; }
+  .hidden { display: none !important; }
+
+  /* Accessibility Contract */
+  #game-status, #hero, .enemy-el, .chest-el {
+    position: absolute; pointer-events: none;
+  }
+  #game-status { bottom: 60px; right: 12px; font-size: 11px; color: #666; font-family: monospace; z-index: 5; }
+  #hero { z-index: 2; }
+  .enemy-el, .chest-el { z-index: 1; }
+</style>
+</head>
+<body>
+
+<div id="app">
+  <!-- HUD -->
+  <div id="hud">
+    <div class="stat-group">
+      <div class="bar-container"><div id="hp-bar" class="bar-fill"></div></div>
+      <span id="hp-val" class="stat-val">100</span> / 100
+    </div>
+    <div class="stat-group" style="text-align:center;">
+      <span id="stage-val" class="stat-label">Stage 1</span>
+      <span id="power-val" class="stat-val" style="font-size:12px;">PWR 10</span>
+    </div>
+    <div class="stat-group" style="text-align:right;">
+      <span id="gold-val" class="stat-val" style="font-size:12px; color:#f39c12;">🟡 0</span>
+      <span id="enemies-val" class="stat-label">ENEMIES 7</span>
+    </div>
+  </div>
+
+  <!-- GAME ARENA -->
+  <div id="game-arena">
+    <canvas id="game-canvas"></canvas>
+    
+    <!-- Accessibility DOM Elements -->
+    <div id="game-status" data-phase="running"></div>
+    <div id="hero"></div>
+    <!-- Enemies and Chests injected via JS -->
+  </div>
+
+  <!-- CONTROLS -->
+  <div id="controls">
+    <div class="btn-group">
+      <button id="pause-game">||</button>
+      <button id="restart-game">↻</button>
+    </div>
+    <div class="dpad">
+      <button class="dpad-btn up" data-dir="up" id="btn-up">▲</button>
+      <button class="dpad-btn left" data-dir="left" id="btn-left">◀</button>
+      <button class="dpad-btn down" data-dir="down" id="btn-down">▼</button>
+      <button class="dpad-btn right" data-dir="right" id="btn-right">▶</button>
+    </div>
+    <div class="btn-group">
+      <button id="attack-enemy">⚔️</button>
+    </div>
+  </div>
+
+  <!-- OVERLAYS -->
+  <div id="overlay-welcome" class="overlay">
+    <h1>Hero's Trial</h1>
+    <p>A stone temple awaits. Power is low.<br>Defeat enemies with level &lt; your power.<br>Collect chests to grow strong.<br>Reach the Bone King.</p>
+    <button id="start-game">Enter Arena</button>
+  </div>
+  <div id="overlay-pause" class="overlay hidden">
+    <h1>Paused</h1>
+    <p>Game frozen.</p>
+    <button id="resume-game">Resume</button>
+  </div>
+  <div id="overlay-ends" class="overlay hidden">
+    <h1 id="end-title">VICTORY</h1>
+    <p id="end-msg">You have triumphed!</p>
+    <button id="restart-game">Play Again</button>
+  </div>
+</div>
+
+<script>
+/**
+ * HERO'S TRIAL - GAME ENGINE
+ */
+
+const GRID_W = 12;
+const GRID_H = 12;
+const TILE_SIZE = 60; // Internal logic units
+
+// --- STATE ---
+const S = {
+  phase: 'welcome', // welcome, running, paused, ended, victory, defeat
+  hero: { x: 1, y: 6, hp: 100, maxHp: 100, power: 10, gold: 0 },
+  enemies: [
+    { id: 'gatekeeper', name: 'Gatekeeper', x: 1, y: 5, level: 50, hp: 50, defeated: false },
+    { id: 'skeleton-1', name: 'Skeleton', x: 4, y: 6, level: 5, hp: 5, defeated: false },
+    { id: 'skeleton-2', name: 'Skeleton', x: 6, y: 6, level: 12, hp: 12, defeated: false },
+    { id: 'skeleton-3', name: 'Skeleton', x: 8, y: 6, level: 20, hp: 20, defeated: false },
+    { id: 'mage-1', name: 'Mage', x: 9, y: 5, level: 30, hp: 30, defeated: false },
+    { id: 'skeleton-4', name: 'Skeleton', x: 10, y: 6, level: 45, hp: 45, defeated: false },
+    { id: 'mage-2', name: 'Mage', x: 9, y: 7, level: 60, hp: 60, defeated: false },
+    { id: 'bone-king', name: 'Bone King', x: 10, y: 7, level: 100, hp: 100, defeated: false },
+  ],
+  chests: [
+    { id: 'chest-1', x: 2, y: 6, power: 10, gold: 10, opened: false },
+    { id: 'chest-2', x: 7, y: 5, power: 15, gold: 25, opened: false },
+    { id: 'chest-3', x: 8, y: 7, power: 20, gold: 50, opened: false },
+  ],
+  enemiesAlive: 7,
+  stage: 1,
+  shake: 0,
+  lastTime: 0,
+  particles: [],
+  floatingTexts: [],
+  inputQueue: [],
+  timer: 0
+};
+
+// --- DOM ELEMENTS ---
+const C = {
+  arena: document.getElementById('game-arena'),
+  canvas: document.getElementById('game-canvas'),
+  ctx: document.getElementById('game-canvas').getContext('2d'),
+  hero: document.getElementById('hero'),
+  status: document.getElementById('game-status'),
+  hpBar: document.getElementById('hp-bar'),
+  hpVal: document.getElementById('hp-val'),
+  goldVal: document.getElementById('gold-val'),
+  enemiesVal: document.getElementById('enemies-val'),
+  stageVal: document.getElementById('stage-val'),
+  powerVal: document.getElementById('power-val'),
+  overlayWelcome: document.getElementById('overlay-welcome'),
+  overlayPause: document.getElementById('overlay-pause'),
+  overlayEnds: document.getElementById('overlay-ends'),
+  endTitle: document.getElementById('end-title'),
+  endMsg: document.getElementById('end-msg'),
+};
+
+// --- INITIALIZATION ---
+function init() {
+  resizeCanvas();
+  window.addEventListener('resize', resizeCanvas);
+  
+  // Input Listeners
+  document.addEventListener('keydown', e => {
+    if(S.phase !== 'running') return;
+    const key = e.key.toLowerCase();
+    if (key === 'w' || key === 'arrowup') { e.preventDefault(); queueInput('up'); }
+    if (key === 's' || key === 'arrowdown') { e.preventDefault(); queueInput('down'); }
+    if (key === 'a' || key === 'arrowleft') { e.preventDefault(); queueInput('left'); }
+    if (key === 'd' || key === 'arrowright') { e.preventDefault(); queueInput('right'); }
+    if (key === ' ') { e.preventDefault(); queueInput('attack'); }
+    if (key === 'p') { togglePause(); }
+  });
+
+  // Touch Listeners
+  document.querySelectorAll('.dpad-btn').forEach(btn => {
+    btn.addEventListener('touchstart', (e) => { e.preventDefault(); queueInput(btn.dataset.dir); });
+    btn.addEventListener('mousedown', (e) => { e.preventDefault(); queueInput(btn.dataset.dir); });
+  });
+
+  document.getElementById('attack-enemy').addEventListener('click', (e) => { e.preventDefault(); queueInput('attack'); });
+  document.getElementById('start-game').addEventListener('click', startGame);
+  document.getElementById('resume-game').addEventListener('click', togglePause);
+  document.getElementById('restart-game').addEventListener('click', startGame);
+
+  // Initial Render
+  renderScene();
+  updateHUD();
+}
+
+function resizeCanvas() {
+  C.canvas.width = C.arena.clientWidth;
+  C.canvas.height = C.arena.clientHeight;
+}
+
+function queueInput(action) {
+  if (!S.inputQueue.includes(action)) S.inputQueue.push(action);
+}
+
+function startGame() {
+  S.phase = 'running';
+  S.hero = { x: 1, y: 6, hp: 100, maxHp: 100, power: 10, gold: 0 };
+  S.enemiesAlive = 7;
+  S.enemies.forEach(e => { e.defeated = false; e.hp = e.level; });
+  S.chests.forEach(c => c.opened = false);
+  S.particles = [];
+  S.floatingTexts = [];
+  S.inputQueue = [];
+  S.lastTime = performance.now();
+  requestAnimationFrame(loop);
+  C.overlayWelcome.classList.add('hidden');
+  C.overlayEnds.classList.add('hidden');
+  C.overlayPause.classList.add('hidden');
+  updateHUD();
+  renderScene();
+}
+
+function togglePause() {
+  if (S.phase === 'running') {
+    S.phase = 'paused';
+    C.overlayPause.classList.remove('hidden');
+  } else if (S.phase === 'paused') {
+    S.phase = 'running';
+    S.lastTime = performance.now();
+    requestAnimationFrame(loop);
+    C.overlayPause.classList.add('hidden');
+  }
+}
+
+// --- LOGIC ---
+
+function processInput() {
+  if (S.inputQueue.length === 0) return;
+  const action = S.inputQueue.shift();
+  if (S.phase !== 'running') return;
+
+  let dx = 0, dy = 0;
+  if (action === 'up') dy = -1;
+  if (action === 'down') dy = 1;
+  if (action === 'left') dx = -1;
+  if (action === 'right') dx = 1;
+  if (action === 'attack') {
+    performAttack();
+    return;
+  }
+
+  const nx = S.hero.x + dx;
+  const ny = S.hero.y + dy;
+
+  if (nx < 0 || nx >= GRID_W || ny < 0 || ny >= GRID_H) return; // Cliffs
+
+  const target = S.enemies.find(e => e.x === nx && e.y === ny && !e.defeated);
+  const chest = S.chests.find(c => c.x === nx && c.y === ny && !c.opened);
+
+  if (target) {
+    performAttack();
+  } else if (chest) {
+    openChest(chest);
+  } else {
+    S.hero.x = nx;
+    S.hero.y = ny;
+  }
+  updateHUD();
+  renderScene();
+}
+
+function performAttack() {
+  let dx = 0, dy = 0;
+  // Check adjacent cells for enemies
+  const dirs = [[0,1],[0,-1],[1,0],[-1,0]];
+  let attacked = false;
+  
+  // Prioritize direction from input if any, otherwise random adjacent
+  // Simple logic: check 4 directions. If enemy found, attack.
+  for (let d of dirs) {
+    const tx = S.hero.x + d[0];
+    const ty = S.hero.y + d[1];
+    if (tx < 0 || tx >= GRID_W || ty < 0 || ty >= GRID_H) continue;
+    const target = S.enemies.find(e => e.x === tx && e.y === ty && !e.defeated);
+    if (target) {
+      attacked = true;
+      const dmg = S.hero.power;
+      target.hp -= dmg;
+      
+      // Juice
+      createParticles(tx, ty, 5, '#fff');
+      S.shake = 3;
+      S.floatingTexts.push({x: tx, y: ty, text: `-${dmg}`, life: 60, color: '#fff'});
+
+      if (target.hp <= 0) {
+        target.hp = 0;
+        target.defeated = true;
+        S.enemiesAlive--;
+        S.hero.power += 10;
+        S.hero.gold += target.level;
+        createParticles(tx, ty, 10, '#ffd700');
+        S.floatingTexts.push({x: tx, y: ty, text: `+10 PWR`, life: 40, color: '#d4af37'});
+        S.floatingTexts.push({x: tx, y: ty, text: `+${target.level} G`, life: 40, color: '#f39c12'});
+      }
+      break;
+    }
+  }
+
+  if (!attacked) return;
+
+  //反击 logic
+  if (S.hero.power >= target.level) {
+    // Defeated, no damage to hero
+  } else {
+    S.hero.hp -= 10;
+    S.shake = 5;
+    S.floatingTexts.push({x: S.hero.x, y: S.hero.y, text: `-${10}`, life: 40, color: '#e74c3c'});
+    if (S.hero.hp <= 0) {
+      endGame('defeat');
+    }
+  }
+  updateHUD();
+  renderScene();
+}
+
+function openChest(c) {
+  c.opened = true;
+  S.hero.power += c.power;
+  S.hero.gold += c.gold;
+  S.floatingTexts.push({x: c.x, y: c.y, text: `+${c.power}PWR`, life: 40, color: '#d4af37'});
+  S.floatingTexts.push({x: c.x, y: c.y, text: `+${c.gold}G`, life: 40, color: '#f39c12'});
+  updateHUD();
+  renderScene();
+}
+
+function endGame(result) {
+  S.phase = result;
+  if (result === 'victory') {
+    C.endTitle.innerText = "VICTORY";
+    C.endTitle.style.color = "#d4af37";
+    C.endMsg.innerText = "The Bone King falls. You are the champion of the temple.";
+  } else {
+    C.endTitle.innerText = "DEFEAT";
+    C.endTitle.style.color = "#e74c3c";
+    C.endMsg.innerText = `Your trial is over. Power: ${S.hero.power}, Gold: ${S.hero.gold}`;
+  }
+  C.overlayEnds.classList.remove('hidden');
+  updateHUD();
+  renderScene();
+}
+
+// --- RENDER ---
+
+function renderScene() {
+  // Clear
+  C.ctx.clearRect(0, 0, C.canvas.width, C.canvas.height);
+  
+  const cx = C.canvas.width / 2;
+  const cy = C.canvas.height / 2;
+  
+  // Screen Shake
+  let shakeX = 0, shakeY = 0;
+  if (S.shake > 0) {
+    shakeX = (Math.random() - 0.5) * S.shake;
+    shakeY = (Math.random() - 0.5) * S.shake;
+    S.shake *= 0.9;
+    if (S.shake < 0.5) S.shake = 0;
+  }
+  C.ctx.save();
+  C.ctx.translate(shakeX, shakeY);
+
+  // 1. Background (Temple)
+  drawBackground(cx, cy, C.canvas.width, C.canvas.height);
+
+  // 2. Grid / Environment
+  drawGrid(cx, cy, C.canvas.width, C.canvas.height);
+
+  // 3. Entities
+  S.enemies.forEach(e => {
+    if (!e.defeated) drawEntity(cx, cy, e.x, e.y, e);
+  });
+  S.chests.forEach(c => {
+    if (!c.opened) drawEntity(cx, cy, c.x, c.y, c, 'chest');
+  });
+
+  // 4. Hero
+  drawEntity(cx, cy, S.hero.x, S.hero.y, S.hero, 'hero');
+
+  // 5. Particles
+  updateAndDrawParticles(cx, cy, C.canvas.width, C.canvas.height);
+
+  // 6. Floating Text
+  updateAndDrawFloatingTexts(cx, cy, C.canvas.width, C.canvas.height);
+
+  C.ctx.restore();
+
+  // 7. Accessibility Data Update
+  updateDOM();
+}
+
+function drawBackground(cx, cy, w, h) {
+  // Sky
+  const grad = C.ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, '#050510');
+  grad.addColorStop(1, '#1a1a2e');
+  C.ctx.fillStyle = grad;
+  C.ctx.fillRect(0, 0, w, h);
+
+  // Clouds
+  drawCloud(cx - 200, cy - 150, 0.6);
+  drawCloud(cx + 300, cy - 250, 0.8);
+  drawCloud(cx - 400, cy + 100, 0.4);
+
+  // Temple Arch / Walls
+  const border = w / 2 - 40;
+  C.ctx.fillStyle = '#2a2a35';
+  C.ctx.fillRect(0, 0, w, h);
+  
+  // Torches
+  drawTorch(border - 20, cy - 80);
+  drawTorch(border + 20, cy - 80);
+  drawTorch(border - 20, cy + 80);
+  drawTorch(border + 20, cy + 80);
+
+  // God Rays
+  C.ctx.save();
+  C.ctx.fillStyle = 'rgba(255, 215, 0, 0.05)';
+  C.ctx.beginPath();
+  C.ctx.moveTo(border, cy - 40);
+  C.ctx.lineTo(border + 10, cy - 120);
+  C.ctx.lineTo(border - 10, cy - 120);
+  C.ctx.fill();
+  C.ctx.restore();
+}
+
+function drawGrid(cx, cy, w, h) {
+  C.ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+  C.ctx.lineWidth = 2;
+  C.ctx.beginPath();
+  for (let x = 0; x <= GRID_W; x++) {
+    C.ctx.moveTo(x * TILE_SIZE, 0);
+    C.ctx.lineTo(x * TILE_SIZE, GRID_H * TILE_SIZE);
+  }
+  for (let y = 0; y <= GRID_H; y++) {
+    C.ctx.moveTo(0, y * TILE_SIZE);
+    C.ctx.lineTo(GRID_W * TILE_SIZE, y * TILE_SIZE);
+  }
+  C.ctx.stroke();
+}
+
+function drawEntity(cx, cy, gx, gy, entity, type = 'entity') {
+  const x = gx * TILE_SIZE;
+  const y = gy * TILE_SIZE;
+  const s = TILE_SIZE;
+
+  C.ctx.save();
+
+  // Shadow
+  C.ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  C.ctx.beginPath();
+  C.ctx.arc(x + s/2, y + s/2 + 4, s/2.5, 0, Math.PI * 2);
+  C.ctx.fill();
+
+  if (type === 'hero') {
+    drawHero(x, y, s);
+  } else if (type === 'chest') {
+    drawChest(x, y, s, entity);
+  } else {
+    const hpPct = entity.hp / entity.level;
+    drawEnemy(x, y, s, entity, hpPct);
+  }
+
+  // Level Badge
+  C.ctx.fillStyle = '#fff';
+  C.ctx.font = 'bold 12px sans-serif';
+  C.ctx.textAlign = 'center';
+  C.ctx.fillText(entity.name.split(' ')[0], x + s/2, y - s/2 - 5);
+  C.ctx.textAlign = 'start';
+
+  C.ctx.restore();
+}
+
+function drawHero(x, y, s) {
+  const cx = x + s/2;
+  const cy = y + s/2;
+  
+  // Sword
+  C.ctx.fillStyle = '#ddd';
+  C.ctx.beginPath();
+  C.ctx.moveTo(cx - 10, cy - 10);
+  C.ctx.lineTo(cx + 20, cy + 10);
+  C.ctx.lineTo(cx + 5, cy + 5);
+  C.ctx.fill();
+  C.ctx.fillStyle = '#999';
+  C.ctx.fillRect(cx + 10, cy - 12, 10, 4); // Blade tip
+
+  // Body
+  C.ctx.fillStyle = '#c0392b';
+  C.ctx.beginPath();
+  C.ctx.arc(cx, cy + 5, s/2.5, 0, Math.PI*2);
+  C.ctx.fill();
+  // Armor
+  C.ctx.fillStyle = '#8e2812';
+  C.ctx.fillRect(cx - 12, cy - 5, 24, 12);
+  // Head
+  C.ctx.fillStyle = '#333';
+  C.ctx.beginPath();
+  C.ctx.arc(cx, cy - 12, s/3, 0, Math.PI*2);
+  C.ctx.fill();
+  C.ctx.fillStyle = '#f39c12'; // Helmet visor
+  C.ctx.fillRect(cx - 4, cy - 16, 8, 4);
+  
+  // Power Ring
+  if (S.hero.power > 10) {
+    C.ctx.strokeStyle = `rgba(255, 255, 255, ${0.5 + Math.sin(Date.now()/200)*0.3})`;
+    C.ctx.lineWidth = 2;
+    C.ctx.beginPath();
+    C.ctx.arc(cx, cy - 18, s/3.5, 0, Math.PI*2);
+    C.ctx.stroke();
+  }
+}
+
+function drawEnemy(x, y, s, entity, hpPct) {
+  const cx = x + s/2;
+  const cy = y + s/2;
+
+  // Glow
+  C.ctx.shadowBlur = 10;
+  C.ctx.shadowColor = '#f39c12';
+
+  // Body
+  C.ctx.fillStyle = '#ccc';
+  C.ctx.beginPath();
+  if (entity.name.includes('Mage')) {
+    C.ctx.arc(cx, cy + 5, s/2.2, 0, Math.PI*2);
+    C.ctx.fillStyle = '#4a2c80'; // Purple robe
+    C.ctx.fill();
+  } else {
+    C.ctx.arc(cx, cy + 5, s/2.2, 0, Math.PI*2);
+    C.ctx.fill();
+  }
+
+  // Head / Skull
+  C.ctx.fillStyle = '#e8e8e8';
+  C.ctx.beginPath();
+  C.ctx.arc(cx, cy - 8, s/3, 0, Math.PI*2);
+  C.ctx.fill();
+
+  // Eyes
+  C.ctx.fillStyle = '#f39c12';
+  C.ctx.beginPath();
+  C.ctx.arc(cx - 5, cy - 10, 2, 0, Math.PI*2);
+  C.ctx.arc(cx + 5, cy - 10, 2, 0, Math.PI*2);
+  C.ctx.fill();
+
+  C.ctx.shadowBlur = 0;
+
+  // HP Bar
+  C.ctx.fillStyle = '#333';
+  C.ctx.fillRect(x + 8, y - s/2 - 8, s - 16, 4);
+  C.ctx.fillStyle = hpPct > 0.5 ? '#2ecc71' : (hpPct > 0.2 ? '#f39c12' : '#e74c3c');
+  C.ctx.fillRect(x + 9, y - s/2 - 6, (s - 18) * hpPct, 4);
+}
+
+function drawChest(x, y, s, entity) {
+  const cx = x + s/2;
+  const cy = y + s/2;
+  
+  C.ctx.fillStyle = '#c0392b';
+  C.ctx.fillRect(x + 10, cy + 10, s - 20, s - 10);
+  C.ctx.strokeStyle = '#d4af37';
+  C.ctx.lineWidth = 2;
+  C.ctx.strokeRect(x + 10, cy + 10, s - 20, s - 10);
+  
+  // Sparkle
+  if (Math.random() > 0.9) {
+    C.ctx.fillStyle = '#fff';
+    C.ctx.beginPath();
+    C.ctx.arc(cx, cy - 10, 2 + Math.random()*3, 0, Math.PI*2);
+    C.ctx.fill();
+  }
+
+  C.ctx.fillStyle = '#d4af37';
+  C.ctx.font = 'bold 10px sans-serif';
+  C.ctx.textAlign = 'center';
+  C.ctx.fillText('📦', cx, cy + 18);
+  C.ctx.textAlign = 'start';
+}
+
+function drawTorch(x, y) {
+  C.ctx.fillStyle = '#1a1a1a';
+  C.ctx.fillRect(x - 10, y - 30, 20, 30);
+  C.ctx.fillStyle = '#442200';
+  C.ctx.fillRect(x - 8, y - 30, 16, 10);
+  
+  // Flame
+  C.ctx.fillStyle = '#e67e22';
+  C.ctx.beginPath();
+  C.ctx.moveTo(x, y - 20);
+  C.ctx.quadraticCurveTo(x + 10, y - 40, x + 5, y - 50);
+  C.ctx.fill();
+  C.ctx.fillStyle = '#f39c12';
+  C.ctx.beginPath();
+  C.ctx.moveTo(x, y - 20);
+  C.ctx.quadraticCurveTo(x + 8, y - 35, x + 2, y - 45);
+  C.ctx.fill();
+}
+
+function drawCloud(x, y, s) {
+  C.ctx.fillStyle = 'rgba(255,255,255,0.15)';
+  C.ctx.beginPath();
+  C.ctx.arc(x, y, s*20, 0, Math.PI*2);
+  C.ctx.arc(x + s*15, y - s*5, s*25, 0, Math.PI*2);
+  C.ctx.arc(x - s*15, y - s*5, s*20, 0, Math.PI*2);
+  C.ctx.fill();
+}
+
+// Particles & Floating Text
+function createParticles(gx, gy, count, color) {
+  for (let i = 0; i < count; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = Math.random() * 2 + 1;
+    S.particles.push({
+      x: gx * TILE_SIZE + TILE_SIZE/2,
+      y: gy * TILE_SIZE + TILE_SIZE/2,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      life: 30 + Math.random() * 20,
+      maxLife: 30 + Math.random() * 20,
+      color: color,
+      size: Math.random() * 3 + 1
+    });
+  }
+}
+
+function updateAndDrawParticles(cx, cy, w, h) {
+  for (let i = S.particles.length - 1; i >= 0; i--) {
+    const p = S.particles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.life--;
+    if (p.life <= 0) {
+      S.particles.splice(i, 1);
+      continue;
+    }
+    C.ctx.globalAlpha = p.life / p.maxLife;
+    C.ctx.fillStyle = p.color;
+    C.ctx.beginPath();
+    C.ctx.arc(p.x, p.y, p.size, 0, Math.PI*2);
+    C.ctx.fill();
+    C.ctx.globalAlpha = 1;
+  }
+}
+
+function updateAndDrawFloatingTexts(cx, cy, w, h) {
+  for (let i = S.floatingTexts.length - 1; i >= 0; i--) {
+    const ft = S.floatingTexts[i];
+    ft.life--;
+    if (ft.life <= 0) {
+      S.floatingTexts.splice(i, 1);
+      continue;
+    }
+    const floatY = ft.y * TILE_SIZE + TILE_SIZE/2 - (30 - ft.life * 2);
+    C.ctx.fillStyle = ft.color;
+    C.ctx.font = 'bold 16px sans-serif';
+    C.ctx.textAlign = 'center';
+    C.ctx.fillText(ft.text, ft.x * TILE_SIZE + TILE_SIZE/2, floatY);
+    C.ctx.textAlign = 'start';
+  }
+}
+
+function updateHUD() {
+  C.status.dataset.phase = S.phase;
+  C.status.innerText = `PWR:${S.hero.power} HP:${S.hero.hp} G:${S.hero.gold} E:${S.enemiesAlive} S:${S.stage}`;
+  
+  const hpPct = Math.max(0, (S.hero.hp / S.hero.maxHp) * 100);
+  C.hpBar.style.width = `${hpPct}%`;
+  C.hpBar.className = `bar-fill ${hpPct < 30 ? 'low' : ''}`;
+  C.hpVal.innerText = S.hero.hp;
+  C.goldVal.innerText = `🟡 ${S.hero.gold}`;
+  C.enemiesVal.innerText = `ENEMIES ${S.enemiesAlive}`;
+  C.stageVal.innerText = `Stage ${S.stage}`;
+  C.powerVal.innerText = `PWR ${S.hero.power}`;
+}
+
+function updateDOM() {
+  // Hero
+  C.hero.style.left = (S.hero.x * TILE_SIZE) + 'px';
+  C.hero.style.top = (S.hero.y * TILE_SIZE) + 'px';
+  C.hero.dataset.x = S.hero.x;
+  C.hero.dataset.y = S.hero.y;
+  C.hero.dataset.power = S.hero.power;
+
+  // Status
+  C.status.dataset.phase = S.phase;
+  C.status.dataset.power = S.hero.power;
+  C.status.dataset.hp = S.hero.hp;
+  C.status.dataset.gold = S.hero.gold;
+  C.status.dataset.enemies = S.enemiesAlive;
+  C.status.dataset.stage = S.stage;
+
+  // Enemies
+  S.enemies.forEach(e => {
+    const el = document.querySelector(`.enemy-el[data-enemy="${e.id}"]`);
+    if (el) {
+      el.style.left = (e.x * TILE_SIZE) + 'px';
+      el.style.top = (e.y * TILE_SIZE) + 'px';
+      el.dataset.level = e.level;
+      el.dataset.hp = e.hp;
+    }
+  });
+
+  // Chests
+  S.chests.forEach(c => {
+    const el = document.querySelector(`.chest-el[data-chest="${c.id}"]`);
+    if (el) {
+      el.style.left = (c.x * TILE_SIZE) + 'px';
+      el.style.top = (c.y * TILE_SIZE) + 'px';
+      el.dataset.opened = c.opened;
+    }
+  });
+}
+
+// --- LOOP ---
+function loop(t) {
+  if (S.phase === 'running') {
+    const dt = (t - S.lastTime) / 16.67;
+    S.lastTime = t;
+    processInput();
+    renderScene();
+  } else if (S.phase === 'paused') {
+    renderScene(); // Just render static
+  }
+  requestAnimationFrame(loop);
+}
+
+// Start
+init();
+
+</script>
+</body>
+</html>

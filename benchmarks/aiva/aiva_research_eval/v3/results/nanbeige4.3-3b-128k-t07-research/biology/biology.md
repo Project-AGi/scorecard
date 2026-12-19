@@ -1,0 +1,24 @@
+## Overview
+Glycolysis converts one glucose molecule into two pyruvate molecules in the cytosol through ten enzyme-catalysed steps, with a net yield of 2 ATP and 2 NADH per glucose and no requirement for oxygen [S1]. The source pack contains a **conflicting rate-limiting step** issue: Textbook A (2024) identifies phosphofructokinase-1 (PFK-1) as the main rate-limiting enzyme of glycolysis, while Review B (2025) states that in muscle cells under heavy exercise, hexokinase—not PFK-1—becomes rate-limiting because glucose uptake and phosphorylation cannot keep pace with downstream demand, with PFK-1 remaining rate-limiting at rest [S2][S3]. Source S4 is explicitly a distractor: its citric acid cycle/Krebs-cycle figures and isocitrate dehydrogenase limitation pertain to the Krebs cycle, not glycolysis [S4]. Accordingly, the report treats the rate-limiting designation as context-dependent rather than a single universal fact.
+
+## Pathway
+Glycolysis operates in the cytosol, converting one glucose molecule into two pyruvate molecules in ten enzyme-catalysed steps, producing a net yield of 2 ATP and 2 NADH per glucose and not requiring oxygen [S1]. Within this pathway, PFK-1 catalyses the first committed step, converting fructose-6-phosphate to fructose-1,6-bisphosphate [S2]. Under heavy exercise in muscle cells, the pathway regulation shifts such that hexokinase—not PFK-1—becomes the rate-limiting step due to glucose uptake and phosphorylation falling behind downstream demand [S3]; at rest, PFK-1 remains rate-limiting [S3]. The Krebs-cycle information in S4 must not be attributed to glycolysis or mixed into this pathway description [S4].
+
+## Regulation
+The core conflict in the source pack is between the two rate-limiting enzyme claims for glycolysis:
+
+- **Textbook A (2024) view:** PFK-1 is the main rate-limiting enzyme of glycolysis; it catalyses the first committed step from fructose-6-phosphate to fructose-1,6-bisphosphate and is inhibited by high ATP and citrate [S2].
+- **Review B (2025) view:** In muscle cells under heavy exercise, hexokinase—not PFK-1—becomes the rate-limiting step because glucose uptake and phosphorylation cannot keep pace with downstream demand; PFK-1 remains rate-limiting at rest [S3].
+
+Both values are retained and named rather than silently resolved. The regulation therefore depends on physiological context: PFK-1 is emphasized in the rest/general textbook framing, whereas hexokinase takes precedence under heavy exercise in muscle cells according to the source pack [S2][S3].
+
+**Concrete judgement / improvement grounded in the source pack:** When reporting or communicating glycolysis regulation, explicitly identify the **cell type and physiological condition** before assigning a rate-limiting enzyme. For example, state “at rest / general glycolysis: PFK-1 is the main rate-limiting enzyme” and “under heavy exercise in muscle: hexokinase becomes rate-limiting,” avoiding generalization across contexts. This contextual labeling directly addresses the conflicting rate-limiting step described by S2 and S3 and prevents conflation with the Krebs-cycle facts of S4 [S2][S3][S4].
+
+## Open questions
+The following open questions derive from the source pack and its conflicting rate-limiting-step information:
+
+1. **Context-specific transition question:** What specific conditions, tissue types, or exercise states cause the rate-limiting role to move from PFK-1 to hexokinase? S2 and S3 provide different boundary conditions, so the exact transition mechanism and range of applicability remain unresolved in the source pack [S2][S3].
+2. **Interaction question:** Under heavy exercise in muscle cells, how do the effects of hexokinase becoming rate-limiting interact with PFK-1’s inhibition by high ATP and citrate, given that both enzymes are described in the source pack [S2][S3]?
+3. **Validation question:** How can the source pack’s rest-state and heavy-exercise descriptions be experimentally or operationally validated separately, rather than merged into a single universal rate-limiting statement? [S2][S3]
+4. **Distractor separation question:** Since S4 describes Krebs-cycle metrics and isocitrate dehydrogenase as rate-limiting for that cycle, what safeguards should be applied to ensure these values are not misattributed to glycolysis in any downstream analysis? [S4]
+5. **Scope question:** Are additional physiological contexts or measurement conditions in the source pack capable of bridging the gap between PFK-1 and hexokinase rate-limiting behavior, or does the pack leave that relationship insufficiently characterized? [S2][S3]
