@@ -22,8 +22,50 @@ ROOT = Path(__file__).resolve().parent.parent
 DASH = Path(__file__).resolve().parent
 STATE_PATH = DASH / "state.json"
 MODELS_PATH = DASH / "models.json"
+TRACKED_REGISTRY_NAME = "models.registry.json"
 LOG_DIR = DASH / "logs"
 MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+
+# Explicit result-id aliases -> canonical registry id. Audited against
+# every checks/summary model field in the repo (860 files) plus the
+# registry and docs; each pair is the same weights under a short
+# serving alias (the run label/path carries the long id). Distinct
+# weights are NOT merged: agents-a1 (35B) vs agents-a1-4b vs
+# agents-a1-apex, caveling (Q4_K_M) vs caveling-gsq, inkling vs
+# inkling-gsq-iq3s, and qwen4 (UDQ) vs the SC117/GSQ builds all stay
+# separate rows. No fuzzy guessing: unknown ids pass through unchanged.
+MODEL_ALIASES = {
+    "agentsa1": "agents-a1-4b",
+    "lfm3": "lfm3-1.7b",
+    "minicpm": "minicpm5-2b",
+    "minicpm15": "minicpm5-15b-a2.5b",
+    "nanbeige": "nanbeige4.3-3b",
+    "neohorse": "neohorse-1-4b",
+    "qwen4-gsq-iq3xxs-sc117": "qwen4-35b-gsq-sc117",
+    "spark": "spark-x2.6-4b",
+    "twil": "twil-8b",
+    "zaya": "zaya1.5-8b-diffusion",
+}
+# Eval-variant suffixes name a benchmark configuration, not weights.
+VARIANT_SUFFIXES = ("-restaurant-32k", "-archie")
+
+
+def canonical_model_id(mid):
+    """Canonical registry id for a result/registry model id.
+
+    Folds eval-variant suffixes (-archie, -restaurant-32k) and the
+    explicit MODEL_ALIASES above; anything else is unchanged.
+    """
+    mid = str(mid)
+    for _ in range(4):
+        nxt = MODEL_ALIASES.get(mid, mid)
+        for sfx in VARIANT_SUFFIXES:
+            if nxt.endswith(sfx) and len(nxt) > len(sfx):
+                nxt = nxt[:-len(sfx)]
+        if nxt == mid:
+            return mid
+        mid = nxt
+    return mid
 BACKENDS = {"llamacpp", "rustingstrata"}
 BACKEND_ENDPOINTS = {"llamacpp": "http://127.0.0.1:9931/v1",
                      "rustingstrata": "http://127.0.0.1:8080/v1"}
@@ -339,7 +381,7 @@ def parse_result_with_status(path, root=ROOT):
     # scorecard never grows per-config rows. The original label is kept
     # for provenance.
     model_variant = None
-    base = base_model_id(model)
+    base = canonical_model_id(model)
     if base != model:
         model_variant = model
         model = base
@@ -400,7 +442,8 @@ def load_result_selection(root=ROOT):
     for c in d.get("cells") or []:
         if not isinstance(c, dict):
             continue
-        key = (c.get("model"), c.get("suite"), c.get("version"))
+        key = (canonical_model_id(c["model"]) if c.get("model") else None,
+               c.get("suite"), c.get("version"))
         if all(key):
             cells[key] = {"canonical": list(c.get("canonical") or []),
                           "note": c.get("note") or ""}
@@ -408,7 +451,8 @@ def load_result_selection(root=ROOT):
              if isinstance(r, dict) and r.get("path_prefix")]
     # Longest prefix wins, so a specific run can override its directory.
     rules.sort(key=lambda r: len(r["path_prefix"]), reverse=True)
-    model_status = {m: v for m, v in (d.get("model_status") or {}).items()
+    model_status = {canonical_model_id(m): v
+                    for m, v in (d.get("model_status") or {}).items()
                     if isinstance(v, dict) and v.get("status")}
     return {"cells": cells, "rules": rules, "model_status": model_status}
 
@@ -495,9 +539,9 @@ def archie_optima(root=ROOT):
                      "source": "Archie v3 README optimum table"
                                + (f" ({m.group(4).strip()})"
                                   if m.group(4).strip() else "")}
-            out[m.group(1)] = entry
+            out[canonical_model_id(m.group(1))] = entry
             if m.group(2):
-                out[m.group(2)] = entry
+                out[canonical_model_id(m.group(2))] = entry
     # RESULTS.md roll-up + SC117 recal supersede the older README table
     # (e.g. Swift's optimum is t1.0, not the README's stale t0.0).
     for model, fin in archie_finals(root).items():
@@ -2121,13 +2165,8 @@ def _registry_entry(raw):
             "notes": str(raw.get("notes") or "")[:512]}
 
 
-def load_model_registry(path=MODELS_PATH):
-    """Local owned-weights registry -> {model_id: entry}.
-
-    Accepts {"models": [entry, ...]} (the documented/template shape)
-    or a {model_id: entry} mapping. Missing/corrupt file = empty;
-    discovered models then surface as unregistered, never guessed.
-    """
+def _load_registry_file(path):
+    """One registry file -> {canonical_id: entry}; missing = {}."""
     try:
         data = json.loads(Path(path).read_text(errors="ignore"))
     except Exception:
@@ -2141,7 +2180,39 @@ def load_model_registry(path=MODELS_PATH):
         for raw in rows:
             entry = _registry_entry(raw)
             if entry:
+                entry["id"] = canonical_model_id(entry["id"])
                 out[entry["id"]] = entry
+    return out
+
+
+def tracked_registry_path(path=MODELS_PATH):
+    return Path(path).parent / TRACKED_REGISTRY_NAME
+
+
+def load_model_registry(path=MODELS_PATH):
+    """Merged owned-weights registry -> {model_id: entry}.
+
+    Base = tracked sanitized dashboard/models.registry.json (id +
+    owned only, survives a fresh clone). Local gitignored
+    dashboard/models.json overrides: a local owned mark wins, and
+    local path/notes merge in. Missing/corrupt files = empty for
+    that layer; discovered models then surface as unregistered,
+    never guessed.
+    """
+    out = _load_registry_file(tracked_registry_path(path))
+    for model, entry in _load_registry_file(path).items():
+        base = out.get(model)
+        if base is None:
+            out[model] = entry
+            continue
+        merged = dict(base)
+        if entry["owned"] is not None:
+            merged["owned"] = entry["owned"]
+        if entry["path"]:
+            merged["path"] = entry["path"]
+        if entry["notes"]:
+            merged["notes"] = entry["notes"]
+        out[model] = merged
     return out
 
 
@@ -2155,14 +2226,47 @@ def save_model_registry(registry, path=MODELS_PATH):
     return registry
 
 
+def export_tracked_registry(path=MODELS_PATH):
+    """Write sanitized tracked registry (id + owned only).
+
+    Local paths/notes are stripped. Returns counts plus the git
+    commands to commit the regenerated file.
+    """
+    registry = load_model_registry(path)
+    rows = [{"id": model, "owned": registry[model]["owned"]}
+            for model in sorted(registry)]
+    target = tracked_registry_path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(target.suffix + ".tmp")
+    tmp.write_text(json.dumps({"models": rows}, indent=2) + "\n")
+    tmp.replace(target)
+    return {
+        "path": "dashboard/" + TRACKED_REGISTRY_NAME,
+        "models": len(rows),
+        "current": sum(1 for r in rows if r["owned"] is True),
+        "archived": sum(1 for r in rows if r["owned"] is False),
+        "unregistered": sum(1 for r in rows if r["owned"] is None),
+        "commands": [
+            "git add dashboard/" + TRACKED_REGISTRY_NAME,
+            'git commit -m "chore: update model registry"',
+            "git push",
+        ],
+    }
+
+
 def set_model_owned(model, owned, path=MODELS_PATH, path_value=None,
                     notes=None):
-    """Persist one owned/archived decision; returns the entry."""
+    """Persist one owned/archived decision locally; returns entry.
+
+    Writes only the local gitignored registry; use
+    export_tracked_registry() to refresh the tracked sanitized file.
+    """
     if not isinstance(model, str) or not MODEL_RE.fullmatch(model):
         raise ValueError("invalid model id")
     if not isinstance(owned, bool):
         raise ValueError("owned must be true or false")
-    registry = load_model_registry(path)
+    model = canonical_model_id(model)
+    registry = _load_registry_file(path)
     entry = registry.get(model, {"id": model, "owned": owned,
                                   "path": "", "notes": ""})
     entry["owned"] = owned
@@ -3106,18 +3210,9 @@ def _public_group(g):
                                   "mmproj_file", "complete")}
 
 
-# Eval-variant suffixes: ids ending this way name a benchmark
-# configuration (suite x context), not weights on disk. They share
-# their base id's files; the Models tab shows them as variants and
-# never accepts them as Current weights.
-VARIANT_SUFFIXES = ("-restaurant-32k", "-archie")
-
-
 def base_model_id(mid):
-    for sfx in VARIANT_SUFFIXES:
-        if mid.endswith(sfx) and len(mid) > len(sfx):
-            return mid[:-len(sfx)]
-    return mid
+    # Canonical id (alias + eval-variant folding); see MODEL_ALIASES.
+    return canonical_model_id(mid)
 
 
 def weights_report(results, registry=None, dirs=None, root=ROOT):
@@ -3221,6 +3316,7 @@ def register_unknown_weight(report, path, model_id=None,
     model = str(model_id or cand["suggested_id"]).strip()
     if not MODEL_RE.fullmatch(model):
         raise ValueError("invalid model id")
+    model = canonical_model_id(model)
     registry = load_model_registry(registry_path)
     entry = registry.get(model)
     if entry and entry.get("owned") is False:
@@ -3733,6 +3829,9 @@ def make_handler(app):
                         app.registry_path, body.get("path"),
                         body.get("notes"))
                     return self._send(200, {"model": entry})
+                if u.path == "/api/models/export-registry":
+                    return self._send(200, export_tracked_registry(
+                        app.registry_path))
                 if u.path == "/api/settings":
                     return self._send(200, save_settings(
                         body, app.settings_path))
