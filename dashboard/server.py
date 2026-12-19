@@ -583,14 +583,20 @@ def archie_optima(root=ROOT):
         temps = {t for t, _ in runs}
         if len(temps) < 2:
             continue
-        best = {}
+        # Aggregate across milestones: best-single-run ties at 100%
+        # (e.g. an easy milestone) and would crown the lowest temp.
+        totals, counts = {}, {}
         for t, score in runs:
-            best[t] = max(best.get(t, -1), score)
-        win = min(best, key=lambda t: (-best[t], t))
+            totals[t] = totals.get(t, 0.0) + score
+            counts[t] = counts.get(t, 0) + 1
+        full = max(counts.values())
+        totals = {t: v for t, v in totals.items()
+                  if counts[t] == full}
+        win = min(totals, key=lambda t: (-totals[t], t))
         out[model] = {"temperature": win,
                       "source": f"derived from {len(runs)} recorded "
                                 f"Archie runs across {len(temps)} temps "
-                                f"(best {best[win]}% at t{win})"}
+                                f"(summed {totals[win]:.1f} at t{win})"}
     return out
 
 def expand_temp_specs(spec, optima):
@@ -909,7 +915,18 @@ def expand_preset_specs(body, suites, optima):
                     add(model, "archie", version, temp, "sweep")
         elif preset == "screening":  # rest, once at optimum
             recorded = optima.get(model)
-            if recorded:
+            # An explicit fixed pick (temperature_preset="fixed") is
+            # the user's sweep verdict and wins over any recorded /
+            # derived optimum; recorded only fills in otherwise.
+            if (body.get("temperature_preset") == "fixed"
+                    and body.get("temperature") is not None):
+                temp = float(body["temperature"])
+                if temp not in SWEEP_TEMPS:
+                    raise ValueError(
+                        "screening rest temperature must be the sweep "
+                        "winner: 0, 0.7, or 1.0")
+                source = "user fixed pick after Archie sweep"
+            elif recorded:
                 temp, source = recorded["temperature"], recorded["source"]
             elif body.get("temperature") is not None:
                 temp = float(body["temperature"])
@@ -930,14 +947,17 @@ def expand_preset_specs(body, suites, optima):
                         entry_for(short), SCREENING_VERSIONS[short]):
                     if short == "repair":
                         add_repair(
-                            model, version, temp, "optimum", source,
+                            model, version, temp,
+                            "fixed" if source.startswith("user fixed")
+                            else "optimum", source,
                             f"{SCREENING_VERSIONS['archie']}/m4",
                             _pinned_versions(
                                 entry_for("webgame"),
                                 SCREENING_VERSIONS["webgame"]))
                     else:
                         add(model, short, version, temp,
-                            "optimum", source)
+                            "fixed" if source.startswith("user fixed")
+                            else "optimum", source)
         else:  # final: latest versions, 3 temps, one run each
             archie_latest = _latest_versions(entry_for("archie"))
             webgame_latest = _latest_versions(entry_for("webgame"))
