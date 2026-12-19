@@ -54,13 +54,18 @@ Battery card presets lock the protocol so no agent improvises it:
 **Screening stage 1** queues the Archie v3 temp sweep (m1-m5 at
 0 / 0.7 / 1.0, 15 runs; frozen Archie v2 is never offered);
 **Screening stage 2** queues the remaining screening suites once
-each at the optimum temp (10 runs: WebGame v2 hero/pacman/
+each at the optimum temp (13 runs: WebGame v2 hero/pacman/
 restaurant, Coding/Agent/Tools/Research/Safety v3, Cowork v2,
-Repair v4 -- the Qwen/Inkling screening ruler, not newest
+Repair v4 x4 sub-runs repairing the Archie m4 / WebGame outputs
+-- the Qwen/Inkling screening ruler, not newest
 versions). Stage 2 uses the recorded Archie optimum when one
 exists, else the fixed temp you pick after reading the sweep; it
 refuses to invent one. **Final candidate** queues latest versions
-at 3 temps, one run each (39 runs). No preset repeats a run --
+at 3 temps, one run each (39 runs; repair sub-runs follow the
+latest WebGame layout). Queued runs pass --output
+(<version>/results[/<sub>]), --single-run and AIVA_ARCHIE_TEMP
+so the queued temperature is the temperature that runs; labels
+carry the temp tag (…-t00/t07/t10). No preset repeats a run --
 never the 6x sweep+repeats expansion. The plain battery remains
 latest versions, checked suites, one temperature choice.
 
