@@ -1230,5 +1230,55 @@ class TestTrackFilterInvalidTemperature(unittest.TestCase):
             self.assertEqual(len(images), 2)
 
 
+class TestTruncationFix(unittest.TestCase):
+    def test_defaults_max_above_reasoning_budget(self):
+        self.assertGreater(te.DEFAULT_MAX_TOKENS,
+                           te.DEFAULT_REASONING_BUDGET + 4096)
+
+    def test_effective_max_tokens_headroom(self):
+        self.assertEqual(te._effective_max_tokens(4096, 4096), 8192)
+        self.assertEqual(te._effective_max_tokens(32768, 4096), 32768)
+        self.assertEqual(te._effective_max_tokens(8192, None), 8192)
+
+    def test_sanitize_malformed_arguments(self):
+        calls = [{"id": "1", "function": {"name": "write_file",
+                  "arguments": '{"path":"BRIEF.md","content":"# Launch'}},
+                 {"id": "2", "function": {"name": "read_file",
+                  "arguments": '{"path": "x"}'}},
+                 {"id": "3", "function": {"name": "list_dir",
+                  "arguments": {"path": "."}}}]
+        clean = te.sanitize_tool_calls(calls)
+        self.assertEqual(clean[0]["function"]["arguments"], "{}")
+        self.assertEqual(clean[1]["function"]["arguments"], '{"path": "x"}')
+        self.assertEqual(json.loads(clean[2]["function"]["arguments"]),
+                         {"path": "."})
+        self.assertIn("BRIEF", calls[0]["function"]["arguments"])
+
+    def test_http500_retry_once_and_body_captured(self):
+        import io, urllib.error
+        from unittest import mock
+        def http_error(code, body):
+            return urllib.error.HTTPError(
+                "http://x", code, "err", None, io.BytesIO(body.encode()))
+        ok = mock.MagicMock()
+        ok.__enter__.return_value.read.return_value = b'{"choices": []}'
+        with mock.patch("urllib.request.urlopen",
+                        side_effect=[http_error(500, "template boom"), ok]) as m:
+            self.assertEqual(te._post_chat(object(), 5), {"choices": []})
+            self.assertEqual(m.call_count, 2)
+        with mock.patch("urllib.request.urlopen",
+                        side_effect=[http_error(500, "first"),
+                                     http_error(500, "second boom")]):
+            with self.assertRaises(RuntimeError) as ctx:
+                te._post_chat(object(), 5)
+            self.assertIn("second boom", str(ctx.exception))
+        with mock.patch("urllib.request.urlopen",
+                        side_effect=[http_error(400, "bad request body")]) as m:
+            with self.assertRaises(RuntimeError) as ctx:
+                te._post_chat(object(), 5)
+            self.assertIn("bad request body", str(ctx.exception))
+            self.assertEqual(m.call_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
