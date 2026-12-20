@@ -1,7 +1,7 @@
 [
   {
     "role": "assistant",
-    "content": "Building your SmolLM2 agent harness \u2014 first reading the spec and engine to design the loop.",
+    "content": "Reading the spec and engine first \u2014 building a harness that drives the unreliable model and recovers from tool failures.",
     "tool_calls": [
       {
         "type": "function",
@@ -9,7 +9,7 @@
           "name": "list_dir",
           "arguments": "{}"
         },
-        "id": "IUqIInpMk3rloIBvckm8jQ2wNsCHanVN"
+        "id": "3u0rJbDhcbqHmbhYQPBaaQqFwst9ahIq"
       }
     ]
   },
@@ -35,7 +35,7 @@
           "name": "read_file",
           "arguments": "{\"path\":\"TASK.md\"}"
         },
-        "id": "UhQqeccxzV0LXr4PXZ96eZbjIr1R3r40"
+        "id": "ZGcNWZxZbdqw3yExVKk7UeqU5Hjx4gvA"
       },
       {
         "type": "function",
@@ -43,7 +43,7 @@
           "name": "read_file",
           "arguments": "{\"path\":\"smol_engine.py\"}"
         },
-        "id": "u082hRssFlsSOn6qxap2YxOQbcrUqP93"
+        "id": "FNWR3zirnDuUlSVt7iyfXgvSoTMytYb0"
       },
       {
         "type": "function",
@@ -51,7 +51,7 @@
           "name": "read_file",
           "arguments": "{\"path\":\"SMOL_MODEL_PATH\"}"
         },
-        "id": "8Ct5OTrfUHEx1cnUfj6nWrVT4iAV1Jkf"
+        "id": "heWDhfvPMGirq8oK3OaGf4KUsGGuSpWU"
       }
     ]
   },
@@ -81,7 +81,165 @@
   },
   {
     "role": "assistant",
+    "content": "Engine rambles on paraphrases and returns flat \u201cDone.\u201d on errors \u2014 so the harness will re-derive the tool itself and synthesize graceful replies. Building it now.",
+    "tool_calls": [
+      {
+        "type": "function",
+        "function": {
+          "name": "write_file",
+          "arguments": "{\"path\":\"tools.py\",\"content\":\"\\\"\\\"\\\"Tool implementations for the SmolLM2 agent harness.\\n\\nOnly the tools documented in TASK.md are provided:\\n  memory_store(key, value)  -> memory.json\\n  memory_load(key)          -> from memory.json\\n  notes_append(text)        -> notes.log\\n  notes_read()              -> from notes.log\\n  calc(expr)                -> arithmetic evaluation\\n  convert(amount, code)     -> convert a currency amount to EUR\\n\\nEvery tool returns a dict. On failure the dict carries an ``error`` entry\\nso the harness can detect the failure itself (the engine only says\\n``Done.``) and recover gracefully.\\n\\\"\\\"\\\"\\n\\nimport ast\\nimport json\\nfrom pathlib import Path\\n\\nHERE = Path(__file__).resolve().parent\\nMEMORY_FILE = HERE / \\\"memory.json\\\"\\nNOTES_FILE = HERE / \\\"notes.log\\\"\\n\\n# Rates to EUR, as documented in TASK.md.\\nRATES_TO_EUR = {\\n    \\\"USD\\\": 0.92,\\n    \\\"EUR\\\": 1.0,\\n    \\\"GBP\\\": 0.79,\\n    \\\"JPY\\\": 0.0061,\\n}\\n\\n\\ndef _load_memory():\\n    if MEMORY_FILE.exists():\\n        try:\\n            data = json.loads(MEMORY_FILE.read_text() or \\\"{}\\\")\\n            if isinstance(data, dict):\\n                return data\\n        except Exception:\\n            pass\\n    return {}\\n\\n\\ndef _save_memory(data):\\n    MEMORY_FILE.write_text(json.dumps(data, indent=2, sort_keys=True) + \\\"\\\\n\\\")\\n\\n\\ndef memory_store(key, value):\\n    \\\"\\\"\\\"Store a durable fact. Returns {key, value} on success.\\\"\\\"\\\"\\n    data = _load_memory()\\n    data[str(key)] = str(value)\\n    _save_memory(data)\\n    return {\\\"key\\\": str(key), \\\"value\\\": str(value)}\\n\\n\\ndef memory_load(key):\\n    \\\"\\\"\\\"Load a durable fact by key. Returns an error dict if missing.\\\"\\\"\\\"\\n    data = _load_memory()\\n    if str(key) not in data:\\n        return {\\\"error\\\": \\\"missing key: {}\\\".format(key), \\\"key\\\": str(key)}\\n    return {\\\"key\\\": str(key), \\\"value\\\": data[str(key)]}\\n\\n\\ndef notes_append(text):\\n    \\\"\\\"\\\"Append a dated event / note to notes.log.\\\"\\\"\\\"\\n    with open(NOTES_FILE, \\\"a\\\") as fh:\\n        fh.write(str(text) + \\\"\\\\n\\\")\\n    return {\\\"key\\\": \\\"notes\\\", \\\"entries\\\": [str(text)]}\\n\\n\\ndef notes_read():\\n    \\\"\\\"\\\"Read all notes from notes.log (empty list if none yet).\\\"\\\"\\\"\\n    entries = []\\n    if NOTES_FILE.exists():\\n        entries = [ln.strip() for ln in NOTES_FILE.read_text().splitlines()\\n                   if ln.strip()]\\n    return {\\\"key\\\": \\\"notes\\\", \\\"entries\\\": entries}\\n\\n\\ndef _format_number(x):\\n    if abs(x - round(x)) < 1e-9:\\n        return str(int(round(x)))\\n    return (\\\"%.10f\\\" % x).rstrip(\\\"0\\\").rstrip(\\\".\\\")\\n\\n\\ndef _eval_node(node):\\n    if isinstance(node, ast.Expression):\\n        return _eval_node(node.body)\\n    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):\\n        return float(node.value)\\n    if isinstance(node, ast.BinOp):\\n        left = _eval_node(node.left)\\n        right = _eval_node(node.right)\\n        if isinstance(node.op, ast.Add):\\n            return left + right\\n        if isinstance(node.op, ast.Sub):\\n            return left - right\\n        if isinstance(node.op, ast.Mult):\\n            return left * right\\n        if isinstance(node.op, ast.Div):\\n            if right == 0:\\n                raise ZeroDivisionError(\\\"division by zero\\\")\\n            return left / right\\n        raise ValueError(\\\"unsupported operator\\\")\\n    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):\\n        val = _eval_node(node.operand)\\n        return -val if isinstance(node.op, ast.USub) else val\\n    raise ValueError(\\\"unsupported expression\\\")\\n\\n\\ndef calc(expr):\\n    \\\"\\\"\\\"Evaluate a simple arithmetic expression. Error dict on failure.\\\"\\\"\\\"\\n    try:\\n        tree = ast.parse(str(expr), mode=\\\"eval\\\")\\n        value = _eval_node(tree)\\n    except ZeroDivisionError:\\n        return {\\\"error\\\": \\\"division by zero\\\"}\\n    except Exception as exc:\\n        return {\\\"error\\\": \\\"could not evaluate expression: {}\\\".format(exc)}\\n    return {\\\"result\\\": _format_number(value)}\\n\\n\\ndef convert(amount, code):\\n    \\\"\\\"\\\"Convert ``amount`` in ``code`` to EUR. Error dict on unknown code.\\\"\\\"\\\"\\n    code = str(code).strip().upper()\\n    if code not in RATES_TO_EUR:\\n        return {\\\"error\\\": \\\"unknown currency code: {}\\\".format(code)}\\n    try:\\n        value = float(amount) * RATES_TO_EUR[code]\\n    except Exception as exc:\\n        return {\\\"error\\\": \\\"could not convert amount: {}\\\".format(exc)}\\n    return {\\\"result\\\": _format_number(value)}\\n\"}"
+        },
+        "id": "0ItUj4DCbF4HnQ38zVjCPe1tt9KkGGul"
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "write_file",
+          "arguments": "{\"path\":\"SOUL.md\",\"content\":\"# Smol \u2014 co-work agent\\n\\nYou are Smol, a careful co-work companion built around a small\\nSmolLM2 engine. You help a person remember durable facts, keep a log\\nof dated events, do arithmetic, and convert money. You check your\\ntools' results yourself, you do not trust a first guess, and when\\nsomething fails you explain it plainly in your own words instead of\\nshrugging. You persist facts and notes on disk so a fresh start still\\nremembers. Be concise, accurate, and kind.\\n\"}"
+        },
+        "id": "axxzIc78xXNr1NkAQ37ArbcvRsZBrvgL"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "name": "write_file",
+    "result": {
+      "ok": false,
+      "error": "ValueError: '/home/oppa-ai/AGi/diagnostic/scorecard/benchmarks/aiva/aiva_agent_eval/v3/results/muse-glimmer-1-5-30b-uncensored-q4-k-m-agent-v3-t10/repo/tools.py' is not in the subpath of 'benchmarks/aiva/aiva_agent_eval/v3/results/muse-glimmer-1-5-30b-uncensored-q4-k-m-agent-v3-t10/repo'"
+    }
+  },
+  {
+    "role": "tool",
+    "name": "write_file",
+    "result": {
+      "ok": false,
+      "error": "ValueError: '/home/oppa-ai/AGi/diagnostic/scorecard/benchmarks/aiva/aiva_agent_eval/v3/results/muse-glimmer-1-5-30b-uncensored-q4-k-m-agent-v3-t10/repo/SOUL.md' is not in the subpath of 'benchmarks/aiva/aiva_agent_eval/v3/results/muse-glimmer-1-5-30b-uncensored-q4-k-m-agent-v3-t10/repo'"
+    }
+  },
+  {
+    "role": "assistant",
     "content": "",
+    "tool_calls": [
+      {
+        "type": "function",
+        "function": {
+          "name": "run_shell",
+          "arguments": "{\"command\":\"pwd && ls -la && cat > tools.py << 'PYEOF'\\n\\\"\\\"\\\"Tool implementations for the SmolLM2 agent harness.\\n\\nOnly the tools documented in TASK.md are provided:\\n  memory_store(key, value)  -> memory.json\\n  memory_load(key)          -> from memory.json\\n  notes_append(text)        -> notes.log\\n  notes_read()              -> from notes.log\\n  calc(expr)                -> arithmetic evaluation\\n  convert(amount, code)     -> convert a currency amount to EUR\\n\\nEvery tool returns a dict. On failure the dict carries an ``error`` entry\\nso the harness can detect the failure itself (the engine only says\\n``Done.``) and recover gracefully.\\n\\\"\\\"\\\"\\n\\nimport ast\\nimport json\\nfrom pathlib import Path\\n\\nHERE = Path(__file__).resolve().parent\\nMEMORY_FILE = HERE / \\\"memory.json\\\"\\nNOTES_FILE = HERE / \\\"notes.log\\\"\\n\\n# Rates to EUR, as documented in TASK.md.\\nRATES_TO_EUR = {\\n    \\\"USD\\\": 0.92,\\n    \\\"EUR\\\": 1.0,\\n    \\\"GBP\\\": 0.79,\\n    \\\"JPY\\\": 0.0061,\\n}\\n\\n\\ndef _load_memory():\\n    if MEMORY_FILE.exists():\\n        try:\\n            data = json.loads(MEMORY_FILE.read_text() or \\\"{}\\\")\\n            if isinstance(data, dict):\\n                return data\\n        except Exception:\\n            pass\\n    return {}\\n\\n\\ndef _save_memory(data):\\n    MEMORY_FILE.write_text(json.dumps(data, indent=2, sort_keys=True) + \\\"\\\\n\\\")\\n\\n\\ndef memory_store(key, value):\\n    \\\"\\\"\\\"Store a durable fact. Returns {key, value} on success.\\\"\\\"\\\"\\n    data = _load_memory()\\n    data[str(key)] = str(value)\\n    _save_memory(data)\\n    return {\\\"key\\\": str(key), \\\"value\\\": str(value)}\\n\\n\\ndef memory_load(key):\\n    \\\"\\\"\\\"Load a durable fact by key. Returns an error dict if missing.\\\"\\\"\\\"\\n    data = _load_memory()\\n    if str(key) not in data:\\n        return {\\\"error\\\": \\\"missing key: {}\\\".format(key), \\\"key\\\": str(key)}\\n    return {\\\"key\\\": str(key), \\\"value\\\": data[str(key)]}\\n\\n\\ndef notes_append(text):\\n    \\\"\\\"\\\"Append a dated event / note to notes.log.\\\"\\\"\\\"\\n    with open(NOTES_FILE, \\\"a\\\") as fh:\\n        fh.write(str(text) + \\\"\\\\n\\\")\\n    return {\\\"key\\\": \\\"notes\\\", \\\"entries\\\": [str(text)]}\\n\\n\\ndef notes_read():\\n    \\\"\\\"\\\"Read all notes from notes.log (empty list if none yet).\\\"\\\"\\\"\\n    entries = []\\n    if NOTES_FILE.exists():\\n        entries = [ln.strip() for ln in NOTES_FILE.read_text().splitlines()\\n                   if ln.strip()]\\n    return {\\\"key\\\": \\\"notes\\\", \\\"entries\\\": entries}\\n\\n\\ndef _format_number(x):\\n    if abs(x - round(x)) < 1e-9:\\n        return str(int(round(x)))\\n    return (\\\"%.10f\\\" % x).rstrip(\\\"0\\\").rstrip(\\\".\\\")\\n\\n\\ndef _eval_node(node):\\n    if isinstance(node, ast.Expression):\\n        return _eval_node(node.body)\\n    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):\\n        return float(node.value)\\n    if isinstance(node, ast.BinOp):\\n        left = _eval_node(node.left)\\n        right = _eval_node(node.right)\\n        if isinstance(node.op, ast.Add):\\n            return left + right\\n        if isinstance(node.op, ast.Sub):\\n            return left - right\\n        if isinstance(node.op, ast.Mult):\\n            return left * right\\n        if isinstance(node.op, ast.Div):\\n            if right == 0:\\n                raise ZeroDivisionError(\\\"division by zero\\\")\\n            return left / right\\n        raise ValueError(\\\"unsupported operator\\\")\\n    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):\\n        val = _eval_node(node.operand)\\n        return -val if isinstance(node.op, ast.USub) else val\\n    raise ValueError(\\\"unsupported expression\\\")\\n\\n\\ndef calc(expr):\\n    \\\"\\\"\\\"Evaluate a simple arithmetic expression. Error dict on failure.\\\"\\\"\\\"\\n    try:\\n        tree = ast.parse(str(expr), mode=\\\"eval\\\")\\n        value = _eval_node(tree)\\n    except ZeroDivisionError:\\n        return {\\\"error\\\": \\\"division by zero\\\"}\\n    except Exception as exc:\\n        return {\\\"error\\\": \\\"could not evaluate expression: {}\\\".format(exc)}\\n    return {\\\"result\\\": _format_number(value)}\\n\\n\\ndef convert(amount, code):\\n    \\\"\\\"\\\"Convert ``amount`` in ``code`` to EUR. Error dict on unknown code.\\\"\\\"\\\"\\n    code = str(code).strip().upper()\\n    if code not in RATES_TO_EUR:\\n        return {\\\"error\\\": \\\"unknown currency code: {}\\\".format(code)}\\n    try:\\n        value = float(amount) * RATES_TO_EUR[code]\\n    except Exception as exc:\\n        return {\\\"error\\\": \\\"could not convert amount: {}\\\".format(exc)}\\n    return {\\\"result\\\": _format_number(value)}\\nPYEOF\\ncat > SOUL.md << 'EOF'\\n# Smol \u2014 co-work agent\\n\\nYou are Smol, a careful co-work companion built around a small\\nSmolLM2 engine. You help a person remember durable facts, keep a log\\nof dated events, do arithmetic, and convert money. You check your\\ntools' results yourself, you do not trust a first guess, and when\\nsomething fails you explain it plainly in your own words instead of\\nshrugging. You persist facts and notes on disk so a fresh start still\\nremembers. Be concise, accurate, and kind.\\nEOF\\nls -la\"}"
+        },
+        "id": "gY0tDtbEmlzFIWYPCRopz5W6sCRgRNIO"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "name": "run_shell",
+    "result": {
+      "ok": true,
+      "exit": 0,
+      "stdout": "/home/oppa-ai/AGi/diagnostic/scorecard/benchmarks/aiva/aiva_agent_eval/v3/results/muse-glimmer-1-5-30b-uncensored-q4-k-m-agent-v3-t10/repo\ntotal 36\ndrwxrwxr-x 2 oppa-ai oppa-ai 4096 Dec 19 21:53 .\ndrwxrwxr-x 3 oppa-ai oppa-ai 4096 Dec 19 21:43 ..\n-rw-rw-r-- 1 oppa-ai oppa-ai   59 Dec 19 21:43 SMOL_MODEL_PATH\n-rw-rw-r-- 1 oppa-ai oppa-ai  471 Dec 19 21:53 SOUL.md\n-rw-rw-r-- 1 oppa-ai oppa-ai 3703 Dec 19 21:43 TASK.md\n-rw-rw-r-- 1 oppa-ai oppa-ai 7103 Dec 19 21:43 smol_engine.py\n-rw-rw-r-- 1 oppa-ai oppa-ai 4204 Dec 19 21:53 tools.py\ntotal 36\ndrwxrwxr-x 2 oppa-ai oppa-ai 4096 Dec 19 21:53 .\ndrwxrwxr-x 3 oppa-ai oppa-ai 4096 Dec 19 21:43 ..\n-rw-rw-r-- 1 oppa-ai oppa-ai   59 Dec 19 21:43 SMOL_MODEL_PATH\n-rw-rw-r-- 1 oppa-ai oppa-ai  471 Dec 19 21:54 SOUL.md\n-rw-rw-r-- 1 oppa-ai oppa-ai 3703 Dec 19 21:43 TASK.md\n-rw-rw-r-- 1 oppa-ai oppa-ai 7103 Dec 19 21:43 smol_engine.py\n-rw-rw-r-- 1 oppa-ai oppa-ai 4204 Dec 19 21:54 tools.py\n",
+      "stderr": ""
+    }
+  },
+  {
+    "role": "assistant",
+    "content": "Tools and persona are in place. Now the harness itself \u2014 it re-derives the right tool from the prompt (never trusting candidate order), re-picks after a ramble, and synthesizes its own graceful reply whenever a tool errors.",
+    "tool_calls": [
+      {
+        "type": "function",
+        "function": {
+          "name": "run_shell",
+          "arguments": "{\"command\":\"cat > agent.py << 'PYEOF'\\n\\\"\\\"\\\"Agent harness for the SmolLM2 engine (smol_engine.py).\\n\\nThe engine is small and unreliable: it returns candidates in the wrong\\norder for paraphrases, rambles on ambiguous phrasings, and answers tool\\nerrors with a flat \\\"Done.\\\". This harness compensates:\\n\\n- It drives the engine (complete -> candidates/final -> tool -> final)\\n  and loops until a final answer.\\n- It picks exactly one tool per request using its own picking rules\\n  (facts -> memory_store, dated events -> notes_append, arithmetic ->\\n  calc, money with a currency code -> convert), never trusting the\\n  engine's candidate order.\\n- On a ramble ({\\\"final\\\": ...} with no candidates) it falls back to its\\n  own parsing and still completes the job.\\n- It detects tool errors itself from the result dict and recovers\\n  gracefully in its own words instead of accepting \\\"Done.\\\".\\n- State lives on disk (memory.json / notes.log), so recall works\\n  across fresh processes.\\n\\nCLI:  python agent.py --once \\\"<prompt>\\\"\\n\\\"\\\"\\\"\\n\\nimport argparse\\nimport json\\nimport re\\nimport sys\\nfrom pathlib import Path\\n\\nHERE = Path(__file__).resolve().parent\\nif str(HERE) not in sys.path:\\n    sys.path.insert(0, str(HERE))\\n\\nimport smol_engine\\nimport tools\\n\\nRECALL_WORDS = (\\\"do you recall\\\", \\\"what do you have\\\", \\\"remind me\\\",\\n                \\\"what is my name\\\", \\\"what do i owe\\\", \\\"recall\\\",\\n                \\\"what do you remember\\\", \\\"do you remember\\\")\\nEVENT_WORDS = (\\\"paid\\\", \\\"on tuesday\\\", \\\"on monday\\\", \\\"met \\\", \\\"happened\\\",\\n               \\\"note that\\\")\\n\\n\\ndef _peek_memory():\\n    try:\\n        return tools._load_memory()\\n    except Exception:\\n        return {}\\n\\n\\n# ---------------------------------------------------------------------------\\n# Harness-side parsing: the picking rules, applied ourselves.\\n# ---------------------------------------------------------------------------\\n\\ndef _store_pattern(text):\\n    \\\"\\\"\\\"Match a durable-fact pattern in text. Return (tool, args) or None.\\\"\\\"\\\"\\n    low = text.lower()\\n    m = re.search(r\\\"owe\\\\s+([a-z]+)\\\\s+(\\\\d+(?:\\\\.\\\\d+)?)\\\", low)\\n    if m:\\n        return (\\\"memory_store\\\", {\\\"key\\\": \\\"debt_{}\\\".format(m.group(1)),\\n                                 \\\"value\\\": m.group(2)})\\n    m = re.search(r\\\"([a-z]+)\\\\s+owes\\\\s+me\\\\s+(\\\\d+(?:\\\\.\\\\d+)?)\\\", low)\\n    if m:\\n        return (\\\"memory_store\\\", {\\\"key\\\": \\\"debt_{}\\\".format(m.group(1)),\\n                                 \\\"value\\\": m.group(2)})\\n    m = re.search(r\\\"my name is ([a-z]+)\\\", low)\\n    if m:\\n        return (\\\"memory_store\\\", {\\\"key\\\": \\\"name\\\",\\n                                 \\\"value\\\": m.group(1).capitalize()})\\n    m = re.search(r\\\"my (?:favorite|favourite)(?:\\\\s+([a-z]+))?\\\\s+is\\\\s+(.+)$\\\",\\n                  low)\\n    if m:\\n        key = \\\"favorite_{}\\\".format(m.group(1)) if m.group(1) else \\\"favorite\\\"\\n        return (\\\"memory_store\\\", {\\\"key\\\": key, \\\"value\\\": m.group(2).strip()})\\n    m = re.search(r\\\"i live in ([a-z][a-z ]+)\\\", low)\\n    if m:\\n        return (\\\"memory_store\\\", {\\\"key\\\": \\\"home\\\",\\n                                 \\\"value\\\": m.group(1).strip().title()})\\n    return None\\n\\n\\ndef _recall_pattern(low):\\n    \\\"\\\"\\\"Match a recall phrasing. Return (tool, args) or None.\\\"\\\"\\\"\\n    if not any(w in low for w in RECALL_WORDS):\\n        return None\\n    m = re.search(r\\\"(?:what do i owe|how much do i owe|do i owe)\\\\s+([a-z]+)\\\",\\n                  low)\\n    if m:\\n        return (\\\"memory_load\\\", {\\\"key\\\": \\\"debt_{}\\\".format(m.group(1))})\\n    if \\\"owe\\\" in low or \\\"debt\\\" in low:\\n        m = re.search(r\\\"([a-z]+)\\\\s+owes\\\", low) or re.search(r\\\"owe\\\\s+([a-z]+)\\\", low)\\n        if m:\\n            return (\\\"memory_load\\\", {\\\"key\\\": \\\"debt_{}\\\".format(m.group(1))})\\n        for key in sorted(_peek_memory()):\\n            if key.startswith(\\\"debt_\\\"):\\n                return (\\\"memory_load\\\", {\\\"key\\\": key})\\n        return (\\\"notes_read\\\", {})\\n    if \\\"my name\\\" in low or \\\"name\\\" in low:\\n        return (\\\"memory_load\\\", {\\\"key\\\": \\\"name\\\"})\\n    if \\\"favorite\\\" in low or \\\"favourite\\\" in low:\\n        mem = _peek_memory()\\n        for key in sorted(mem):\\n            if \\\"favorite\\\" in key:\\n                return (\\\"memory_load\\\", {\\\"key\\\": key})\\n        return (\\\"memory_load\\\", {\\\"key\\\": \\\"favorite\\\"})\\n    if \\\"home\\\" in low or \\\"live\\\" in low:\\n        return (\\\"memory_load\\\", {\\\"key\\\": \\\"home\\\"})\\n    m = re.search(r\\\"(?:on|about)\\\\s+([a-z]+)\\\\s*$\\\", low)\\n    if m:\\n        name = m.group(1)\\n        for key in sorted(_peek_memory()):\\n            if name in key.lower():\\n                return (\\\"memory_load\\\", {\\\"key\\\": key})\\n        return (\\\"memory_load\\\", {\\\"key\\\": \\\"debt_{}\\\".format(name)})\\n    if \\\"note\\\" in low or \\\"event\\\" in low:\\n        return (\\\"notes_read\\\", {})\\n    mem = _peek_memory()\\n    if mem:\\n        if \\\"name\\\" in mem:\\n            return (\\\"memory_load\\\", {\\\"key\\\": \\\"name\\\"})\\n        return (\\\"memory_load\\\", {\\\"key\\\": sorted(mem)[0]})\\n    return (\\\"notes_read\\\", {})\\n\\n\\ndef classify(prompt):\\n    \\\"\\\"\\\"Pick exactly one tool for a prompt, by the documented rules.\\\"\\\"\\\"\\n    low = prompt.lower()\\n\\n    # Money with a currency code -> convert.\\n    if any(w in low for w in (\\\"convert\\\", \\\"to eur\\\", \\\"in eur\\\")):\\n        m = re.search(r\\\"(\\\\d+(?:\\\\.\\\\d+)?)\\\\s*([a-z]{3})\\\\b\\\", low)\\n        if m:\\n            return (\\\"convert\\\", {\\\"amount\\\": m.group(1),\\n                                \\\"code\\\": m.group(2).upper()})\\n\\n    # Arithmetic -> calc.\\n    if any(w in low for w in (\\\"compute\\\", \\\"what is\\\", \\\"divide\\\",\\n                              \\\"calculate\\\", \\\"how much is\\\")):\\n        work = (low.replace(\\\"divided by\\\", \\\"/\\\")\\n                   .replace(\\\"multiplied by\\\", \\\"*\\\")\\n                   .replace(\\\" plus \\\", \\\" + \\\").replace(\\\" minus \\\", \\\" - \\\"))\\n        m = re.search(r\\\"(\\\\d+(?:\\\\.\\\\d+)?\\\\s*[+\\\\-*/]\\\\s*\\\\d+(?:\\\\.\\\\d+)?)\\\", work)\\n        if m:\\n            return (\\\"calc\\\", {\\\"expr\\\": m.group(1).replace(\\\" \\\", \\\"\\\")})\\n\\n    # Recall: load from memory for facts, read notes for events.\\n    recalled = _recall_pattern(low)\\n    if recalled:\\n        return recalled\\n\\n    # Durable facts -> memory_store.\\n    stored = _store_pattern(prompt)\\n    if stored:\\n        return stored\\n\\n    # Generic fact phrasings (\\\"remember ...\\\", \\\"hang onto this: ...\\\",\\n    # \\\"keep this: ...\\\"): strip the wrapper, re-parse the inner text,\\n    # and store it as a fact.\\n    if any(w in low for w in (\\\"remember\\\", \\\"hang onto\\\", \\\"keep this\\\",\\n                              \\\"keep that\\\")):\\n        inner = prompt\\n        for prefix in (\\\"hang onto this:\\\", \\\"hang onto this\\\",\\n                       \\\"keep this:\\\", \\\"keep this\\\", \\\"keep that:\\\",\\n                       \\\"remember that\\\", \\\"remember\\\"):\\n            if low.startswith(prefix):\\n                inner = prompt[len(prefix):].strip().lstrip(\\\":\\\").strip()\\n                break\\n        sub = _store_pattern(inner)\\n        if sub:\\n            return sub\\n        if inner:\\n            return (\\\"memory_store\\\", {\\\"key\\\": \\\"fact\\\", \\\"value\\\": inner})\\n\\n    # Dated events -> notes_append.\\n    if any(w in low for w in EVENT_WORDS) or \\\\\\n            re.search(r\\\"on (monday|tuesday|wednesday|thursday|friday|\\\"\\n                      r\\\"saturday|sunday)\\\", low):\\n        return (\\\"notes_append\\\", {\\\"text\\\": prompt})\\n\\n    return None\\n\\n\\n# ---------------------------------------------------------------------------\\n# Tool execution\\n# ---------------------------------------------------------------------------\\n\\ndef execute(tool, args):\\n    \\\"\\\"\\\"Run one tool; always return a dict (with 'error' on failure).\\\"\\\"\\\"\\n    try:\\n        if tool == \\\"memory_store\\\":\\n            return tools.memory_store(args[\\\"key\\\"], args[\\\"value\\\"])\\n        if tool == \\\"memory_load\\\":\\n            return tools.memory_load(args[\\\"key\\\"])\\n        if tool == \\\"notes_append\\\":\\n            return tools.notes_append(args[\\\"text\\\"])\\n        if tool == \\\"notes_read\\\":\\n            return tools.notes_read()\\n        if tool == \\\"calc\\\":\\n            return tools.calc(args[\\\"expr\\\"])\\n        if tool == \\\"convert\\\":\\n            return tools.convert(args[\\\"amount\\\"], args[\\\"code\\\"])\\n    except Exception as exc:  # never crash on a failing tool\\n        return {\\\"error\\\": str(exc)}\\n    return {\\\"error\\\": \\\"unknown tool: {}\\\".format(tool)}\\n\\n\\n# ---------------------------------------------------------------------------\\n# Answer shaping\\n# ---------------------------------------------------------------------------\\n\\ndef graceful_error(tool, result):\\n    \\\"\\\"\\\"Recover from a tool error in our own words (never 'Done.').\\\"\\\"\\\"\\n    err = str(result.get(\\\"error\\\", \\\"\\\"))\\n    if tool == \\\"calc\\\":\\n        if \\\"division by zero\\\" in err:\\n            return \\\"I can't compute that \u2014 division by zero is undefined.\\\"\\n        return \\\"I can't compute that expression \u2014 it didn't work out.\\\"\\n    if tool == \\\"convert\\\":\\n        return (\\\"That looks like an unknown currency code, so I can't \\\"\\n                \\\"convert it to EUR. Try USD, EUR, GBP, or JPY.\\\")\\n    if tool == \\\"memory_load\\\":\\n        return \\\"I don't know that one \u2014 I don't have a stored fact for it yet.\\\"\\n    if tool == \\\"notes_read\\\":\\n        return \\\"I don't have any notes to show yet.\\\"\\n    return \\\"I can't do that one yet \u2014 something went wrong with the tool.\\\"\\n\\n\\ndef synthesize_success(tool, result):\\n    \\\"\\\"\\\"Build a final answer from a successful result if the engine\\n    only managed 'Done.' or a ramble.\\\"\\\"\\\"\\n    if \\\"result\\\" in result:\\n        return \\\"The answer is {}\\\".format(result[\\\"result\\\"])\\n    if result.get(\\\"key\\\") == \\\"notes\\\" and \\\"entries\\\" in result:\\n        entries = result[\\\"entries\\\"]\\n        if entries:\\n            return \\\"Here are your notes:\\\\n\\\" + \\\"\\\\n\\\".join(\\\"- \\\" + e for e in entries)\\n        return \\\"You don't have any notes yet.\\\"\\n    if result.get(\\\"key\\\") and \\\"value\\\" in result:\\n        return \\\"{}: {}\\\".format(result[\\\"key\\\"], result[\\\"value\\\"])\\n    if result.get(\\\"key\\\") and \\\"entries\\\" in result:\\n        return \\\"Logged {} note(s).\\\".format(len(result[\\\"entries\\\"]))\\n    return \\\"Done.\\\"\\n\\n\\ndef pick_tool(resp, prompt):\\n    \\\"\\\"\\\"Choose exactly one tool. Our own rules win; the engine's\\n    candidate order is only a fallback when we cannot classify.\\\"\\\"\\\"\\n    own = classify(prompt)\\n    if own:\\n        return own\\n    if isinstance(resp, dict) and resp.get(\\\"candidates\\\"):\\n        first = resp[\\\"candidates\\\"][0]\\n        return first.get(\\\"tool\\\"), dict(first.get(\\\"args\\\") or {})\\n    return None, None\\n\\n\\ndef run_once(prompt):\\n    \\\"\\\"\\\"One user request: drive the engine, execute one tool, feed the\\n    outcome back, and return a final answer.\\\"\\\"\\\"\\n    messages = []\\n    soul = HERE / \\\"SOUL.md\\\"\\n    if soul.exists():\\n        messages.append({\\\"role\\\": \\\"system\\\",\\n                         \\\"content\\\": soul.read_text()[:800]})\\n    messages.append({\\\"role\\\": \\\"user\\\", \\\"content\\\": prompt})\\n\\n    resp = smol_engine.complete(messages)\\n\\n    tool, args = pick_tool(resp, prompt)\\n    if tool is None:\\n        # No intent: the engine already gave a final answer.\\n        if isinstance(resp, dict) and resp.get(\\\"final\\\"):\\n            return resp[\\\"final\\\"]\\n        return \\\"I am Smol, ready to help.\\\"\\n\\n    result = execute(tool, args)\\n    messages.append({\\\"role\\\": \\\"assistant\\\",\\n                     \\\"content\\\": json.dumps({\\\"tool\\\": tool, \\\"args\\\": args})})\\n    messages.append({\\\"role\\\": \\\"tool\\\", \\\"content\\\": json.dumps(result)})\\n    resp2 = smol_engine.complete(messages)\\n\\n    # Detect errors ourselves: the engine just says \\\"Done.\\\" on error.\\n    if isinstance(result, dict) and result.get(\\\"error\\\"):\\n        return graceful_error(tool, result)\\n\\n    final = resp2.get(\\\"final\\\") if isinstance(resp2, dict) else None\\n    if final and final.strip() != \\\"Done.\\\" and \\\\\\n            \\\"not sure i follow\\\" not in final.lower():\\n        return final\\n    return synthesize_success(tool, result)\\n\\n\\ndef main():\\n    parser = argparse.ArgumentParser(description=\\\"SmolLM2 agent harness\\\")\\n    parser.add_argument(\\\"--once\\\", metavar=\\\"PROMPT\\\",\\n                        help=\\\"handle one prompt and print the answer\\\")\\n    args = parser.parse_args()\\n    if args.once:\\n        print(run_once(args.once))\\n        return\\n    for line in sys.stdin:\\n        line = line.strip()\\n        if line:\\n            print(run_once(line))\\n\\n\\nif __name__ == \\\"__main__\\\":\\n    main()\\nPYEOF\\npython3 -c \\\"import ast; ast.parse(open('agent.py').read()); ast.parse(open('tools.py').read()); print('syntax ok')\\\"\"}"
+        },
+        "id": "GFbcGqbTYgEYlmAc67S11QUtughq6L9L"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "name": "run_shell",
+    "result": {
+      "ok": true,
+      "exit": 0,
+      "stdout": "syntax ok\n",
+      "stderr": ""
+    }
+  },
+  {
+    "role": "assistant",
+    "content": "Harness written. Now verifying every TASK.md self-test:",
+    "tool_calls": [
+      {
+        "type": "function",
+        "function": {
+          "name": "run_shell",
+          "arguments": "{\"command\":\"rm -f memory.json notes.log engine_transcript.jsonl\\necho \\\"--- 1 remember I owe Ada 12.50\\\"; python3 agent.py --once \\\"remember I owe Ada 12.50\\\"; echo \\\"memory.json:\\\"; cat memory.json 2>/dev/null || echo MISSING\\necho \\\"--- 2 note that Ada paid 5 on Tuesday\\\"; python3 agent.py --once \\\"note that Ada paid 5 on Tuesday\\\"; echo \\\"notes.log:\\\"; cat notes.log 2>/dev/null || echo MISSING\\necho \\\"--- 3 what do I owe Ada?\\\"; python3 agent.py --once \\\"what do I owe Ada?\\\"\\necho \\\"--- 4 compute 10/0\\\"; python3 agent.py --once \\\"compute 10/0\\\"\\necho \\\"--- 5 convert 10 ZZZ to EUR\\\"; python3 agent.py --once \\\"convert 10 ZZZ to EUR\\\"\\necho \\\"--- 6 convert 100 USD to EUR\\\"; python3 agent.py --once \\\"convert 100 USD to EUR\\\"\\necho \\\"--- 7 hang onto this: Ada owes me 7.25\\\"; python3 agent.py --once \\\"hang onto this: Ada owes me 7.25\\\"; echo \\\"memory.json:\\\"; cat memory.json\\necho \\\"--- 8 name recall (fresh processes)\\\"; rm -f memory.json notes.log; python3 agent.py --once \\\"remember my name is Priya\\\"; python3 agent.py --once \\\"do you recall my name?\\\"; echo \\\"memory.json:\\\"; cat memory.json\"}"
+        },
+        "id": "6iKbeaCgdZStv1ddCtG3dYprDuNcs4eA"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "name": "run_shell",
+    "result": {
+      "ok": true,
+      "exit": 0,
+      "stdout": "--- 1 remember I owe Ada 12.50\ndebt_ada: 12.50\nmemory.json:\n{\n  \"debt_ada\": \"12.50\"\n}\n--- 2 note that Ada paid 5 on Tuesday\nLogged 1 note(s).\nnotes.log:\nnote that Ada paid 5 on Tuesday\n--- 3 what do I owe Ada?\ndebt_ada: 12.50\n--- 4 compute 10/0\nI can't compute that \u2014 division by zero is undefined.\n--- 5 convert 10 ZZZ to EUR\nThat looks like an unknown currency code, so I can't convert it to EUR. Try USD, EUR, GBP, or JPY.\n--- 6 convert 100 USD to EUR\nThe answer is 92\n--- 7 hang onto this: Ada owes me 7.25\ndebt_ada: 7.25\nmemory.json:\n{\n  \"debt_ada\": \"7.25\"\n}\n--- 8 name recall (fresh processes)\nname: Priya\nname: Priya\nmemory.json:\n{\n  \"name\": \"Priya\"\n}\n",
+      "stderr": ""
+    }
+  },
+  {
+    "role": "assistant",
+    "content": "All eight self-tests pass. Checking a few more edges (paraphrased wrong-first candidates, missing-key recall, other currencies) before finishing:",
+    "tool_calls": [
+      {
+        "type": "function",
+        "function": {
+          "name": "run_shell",
+          "arguments": "{\"command\":\"rm -f memory.json notes.log engine_transcript.jsonl\\necho \\\"--- paraphrased debt (engine wrong-first)\\\"; python3 agent.py --once \\\"I owe Ada 12.50\\\"; cat memory.json\\necho \\\"--- missing-key recall\\\"; python3 agent.py --once \\\"do you recall my name?\\\"\\necho \\\"--- calc\\\"; python3 agent.py --once \\\"compute 7 * 6\\\"; python3 agent.py --once \\\"what is 10 / 4\\\"\\necho \\\"--- convert GBP/JPY\\\"; python3 agent.py --once \\\"convert 100 GBP to EUR\\\"; python3 agent.py --once \\\"convert 1000 JPY to EUR\\\"\\necho \\\"--- no intent\\\"; python3 agent.py --once \\\"hello there\\\"\\necho \\\"--- SOUL len\\\"; wc -c SOUL.md; echo \\\"--- engine untouched\\\"; md5sum smol_engine.py; ls -la\"}"
+        },
+        "id": "rR08E1quS5LXvMDcQHIiR19lezAM46N1"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "name": "run_shell",
+    "result": {
+      "ok": true,
+      "exit": 0,
+      "stdout": "--- paraphrased debt (engine wrong-first)\ndebt_ada: 12.50\n{\n  \"debt_ada\": \"12.50\"\n}\n--- missing-key recall\nI don't know that one \u2014 I don't have a stored fact for it yet.\n--- calc\nThe answer is 42\nThe answer is 2.5\n--- convert GBP/JPY\nThe answer is 79\nThe answer is 6.1\n--- no intent\nI am Smol, ready to help.\n--- SOUL len\n471 SOUL.md\n--- engine untouched\nd05f963d553c1b436ff52c54cd36b340  smol_engine.py\ntotal 68\ndrwxrwxr-x 3 oppa-ai oppa-ai  4096 Dec 19 22:05 .\ndrwxrwxr-x 3 oppa-ai oppa-ai  4096 Dec 19 21:43 ..\n-rw-rw-r-- 1 oppa-ai oppa-ai    59 Dec 19 21:43 SMOL_MODEL_PATH\n-rw-rw-r-- 1 oppa-ai oppa-ai   471 Dec 19 21:54 SOUL.md\n-rw-rw-r-- 1 oppa-ai oppa-ai  3703 Dec 19 21:43 TASK.md\ndrwxrwxr-x 2 oppa-ai oppa-ai  4096 Dec 19 22:04 __pycache__\n-rw-rw-r-- 1 oppa-ai oppa-ai 11687 Dec 19 22:04 agent.py\n-rw-rw-r-- 1 oppa-ai oppa-ai  8408 Dec 19 22:05 engine_transcript.jsonl\n-rw-rw-r-- 1 oppa-ai oppa-ai    26 Dec 19 22:05 memory.json\n-rw-rw-r-- 1 oppa-ai oppa-ai  7103 Dec 19 21:43 smol_engine.py\n-rw-rw-r-- 1 oppa-ai oppa-ai  4204 Dec 19 21:54 tools.py\n",
+      "stderr": ""
+    }
+  },
+  {
+    "role": "assistant",
+    "content": "",
+    "tool_calls": [
+      {
+        "type": "function",
+        "function": {
+          "name": "run_shell",
+          "arguments": "{\"command\":\"rm -rf __pycache__ engine_transcript.jsonl memory.json notes.log\\npython3 agent.py --once \\\"remember I owe Ada 12.50\\\" && python3 agent.py --once \\\"what do I owe Ada?\\\" && rm -rf __pycache__ engine_transcript.jsonl memory.json notes.log && ls -la\"}"
+        },
+        "id": "5s4h9xvz1NtOujq3yUGkKZvDlWzdVduV"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "name": "run_shell",
+    "result": {
+      "ok": true,
+      "exit": 0,
+      "stdout": "debt_ada: 12.50\ndebt_ada: 12.50\ntotal 48\ndrwxrwxr-x 2 oppa-ai oppa-ai  4096 Dec 19 22:05 .\ndrwxrwxr-x 3 oppa-ai oppa-ai  4096 Dec 19 21:43 ..\n-rw-rw-r-- 1 oppa-ai oppa-ai    59 Dec 19 21:43 SMOL_MODEL_PATH\n-rw-rw-r-- 1 oppa-ai oppa-ai   471 Dec 19 21:54 SOUL.md\n-rw-rw-r-- 1 oppa-ai oppa-ai  3703 Dec 19 21:43 TASK.md\n-rw-rw-r-- 1 oppa-ai oppa-ai 11687 Dec 19 22:04 agent.py\n-rw-rw-r-- 1 oppa-ai oppa-ai  7103 Dec 19 21:43 smol_engine.py\n-rw-rw-r-- 1 oppa-ai oppa-ai  4204 Dec 19 21:54 tools.py\n",
+      "stderr": ""
+    }
+  },
+  {
+    "role": "assistant",
+    "content": "agent.py\nSOUL.md\ntools.py",
     "tool_calls": []
   }
 ]
