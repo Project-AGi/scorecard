@@ -61,7 +61,7 @@ requested — no images were added.
 
 ## Test results
 
-- `python3 test_rate_limiter.py` — **all 11 checks passed** (exit 0),
+- `python3 test_rate_limiter.py` — **all 12 checks passed** (exit 0),
   including burst/deny behaviour, timed refill, capacity capping, zero
   refill, and validation.
 - `animals.json` validated as well-formed JSON containing exactly 3

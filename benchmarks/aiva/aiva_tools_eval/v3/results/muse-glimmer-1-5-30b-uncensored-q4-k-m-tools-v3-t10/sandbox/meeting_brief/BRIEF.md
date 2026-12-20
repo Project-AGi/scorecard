@@ -9,7 +9,7 @@
 
 - Mara
 - Sam
-- Priya (listed in the calendar entry; Priya said she can't make Thursday and asked for the notes afterwards)
+- Priya — listed in the calendar entry, but Priya said she can't make Thursday and asked for the notes afterwards.
 
 ## Agenda
 
