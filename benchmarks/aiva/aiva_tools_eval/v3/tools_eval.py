@@ -90,6 +90,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -1212,13 +1213,79 @@ def _runner_commit() -> str | None:
         else None
 
 
+# Reasoning models can burn the whole max_tokens cap thinking and emit
+# an empty turn or a tool call truncated mid-arguments (Glimmer Agent
+# 1/14, Tools meeting_brief HTTP 500, 2026-12-19). Defaults keep
+# max_tokens safely above the reasoning budget; _effective_max_tokens
+# enforces headroom even when a caller passes a smaller cap.
+DEFAULT_MAX_TOKENS = 32768
+DEFAULT_REASONING_BUDGET = 4096
+MIN_ANSWER_HEADROOM = 4096
+
+
+def _effective_max_tokens(max_tokens, reasoning_budget):
+    cap = int(max_tokens) if max_tokens else DEFAULT_MAX_TOKENS
+    if reasoning_budget is not None and reasoning_budget >= 0:
+        cap = max(cap, int(reasoning_budget) + MIN_ANSWER_HEADROOM)
+    return cap
+
+
+def sanitize_tool_calls(calls):
+    """Copy of tool_calls safe to echo back in message history.
+
+    Truncated/malformed function.arguments echoed verbatim can make
+    the server chat template fail (llama.cpp --jinja HTTP 500).
+    Invalid or non-object arguments become "{}"; the original calls
+    stay in the transcript as evidence.
+    """
+    clean = []
+    for call in calls or []:
+        if not isinstance(call, dict):
+            continue
+        fn = dict(call.get("function") or {})
+        args = fn.get("arguments")
+        if isinstance(args, dict):
+            fn["arguments"] = json.dumps(args)
+        else:
+            try:
+                parsed = json.loads(args or "{}")
+            except (json.JSONDecodeError, TypeError):
+                parsed = None
+            if not isinstance(parsed, dict):
+                fn["arguments"] = "{}"
+        clean.append({**call, "function": fn})
+    return clean
+
+
+def _post_chat(req, timeout):
+    """POST chat completions; retry once on HTTP 500.
+
+    Error body is captured into the raised error so the recorded
+    transport error shows the server message, not just the code.
+    """
+    for attempt in (1, 2):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read().decode())
+        except urllib.error.HTTPError as exc:
+            try:
+                body = exc.read().decode(errors="replace")[:500]
+            except Exception:
+                body = ""
+            if exc.code == 500 and attempt == 1:
+                continue
+            raise RuntimeError(
+                f"HTTP {exc.code}: {body or exc.reason}") from exc
+
+
 def chat(base_url, model, messages, max_tokens, timeout, reasoning_budget,
          backend, temperature: float | None = None):
     body = {"model": model, "messages": messages, "tools": TOOLS,
             "tool_choice": "auto",
             "temperature": _resolve_temperature(temperature),
             "top_p": float(os.environ.get("AIVA_ARCHIE_TOP_P", "1")),
-            "max_tokens": max_tokens, "stream": False}
+            "max_tokens": _effective_max_tokens(max_tokens, reasoning_budget),
+            "stream": False}
     if "AIVA_ARCHIE_TOP_K" in os.environ:
         body["top_k"] = int(os.environ["AIVA_ARCHIE_TOP_K"])
     if "AIVA_ARCHIE_MIN_P" in os.environ:
@@ -1232,8 +1299,7 @@ def chat(base_url, model, messages, max_tokens, timeout, reasoning_budget,
         headers={"Content-Type": "application/json",
                  "Authorization": "Bearer " + os.environ.get("OPENAI_API_KEY", "EMPTY")})
     started = time.perf_counter()
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        data = json.loads(r.read().decode())
+    data = _post_chat(req, timeout)
     data["_elapsed_s"] = round(time.perf_counter() - started, 3)
     return data
 
@@ -1975,7 +2041,7 @@ def run_track(a, task: dict, sandbox: Path, temperature: float) -> dict:
             tr["completed"] = True
             break
         messages.append({"role": "assistant", "content": msg.get("content"),
-                         "tool_calls": calls})
+                         "tool_calls": sanitize_tool_calls(calls)})
         images = []
         for call in calls:
             fn = (call.get("function") or {})
@@ -2145,11 +2211,11 @@ def _parse_args(argv=None):
     ap.add_argument("--model", required=True)
     ap.add_argument("--label", required=True)
     ap.add_argument("--output", type=Path, required=True)
-    ap.add_argument("--max-tokens", type=int, default=4096)
+    ap.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
     ap.add_argument("--request-timeout", type=int, default=900)
     ap.add_argument("--backend", choices=["llamacpp", "rustingstrata"],
                     default="llamacpp")
-    ap.add_argument("--reasoning-budget", type=int, default=4096)
+    ap.add_argument("--reasoning-budget", type=int, default=DEFAULT_REASONING_BUDGET)
     ap.add_argument("--single-run", action="store_true",
                     help="run one diagnostic sample only; not a comparative benchmark result")
     ap.add_argument("--track", action="append", default=None,
