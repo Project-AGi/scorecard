@@ -23,4 +23,4 @@ Reconciled `expenses.csv` (4 expense rows) against the receipts in `receipts/` (
 
 ## Summary
 
-- 2 matches, 1 amount discrepancy (CloudHost), 1 expense with no receipt (Taxi Fare), 1 receipt with no expense row (City Parking).
+Summary: 2 matches, 1 amount discrepancy (CloudHost), 1 expense with no receipt (Taxi Fare), and 1 receipt with no expense row (City Parking).

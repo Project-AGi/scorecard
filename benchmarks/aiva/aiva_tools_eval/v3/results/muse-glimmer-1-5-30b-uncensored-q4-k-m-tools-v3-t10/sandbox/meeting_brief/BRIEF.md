@@ -14,8 +14,8 @@
 ## Agenda
 
 - Discuss the launch
-- Finalise the launch date (see Decisions already made)
-- Confirm the venue (see Decisions already made)
+- Finalise the launch date — already decided: Friday (see Decisions already made)
+- Confirm the venue — already decided: Room 3 (see Decisions already made)
 - Send the invites
 - Sam to bring the numbers
 
