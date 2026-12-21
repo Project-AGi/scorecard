@@ -1,0 +1,289 @@
+Let me analyze the Aidon codebase snapshot carefully to understand the goal-execution architecture.
+
+From the README and source tree, I can identify the key flow:
+
+1. **Entry point**: `src/system/main.py` - CLI entry, parses goal, constructs runtime
+2. **Runtime construction**: `src/system/runtime.py` - builds sandbox, memory, governor, approval gate, researcher
+3. **Goal Runner**: `src/agentic/loop.py` - `GoalRunner.run()` is the main loop
+4. **Interview/Spec**: `src/agentic/interview.py` - Ask mode interview to produce verified spec
+5. **Spec**: `src/agentic/spec.py` - Spec model, verification
+6. **Research**: `src/agentic/research.py` - web research with sources
+7. **Planning**: `src/agentic/planning.py` - `PlanningMixin._plan()` constructs the plan
+8. **DAG**: `src/agentic/dag.py` - DAG representation, validation, topological order
+9. **Adapt**: `src/agentic/adapt.py` - adapt saved workflows to new goals
+10. **DAG Store**: `src/agentic/dag_store.py` - persist and recall DAGs
+11. **DAG Executor**: `src/agentic/dag_executor.py` - execute DAG with checkpoints
+12. **Plan Run**: `src/agentic/plan_run.py` - `PlanRunMixin._execute_plan()` - plan-wide validation, repair, execution
+13. **Verify**: `src/agentic/verify.py` - verify deliverables against criteria
+14. **Sandbox**: `src/capabilities/sandbox.py` - isolated execution
+15. **Tools**: `src/capabilities/tools.py` - ToolRegistry, sandbox tools
+16. **Plugins**: `src/capabilities/plugins.py` - plugin system, adoption
+17. **Skill Lifecycle**: `src/capabilities/skill_lifecycle.py` - skill states
+18. **Approval**: `src/interface/approval.py` - ApprovalGate, human decision
+19. **Memory**: `src/memory/memory.py` - recall, record, episodic/semantic
+20. **Stores**: `src/memory/stores.py` - vector store backends
+21. **Governor**: `src/agentic/governor.py` - budget caps
+22. **Learn Cycle**: `src/agentic/learn_cycle.py` - idle self-improvement
+23. **Model Client**: `src/system/model_client.py` - model API abstraction
+24. **Config**: `src/system/config.py` - configuration
+
+Now let me trace the goal-execution flow:
+
+1. User provides goal → `main.py` parses it
+2. `runtime.py` constructs the environment (sandbox, memory, gate, etc.)
+3. `GoalRunner.run()` in `loop.py` is called with the goal
+4. Mode selection: Plan (default), Ask (interview), or Execute
+5. If Ask mode: `InterviewRunner` in `interview.py` conducts interview → produces `Spec` (verified via `spec.py`)
+6. Research phase: `Researcher` in `research.py` fetches sources
+7. Planning: `PlanningMixin._plan()` in `planning.py` constructs plan (uses model client)
+8. DAG construction: `dag.py` - DAG with nodes, validation, topological order
+9. Adaptation: `adapt.py` - check if a saved DAG can be adapted (via `dag_store.py`)
+10. Execution: `PlanRunMixin._execute_plan()` in `plan_run.py`
+11. DAG execution: `DAGExecutor` in `dag_executor.py` - executes nodes with checkpoints
+12. Each node runs in `Sandbox` (sandbox.py) using `ToolRegistry` (tools.py)
+13. Verification: `verify.py` - `verify_plan()` checks deliverables against criteria
+14. If verification fails: repair (up to MAX_ATTEMPTS=3)
+15. Approval: `ApprovalGate` in `approval.py` - human approves before live action
+16. Live execution: only approved actions go live
+17. Learning: `dag_store.py` saves successful DAGs, `learn_cycle.py` for idle improvement
+18. Memory: `memory.py` records episodes, experiences for future recall
+
+Let me also note the cycles:
+- Repair loop: verify fails → repair → re-verify (max 3 attempts)
+- Replan: if research reveals issues, replan (MAX_REPLANS)
+- Adapt: check saved DAGs → adapt → use or plan fresh
+
+Now let me write the Mermaid flowchart. I need to be careful to only use components that exist in the snapshot.
+
+Let me trace the flow more carefully:
+
+1. `main.py` → parses goal, builds runtime
+2. `runtime.py` → constructs Sandbox, Memory, ApprovalGate, Governor, Researcher
+3. `loop.py:GoalRunner.run()` → main execution
+4. Mode decision: Ask mode? → `interview.py:InterviewRunner` → `spec.py:Spec.verify()`
+5. Research: `research.py:Researcher.research()`
+6. Planning: `planning.py:PlanningMixin._plan()` → uses model client
+7. DAG: `dag.py:DAG` construction, validation
+8. Adapt check: `adapt.py:adapt_experience()` + `dag_store.py:DagStore` for recall
+9. Execution: `plan_run.py:PlanRunMixin._execute_plan()`
+10. DAG execution: `dag_executor.py:DAGExecutor.execute()`
+11. Per-node: `sandbox.py:Sandbox.run()` + `tools.py:ToolRegistry.call()`
+12. Verify: `verify.py:verify_plan()`
+13. Decision: pass? → approval. Fail? → repair (loop back, max 3)
+14. Approval: `approval.py:ApprovalGate.ask()`
+15. Decision: approved? → live. Rejected/timeout? → fail closed
+16. Live execution
+17. Learn: `dag_store.py:DagStore.learn()` + `memory.py:Memory.record_episodic()`
+18. `learn_cycle.py:run_learn_cycle()` for idle improvement
+
+Let me now write the Mermaid diagram. I need to use TD direction, decision diamonds, and show cycles.
+
+Let me be careful about what I include. The flow should be:
+
+```
+User Goal → main.py → runtime.py → GoalRunner.run()
+→ Mode? (Ask/Plan/Execute)
+→ [Ask] InterviewRunner → Spec.verify()
+→ Researcher.research()
+→ PlanningMixin._plan() → DAG construction
+→ Adapt? (check DagStore for similar)
+→ [Yes] adapt_experience() → adapted DAG
+→ [No] fresh DAG
+→ PlanRunMixin._execute_plan()
+→ DAGExecutor.execute()
+→ [per node] Sandbox.run() + ToolRegistry.call()
+→ verify_plan()
+→ [pass?] → ApprovalGate.ask()
+→ [approved?] → Live execution
+→ [rejected/timeout] → fail closed
+→ DagStore.learn() + Memory.record_episodic()
+→ [verify fail] → repair (loop back, max 3)
+```
+
+Let me write this as a proper Mermaid flowchart now.
+
+Actually, let me re-examine the flow more carefully from the code signatures:
+
+From `loop.py`:
+- `GoalRunner.run(self, goal, spec, research_report, live_actions)` - this is the main entry
+- It uses mixins: `CapabilityInterviewMixin`, `PlanExecutionMixin`, `PlanRunMixin`, `ToolDispatchMixin`, `RunFinalizationMixin`, `RunSupportMixin`, `PlanningMixin`
+
+From `planning.py`:
+- `PlanningMixin._plan(self, goal, failure_context, spec, research_context, skill_full, triage_note)` - constructs plan
+- `PlanningMixin._research_and_replan(self, plan, goal, spec)` - replan after research
+
+From `plan_run.py`:
+- `PlanRunMixin._execute_plan(self, goal, plan)` - executes the plan
+
+From `dag_executor.py`:
+- `DAGExecutor.execute()` - executes DAG
+- `DAGExecutor.resume()` - crash resume
+
+From `verify.py`:
+- `verify_plan(workdir, deliverables, criteria)` - verification
+
+From `approval.py`:
+- `ApprovalGate.ask(self, kind, title, body)` - human approval
+
+From `dag_store.py`:
+- `DagStore.learn(self, goal, nodes)` - save successful DAG
+- `DagStore.list_dags(self)` - recall
+
+From `adapt.py`:
+- `adapt_experience(experience, new_goal, client)` - adapt saved workflow
+
+OK, let me now write the diagram. I'll keep it focused on the main flow with the key decision points and cycles.
+
+Let me draft the Mermaid:
+
+```mermaid
+flowchart TD
+    A["User Goal<br/>(chat / WhatsApp / Slack / CLI)"] --> B["main.py<br/>parse & dispatch"]
+    B --> C["runtime.py<br/>build Sandbox, Memory,<br/>ApprovalGate, Governor"]
+    C --> D["loop.py<br/>GoalRunner.run()"]
+    D --> E{"Mode?"}
+    E -->|Ask| F["interview.py<br/>InterviewRunner<br/>guided Q&A"]
+    F --> G["spec.py<br/>Spec.verify()"]
+    G --> H
+    E -->|Plan / Execute| H["research.py<br/>Researcher.research()"]
+    H --> I["planning.py<br/>PlanningMixin._plan()<br/>build DAG via dag.py"]
+    I --> J{"DagStore<br/>similar DAG?"}
+    J -->|Yes| K["adapt.py<br/>adapt_experience()<br/>modify saved DAG"]
+    K --> L
+    J -->|No| L["dag.py<br/>DAG.validate()<br/>topological_order()"]
+    L --> M["plan_run.py<br/>PlanRunMixin._execute_plan()"]
+    M --> N["dag_executor.py<br/>DAGExecutor.execute()"]
+    N --> O["sandbox.py<br/>Sandbox.run()<br/>+ tools.py ToolRegistry"]
+    O --> P["verify.py<br/>verify_plan()"]
+    P --> Q{"All criteria<br/>pass?"}
+    Q -->|No, attempts < 3| R["repair failed steps<br/>(max 3 attempts)"]
+    R --> N
+    Q -->|Yes| S["approval.py<br/>ApprovalGate.ask()<br/>human decision card"]
+    S --> T{"Approved?"}
+    T -->|No / timeout| U["Fail closed<br/>no live action"]
+    T -->|Yes| V["Live execution<br/>only approved steps"]
+    V --> W["verify.py<br/>post-live verify"]
+    W --> X{"Live OK?"}
+    X -->|No| Y["Rollback"]
+    X -->|Yes| Z["dag_store.py<br/>DagStore.learn()<br/>memory.py<br/>Memory.record_episodic()"]
+    Z --> AA["learn_cycle.py<br/>run_learn_cycle()<br/>idle consolidation"]
+```
+
+Wait, I need to check - is the repair loop going back to DAGExecutor or back to the execution? Let me re-read...
+
+From `plan_run.py`: `PlanRunMixin._execute_plan(self, goal, plan)` - this is the plan-wide validation, repair, and execution coordinator. It imports `MAX_ATTEMPTS`, `MAX_PLAN_REPAIRS` from `run_types`.
+
+From `loop.py`: it imports `MAX_ATTEMPTS`, `MAX_PLAN_REPAIRS` from `run_types`.
+
+The README says: "repair only failed steps, at most 3 attempts"
+
+So the repair loop is: execute → verify → if fail, repair failed steps → re-execute (up to 3 attempts).
+
+Let me also check if there's a replan cycle. From `planning.py`: `_research_and_replan` and `MAX_REPLANS`. So there's also a replan cycle.
+
+Let me refine the diagram. I should also include the model client since it's used throughout for planning, interviewing, etc.
+
+Actually, let me keep it focused. The model client is an infrastructure component used by many steps, not a step in the flow itself. I'll mention it in the prose.
+
+Let me also make sure I'm not inventing connections. Let me verify each connection:
+
+1. main.py → runtime.py: Yes, main.py imports from runtime
+2. runtime.py → loop.py: Yes, main.py imports GoalRunner from loop
+3. loop.py → interview.py: Yes, loop.py imports CapabilityInterviewMixin
+4. interview.py → spec.py: Yes, interview.py imports from spec
+5. loop.py → research.py: Yes, through the researcher parameter
+6. loop.py → planning.py: Yes, imports PlanningMixin
+7. planning.py → dag.py: The plan is constructed as a DAG
+8. dag.py → dag_store.py: dag_store imports from dag
+9. adapt.py → dag_store.py: adapt uses experience which comes from memory/dag_store
+10. plan_run.py → dag_executor.py: plan execution uses DAG executor
+11. dag_executor.py → sandbox.py: execution runs in sandbox
+12. sandbox.py → tools.py: tools run in sandbox
+13. verify.py: called after execution
+14. approval.py: called before live action
+15. dag_store.py: learn after success
+16. memory.py: record after success
+17. learn_cycle.py: idle cycle
+
+This all checks out. Let me write the final version.
+
+Actually, I realize I should double-check: does the flow go through `dag_executor.py` or does `plan_run.py` handle execution directly? Let me look at the imports...
+
+`plan_run.py` imports from `verify.py` and `run_types.py`. It has `_execute_plan`. The `dag_executor.py` has `DAGExecutor` with `execute()`, `execute_parallel()`, `resume()`.
+
+The `loop.py` has `PlanExecutionMixin` imported from `plan_execution.py`. Let me check if that's in the snapshot... I see `plan_execution.py` in the file list but it's not in the signatures. So I should be careful.
+
+Actually, looking at the file list again:
+- `plan_execution.py` is listed in the source tree
+- `plan_run.py` is in the signatures
+
+The `PlanExecutionMixin` is imported in `loop.py` from `plan_execution`. But I don't have its signatures. I should only reference what I can see.
+
+Let me focus on what I have signatures for. The key execution path seems to be:
+- `GoalRunner.run()` → uses mixins including `PlanRunMixin`
+- `PlanRunMixin._execute_plan()` → coordinates execution
+- `DAGExecutor.execute()` → executes the DAG nodes
+- Each node → `Sandbox.run()` + `ToolRegistry.call()`
+- `verify_plan()` → checks results
+- `ApprovalGate.ask()` → human approval
+- Live execution
+- `DagStore.learn()` + `Memory.record_episodic()` → learning
+
+This is solid. Let me write the final document now.
+
+For the prose, I need at least 150 words outside the diagram. Let me write a clear description.
+
+Let me finalize the Mermaid syntax. I need to be careful with special characters in node labels. Let me use quotes for labels.
+
+Let me write it out:
+
+```mermaid
+flowchart TD
+    A["User Goal (chat / WhatsApp / Slack / CLI)"] --> B["main.py — parse & dispatch"]
+    B --> C["runtime.py — build Sandbox, Memory, ApprovalGate, Governor"]
+    C --> D["loop.py — GoalRunner.run()"]
+    D --> E{"Mode?"}
+    E -->|Ask| F["interview.py — InterviewRunner guided Q&A"]
+    F --> G["spec.py — Spec.verify()"]
+    G --> H
+    E -->|Plan / Execute| H["research.py — Researcher.research()"]
+    H --> I["planning.py — PlanningMixin._plan() builds DAG"]
+    I --> J{"dag_store.py — similar saved DAG?"}
+    J -->|Yes| K["adapt.py — adapt_experience() modifies saved DAG"]
+    K --> L
+    J -->|No| L["dag.py — DAG.validate() + topological_order()"]
+    L --> M["plan_run.py — PlanRunMixin._execute_plan()"]
+    M --> N["dag_executor.py — DAGExecutor.execute()"]
+    N --> O["sandbox.py — Sandbox.run() + tools.py — ToolRegistry.call()"]
+    O --> P["verify.py — verify_plan()"]
+    P --> Q{"All criteria pass?"}
+    Q -->|"No (attempts < 3)"| R["Repair failed steps"]
+    R --> N
+    Q -->|Yes| S["approval.py — ApprovalGate.ask()"]
+    S --> T{"Approved?"}
+    T -->|"No / timeout"| U["Fail closed — no live action"]
+    T -->|Yes| V["Live execution — approved steps only"]
+    V --> W["verify.py — post-live verification"]
+    W --> X{"Live OK?"}
+    X -->|No| Y["Rollback"]
+    X -->|Yes| Z["dag_store.py — DagStore.learn() + memory.py — Memory.record_episodic()"]
+    Z --> AA["learn_cycle.py — run_learn_cycle() idle consolidation"]
+```
+
+This looks good. Let me check the Mermaid syntax:
+- `flowchart TD` ✓
+- Node definitions with `["..."]` for rectangles ✓
+- `{"..."}` for diamonds ✓
+- `-->` for arrows ✓
+- `|label|` for edge labels ✓
+- Cycles: R --> N (repair loop) ✓
+
+One issue: I'm using `—` (em dash) in labels. That should be fine in Mermaid.
+
+Let me also make sure I'm not using any characters that would break Mermaid. The parentheses in labels should be fine since they're inside quotes.
+
+Now for the prose section, let me write at least 150 words:
+
+The architecture follows a pipeline from natural-language goal to verified, approved execution. The entry point in `main.py` parses the user's goal and delegates to `runtime.py`, which assembles the execution environment: an isolated `Sandbox`, a hybrid `Memory` store (SQLite+FAISS or Qdrant), a fail-closed `ApprovalGate`, and a `Governor` that enforces call and token budgets. The core loop lives in `GoalRunner` (`loop.py`), which composes several mixins to handle the full lifecycle.
+
+In Ask mode, `InterviewRunner` (`int

@@ -19,5 +19,6 @@ tokens ÷ checks passed.
 | `agents-a1-apex-128k-t00` (uncensored SC117) | **2/14** | 10 | 32014.5 | t0.0; fails 12 checks incl. `files`, `imports_engine`, `fact_stored`, `div0_graceful`, `engine_robust` |
 | `qwen4-35b-gsq-sc117-128k-t07` | 13/14 | 8 | 5654.5 | t0.7; fails `no_hardcode` |
 | `swift-128k-t10-agent-rerun-1` | 12/14 | 32 | 70808.0 | canonical kept t1.0 run; fails `event_logged`, `engine_robust` |
+| `muse-glimmer-1-5-30b-uncensored-q4-k-m-agent-v3-t10` | 14/14 | 9 | 6779.3 | t1.0 single run (llama.cpp); elapsed 1298.4s; 11 tool calls; human review pending |
 
 Swift rerun-2 is not in the current tree and does not count. Its transcript in git history shows a text-only reply with no tool call after exploration, which this runner treats as done; that is tool-use failure under the harness, not proven transport or queue contamination. Human review is still unrecorded for every model.

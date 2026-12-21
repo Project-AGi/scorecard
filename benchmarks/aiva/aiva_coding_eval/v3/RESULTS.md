@@ -31,6 +31,7 @@ Engine/config changed vs the superseded rows below: **RustingStrata 1.7.0**,
 | `occamy-ornith-128k-t07-coding-v2` | 14/23 | 2/6 | 25 | 64151.5 | 109s | t0.7; misses cpp/cache/github; no github tool calls |
 | `agents-a1-apex-128k-t00-coding-v2` | 14/23 | 2/6 | 25 | 56401.0 | 148s | t0.0; only py/js clear; no github tool calls |
 | `agents-a1-128k-t07-coding-v2` | 10/23 | 0/6 | 25 | — | 48s | t0.7; no tracks fixed; no github tool calls |
+| `muse-glimmer-1-5-30b-uncensored-q4-k-m-coding-v3-t10` | 22/23 | 7/7 | 20 | 36618.4 | 628.2s | t1.0 single run (llama.cpp); all 7 tracks incl. cs + github (PR #6 auto-closed); 1 `minimal_edits` flag (2072 > 600 bound) |
 
 Notes:
 - The github base defect is fixed (gsq proves 6/6). The remaining 1/6 results
@@ -42,6 +43,9 @@ Notes:
   does not replace this frozen 25-turn screening ruler.
 - `qwen4-35b-udq4kxl` is unified at t1.0 here (Archie t0.0 69 vs t1.0 68 noted,
   t1.0 retained) — no rerun pending; compare future t1.0 rows same-temp.
+- Glimmer (backfilled 2026-12-20) is a single new-candidate run at t1.0 on
+  llama.cpp (`-coding-v3-t10` label, not a `-coding-v2` rerun); same v3
+  23-check ruler. Human review is unrecorded.
 
 ## Superseded (pre-PR#1 base, RS 1.6.1, 2026-12-06)
 

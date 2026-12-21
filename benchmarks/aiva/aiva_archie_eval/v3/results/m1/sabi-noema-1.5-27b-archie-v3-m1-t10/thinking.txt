@@ -1,0 +1,307 @@
+The user wants me to write an ARCHITECTURE.md file documenting Aidon's goal-execution architecture based on the pinned snapshot. Let me analyze the snapshot carefully.
+
+From the README and code structure, the goal-execution flow is:
+
+1. User provides a goal (via CLI, WebUI, WhatsApp, Slack)
+2. Mode selection (Plan, Ask/Interview, Execute)
+3. If Ask mode: Interview to produce a verified spec (interview.py, spec.py)
+4. Research and recall (research.py, memory.py)
+5. Planning - DAG construction (planning.py, dag.py)
+6. Sandbox execution (sandbox.py, tools.py, dag_executor.py, plan_run.py)
+7. Verification (verify.py)
+8. Repair failed steps (max 3 attempts) - loops back
+9. Human approval (approval.py)
+10. Live execution
+11. Learn - persist DAG and skills (dag_store.py, learn_cycle.py, skill_lifecycle.py)
+
+Let me trace the actual code flow from the signatures:
+
+- `src/system/main.py` - entry point, uses `GoalRunner` from `agentic.loop`
+- `src/agentic/loop.py` - `GoalRunner` class with `run(goal, spec, research_report, live_actions)` method
+  - Uses `PlanningMixin` (planning.py)
+  - Uses `PlanExecutionMixin` (plan_execution.py)
+  - Uses `PlanRunMixin` (plan_run.py)
+  - Uses `ToolDispatchMixin` (tool_dispatch.py)
+  - Uses `RunFinalizationMixin` (run_finalization.py)
+  - Uses `RunSupportMixin` (run_support.py)
+  - Uses `CapabilityInterviewMixin` (capability_interview.py)
+  - Uses `verify_plan` from verify.py
+  - Uses `ApprovalGate` from interface/approval.py
+  - Uses `Sandbox` from capabilities/sandbox.py
+  - Uses `ToolRegistry` from capabilities/tools.py
+
+- `src/agentic/planning.py` - `PlanningMixin` with `_plan`, `_research_and_replan`, `_memory_context`
+- `src/agentic/dag.py` - DAG, DAGNode, `adapt_dag`, `compose_dags`
+- `src/agentic/dag_executor.py` - `DAGExecutor` with `execute`, `execute_parallel`, `resume`
+- `src/agentic/plan_run.py` - `PlanRunMixin` with `_execute_plan`
+- `src/agentic/verify.py` - `verify_plan(workdir, deliverables, criteria)`
+- `src/agentic/interview.py` - `InterviewRunner` with `start_from_message`
+- `src/agentic/spec.py` - `Spec` with `verify`
+- `src/interface/approval.py` - `ApprovalGate` with `ask(kind, title, body)`
+- `src/capabilities/sandbox.py` - `Sandbox` with `run(command, env, input_text)`
+- `src/capabilities/tools.py` - `ToolRegistry` with `call(name, args)`
+- `src/memory/memory.py` - `Memory` with `recall`, `record`, etc.
+- `src/agentic/research.py` - `Researcher` with `research(question, urls, claims)`
+- `src/agentic/dag_store.py` - `DagStore` with `learn`, `save`, `list_dags`
+- `src/agentic/learn_cycle.py` - `run_learn_cycle`
+- `src/capabilities/skill_lifecycle.py` - `LifecycleStore`
+- `src/agentic/governor.py` - `Governor` for budget enforcement
+- `src/system/runtime.py` - runtime construction helpers
+
+Let me now trace the flow more carefully:
+
+1. **Entry**: `main.py` → constructs `GoalRunner` (via runtime.py helpers)
+2. **Mode/Spec**: If Ask mode → `InterviewRunner.start_from_message()` → produces `Spec` → `Spec.verify()`
+3. **Research**: `Researcher.research()` for web search; `Memory.recall()` for past episodes
+4. **Planning**: `PlanningMixin._plan()` → produces Plan/DAG; `_research_and_replan()` for replanning
+5. **DAG construction**: `DAG` with nodes, `topological_order()`, `validate()`
+6. **Sandbox execution**: `Sandbox.run()` for commands; `ToolRegistry.call()` for tools; `DAGExecutor.execute()` for DAG steps
+7. **Verification**: `verify_plan(workdir, deliverables, criteria)` - checks evidence
+8. **Repair loop**: If verification fails, repair (max 3 attempts per step, MAX_PLAN_REPAIRS for plan)
+9. **Approval**: `ApprovalGate.ask(kind, title, body)` → human decides (approve/reject)
+10. **Live execution**: Execute approved actions
+11. **Learn**: `DagStore.learn()` to persist DAG; `run_learn_cycle()` for skill consolidation; `LifecycleStore` for skill state
+
+Now let me think about the Mermaid diagram. I need to be accurate to the code:
+
+Flow:
+- User Goal (main.py / CLI / WebUI)
+- ↓
+- Mode Decision (Plan / Ask / Execute) [diamond]
+- If Ask → InterviewRunner (interview.py) → Spec (spec.py) → verify
+- ↓
+- Research & Recall (research.py, memory.py)
+- ↓
+- Planning / DAG Construction (planning.py, dag.py)
+- ↓
+- DAG Validation (dag.py validate) [diamond - valid?]
+- If invalid → replan (planning.py _research_and_replan) [loop back]
+- ↓
+- Sandbox Execution (sandbox.py, dag_executor.py, tools.py)
+- ↓
+- Verification (verify.py) [diamond - pass?]
+- If fail → Repair (max 3 attempts) [loop back to execution]
+- If max attempts exceeded → Fail
+- ↓
+- Approval Gate (approval.py) [diamond - approved?]
+- If reject → Stop
+- If timeout → Fail closed
+- ↓
+- Live Execution (execution)
+- ↓
+- Verify Live Results (verify.py) [diamond]
+- If fail → Rollback
+- ↓
+- Learn & Persist (dag_store.py, learn_cycle.py, skill_lifecycle.py)
+- ↓
+- Complete
+
+Let me be more careful about what's actually in the code vs what I'm inferring. Let me re-read:
+
+From loop.py:
+- `GoalRunner.run(self, goal, spec, research_report, live_actions)` - this is the main entry
+- It has `_chat`, `_chat_goal_with_memory` methods
+- It uses `PlanningMixin` which has `_plan`, `_research_and_replan`
+- It uses `PlanRunMixin` which has `_execute_plan`
+- It uses `verify_plan` imported
+- It has `MAX_ATTEMPTS`, `MAX_PLAN_REPAIRS` from run_types
+
+From plan_run.py:
+- `PlanRunMixin._execute_plan(self, goal, plan)` - this is the execution coordinator
+- Uses `verify_plan`, `MAX_ATTEMPTS`, `MAX_PLAN_REPAIRS`
+
+From plan_execution.py - I don't have signatures but it's a mixin
+
+From dag_executor.py:
+- `DAGExecutor.execute()`, `execute_parallel()`, `resume()`
+- Checkpointing for crash recovery
+
+From the README:
+1. Choose a mode
+2. Research and recall
+3. Plan (DAG)
+4. Sandbox - execute, verify, repair (max 3 attempts)
+5. Approve (human) - fail-closed on timeout
+6. Live - execute approved, verify, rollback
+7. Learn - persist DAG and skills
+
+Let me now write the Mermaid diagram carefully:
+
+```mermaid
+flowchart TD
+    A[User Goal<br/>main.py / CLI / WebUI] --> B{Mode?}
+    B -->|Ask| C[InterviewRunner<br/>interview.py]
+    C --> D[Spec.verify<br/>spec.py]
+    D --> E
+    B -->|Plan| E
+    B -->|Execute| E
+    E[Research & Recall<br/>research.py + memory.py] --> F[Planning & DAG Build<br/>planning.py + dag.py]
+    F --> G{DAG Valid?}
+    G -->|No| F
+    G -->|Yes| H[Sandbox Execution<br/>sandbox.py + dag_executor.py + tools.py]
+    H --> I{verify_plan<br/>verify.py}
+    I -->|Fail| J{Attempts < 3?}
+    J -->|Yes| H
+    J -->|No| K[Run Failed]
+    I -->|Pass| L[ApprovalGate.ask<br/>approval.py]
+    L -->|Reject / Timeout| M[Fail Closed]
+    L -->|Approve| N[Live Execution<br/>execution.py]
+    N --> O{Live Verify<br/>verify.py}
+    O -->|Fail| P[Rollback]
+    O -->|Pass| Q[Learn & Persist<br/>dag_store.py + learn_cycle.py + skill_lifecycle.py]
+    Q --> R[Complete<br/>run_finalization.py]
+```
+
+Wait, I need to be careful. Let me check what's actually referenced:
+
+- `main.py` imports `GoalRunner` from `agentic.loop`
+- `loop.py` has `GoalRunner.run()`
+- The README mentions the flow clearly
+
+Let me also check: does the code show a "replan" loop? Yes, `_research_and_replan` in planning.py, and `MAX_REPLANS` is imported in loop.py.
+
+Also, the DAG can be recalled from experience: `dag_from_experience`, `adapt_dag` in dag.py, and `adapt_experience` in adapt.py.
+
+Let me refine the diagram to be more accurate:
+
+```mermaid
+flowchart TD
+    A[User Goal<br/>src/system/main.py] --> B{Mode Selection}
+    B -->|Ask mode| C[InterviewRunner<br/>src/agentic/interview.py]
+    C --> D[Spec + verify<br/>src/agentic/spec.py]
+    D --> E
+    B -->|Plan mode / Execute| E
+    E[Research & Recall<br/>src/agentic/research.py<br/>src/memory/memory.py] --> F{Recall past DAG?<br/>src/agentic/adapt.py}
+    F -->|Yes| G[adapt_dag / compose<br/>src/agentic/dag.py]
+    F -->|No| H[PlanningMixin._plan<br/>src/agentic/planning.py]
+    G --> I
+    H --> I[DAG Build + Validate<br/>src/agentic/dag.py]
+    I --> J{DAG valid?}
+    J -->|No| H
+    J -->|Yes| K[Sandbox Execute<br/>src/capabilities/sandbox.py<br/>src/agentic/dag_executor.py<br/>src/capabilities/tools.py]
+    K --> L{verify_plan<br/>src/agentic/verify.py}
+    L -->|Fail| M{attempts < MAX?}
+    M -->|Yes| K
+    M -->|No| N[Run Failed]
+    L -->|Pass| O[ApprovalGate.ask<br/>src/interface/approval.py]
+    O -->|Reject / Timeout| P[Fail Closed]
+    O -->|Approve| Q[Live Execution<br/>src/capabilities/execution.py]
+    Q --> R{Live verify<br/>src/agentic/verify.py}
+    R -->|Fail| S[Rollback]
+    R -->|Pass| T[Learn & Persist<br/>src/agentic/dag_store.py<br/>src/agentic/learn_cycle.py<br/>src/capabilities/skill_lifecycle.py]
+    T --> U[Run Finalization<br/>src/agentic/run_finalization.py]
+```
+
+Hmm, but I need to be careful about "execution.py" - let me check. In capabilities/ there is `execution.py`. And in the README it says "Live — execute only what was approved, verify, rollback on failure". The plan_run.py mentions `_execute_plan`. Let me check if there's a specific live execution path.
+
+Looking at the code:
+- `src/capabilities/execution.py` exists
+- `src/capabilities/live.py` exists
+- `src/agentic/plan_run.py` has `_execute_plan`
+
+The README says the flow is: sandbox → verify → approve → live → verify → rollback
+
+Let me also think about the `_research_and_replan` loop. In planning.py there's `_research_and_replan(self, plan, goal, spec)` which suggests that after initial planning, research can trigger replanning. And in loop.py, `MAX_REPLANS` is imported.
+
+Actually, I should also consider the `governor.py` which enforces budget limits. It's checked during the run.
+
+Let me also note: the `kernel.py` in agentic might be relevant but I don't have its signatures.
+
+Let me finalize the diagram. I want it to be accurate, valid Mermaid, and show the real flow. Let me simplify a bit while keeping accuracy.
+
+Actually, re-reading the constraints: "No invented components, no invented connections. If a connection is not in the snapshot, do not draw it or describe it."
+
+So I should only connect things that I can see in the code or README. Let me be conservative.
+
+Confirmed connections from code:
+1. main.py → GoalRunner (loop.py) - import
+2. loop.py → planning.py (PlanningMixin) - import
+3. loop.py → plan_run.py (PlanRunMixin) - import
+4. loop.py → verify.py (verify_plan) - import
+5. loop.py → approval.py (ApprovalGate) - import
+6. loop.py → sandbox.py (Sandbox) - import
+7. loop.py → tools.py (ToolRegistry) - import
+8. loop.py → capability_interview.py (CapabilityInterviewMixin) - import
+9. loop.py → dag.py (via planning)
+10. planning.py → dag.py (Plan, _resolve_count from run_types)
+11. dag.py → adapt.py (import)
+12. dag_executor.py → dag.py (DAG in constructor)
+13. plan_run.py → verify.py (verify_plan) - import
+14. plan_run.py → approval.py (Decision) - import
+15. interview.py → spec.py (Spec, parse_spec_sheet) - import
+16. research.py → memory/kb.py (strip_html) - import
+17. memory.py → stores.py, embedder.py - imports
+18. dag_store.py → dag.py (DAG, DAGNode) - import
+19. dag_store.py → memory/experience.py (dag_similarity_threshold) - import
+20. learn_cycle.py → sandbox (parameter), governor_check (parameter)
+21. skill_lifecycle.py → independent store
+22. runtime.py → approval.py, sandbox.py, config.py - imports
+23. governor.py → independent (file-based caps)
+
+From README flow:
+1. Mode selection
+2. Research and recall
+3. Plan (DAG)
+4. Sandbox + verify + repair (max 3)
+5. Approve (fail-closed timeout)
+6. Live + verify + rollback
+7. Learn (persist DAG, skills)
+
+OK let me write the final version. I need:
+- Valid Mermaid
+- At least 150 words of prose
+- Headings: # Architecture, ## Diagram, ## How it works
+- Single file
+- No invented components
+
+Let me write it now.
+
+One more thought on the diagram: I should use `flowchart TD` as specified. Let me also make sure node IDs don't conflict and the syntax is clean.
+
+Let me draft:
+
+```
+# Architecture
+
+Aidon is an autonomous AI agent that takes a natural-language goal and drives it to completion through a sandboxed, verified, human-approved pipeline. The system is organized around a central `GoalRunner` loop that coordinates planning, execution, verification, and learning, with safety enforced at every boundary.
+
+## Diagram
+
+```mermaid
+flowchart TD
+    A["User Goal (main.py)"] --> B{"Mode?"}
+    B -->|"Ask"| C["InterviewRunner (interview.py)"]
+    C --> D["Spec.verify (spec.py)"]
+    D --> E
+    B -->|"Plan / Execute"| E["Research & Recall (research.py, memory.py)"]
+    E --> F{"Recall saved DAG? (adapt.py)"}
+    F -->|"Yes"| G["adapt_dag / compose_dags (dag.py)"]
+    F -->|"No"| H["PlanningMixin._plan (planning.py)"]
+    G --> I["DAG validate (dag.py)"]
+    H --> I
+    I --> J{"Valid?"}
+    J -->|"No"| H
+    J -->|"Yes"| K["Sandbox Execute (sandbox.py, dag_executor.py, tools.py)"]
+    K --> L{"verify_plan (verify.py)"}
+    L -->|"Fail"| M{"attempts < MAX_ATTEMPTS?"}
+    M -->|"Yes"| K
+    M -->|"No"| N["Run Failed"]
+    L -->|"Pass"| O["ApprovalGate.ask (approval.py)"]
+    O -->|"Reject / Timeout"| P["Fail Closed"]
+    O -->|"Approve"| Q["Live Execution (execution.py)"]
+    Q --> R{"Live verify (verify.py)"}
+    R -->|"Fail"| S["Rollback"]
+    R -->|"Pass"| T["Learn & Persist (dag_store.py, learn_cycle.py, skill_lifecycle.py)"]
+    T --> U["Run Finalization (run_finalization.py)"]
+```
+
+## How it works
+
+...
+```
+
+Wait, I need to double-check: does `execution.py` actually handle "live execution"? Let me look at the file list again. Yes, `src/capabilities/execution.py` exists. And `src/capabilities/live.py` also exists. The README says "Live — execute only what was approved, verify, rollback on failure." I'll reference execution.py as it's in the capabilities directory and seems most related.
+
+Actually, I'm not 100% sure execution.py is the "live" execution. It could be the sandbox execution. Let me be more careful. The README says the flow goes through sandbox first, then approval, then live. The sandbox is clearly `sandbox.py`. For "live" execution after approval, it could be `execution.py` or `live.py`. Since I don't have signatures for either, I should be careful.
+
+Looking at the plan_run.py, it has `_execute_plan

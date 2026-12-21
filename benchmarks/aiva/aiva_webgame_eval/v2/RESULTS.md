@@ -5,7 +5,7 @@ per model at its carried temp (no sweep). Restaurant + Pacman + Hero games;
 denominators differ per game because the checker counts only checks applicable
 to the generated build. Raw data in `results/<label>/`.
 
-## Current canonical set (`-wg2`, checked 2026-12-11)
+## Current canonical set (`-wg2`, checked 2026-12-11; Glimmer added 2026-12-20)
 
 The dashboard uses exactly these three scenario files per model from
 `dashboard/result_selection.json`; it does not mix in originals by file time.
@@ -25,6 +25,7 @@ denominators. Neither set is a duplicate to delete.
 | `swift-128k-t10-wg2` | t1.0 | 4/24 | 3/19 | 6/19 | canonical rerun |
 | `agents-a1-128k-t07-wg2` | t0.7 | 4/24 | 5/19 | 3/19 | |
 | `cyber-tiel-128k-t00-wg2` | t0.0 | 3/24 | 4/19 | 2/19 | |
+| `muse-glimmer-1-5-30b-uncensored-q4-k-m-t10` | t1.0 | 23/23 | 16/18 | 17/19 | Single run (llama.cpp); hero incomplete (`browser_scenario_completed` click timeout; `mobile_no_horizontal_overflow` skipped), pacman fails `four_ghosts_and_dpad` + `power_pellet_frightened`, restaurant full pass. Checks file records `settings.temperature=null`; job config/label is t1.0. |
 
 Non-canonical Swift evidence is retained: `swift-128k-t10-wg2.pre-rerun-1796969175`
 (5/24, 3/19, 6/18) is superseded, and `swift-128k-t00-wg2` is partial
@@ -49,3 +50,11 @@ Non-canonical Swift evidence is retained: `swift-128k-t10-wg2.pre-rerun-17969691
 Denominator note: completed `-wg2` scenarios can file 18/23 checks and
 incomplete scenarios 19/24 because of the extra failed completion check.
 Sums such as /60 and /62 are as filed, not identical rulers.
+
+Glimmer backfill note (2026-12-20): the three Glimmer files are the only
+Glimmer WebGame results; they are new-candidate single runs, not part of the
+historic `-wg2` rerun labels, and are stored at the results root. As filed
+they total 56/60 (23/23 + 16/18 + 17/19) but the denominators differ — the
+incomplete hero scenario carries 19 checks while the pacman scenario carries
+18 — so do not compare the raw sum directly to a /62 row. Human review is
+pending.

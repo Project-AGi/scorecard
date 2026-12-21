@@ -60,6 +60,26 @@ See `README.md` and `sources/MANIFEST.json`.
 | `swift-128k-t10-xrepair-restaurant` | t1.0 | restaurant | 9/24 | 12/24 | False | 2 |
 
 
+## Glimmer self-repair runs (not the cross-repair protocol)
+
+| Model | Temp | Input | Orig | Final | Recovered | Turns |
+|---|---:|---|---:|---:|---:|---:|
+| `muse-glimmer-1-5-30b-uncensored-q4-k-m-repair-v4-archie-t10` | t1.0 | own archie m4 | 14/25 | 21/25 | False | 2 |
+| `muse-glimmer-1-5-30b-uncensored-q4-k-m-repair-v4-hero-t10` | t1.0 | own hero | 17/19 | 18/18 | True | 1 |
+| `muse-glimmer-1-5-30b-uncensored-q4-k-m-repair-v4-pacman-t10` | t1.0 | own pacman | 16/18 | 16/18 | False | 2 |
+| `muse-glimmer-1-5-30b-uncensored-q4-k-m-repair-v4-restaurant-t10` | t1.0 | own restaurant | 23/23 | 23/23 | True | 0 |
+
+These Glimmer checks files record `cross: false`: they repair its **own**
+failed artifacts (or its own m4 output), not the frozen anonymized
+cross-repair pack above. Their denominators and `Orig` values differ, so do
+not mix them into the cross-repair table/composite or treat them as directly
+comparable. The archie repair still fails `browser_zero_errors`,
+`non_blank_render`, `has_drawn_content`, `has_real_motion`. The stray file
+`...-repair-v4-t10.checks.json` (25/25, self-repair of m4, committed
+`1d6c6cbb`) is retained as historical evidence but is **not** a canonical
+cell; the four named inputs above are the manifest selection. Human review
+pending.
+
 ## Verdict
 
 No roster verdict is recorded here. The dashboard canonical cell is exactly

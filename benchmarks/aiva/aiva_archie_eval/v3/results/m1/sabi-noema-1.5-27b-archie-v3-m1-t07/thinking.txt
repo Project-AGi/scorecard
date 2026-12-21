@@ -1,0 +1,322 @@
+Let me analyze the Aidon codebase snapshot carefully to understand the goal-execution architecture, then write the ARCHITECTURE.md file.
+
+Key components I can identify:
+
+1. **Entry point**: `src/system/main.py` - CLI entry, imports `GoalRunner` from `agentic.loop`
+2. **Runtime construction**: `src/system/runtime.py` - builds sandbox, memory, governor, researcher
+3. **GoalRunner** (`src/agentic/loop.py`): The main loop - plan, execute in sandbox, verify, approve, learn
+4. **Interview** (`src/agentic/interview.py`): Ask mode - guided interview to produce a verified spec
+5. **Spec** (`src/agentic/spec.py`): Verified goal specification
+6. **Planning** (`src/agentic/planning.py`): Plan construction via PlanningMixin
+7. **DAG** (`src/agentic/dag.py`): Adaptive DAG representation of workflow
+8. **DAG Executor** (`src/agentic/dag_executor.py`): Executes the DAG with crash-resume checkpoints
+9. **Plan Run** (`src/agentic/plan_run.py`): Plan-wide validation, repair, and execution coordinator
+10. **Verify** (`src/agentic/verify.py`): Verifier - evidence-based verification
+11. **Approval** (`src/interface/approval.py`): Human approval gate
+12. **Sandbox** (`src/capabilities/sandbox.py`): Isolated execution environment
+13. **Tools** (`src/capabilities/tools.py`): Sandbox tools that the loop executes
+14. **Research** (`src/agentic/research.py`): Real research with sources
+15. **Memory** (`src/memory/memory.py`): Memory and knowledge framework
+16. **DAG Store** (`src/agentic/dag_store.py`): DAG library for saving/recalling workflows
+17. **Adapt** (`src/agentic/adapt.py`): Adapt saved workflows to new goals
+18. **Learn Cycle** (`src/agentic/learn_cycle.py`): Idle self-improvement
+19. **Governor** (`src/agentic/governor.py`): File-based caps, fail closed
+20. **Model Client** (`src/system/model_client.py`): One interface for any model
+21. **Plugins** (`src/capabilities/plugins.py`): Tool, skill, and plugin system
+22. **Skill Lifecycle** (`src/capabilities/skill_lifecycle.py`): Skill and plugin lifecycle
+23. **Config** (`src/system/config.py`): Configuration
+
+Now let me trace the goal-execution flow:
+
+1. User provides goal (CLI: `main.py`, or WebUI/messaging via `interface/`)
+2. `main.py` constructs the runtime via `runtime.py` (sandbox, memory, governor, researcher)
+3. `GoalRunner.run()` is called with the goal
+4. Mode selection: Plan (default), Ask (interview), or Execute
+5. If Ask mode: `InterviewRunner` conducts interview → produces `Spec` (verified)
+6. Research phase: `Researcher` fetches facts with sources
+7. Planning: `PlanningMixin._plan()` constructs a plan (DAG of steps)
+8. DAG validation: `DAG.validate()` / `validate_strict()`
+9. Sandbox execution: `PlanRunMixin._execute_plan()` → `DAGExecutor.execute()`
+10. Within execution: tools called via `ToolRegistry` in `Sandbox`
+11. Verification: `verify_plan()` checks deliverables and criteria
+12. If verification fails: repair (up to MAX_ATTEMPTS / MAX_PLAN_REPAIRS)
+13. Approval: `ApprovalGate.ask()` - human decides (fail-closed on timeout)
+14. Live execution: only approved actions proceed
+15. Learn: `DagStore.learn()` saves the DAG; `learn_cycle.py` for idle improvement
+16. Memory: `Memory` records episodes, experiences for future recall
+
+Let me also note the cycles:
+- Repair loop: verify fails → repair → re-execute (up to 3 attempts)
+- Replan: research and replan if plan is insufficient
+- Adapt/recall: past DAGs recalled and adapted for similar goals
+
+Let me trace the connections more carefully from the signatures:
+
+- `GoalRunner` imports from: `plan_execution`, `plan_run`, `tool_dispatch`, `run_finalization`, `run_support`, `planning`, `verify`, `capability_interview`
+- `GoalRunner.run(goal, spec, research_report, live_actions)` - this is the main entry
+- `PlanningMixin._plan()` constructs the plan
+- `PlanningMixin._research_and_replan()` - replan cycle
+- `PlanRunMixin._execute_plan()` - execution coordinator
+- `DAGExecutor.execute()` - actual DAG execution
+- `verify_plan()` - verification
+- `ApprovalGate.ask()` - approval
+- `DagStore.learn()` - learning/saving
+- `adapt_experience()` / `adapt_dag()` - adapting past workflows
+
+The flow:
+1. `main.py` → constructs runtime → calls `GoalRunner.run()`
+2. `GoalRunner.run()` → mode check (Plan/Ask/Execute)
+3. If Ask: `InterviewRunner.start_from_message()` → produces `Spec`
+4. Research: `Researcher.research()` → `ResearchReport`
+5. Planning: `PlanningMixin._plan()` → `Plan` (with DAG steps)
+6. DAG construction: `DAG` with `DAGNode`s, validated
+7. Execution: `PlanRunMixin._execute_plan()` → `DAGExecutor.execute()`
+8. Within DAG execution: `ToolRegistry.call()` → `Sandbox.run()`
+9. Verification: `verify_plan()` checks criteria
+10. Decision: pass or fail
+11. If fail: repair loop (up to MAX_ATTEMPTS)
+12. Approval: `ApprovalGate.ask()` → `Decision` (approve/reject/timeout)
+13. If approved: live execution
+14. Learn: `DagStore.learn()`, memory recording
+15. Next similar goal: recall from memory, `adapt_dag()` / `adapt_experience()`
+
+Let me now write the Mermaid flowchart and prose.
+
+For the Mermaid diagram, I need to use real component/file names. Let me be careful:
+
+```
+flowchart TD
+    A[User Goal] --> B[src/system/main.py]
+    B --> C[src/system/runtime.py]
+    C --> D{Mode?}
+    D -->|Ask| E[src/agentic/interview.py]
+    E --> F[src/agentic/spec.py]
+    D -->|Plan| G[src/agentic/research.py]
+    F --> G
+    G --> H[src/agentic/planning.py]
+    H --> I[src/agentic/dag.py]
+    I --> J[src/agentic/plan_run.py]
+    J --> K[src/agentic/dag_executor.py]
+    K --> L[src/capabilities/tools.py]
+    L --> M[src/capabilities/sandbox.py]
+    M --> N[src/agentic/verify.py]
+    N --> O{Verified?}
+    O -->|No| P[Repair]
+    P --> K
+    O -->|Yes| Q[src/interface/approval.py]
+    Q --> R{Approved?}
+    R -->|No| S[Reject/Timeout]
+    R -->|Yes| T[Live Execution]
+    T --> U[src/agentic/dag_store.py]
+    U --> V[src/memory/memory.py]
+    V --> W[Complete]
+    
+    %% Recall cycle
+    V --> X{Similar goal?}
+    X -->|Yes| Y[src/agentic/adapt.py]
+    Y --> H
+```
+
+Wait, let me reconsider. The constraint says "No invented components, no invented connections. If a connection is not in the snapshot, do not draw it or describe it."
+
+Let me be more careful about what connections I can actually see in the snapshot:
+
+From `loop.py` imports:
+- `ApprovalGate, Decision` from `interface.approval`
+- `ModelClient` from `system.model_client`
+- `Sandbox` from `capabilities.sandbox`
+- `ToolRegistry` from `capabilities.tools`
+- `verify_plan` from `verify`
+- `CapabilityInterviewMixin` from `capability_interview`
+- `PlanExecutionMixin` from `plan_execution`
+- `PlanRunMixin` from `plan_run`
+- `ToolDispatchMixin` from `tool_dispatch`
+- `RunFinalizationMixin` from `run_finalization`
+- `RunSupportMixin` from `run_support`
+- `PlanningMixin` from `planning`
+- `ElapsedTimer` from `elapsed`
+- Constants from `run_types`
+
+From `plan_run.py`:
+- `ApprovalGate, Decision` from `interface.approval`
+- `verify_plan` from `verify`
+- Constants from `run_types`
+
+From `dag_executor.py`:
+- Has `DAGExecutor` with `execute()`, `execute_parallel()`, `resume()`
+
+From `planning.py`:
+- `PlanningMixin` with `_plan()`, `_research_and_replan()`, `_memory_context()`
+
+From `dag.py`:
+- `DAG` class with `validate()`, `topological_order()`, `to_plan_steps()`
+- `adapt_dag()`, `compose_dags()`
+
+From `adapt.py`:
+- `adapt_experience()`, `adapt_tools_skills()`
+
+From `dag_store.py`:
+- `DagStore` with `learn()`, `save()`, `get()`, `list_dags()`
+
+From `verify.py`:
+- `verify_plan(workdir, deliverables, criteria)`
+
+From `approval.py`:
+- `ApprovalGate.ask(kind, title, body)` → `Decision`
+
+From `sandbox.py`:
+- `Sandbox.run(command, env, input_text)` → `SandboxResult`
+
+From `tools.py`:
+- `ToolRegistry.call(name, args)` → `ToolResult`
+
+From `research.py`:
+- `Researcher.research(question, urls, claims)` → `ResearchReport`
+
+From `interview.py`:
+- `InterviewRunner.start_from_message()` → `InterviewResult`
+
+From `spec.py`:
+- `Spec.verify()`, `parse_spec_sheet()`
+
+From `memory.py`:
+- `Memory.recall()`, `Memory.record()`, etc.
+
+From `main.py`:
+- Imports `GoalRunner` from `agentic.loop`
+- Imports `Sandbox` from `capabilities.sandbox`
+- Imports `Config` from `config`
+
+From `runtime.py`:
+- `_make_memory()`, `_make_governor()`, `_run_sandbox()`, `_cli_gate()`
+- Imports `ApprovalGate` from `interface.approval`
+- Imports `Sandbox` from `capabilities.sandbox`
+
+OK, now let me think about the actual flow more carefully. The README says:
+
+1. Choose a mode (Plan/Ask/Execute)
+2. Research and recall
+3. Plan (DAG)
+4. Sandbox (execute, verify, repair)
+5. Approve (human)
+6. Live (execute approved, verify, rollback)
+7. Learn (persist DAG and skills)
+
+Let me trace this through the code:
+
+1. `main.py` → `GoalRunner.run(goal, spec, research_report, live_actions)`
+2. Mode is passed to `GoalRunner` constructor as `mode` parameter
+3. If Ask mode: `CapabilityInterviewMixin` (imported in loop.py) handles the interview
+4. Research: `Researcher` (from research.py) is passed as `researcher` to GoalRunner
+5. Planning: `PlanningMixin._plan()` constructs the plan
+6. The plan becomes a DAG: `DAG` object
+7. Execution: `PlanRunMixin._execute_plan()` → uses `DAGExecutor`
+8. Tools: `ToolDispatchMixin` dispatches to `ToolRegistry` → `Sandbox.run()`
+9. Verification: `verify_plan()` from verify.py
+10. Approval: `ApprovalGate.ask()` from approval.py
+11. Learn: `DagStore.learn()` + memory recording
+
+Now for the repair cycle: `run_types.py` defines `MAX_ATTEMPTS` and `MAX_PLAN_REPAIRS`. The `PlanRunMixin._execute_plan()` handles the repair loop.
+
+For the recall/adapt cycle: `PlanningMixin._memory_context()` queries memory, and `adapt.py` functions adapt past experiences.
+
+Let me now write the diagram. I need to be careful to only show connections that are supported by the snapshot.
+
+Actually, let me re-read the constraints: "No invented components, no invented connections. If a connection is not in the snapshot, do not draw it or describe it."
+
+I think the key connections I can support:
+- main.py → runtime.py (main imports from runtime)
+- main.py → loop.py (GoalRunner)
+- runtime.py → sandbox.py, approval.py, config.py (imports visible)
+- loop.py → planning.py, plan_run.py, verify.py, approval.py, sandbox.py, tools.py (imports visible)
+- planning.py → dag.py (planning constructs plans)
+- plan_run.py → dag_executor.py (execution)
+- dag_executor.py → tools.py (tool execution)
+- tools.py → sandbox.py (sandbox execution)
+- verify.py (verification)
+- approval.py (approval gate)
+- dag_store.py (learning)
+- memory.py (memory)
+- adapt.py (adaptation)
+- research.py (research)
+- interview.py (interview/ask mode)
+- spec.py (spec)
+
+Let me write the Mermaid diagram now. I'll use TD direction.
+
+```mermaid
+flowchart TD
+    A["User Goal"] --> B["src/system/main.py"]
+    B --> C["src/system/runtime.py"]
+    C --> D{"Mode?"}
+    D -->|"Ask"| E["src/agentic/interview.py"]
+    E --> F["src/agentic/spec.py"]
+    F --> G
+    D -->|"Plan / Execute"| G["src/agentic/research.py"]
+    G --> H["src/agentic/planning.py"]
+    H --> I["src/agentic/dag.py"]
+    I --> J["src/agentic/plan_run.py"]
+    J --> K["src/agentic/dag_executor.py"]
+    K --> L["src/capabilities/tools.py"]
+    L --> M["src/capabilities/sandbox.py"]
+    M --> N["src/agentic/verify.py"]
+    N --> O{"Verified?"}
+    O -->|"No — repair"| K
+    O -->|"Yes"| P["src/interface/approval.py"]
+    P --> Q{"Approved?"}
+    Q -->|"Reject / Timeout"| R["Run failed"]
+    Q -->|"Approve"| S["Live execution"]
+    S --> T["src/agentic/dag_store.py"]
+    T --> U["src/memory/memory.py"]
+    U --> V["Complete"]
+    U --> W{"Similar goal?"}
+    W -->|"Yes"| X["src/agentic/adapt.py"]
+    X --> H
+```
+
+Hmm, wait. Let me check: is the "Live execution" step actually a separate component? Looking at the README: "Live — execute only what was approved, verify, rollback on failure". But I don't see a specific "live execution" file. The `plan_run.py` handles execution, and the approval gate is checked before execution. Let me look more carefully...
+
+Actually, looking at `plan_run.py`: it imports `ApprovalGate, Decision` and `verify_plan`. So the approval and verification happen within the plan execution flow. The "live" execution might just be the execution that happens after approval within the same `PlanRunMixin._execute_plan()` flow.
+
+Let me also check: does `loop.py` have a separate "live" phase? Looking at the `run` method signature: `run(self, goal, spec, research_report, live_actions)`. The `live_actions` parameter suggests there's a distinction between sandbox execution and live actions.
+
+I think the flow is:
+1. Sandbox execution (in sandbox)
+2. Verification
+3. Approval
+4. Live execution (actual execution outside sandbox, or the "real" execution)
+
+But I don't see a separate "live execution" file. It might be part of `plan_run.py` or `plan_execution.py`. Let me keep it simple and not invent components.
+
+Let me also look at the `capability_interview.py` - it's imported in `loop.py` as `CapabilityInterviewMixin`. And `interview.py` has `InterviewRunner`. These might be related but different.
+
+Let me also check `plan_execution.py` - it's imported in `loop.py` as `PlanExecutionMixin`. I don't have its signatures in the snapshot, but it's listed in the source tree.
+
+OK, I think I have enough to write a good diagram. Let me be conservative and only show connections I can support from the snapshot.
+
+Let me also consider the `governor.py` - it's a cap/enforcement mechanism. It's created in `runtime.py` via `_make_governor()`. It checks budgets. I should include it.
+
+And `clef_router.py` / `clef_client.py` - these are for the decision model (Clef 9B). They're in the agentic folder. The `GoalRunner` constructor takes `clef_client` as a parameter. But I don't have their signatures in the snapshot... wait, let me check. No, they're not in the 24 flow-critical files listed. So I should not include them unless I can support the connection.
+
+Actually wait, the prompt says "the signatures (imports, classes, functions — no bodies) of its 24 flow-critical files." Let me count the files in the snapshot:
+
+1. src/system/main.py
+2. src/system/model_client.py
+3. src/system/config.py
+4. src/system/runtime.py
+5. src/agentic/loop.py
+6. src/agentic/interview.py
+7. src/agentic/spec.py
+8. src/agentic/research.py
+9. src/agentic/planning.py
+10. src/agentic/dag.py
+11. src/agentic/adapt.py
+12. src/agentic/dag_executor.py
+13. src/agentic/plan_run.py
+14. src/agentic/verify.py
+15. src/agentic/dag_store.py
+16. src/agentic/learn_cycle.py
+17. src/agentic/governor.py
+18. src/memory/memory.py
+19. src/memory/stores.py
+20. src

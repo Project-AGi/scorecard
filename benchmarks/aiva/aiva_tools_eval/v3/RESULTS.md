@@ -19,6 +19,7 @@ verified by actually importing and running the agent's code.
 | `agents-a1-apex-128k-t00` (uncensored SC117) | 29/35 | 166s | 0 | t0.0 screen + photo from repeat-1 (3/4; `grades_accurate` missed, 7/9 within 1 star); repeats 28, 28, 28 |
 | `qwen4-35b-udq4kxl-128k-t10` | 31/35 | 261s | 2 | t1.0 single run; photo_grade rerun spliced in the raw result |
 | `swift-128k-t00` | 30/35 | 564s | 0 | t0.0 screen + 4 photo from repeat-1; repeats 31, 31, 31 |
+| `muse-glimmer-1-5-30b-uncensored-q4-k-m-tools-v3-t10` | 30/35 | 1479s | 0 | t1.0 single run (llama.cpp; all 9 tracks, 61 total turns, 91 tool calls); fails `triage_all`, `drafts_correct`, `vendor_date_items`, `entry_valid`, `all_graded` (photo_grade 3/4, image_qa 5/5) |
 
 > 128K finals after the `write_file`/`read_image` subpath fix, re-swept
 > 2026-12-10 (t0.0/t0.7/t1.0 screens + 3 repeats at winner; filed by

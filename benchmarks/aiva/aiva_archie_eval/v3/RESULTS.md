@@ -35,11 +35,17 @@ M4 18 + M5 14).
 | `caveling-gsq` | t0.7 | 12 | 14 | 15 | 15 | 13 | **69** | 66 / 69 / 65 |
 | `qwen4-35b-udq4kxl` | t1.0 | 15 | 14 | 15 | 14 | 12 | **70** | 69 / 65 / 70 |
 | `swift` | t1.0 | 14 | 13 | 15 | 14 | 13 | **69** | 68 / 60 / 69 |
+| `muse-glimmer-1-5-30b-uncensored-q4-k-m` | t1.0 | 15 | 13 | 15 | 12 | 13 | **68** | 65 / 66 / 68 |
 | `occamy-ornith` | t0.7 | 15 | 14 | 14 | 13 | 12 | **68** | — / 68 / — |
 | `occamy-1.0-apex` | t0.0 | 9 | 14 | 14 | 14 | 11 | **62** | 62 / — / — |
 | `agents-a1-apex` (uncensored SC117) | t0.0 | 8 | 14 | 14 | 15 | 11 | **62** | 62 / 61 / 58 |
 | `agents-a1` | t0.7 | 8 | 14 | 14 | 15 | 11 | **62** | — / 62 / — |
 | `cyber-tiel` | t0.0 | 12 | 14 | 15 | 13 | 4 | **58** | 58 / — / — |
+
+Glimmer row (backfilled 2026-12-20): single 128K q4 KV llama.cpp sweep
+(t0.0/t0.7/t1.0). Totals 65/66/68 → sole optimum t1.0; M1 rescores are
+already in the recorded checks files (no separate rescored copies needed).
+Human review is pending, like the other unreviewed builds.
 
 Note (2026-12-08): `qwen4-35b-udq4kxl` m3@t0 completed (15/15), so t0.0
 totals 69/79 vs t1.0 68/79. Former `opt-t10` result dirs were renamed
