@@ -117,6 +117,7 @@ class TestRunnerArgv(unittest.TestCase):
             "p.add_argument('--output', required=True)\n"
             "p.add_argument('--suite', required=True)\n"
             "p.add_argument('--input', required=True)\n"
+            "p.add_argument('--cross', action='store_true')\n"
             "p.add_argument('--backend')\n")
         return root
 
@@ -147,20 +148,34 @@ class TestRunnerArgv(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = self._root(tmp)
             suites = server.discover_suites(root)
+            # No repair_input: defaults to the frozen cross-repair
+            # source, never the model's own WebGame output dir.
             run = server.validate_run(
                 {"suite": "aiva_repair_eval", "version": "v4",
                  "model": "glimmer", "temperature": 1.0,
-                 "repair_suite": "restaurant",
-                 "repair_input": "benchmarks/aiva/"
-                 "aiva_webgame_eval/v2/results/"
-                 "glimmer-webgame-v2-restaurant-t10"}, suites)
+                 "repair_suite": "restaurant"}, suites)
             argv = server.build_argv(run, root)
             self.assertEqual(argv[argv.index("--suite") + 1],
                              "restaurant")
             self.assertTrue(argv[argv.index("--input") + 1].endswith(
-                "glimmer-webgame-v2-restaurant-t10"))
+                "aiva_repair_eval/v4/sources/restaurant"))
+            self.assertIn("--cross", argv)
             self.assertEqual(argv[argv.index("--label") + 1],
-                             "glimmer-repair-v4-restaurant-t10")
+                             "glimmer-t10-xrepair-restaurant")
+            # archie suite maps to the frozen m4 source/label
+            run = server.validate_run(
+                {"suite": "aiva_repair_eval", "version": "v4",
+                 "model": "glimmer", "temperature": 0.7,
+                 "repair_suite": "archie",
+                 "repair_input": "benchmarks/aiva/"
+                 "aiva_repair_eval/v4/sources/m4",
+                 "repair_cross": True}, suites)
+            argv = server.build_argv(run, root)
+            self.assertTrue(argv[argv.index("--input") + 1].endswith(
+                "aiva_repair_eval/v4/sources/m4"))
+            self.assertIn("--cross", argv)
+            self.assertEqual(argv[argv.index("--label") + 1],
+                             "glimmer-t07-xrepair-m4")
             for f in run["required_flags"]:
                 self.assertIn(f, argv)
 
@@ -1774,18 +1789,30 @@ class TestBatteryLifecycle(unittest.TestCase):
             ("aiva_coding_eval", "v3"), ("aiva_agent_eval", "v3"),
             ("aiva_tools_eval", "v3"), ("aiva_cowork_eval", "v2"),
             ("aiva_safety_eval", "v3"), ("aiva_research_eval", "v3"),
-            # repair expands to its sub-runs (fixture webgame has
-            # hero+restaurant, so archie/hero/restaurant inputs)
+            # repair expands to the 4 frozen cross-repair sources
             ("aiva_repair_eval", "v4"), ("aiva_repair_eval", "v4"),
-            ("aiva_repair_eval", "v4")])
+            ("aiva_repair_eval", "v4"), ("aiva_repair_eval", "v4")])
         self.assertTrue(all(sp["temperature"] == 0.7 for sp in rest))
+        repair_specs = [sp for sp in rest
+                        if sp["suite"] == "aiva_repair_eval"]
         self.assertEqual(
-            [sp["repair_suite"] for sp in rest
-             if sp["suite"] == "aiva_repair_eval"],
-            ["archie", "hero", "restaurant"])
-        self.assertTrue(all(
-            sp["repair_input"].endswith("-t07") for sp in rest
-            if sp["suite"] == "aiva_repair_eval"))
+            [sp["repair_suite"] for sp in repair_specs],
+            ["archie", "hero", "pacman", "restaurant"])
+        # frozen sources only, never the model's own outputs
+        self.assertEqual(
+            [sp["repair_input"] for sp in repair_specs],
+            ["benchmarks/aiva/aiva_repair_eval/v4/sources/m4",
+             "benchmarks/aiva/aiva_repair_eval/v4/sources/hero",
+             "benchmarks/aiva/aiva_repair_eval/v4/sources/pacman",
+             "benchmarks/aiva/aiva_repair_eval/v4/sources/restaurant"])
+        self.assertTrue(all(sp["repair_cross"]
+                            for sp in repair_specs))
+        self.assertEqual(
+            [server.run_label(sp) for sp in repair_specs],
+            ["new-model-t07-xrepair-m4",
+             "new-model-t07-xrepair-hero",
+             "new-model-t07-xrepair-pacman",
+             "new-model-t07-xrepair-restaurant"])
         # recorded optimum wins over request temperature
         _, rest2 = server.expand_preset_specs(
             {"preset": "screening", "stage": "rest",
@@ -1806,20 +1833,24 @@ class TestBatteryLifecycle(unittest.TestCase):
         self.assertTrue(all(sp["temperature_preset"] == "fixed"
                             for sp in rest3))
         for sp in rest3:
-            self.assertTrue(server.run_label(sp).endswith("-t10"),
+            # repair labels end on the source (xrepair naming),
+            # temp tag sits before -xrepair-
+            self.assertTrue("-t10" in server.run_label(sp),
                             server.run_label(sp))
             self.assertEqual(
                 server.run_env(sp)["AIVA_ARCHIE_TEMP"], "1.0")
             run = {**sp, "runner": "benchmarks/aiva/x/x_eval.py",
                    "flags": ["--base-url", "--model", "--backend",
                              "--temperature", "--label", "--output",
-                             "--suite", "--input"],
+                             "--suite", "--input", "--cross"],
                    "required_flags": []}
             argv = server.build_argv(run, root=Path("/tmp"))
             self.assertEqual(
                 argv[argv.index("--temperature") + 1], "1.0")
-            self.assertTrue(
-                argv[argv.index("--label") + 1].endswith("-t10"))
+            self.assertIn("-t10",
+                          argv[argv.index("--label") + 1])
+            if sp["suite"] == "aiva_repair_eval":
+                self.assertIn("--cross", argv)
         # recorded-optimum path unchanged when no fixed pick
         _, rest4 = server.expand_preset_specs(
             {"preset": "screening", "stage": "rest",
@@ -1847,7 +1878,14 @@ class TestBatteryLifecycle(unittest.TestCase):
         self.assertEqual(by_suite["aiva_archie_eval"],
                          {(v, t) for v in ("v3/m1", "v3/m2")
                           for t in (0.0, 0.7, 1.0)})
-        self.assertEqual(len(specs), 30)  # webgame latest plain: repair=archie only
+        # repair = 4 frozen sources x 3 temps
+        self.assertEqual(len(specs), 39)
+        repair_specs = [sp for sp in specs
+                        if sp["suite"] == "aiva_repair_eval"]
+        self.assertEqual(len(repair_specs), 12)
+        self.assertTrue(all(
+            "/sources/" in sp["repair_input"] and sp["repair_cross"]
+            for sp in repair_specs))
 
     def test_battery_rejects_command_in_body(self):
         with self.assertRaises(ValueError):

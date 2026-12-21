@@ -700,6 +700,7 @@ def validate_run(spec, suites):
         "preset": spec.get("preset"),
         "repair_suite": spec.get("repair_suite"),
         "repair_input": spec.get("repair_input"),
+        "repair_cross": bool(spec.get("repair_cross")),
         "preset_stage": spec.get("preset_stage"),
         "server_preset": preset,
         "stop_server_when_empty": bool(
@@ -875,29 +876,20 @@ def expand_preset_specs(body, suites, optima):
         })
         index += 1
 
-    def source_label(model, short, version, temp):
-        return re.sub(r"[^A-Za-z0-9._-]", "-",
-                      f"{model}-{short}-{version}-{_temp_tag(temp)}")
-
-    def add_repair(model, version, temp, temp_preset, source,
-                   archie_version, webgame_versions):
-        """Repair is 4 sub-runs (m4/hero/pacman/restaurant), each
-        repairing that scenario's output dir from this preset."""
-        web = {v.split("/", 1)[1]: v for v in webgame_versions
-               if "/" in v}
-        inputs = {"archie": (
-            "benchmarks/aiva/aiva_archie_eval/"
-            f"{archie_version.split('/')[0]}/results/m4/"
-            + source_label(model, "archie", archie_version, temp))}
-        for scen in ("hero", "pacman", "restaurant"):
-            if scen in web:
-                inputs[scen] = (
-                    "benchmarks/aiva/aiva_webgame_eval/"
-                    f"{web[scen].split('/')[0]}/results/"
-                    + source_label(model, "webgame", web[scen], temp))
-        for scen, inp in inputs.items():
+    def add_repair(model, version, temp, temp_preset, source):
+        """Repair is 4 cross-repair sub-runs against the frozen
+        anonymized source pack (sources/m4|hero|pacman|restaurant),
+        never the model's own Archie/WebGame outputs: self-repair
+        denominators differ per model and are not comparable
+        (aiva_repair_eval v4 README)."""
+        base = f"benchmarks/aiva/aiva_repair_eval/{version}/sources"
+        for scen, src in (("archie", "m4"), ("hero", "hero"),
+                          ("pacman", "pacman"),
+                          ("restaurant", "restaurant")):
             add(model, "repair", version, temp, temp_preset, source,
-                extra={"repair_suite": scen, "repair_input": inp})
+                extra={"repair_suite": scen,
+                       "repair_input": f"{base}/{src}",
+                       "repair_cross": True})
 
     def entry_for(short):
         suite_name = dict(BATTERY_SUITES)[short]
@@ -949,28 +941,18 @@ def expand_preset_specs(body, suites, optima):
                         add_repair(
                             model, version, temp,
                             "fixed" if source.startswith("user fixed")
-                            else "optimum", source,
-                            f"{SCREENING_VERSIONS['archie']}/m4",
-                            _pinned_versions(
-                                entry_for("webgame"),
-                                SCREENING_VERSIONS["webgame"]))
+                            else "optimum", source)
                     else:
                         add(model, short, version, temp,
                             "fixed" if source.startswith("user fixed")
                             else "optimum", source)
         else:  # final: latest versions, 3 temps, one run each
-            archie_latest = _latest_versions(entry_for("archie"))
-            webgame_latest = _latest_versions(entry_for("webgame"))
-            archie_m4 = next(
-                (v for v in archie_latest if v.endswith("/m4")),
-                archie_latest[0] if archie_latest else "v3/m4")
             for short, _ in BATTERY_SUITES:
                 for version in _latest_versions(entry_for(short)):
                     for temp in SWEEP_TEMPS:
                         if short == "repair":
                             add_repair(model, version, temp, "sweep",
-                                       None, archie_m4,
-                                       webgame_latest)
+                                       None)
                         else:
                             add(model, short, version, temp, "sweep")
     return battery_id, specs
@@ -1157,15 +1139,25 @@ def _temp_tag(temp):
 
 
 def run_label(run):
-    """Result label: model-suite-version[-repair suite]-tXX.
+    """Result label: model-suite-version-tXX; repair is
+    model-tXX-xrepair-<source> (the frozen cross-repair naming in
+    aiva_repair_eval/v4/RESULTS.md, e.g. swift-128k-t10-xrepair-hero;
+    the dashboard model id carries no ctx tag). Ending on the source
+    name is load-bearing: the matrix groups repair rows by it.
 
     The temp tag is load-bearing: a 3-temp sweep queued as three
     runs must not write three results over one label/output dir.
     """
     short = run["suite"].replace("aiva_", "").replace("_eval", "")
+    if short == "repair":
+        scen = run.get("repair_suite") or "archie"
+        src = "m4" if scen == "archie" else scen
+        label = str(run["model"])
+        if run.get("temperature") is not None:
+            label += f"-{_temp_tag(run['temperature'])}"
+        label += f"-xrepair-{src}"
+        return re.sub(r"[^A-Za-z0-9._-]", "-", label)
     label = f"{run['model']}-{short}-{run['version']}"
-    if run.get("repair_suite") and short == "repair":
-        label += f"-{run['repair_suite']}"
     if run.get("temperature") is not None:
         label += f"-{_temp_tag(run['temperature'])}"
     return re.sub(r"[^A-Za-z0-9._-]", "-", label)
@@ -1190,15 +1182,15 @@ def run_output_dir(run, root=ROOT):
 
 
 def repair_input_dir(run, root=ROOT):
-    """Default repair input: this model's Archie m4 output dir."""
+    """Repair input: the frozen cross-repair source for the suite
+    (archie -> sources/m4), never the model's own output dir."""
     if run.get("repair_input"):
         return root / run["repair_input"]
-    temp = run.get("temperature")
-    tag = _temp_tag(temp) if temp is not None else "t00"
-    label = re.sub(r"[^A-Za-z0-9._-]", "-",
-                   f"{run['model']}-archie-v3-m4-{tag}")
-    return (root / "benchmarks/aiva/aiva_archie_eval/v3/results/m4"
-            / label)
+    scen = run.get("repair_suite") or "archie"
+    src = "m4" if scen == "archie" else scen
+    version = str(run.get("version") or "v4").split("/")[0]
+    return (root / "benchmarks/aiva/aiva_repair_eval" / version
+            / "sources" / src)
 
 
 def run_env(run):
@@ -1243,6 +1235,11 @@ def build_argv(run, root=ROOT):
         add("--suite", run.get("repair_suite") or "archie")
     if "--input" in flags:
         add("--input", repair_input_dir(run, root))
+    # Dashboard repair runs are always frozen cross-repair; without
+    # --cross the runner frames the input as the model's own work
+    # and tags cross:false (the Glimmer self-repair bug).
+    if run.get("suite") == "aiva_repair_eval" and "--cross" in flags:
+        argv.append("--cross")
     if run.get("temperature") is not None and "--single-run" in flags:
         argv.append("--single-run")
     missing = [f for f in (run.get("required_flags") or [])
