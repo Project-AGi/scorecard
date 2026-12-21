@@ -39,6 +39,7 @@ matched. `—` means no run exists at that length.
 | `qwen4-35b-gsq-sc117` | GSQ-RCO IQ3_XXS (SC117) | 1.8.1 | chunk2048 / k4v n12 / mtp1 / short16 / dev0 / q4 | 0.74 / 702 / 78.4 | 1.51 / 1357 / 85.7 | 5.36 / 1530 / 84.7 | 145.79 / 887 / 73.5 | 399.06 / 647 / 65.5 | 11.2 GB | 1 | t0.7 |
 | `agents-a1-apex` (uncensored SC117) | APEX-I | 1.8.1 | chunk512 / ngram-mod n12 / mtp2 / short32 / vrm256 / dev0 / q4² | 1.20 / 433 / 118.4 | 3.51 / 583 / 116.5 | 13.26 / 618 / 118.9 | 165.79 / 780 / 58.4 | 518.18 / 499 / 32.9 | 11.4 GB | 1 | t0.0 |
 | `cyber-tiel` | Cyber-Tiel | 1.5.2² | chunk4096 / own recipe / dev0 / q4 | 1.17 / 442 / 105.7 | 1.67 / 1236 / 108.2 | 4.51 / 1825 / 101.8 | 149.19 / 867 / 52.4 | 473.90 / 545 / 34.1 | 10.8 GB | 1 | t0.0 |
+| `sabi-noema-1.5-27b` | Q4_K_M | llama.cpp-b13358⁴ | stock / tensor-split 1,1 / f16 / ctx16384 | 2.57 / 229 / 11.5 | 8.10 / 267 / 11.6 | 25.86 / 325 / 11.3 | — | — | 21.3 GB | 2 | —⁴ |
 
 ¹ Swift's Archie sweep winner is **t1.0** (69/79). Later t1.0 agent, coding,
 WebGame, and repair runs are recorded; clean safety remains t0.0.
@@ -57,6 +58,12 @@ treating the deltas as engine effects.
 (after the m3@t0 retest, 2026-12-08; former `opt-t10` dirs renamed to `t10`),
 but t1.0 is the retained battery standard — no rerun pending. Speeds are
 unaffected (greedy probes).
+
+⁴ `sabi-noema-1.5-27b` (`sabi-noema-1.5-q4km-perf`): untuned stock llama.cpp
+short-context intake probe (ctx16384, f16 KV, batch 1024/ubatch 512), not a
+tuned winner row — decode 11.5/11.6/11.3 tok/s @512/2K/8K vs Swift's tuned
+29.1/33.1/33.8. Opt temp pending: Stage 1 sweep is 6/15 files (see
+`BACKEND_SCREEN.md`); 129K/256K and 128K/q4-KV long-context probes pending.
 
 ### Notes on individual rows
 
@@ -84,6 +91,7 @@ unaffected (greedy probes).
 | **No 512K** | all | Stretch only; q2/turbo KV may make it fit. Not a gate. |
 | **No warm / multi-turn TTFT** | all | Agentic turns reuse the prior prompt; the cold-only harness does not capture 1.7.0's prefix reuse. |
 | **No 1.7.0 roster rows** | all except a gsq short smoke | The engine changed after every row above; only `170gsq-smoke-ctx16k` exists on 1.7.0. |
+| **No 129K / 256K** | `sabi-noema-1.5-27b` (and glimmer llama.cpp short-only) | Sabi intake was 512/2K/8K only at ctx16384; 128K q4-KV probes pending for both llama.cpp candidates. |
 
 ## 1.7.0 → 1.8.1 notes
 
