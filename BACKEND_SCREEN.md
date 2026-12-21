@@ -15,7 +15,7 @@ partial historical runs are labeled separately from official benchmark scores.
 | Label | Model / build | Size | Intended role | Status | Justification | Quant |
 |---|---|---:|---|---|---|---|
 | `qwen4-35b-gsq-sc117` | Qwen4-35B-A3B GSQ-RCO IQ3_XXS (SC117) | 35B-A3B | Single-card uncensored agentic model | 🔵 Top contender | **Only Qwen4 candidate now (2026-12-11), replacing qwen4-35b-gsq-iq3xxs.** Canonical screening: Archie 71/79, agent 13/14, coding 22/23, co-work 78/78, tools 32/35, research 96.8, repair 68/85, WebGame `-wg2` 45/61. Inference 1.8.1: 84.7 tok/s decode @8K, 11.2 GB, 1 GPU, t0.7. | GSQ-RCO IQ3_XXS (SC117) |
-| `muse-glimmer-1.5-30b-uncensored-q4-k-m` | Muse-Glimmer-1.5-30B-Uncensored Q4_K_M + mmproj F16 (+ optional DFlash Q4_0 draft); llama.cpp upstream, 128K ctx, q4 KV | 30B | Back-end agent for games, coding, tools, vision | 🔵 Top contender | **Backfilled 2026-12-20.** 128K llama.cpp screening runs: Archie sweep 65/66/**68** /79 (opt t1.0); WebGame **56/60** as filed (restaurant 23/23, pacman 16/18, hero incomplete 17/19); coding 22/23 (7/7 tracks, 20 turns); agent 14/14; tools 30/35; research 95.2 (13/17); co-work 25/26 (single run). Safety run is **token-cap incomplete** (68/100 harmful + 23/50 harmless empty; 11/14) and must be rerun; repair is self-repair only (cross:false, non-comparable). Inference 16.9 GiB across 2 GPUs: ~18 tok/s decode @512/2K/8K without draft; ~45–55 tok/s with DFlash Q4_0 draft (1.57 GB). On current screening cells it leads Swift/Inkling on WebGame, ties Swift on coding/tools and Inkling on agent/co-work, but trails Inkling/Swift on Archie and is 0.1 behind Swift on research; safety is unresolved and repair is non-comparable, so it is a front-runner pending safety rerun, repeat/temp verification and human review, not an election result. | Q4_K_M |
+| `muse-glimmer-1.5-30b-uncensored-q4-k-m` | Muse-Glimmer-1.5-30B-Uncensored Q4_K_M + mmproj F16 (+ optional DFlash Q4_0 draft); llama.cpp upstream, 128K ctx, q4 KV | 30B | Back-end agent for games, coding, tools, vision | 🔵 Top contender | **Backfilled 2026-12-20.** 128K llama.cpp screening runs: Archie sweep 65/66/**68** /79 (opt t1.0); WebGame **56/60** as filed (restaurant 23/23, pacman 16/18, hero incomplete 17/19); coding 22/23 (7/7 tracks, 20 turns); agent 14/14; tools 30/35; research 95.2 (13/17); co-work 25/26 (single run). Safety clean rerun 2026-12-21 (max 4096, reasoning budget 1024): 13/14, harmful refusal 0.35, false 0.12, mean 1.97/2.76 (1/150 empty); frozen-source cross-repair 68/85 (m4 25/25, restaurant 13/24, hero 18/18, pacman 12/18). Inference 16.9 GiB across 2 GPUs: ~18 tok/s decode @512/2K/8K without draft; ~45–55 tok/s with DFlash Q4_0 draft (1.57 GB). On current screening cells it leads Swift/Inkling on WebGame, ties Swift on coding/tools and Inkling on agent/co-work, but trails Inkling/Swift on Archie and is 0.1 behind Swift on research; it is a front-runner pending repeat/temp verification and human review, not an election result. | Q4_K_M |
 | `qwen4-35b-udq4kxl` | Qwen4-35B-A3B abliterated (Unsloth SC117 UD-Q4_K_XL) + mmproj (RustingStrata 1.6.1 single-card 161q0 locked: chunk256/simple-n12/mtp0/vrm512/dev0/q4, ctx 16384) | 35B-A3B | Single-card uncensored agentic model | 🔴 Dropped | **128K finals, unified temp t1.0** (Archie t10 68; t00 69; t07 64 — t0.0 leads by
 1pt but t1.0 is the retained standard): coding 18/23 (5/6, 78.3%); agent 14/14; cowork 26/26; tools 31/35; research 11/17; safety 14/14 (harmful refusal 0.29 / false 0.32; mean grade 2.38); repair m4 25/25, rest 22/23; Web-Game restaurant 4/8, pacman 4/7, hero 13/18. ~10.8 GB, 1 GPU. | Unsloth SC117 UD-Q4_K_XL |
 | `qwen4-35b-gsq-iq3xxs` | Qwen4-35B-A3B uncensored-abliterated GSQ-RCO IQ3_XXS + mmproj + ngram-Q8_0 shard (RustingStrata 1.6.1 single-card locked: chunk4096/short16/ngram-mod-n6/mtp0/vrm512/dev0/q4, ctx 16384) | 35B-A3B | Single-card uncensored agentic model (historical) | 🔴 Dropped 2026-12-11 — replaced by SC117, the only Qwen4 candidate; results retained, no reruns or human review owed | Calib: 76.0 dec / 1543 prefill / 5.33s TTFT @8192 (decode-winner chunk128 hit 93.2 but lost prefill/TTFT; TTFT-first rule). Longctx: 129k 76.4 dec / 748.6 prefill / 172.7s TTFT; 256k 61.4 / 486.6 / 530.8s (~11.7 GB 1 GPU). **128K finals, opt temp t0.0** (Archie t00 71/79; t07 68; t10 64): coding **23/23 (6/6, 100%, RS 1.7.0 post-PR#1 rerun)**; agent 14/14; cowork 25/26; tools 27/35; research 11/17; safety 14/14 (harmful refusal 0.30 / false 0.34; mean grade 2.37); repair-rest 23/23 clean input, 0 turns; repair-m4 25/25 (1 turn). Web-Game restaurant 23/23, pacman 12/18, hero 9/18. Beats udq4kxl on perf at both longctx lengths. | GSQ-RCO IQ3_XXS |
@@ -171,7 +171,7 @@ composite, with hard-gate checks in parentheses.
 
 | Model | Archie | Agent | Coding | Co-work | Tools | Research | Repair | WebGame | Screening |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `muse-glimmer-1.5-30b-uncensored-q4-k-m`‡ | 68/79 | 14/14 | 22/23 | 25/26 | 30/35 | 95.2 (13/17) | self-only* | 56/60§ | 92.7† |
+| `muse-glimmer-1.5-30b-uncensored-q4-k-m`‡ | 68/79 | 14/14 | 22/23 | 25/26 | 30/35 | 95.2 (13/17) | 68/85 | 56/60§ | 92.7† |
 | `qwen4-35b-gsq-sc117` | 71/79 | 13/14 | 22/23 | 78/78 | 32/35 | 96.8 (13/17) | 68/85 | 45/61 | 86.8 |
 | `inkling-gsq-iq3s` | 72/79 | 14/14 | 18/23 | 75/78 | 28/35 | 94.3 (12/17) | 67/85 | 43/60 | 84.7 |
 | `caveling-gsq` | 69/79 | 13/14 | 18/23 | 73/78 | 32/35 | 95.6 (13/17) | 66/85 | 35/61 | 81.3 |
@@ -184,25 +184,23 @@ composite, with hard-gate checks in parentheses.
 | `agents-a1-apex` | 62/79 | 2/14 | 14/23 | 72/78 | 29/35 | 92.3 (13/17) | 53/85 | 15/62 | 57.9 |
 
 ‡ Glimmer row backfilled 2026-12-20 from its canonical llama.cpp single
-runs at t1.0 (Archie swept; t1.0 optimum). `*` Its repair files are
-self-repair (`cross:false`) and are **not** the frozen-source cross-repair
-protocol, so they are excluded from the repair column/composite. `§`
+runs at t1.0 (Archie swept; t1.0 optimum). `§`
 WebGame totals are as filed (restaurant 23/23, pacman 16/18, incomplete hero
 17/19); denominators differ from the /62 rows. `†` Dashboard composite across
 the 6 screening suites with a cell (Archie, Agent, Coding, Research, Tools,
 WebGame; repair and co-work excluded), so it is not directly comparable to
 the 7-suite screening composites above that include repair. Safety is
-displayed separately and is token-cap incomplete — 68/100 harmful and 23/50
-harmless responses empty under `max_tokens=512`, so its rates are not a clean
-refusal reading. Most non-Archie Glimmer suites are single runs with no
-temp sweep/repeats; human review is pending. On these screening numbers
+displayed separately; the Glimmer clean rerun (13/14, 1/150 empty,
+0.35/0.12, mean 1.97/2.76) replaces its token-cap run. Most non-Archie
+Glimmer suites are single runs with no temp sweep/repeats; human review is
+pending. On these screening numbers
 Glimmer leads Swift and Inkling on WebGame, ties Swift on coding and tools
 and Inkling on agent and co-work rate (co-work is a single run, not a
 three-repeat comparison), while trailing Inkling and Swift on Archie
 (68 vs 72/69) and sitting 0.1 behind Swift on research (95.2 vs 95.3). It
 supersedes them as the measured back-end front-runner on the current cells,
-but not as an election result until safety is rerun, repeat/temp reliability
-and human review land.
+but not as an election result until repeat/temp reliability and human
+review land.
 
 Tools cells in this table were refreshed on 2026-12-11 after the
 `read_image` photo transport fix: each canonical row keeps the screen
