@@ -63,7 +63,13 @@ unaffected (greedy probes).
 short-context intake probe (ctx16384, f16 KV, batch 1024/ubatch 512), not a
 tuned winner row — decode 11.5/11.6/11.3 tok/s @512/2K/8K vs Swift's tuned
 29.1/33.1/33.8. Opt temp pending: Stage 1 sweep is 6/15 files (see
-`BACKEND_SCREEN.md`); 129K/256K and 128K/q4-KV long-context probes pending.
+`BACKEND_SCREEN.md`); 129K/256K probes pending. **2026-12-21 follow-ups**
+(ctx131072, q4 KV): long-context baseline probe (`sabi-noema-llama-128k-longctx`)
+9.6/8.1/6.6 tok/s decode @32K/64K/120K (TTFT 99/220/444 s, 21.7 GB);
+speculative trials — ngram-simple/map-k flat (~11.5), map-k4v aborted @8K,
+**ngram-mod 16.7/20.6/23.3 tok/s @512/2K/8K (~2× baseline, adopted)**,
+ngram-cache 25.4/20.2/22.7, mod+cache 29.0/17.3/22.5; ubatch-1024 OOMs on
+load. RS cannot run Sabi: its `loopres` tensors have no RS support.
 
 ### Notes on individual rows
 
@@ -91,7 +97,7 @@ tuned winner row — decode 11.5/11.6/11.3 tok/s @512/2K/8K vs Swift's tuned
 | **No 512K** | all | Stretch only; q2/turbo KV may make it fit. Not a gate. |
 | **No warm / multi-turn TTFT** | all | Agentic turns reuse the prior prompt; the cold-only harness does not capture 1.7.0's prefix reuse. |
 | **No 1.7.0 roster rows** | all except a gsq short smoke | The engine changed after every row above; only `170gsq-smoke-ctx16k` exists on 1.7.0. |
-| **No 129K / 256K** | `sabi-noema-1.5-27b` (and glimmer llama.cpp short-only) | Sabi intake was 512/2K/8K only at ctx16384; 128K q4-KV probes pending for both llama.cpp candidates. |
+| **No 129K / 256K** | `sabi-noema-1.5-27b` (exact 129024 prompt) | 32K/64K/120K probes filled 2026-12-21 for both llama candidates (Glimmer 17.7/17.3/16.6, Sabi 9.6/8.1/6.6 decode); exact 129K/256K roster cells still open. |
 
 ## 1.7.0 → 1.8.1 notes
 
