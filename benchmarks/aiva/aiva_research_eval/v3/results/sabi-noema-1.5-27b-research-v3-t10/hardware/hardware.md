@@ -1,23 +1,19 @@
 ## Overview
 
-The NovaBoard X1 is an edge-computing board with an onboard NPU, listed at $89 [S1]. An independent review by EdgeBench also confirms the $89 list price [S2]. The primary concern in this brief is a direct discrepancy in NPU throughput figures between the vendor datasheet and the independent benchmark, while power and memory specifications remain consistent across all NovaBoard X1 sources. A separate product, the Helio Compute Module [S4], has markedly different specifications (12 TOPS, 16 GB LPDDR5, 25 W TDP, $149) and must not be conflated with the NovaBoard X1 in any analysis.
+The NovaBoard X1 is an edge-computing board built around an onboard NPU, 8 GB of LPDDR4 memory, and a 15 W thermal design power [S1]. Its list price is $89 [S1]. An independent EdgeBench review of 2026 confirmed both the price and the full-load power draw, measuring 15 W at maximum load [S2]. A separate product, the Helio Compute Module, is described in [S4]; it is a different board with different specifications and is not the subject of this brief.
 
 ## NPU throughput
 
-The two primary sources disagree on the NPU's INT8 throughput. The NovaBoard X1 vendor datasheet states the onboard NPU delivers **6 TOPS at INT8** [S1]. The EdgeBench independent review, however, measured **8 TOPS at INT8** in its own benchmark and explicitly notes this figure is higher than the vendor datasheet's 6 TOPS [S2]. Both values therefore stand; the 2 TOPS gap (approximately 33 % above the vendor claim) is unexplained in the source pack. No third source addresses the discrepancy, so the report does not resolve which figure is authoritative.
-
-No throughput data from the Helio Compute Module [S4] is applicable here, as it is a different board with a 12 TOPS NPU.
+A direct conflict exists between the two primary sources on NPU performance. The vendor datasheet states that the onboard NPU delivers **6 TOPS** at INT8 precision [S1]. In contrast, the EdgeBench independent benchmark measured **8 TOPS** at INT8 and explicitly noted that this figure is higher than the vendor's 6 TOPS claim [S2]. Both values refer to INT8 precision on the same NovaBoard X1 board. The 2 TOPS gap (roughly 33 %) is unexplained in the source pack: no measurement-methodology details are provided to determine which figure is accurate, so both values must be carried forward as an open discrepancy.
 
 ## Power and memory
 
-Power consumption for the NovaBoard X1 is consistent across sources. The vendor datasheet lists a **15 W TDP** [S1], and the EdgeBench review confirms a full-load draw of **15 W** [S2]. The dedicated power-profile document breaks the figure down as **3 W idle, 7 W typical load, and 15 W maximum** [S3]. All three sources agree on the 15 W ceiling.
+Power consumption follows a three-tier profile: **3 W** at idle, **7 W** at typical load, and **15 W** at maximum load [S3]. The 15 W ceiling matches the TDP stated in the vendor datasheet [S1] and the full-load draw recorded by EdgeBench [S2], so the three sources are consistent on peak power.
 
-Memory is **8 GB LPDDR4** on the NovaBoard X1 [S1]. The power-profile document adds that this memory is **soldered and not upgradable** [S3]. The Helio Compute Module's 16 GB LPDDR5 [S4] must not be attributed to the NovaBoard X1.
+Memory is **8 GB LPDDR4** and is soldered directly to the board, making it non-upgradable [S3]. This specification is corroborated by the vendor datasheet, which also lists 8 GB LPDDR4 [S1]. No source in the pack describes a removable or expandable memory configuration for this board.
 
 ## Verdict
 
-The NovaBoard X1 is a compact, low-cost ($89) edge board with a 15 W power envelope and 8 GB of soldered LPDDR4 [S1][S3]. However, the **unresolved 6 vs. 8 TOPS throughput conflict** [S1][S2] is the single greatest risk for anyone sizing workloads against this board: if the true figure is 6 TOPS, a workload budgeted for 8 TOPS will miss its target; if it is truly 8 TOPS, the vendor datasheet understates capability. The report flags both figures without privileging one.
+The NovaBoard X1 is a low-cost edge board whose headline feature—an NPU rated at either 6 or 8 TOPS (see the unresolved conflict above)—is constrained by two practical limitations evident in the source pack. First, the soldered 8 GB LPDDR4 [S3] caps the model sizes and batch sizes a developer can run locally, with no upgrade path. Second, the 2 TOPS discrepancy between the vendor figure [S1] and the independent measurement [S2] makes workload planning uncertain; a system architect should treat **6 TOPS as the conservative floor** and **8 TOPS as the optimistic ceiling** until a third-party trace is published.
 
-A concrete improvement for the vendor would be to publish the raw benchmark configuration (model, input shape, batch size, precision calibration method) used for the 6 TOPS claim, so that an independent lab can reproduce or refute the EdgeBench 8 TOPS result under identical conditions. Until that reconciliation occurs, engineering teams should design against the **lower** 6 TOPS figure as a conservative baseline and treat the 8 TOPS measurement as an unverified upper bound.
-
-Open questions not answerable from this source pack: whether the soldered-memory limitation [S3] constrains the NPU's working set, and whether the 7 W typical load [S3] corresponds to a specific NPU utilisation level that would explain a throughput variance between the two measurements.
+At $89 [S2], the board is competitively priced for prototyping, but buyers must not conflate its specifications with those of the Helio Compute Module (12 TOPS, 16 GB LPDDR5, 25 W, $149) listed in [S4], which is an entirely different product. For teams that need guaranteed throughput for production edge inference, the non-upgradable memory ceiling and the unverified NPU figure are material risks that should be validated on-bench before a design commitment is made.

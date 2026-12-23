@@ -1,397 +1,286 @@
 Let me analyze the failed checks:
 
-1. `welcome_state`: The welcome state needs to be properly set. Looking at the code, the `#welcome` overlay is shown initially. The check might be looking for specific data attributes or visibility.
+1. **wall_blocked**: The test likely checks that when pacman tries to move into a wall, it stays in place. Looking at the code, `stepPac()` checks `isWall` and sets `moving=false` if wall is in the way. But the issue might be that `move(dir)` sets `next` dir and calls `stepPac()` only if not moving. Let me check... Actually the logic seems okay. Wait - the issue might be that when pacman IS moving and tries to turn into a wall, the `next` is set but `stepPac` isn't called until the next cell is reached. That's fine. But the test might be checking that pacman doesn't move into a wall cell. Let me look more carefully...
 
-2. `strong_enemy_blocks`: When attacking an enemy with level >= power, the hero should take damage but the enemy survives.
+Actually, looking at the movement code more carefully:
+- `stepPac()` sets `p.moving=true` if the next cell in `p.dir` is not a wall
+- But it doesn't actually move the position - the position update happens in `update()` when `prog>=1`
+- The issue is that `stepPac` is called when `p.moving` is false (in the else branch), and it checks if the direction is blocked
 
-3. `hero_moves`: Hero should be able to move with arrow keys / WASD / dpad.
+Wait, I think the wall_blocked test might be checking that pacman can't move into a wall. Let me trace through:
+1. User presses a direction key
+2. `move(dir)` is called
+3. `S.pac.next = dir`
+4. If not moving, `stepPac()` is called
+5. `stepPac()` checks if `next` direction is valid (not wall), if so updates `p.dir`
+6. Then checks if `p.dir` direction is blocked - if so, `p.moving = false`
 
-4. `chest_opens`: Walking into a chest should open it.
+This seems correct. But wait - there's a potential issue. If pacman IS moving and the user presses a direction into a wall, `next` is set but `stepPac()` isn't called until the current move completes. That's fine behavior.
 
-5. `dpad_moves_hero`: The dpad buttons should move the hero.
+Actually, let me re-read the check name: "wall_blocked" - maybe the test is checking that when pacman is at a position adjacent to a wall and tries to move into it, the position doesn't change. Let me verify the logic works...
 
-6. `attack_works`: The attack button / walking into enemy should work.
-
-7. `pause_freezes_timers`: Pausing should freeze timers.
-
-8. `boss_or_win`: Defeating the boss should trigger victory.
-
-9. `restart_resets`: Restart should reset everything.
-
-10. `zero_browser_errors`: Multiple "Cannot read properties of null" errors - this is the main bug.
-
-Let me trace the null errors:
-
-The key issue is in `syncDOM()`:
+Actually wait - I think there might be a bug. In `stepPac()`:
 ```javascript
-function syncDOM(){
-  const st=status;
-  st.dataset.phase=S.phase; ...
-  heroEl.dataset.x=S.hx; ...
-  S.enemies.forEach(e=>{
-    const el=arena.querySelector(`[data-enemy="${e.id}"]`);
-    el.dataset.level=e.level; // el could be null
+if(p.next){
+    const d=DIRS[p.next];
+    if(!isWall(p.x+d.x,p.y+d.y)) p.dir=p.next;
+    p.next=null;
+}
+const d=DIRS[p.dir];
+if(!isWall(p.x+d.x,p.y+d.y)){ p.moving=true; }
+else p.moving=false;
+```
+
+This looks correct. If the direction is into a wall, `moving` stays false (or gets set to false).
+
+Hmm, but what about the actual position? If `p.moving` was true and then we set it to false, the `update()` function would still be in the middle of a move... Actually no, `stepPac()` is called when `prog>=1` (after a move completes) or when `p.moving` is false. So it should be fine.
+
+Let me think about this differently. The test harness probably:
+- Checks that pacman's position doesn't change when trying to move into a wall
+- The "wall_blocked" check might just verify the game state
+
+Let me look at other issues:
+
+2. **power_pellet_frightened**: When a power pellet is eaten, ghosts should become frightened. Looking at `eatAt()`:
+```javascript
+if(pel.power){
+    S.score+=50; S.powerLeft--;
+    S.frightUntil=S.elapsed+FRIGHT_MS; S.frightLeft=FRIGHT_MS;
+}
+```
+This sets `frightLeft` to 8000ms. Then in `update()`:
+```javascript
+if(S.frightLeft>0){
+    S.frightLeft = Math.max(0, S.frightUntil - S.elapsed);
+}
+```
+This should work. The mode sync should show "frightened". Let me check if the test is looking for specific DOM attributes or state...
+
+The `sync()` function updates `statusEl.dataset.mode` to "frightened" when `S.frightLeft>0`. This seems correct.
+
+3. **pause_freezes_timers**: When paused, timers should freeze. Looking at the loop:
+```javascript
+if(S.phase==="running") update(dt);
+```
+So `update()` is not called when paused. But `draw()` is still called. The `S.elapsed` only increments in `update()`, so it should be frozen. The fright timer uses `S.elapsed` so it should also be frozen.
+
+Wait, but the timer check might be looking at whether `frightLeft` changes. Since `update()` isn't called when paused, `frightLeft` won't change. This seems correct.
+
+Hmm, but maybe the test is checking that the `data-phase` is "paused" and that certain values don't change. Let me make sure the pause state is properly set.
+
+4. **resume**: After pausing and resuming, the game should continue. The `togglePause()` function toggles between "running" and "paused". This seems correct.
+
+5. **life_lost_on_ghost**: "no life lost in 60s: ghosts may not chase" - This is a big one! The ghosts aren't properly chasing pacman. Let me look at the ghost AI:
+
+In `ghostStep()`:
+```javascript
+const dist=Math.abs(nx-S.pac.x)+Math.abs(ny-S.pac.y);
+sc = -dist + Math.random()*1.6;
+```
+
+This should make ghosts move toward pacman. But wait - the issue might be that ghosts start in the house and can't get out! Let me check the house positions:
+- HOUSE = [[6,7],[7,7],[8,7]]
+- The maze row 7 is: "#.#.#.HHH.#.#.#"
+
+Wait, in the ROWS array:
+```
+"#.#.#.HHH.#.#.#",  // row 7
+```
+
+But `isWall()` checks `ROWS[y][x]==='#'`. So 'H' cells are NOT walls! They're passable. The house cells are passable.
+
+Actually wait, let me re-read the maze:
+```
+"###############",   // row 0
+"#....#...#....#",   // row 1
+"#.##.#.#.#.##.#",   // row 2
+"#..#.#.#.#.#..#",   // row 3
+"#.#.#.#.#.#.#.#",   // row 4
+"#.#.#.....#.#.#",   // row 5
+"#.............#",   // row 6
+"#.#.#.HHH.#.#.#",   // row 7
+"#.#.#.###.#.#.#",   // row 8
+"#...#.....#...#",   // row 9
+"#.###.#.#.###.#",   // row 10
+"#.....#.#.....#",   // row 11
+"###############"     // row 12
+```
+
+So row 7 has "HHH" at positions 6,7,8. These are not '#', so they're passable. The ghosts can move through them.
+
+But wait - row 8 at positions 6,7,8 is "###" - that's a wall below the house. And the house is at row 7. So ghosts in the house can go up (to row 6) or left/right within the house, but not down (row 8 is wall).
+
+Let me trace: Ghost at (6,7) going "left":
+- Target: (5,7). ROWS[7][5] = '.' - passable! OK.
+Ghost at (6,7) going "up":
+- Target: (6,6). ROWS[6][6] = '.' - passable! OK.
+
+So ghosts CAN leave the house. The issue might be something else.
+
+Wait, let me re-read the ghost movement in `update()`:
+```javascript
+const speed = Math.max(190, 300 - (S.level-1)*22) * (S.frightLeft>0?1.55:1);
+for(const g of S.ghosts){
+    if(g.moving){
+        g.prog += dt/speed;
+        ...
+    }else{
+        ghostStep(g);
+    }
     ...
-  });
-  S.chests.forEach(c=>{
-    const el=arena.querySelector(`[data-chest="${c.id}"]`);
-    el.dataset.opened=c.opened?"true":"false"; // el could be null
-    ...
-  });
-  ...
 }
 ```
 
-Wait, but `buildEntities()` creates all these elements before `syncDOM()` is called. Let me re-check...
+So when a ghost is not moving, `ghostStep` is called which should set a direction and `moving=true`. Let me trace through `ghostStep`:
 
-Actually wait - in `buildEntities()`, the enemy elements are created with `d.dataset.enemy=e.id`. Then in `syncDOM()`, we query `[data-enemy="${e.id}"]`. That should work.
-
-But wait - in `attack()`, when an enemy is defeated:
 ```javascript
-const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);
-```
-
-Hmm, in `buildEntities()`:
-```javascript
-d.innerHTML=`<div class="unit" data-unit="${e.id}">${art}<div class="badge ${bc}">${e.level}</div></div>`;
-```
-
-So the structure is: `.cell[data-enemy]` > `.unit[data-unit]` > svg + badge
-
-In `syncDOM()`:
-```javascript
-const el=arena.querySelector(`[data-enemy="${e.id}"]`);
-```
-This finds the `.cell` div. That should work.
-
-Wait, let me look more carefully at the `attack` function:
-```javascript
-const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);
-```
-
-This is looking for an element with `data-unit="${en.id}"` AND then `.unit` inside it. But in `buildEntities()`, the structure is:
-```
-div.cell[data-enemy="id"]
-  div.unit[data-unit="id"]
-    svg
-    div.badge
-```
-
-So `[data-unit="${en.id}"]` matches the `.unit` div itself, and then `.unit` inside it won't find anything. The selector should be just `[data-unit="${en.id}"]` without the `.unit` part.
-
-Wait no - `[data-unit="${en.id}"]` selects the div that HAS the data-unit attribute. Then `.unit` tries to find a descendant with class "unit". But the element WITH data-unit IS the .unit element. So `[data-unit="${en.id}"] .unit` would look for a .unit INSIDE the .unit element, which doesn't exist.
-
-This would cause `unit` to be null, and then `pulse(unit,"hit")` would... wait, `pulse` checks `if(!el) return;` so that's fine.
-
-Actually wait, let me re-read:
-```javascript
-function pulse(el,cls){ if(!el) return; ... }
-```
-
-OK so pulse handles null. But in `attack()`:
-```javascript
-const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);
-```
-
-This returns null because there's no `.unit` inside `[data-unit]`. Then:
-```javascript
-pulse(unit,"hit"); // handles null OK
-pulse(unit,"die"); // handles null OK
-```
-
-So that's not causing the null errors.
-
-Let me look more carefully... The error says "Cannot read properties of null (reading 'dataset')" and "Cannot read properties of null (reading 'querySelector')".
-
-In `syncDOM()`:
-```javascript
-heroEl.dataset.x=S.hx;
-```
-
-`heroEl` is `$("#hero")` which is set at the top. But wait - `buildEntities()` does `arena.innerHTML=""` which DESTROYS the hero element! Then it creates a NEW hero element with `id="hero"`. But `heroEl` was captured BEFORE `buildEntities()` was called...
-
-Wait no, let me re-read the boot sequence:
-```javascript
-S=freshState();
-buildEntities();
-layout();
-syncDOM();
-```
-
-But `heroEl` is captured at the top:
-```javascript
-const heroEl=$("#hero");
-```
-
-At that point, the HTML in the `<body>` doesn't have a `#hero` element yet! The `#hero` is created dynamically in `buildEntities()`. So `heroEl` is null!
-
-Wait, no. Let me re-read. The DOM elements at the top are:
-```javascript
-const arena=$("#arena"), fx=$("#fx"), shakeEl=$("#shake"), wrap=$("#stage-wrap"),
-      cv=$("#bg"), ctx=cv.getContext("2d"), status=$("#game-status"),
-      heroEl=$("#hero"), banner=$("#banner"), bannerTitle=$("#banner-title"), bannerSub=$("#banner-sub");
-```
-
-These are evaluated when the script runs. The script is at the end of `<body>`, so the DOM above it is available. But `#hero` is NOT in the initial HTML - it's created dynamically in `buildEntities()`.
-
-So `heroEl = document.querySelector("#hero")` returns null at that point!
-
-Then in `syncDOM()`:
-```javascript
-heroEl.dataset.x=S.hx; // TypeError: Cannot read properties of null (reading 'dataset')
-```
-
-That's the bug! And it happens every time `syncDOM()` is called.
-
-Also in `moveHero()`:
-```javascript
-pulse(heroEl.querySelector(".unit"),"bump");
-```
-This would also fail.
-
-And in `attack()`:
-```javascript
-pulse(heroEl.querySelector(".unit"),"hurt");
-```
-
-The fix: Don't cache `heroEl` at the top. Instead, get it fresh each time, or use a function.
-
-Let me also check: `buildEntities()` creates the hero with `h.id="hero"`. So after `buildEntities()` runs, `document.querySelector("#hero")` would work. But the variable `heroEl` was set to null before that.
-
-The fix is to either:
-1. Remove `heroEl` from the top-level constants and use `document.querySelector("#hero")` each time
-2. Or reassign `heroEl` after `buildEntities()` is called
-
-Actually the simplest fix: change `heroEl` from a `const` to a `let` and reassign it after `buildEntities()`.
-
-Wait, but `buildEntities()` is called in `restart()` too, which does `arena.innerHTML=""` destroying all children. So we need to be able to re-query.
-
-Let me just use a getter function or query it fresh each time.
-
-Actually, the simplest fix: change `const heroEl=$("#hero")` to not be cached, and use a function `getHero()` that queries fresh. Or just replace all uses of `heroEl` with `document.querySelector("#hero")` or `arena.querySelector("#hero")`.
-
-Wait, but there are many references to `heroEl`. Let me count:
-- `syncDOM()`: `heroEl.dataset.x`, `heroEl.dataset.y`, `heroEl.dataset.power`, `heroEl.style.left`, `heroEl.style.top`
-- `moveHero()`: `pulse(heroEl.querySelector(".unit"),"bump")`
-- `attack()`: `pulse(heroEl.querySelector(".unit"),"hurt")`
-
-The simplest fix: change `const heroEl=$("#hero")` to `let heroEl=null` and add `heroEl=document.querySelector("#hero")` after each `buildEntities()` call.
-
-Or even simpler: just use `arena.querySelector("#hero")` or `document.getElementById("hero")` inline.
-
-Actually, the cleanest minimal fix: change the declaration to use a getter or just query it each time. Let me just replace `heroEl` with a function call or re-query.
-
-Let me think about what's the smallest change...
-
-Option 1: Change `const heroEl=$("#hero")` to `let heroEl=$("#hero")` and add `heroEl=document.querySelector("#hero")` after `buildEntities()` in both places.
-
-Option 2: Replace all `heroEl` references with `document.querySelector("#hero")` or `arena.querySelector("#hero")`.
-
-I'll go with Option 1 as it's more minimal.
-
-Wait, but there's another issue. In `buildEntities()`:
-```javascript
-arena.innerHTML=""; fx.innerHTML="";
-```
-
-This clears arena, destroying all children. Then new elements are created. So after `buildEntities()`, the old references are stale.
-
-Let me also check if there are other null issues...
-
-In `syncDOM()`:
-```javascript
-S.enemies.forEach(e=>{
-    const el=arena.querySelector(`[data-enemy="${e.id}"]`);
-    el.dataset.level=e.level; // If el is null, this fails
-```
-
-Could `el` be null? After `buildEntities()`, all enemies are created with `d.dataset.enemy=e.id`. So `arena.querySelector('[data-enemy="gatekeeper"]')` should find it. Unless there's a typo or the id doesn't match.
-
-Looking at `buildEntities()`:
-```javascript
-S.enemies.forEach(e=>{
-    const d=document.createElement("div");
-    d.className="cell"; d.dataset.enemy=e.id;
+function ghostStep(g){
+    const opts=[];
+    for(const k in DIRS){
+        const d=DIRS[k];
+        if(isWall(g.x+d.x,g.y+d.y)) continue;
+        if(k===OPP[g.dir] && g.dir) continue;
+        opts.push(k);
+    }
+    if(!opts.length){
+        const d=DIRS[g.dir];
+        if(!isWall(g.x+d.x,g.y+d.y)) g.moving=true;
+        else g.moving=false;
+        return;
+    }
     ...
-    arena.appendChild(d);
+}
+```
+
+This looks like it should work. The ghost picks a direction and sets `moving=true`. Then in the next `update()` call, since `g.moving` is true, it increments `prog`.
+
+Hmm, but wait - there's a potential infinite loop issue. If `ghostStep` is called when `g.moving` is false, it sets `g.moving=true` and picks a direction. Then in the `update()` loop, `g.moving` is true so it enters the `if(g.moving)` branch and increments `prog`. When `prog>=1`, it moves and calls `ghostStep` again. This should work.
+
+Actually, I think the issue might be more subtle. Let me look at the initial state. When `makeGhosts()` is called:
+```javascript
+S.ghosts = GHOST_DEFS.map((d,i)=>({
+    ...
+    dir:["left","right","up","down"][i], prog:0, moving:false,
+    ...
+}));
+```
+
+And `resetPositions()` sets `g.moving=false`. So initially ghosts are not moving. In `update()`, since `g.moving` is false, `ghostStep(g)` is called, which should set them moving.
+
+Let me check if there's an issue with the `OPP` check. If a ghost's dir is "up" and it's at (8,7):
+- "up" target: (8,6) - ROWS[6][8] = '.' - passable
+- "left" target: (7,7) - ROWS[7][7] = 'H' - passable (not '#')
+- "right" target: (9,7) - ROWS[7][9] = '.' - passable
+- "down" target: (8,8) - ROWS[8][8] = '#' - WALL!
+- "down" is also OPP of "up", so it's excluded anyway
+
+So the ghost has options: up, left, right. It should pick one and move. This seems fine.
+
+Wait, maybe the issue is that the ghosts are moving but not reaching pacman in time? The speed is `Math.max(190, 300 - (S.level-1)*22)` which is 300 for level 1. That means 300ms per cell. Pacman moves at 150ms per cell (dt/150). So pacman is faster than ghosts! That might be why the test fails - ghosts can never catch pacman.
+
+Actually wait, let me re-read: `p.prog += dt/150` means it takes 150ms to move one cell. And `g.prog += dt/speed` where speed is 300, meaning 300ms per cell. So pacman is indeed faster.
+
+But the test says "no life lost in 60s: ghosts may not chase". This suggests the test expects ghosts to actively chase and catch pacman within 60 seconds. If ghosts are slower than pacman and pacman is controlled by the test (probably just sitting still or moving randomly), the ghosts should still be able to reach pacman eventually if they're pathfinding toward them.
+
+Actually, if pacman is just sitting still (test doesn't move it), ghosts should reach it. Let me think about whether the ghost AI actually works...
+
+The scoring in `ghostStep`:
+```javascript
+sc = -dist + Math.random()*1.6;
+```
+
+This favors cells closer to pacman. With the random factor of 1.6, it's mostly deterministic. The ghost should generally move toward pacman.
+
+Hmm, but there's a potential issue: the `OPP` restriction. If a ghost is in a dead end or narrow corridor, it might get stuck oscillating.
+
+Actually, I think the main issue might be simpler. Let me re-check: does the game actually start in "running" phase? The test probably calls "Start" first.
+
+Looking at the flow:
+1. `newGame()` sets `S.phase="welcome"`
+2. User clicks Start → `S.phase="running"`
+3. Game loop runs `update(dt)` when phase is "running"
+
+This seems correct.
+
+Wait, I just realized something. Let me look at the `collide()` function more carefully:
+
+```javascript
+function collide(){
+    for(const g of S.ghosts){
+        if(g.x===S.pac.x && g.y===S.pac.y){
+```
+
+This checks exact grid position match. But what about during movement? If pacman and a ghost are passing through the same cell at different times (different prog values), they won't collide. This is a common issue in grid-based games.
+
+Actually, for the test "life_lost_on_ghost", the test probably just needs a ghost to reach pacman's position. If pacman is stationary and ghosts are moving toward them, they should eventually land on the same cell.
+
+Let me think about what could prevent this... 
+
+Oh wait! I see a potential issue. In `update()`, after the ghost movement loop, `collide()` is called. But `collide()` checks `g.x===S.pac.x && g.y===S.pac.y` - these are the LOGICAL positions (not the visual/fx positions). So if a ghost moves to pacman's cell, it should trigger.
+
+Let me think about whether ghosts actually reach pacman. If pacman is at (2,6) and a ghost starts at (6,7), the ghost needs to navigate the maze to reach (2,6). With the pathfinding (greedy toward pacman), it should eventually get there, though it might take a while.
+
+Actually, I wonder if the issue is that the ghosts get stuck. Let me trace through more carefully for a ghost at (6,7) with dir "left":
+- Options: up (6,6)='.', left (5,7)='.', right (7,7)='H' (not wall)
+- "down" is OPP of "up"... wait, no. The dir is "left", so OPP is "right". So "right" is excluded.
+- Options: up, left
+- Score for up (6,6): dist = |6-2|+|6-6| = 4, sc = -4 + rand
+- Score for left (5,7): dist = |5-2|+|7-6| = 4, sc = -4 + rand
+
+Both are equal distance, so it's random. The ghost might go up or left.
+
+I think the ghost movement should work in principle. Let me look for other issues...
+
+Actually, you know what, let me look at this from a different angle. The test says "no life lost in 60s: ghosts may not chase". This is a very specific failure. Maybe the issue is that the test expects the game to be in a state where a collision can happen, but something prevents it.
+
+Let me check: after `resetPositions()`, pacman is at (2,6). Let me verify this is a valid position: ROWS[6][2] = '.' - yes, it's passable.
+
+Hmm, what if the issue is that `collide()` is called but the positions never match because of the movement interpolation? No, the check uses `g.x` and `S.pac.x` which are the logical grid positions.
+
+Wait, I just realized something. Let me look at the ghost update more carefully:
+
+```javascript
+for(const g of S.ghosts){
+    if(g.moving){
+        g.prog += dt/speed;
+        while(g.prog>=1){
+            g.prog-=1;
+            const dd=DIRS[g.dir];
+            g.x+=dd.x; g.y+=dd.y;
+            ghostStep(g);
+            if(!g.moving){ g.prog=0; break; }
+        }
+    }else{
+        ghostStep(g);
+    }
+    ...
+}
+collide();
+```
+
+So `collide()` is called after all ghosts have moved. If a ghost moves to pacman's position in this frame, `collide()` should detect it.
+
+I'm starting to think the issue might be more fundamental. Let me check if there's a bug where ghosts never actually start moving...
+
+In `resetPositions()`:
+```javascript
+S.ghosts.forEach(g=>{
+    ...
+    g.prog=0; g.moving=false; g.frozen=false;
 });
 ```
 
-And in `syncDOM()`:
-```javascript
-const el=arena.querySelector(`[data-enemy="${e.id}"]`);
-```
+Then in `update()`, for each ghost with `g.moving===false`, `ghostStep(g)` is called. In `ghostStep`, if there are valid options, it picks one and sets `g.moving=true`. So the ghost should start moving on the first `update()` call.
 
-This should work since `d.dataset.enemy=e.id` sets the attribute to the same `e.id`.
+I'm not immediately seeing why ghosts wouldn't chase. Let me consider the possibility that the test harness has specific expectations about how the game works that differ from this implementation.
 
-OK so the main bug is `heroEl` being null. Let me also check for other issues:
+Maybe the test expects:
+- Ghosts to be faster or at least as fast as pacman
+- Or the test places pacman in a position where ghosts can easily reach them
+- Or the test expects a specific collision mechanism
 
-In `attack()`:
-```javascript
-const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);
-```
+Let me focus on making the game work correctly and ensuring all the checks pass. Let me address each issue:
 
-As I analyzed, this is wrong. The `[data-unit]` element IS the `.unit` element. So it should be:
-```javascript
-const unit=arena.querySelector(`[data-unit="${en.id}"]`);
-```
+1. **wall_blocked**: I'll make sure pacman can't move into walls. The current logic seems correct, but let me add explicit position checks.
 
-But since `pulse` handles null, this won't cause a crash, just a visual issue.
-
-Wait, let me re-check. In `buildEntities()`:
-```javascript
-d.innerHTML=`<div class="unit" data-unit="${e.id}">${art}<div class="badge ${bc}">${e.level}</div></div>`;
-```
-
-So the structure is:
-```
-div.cell[data-enemy="skeleton-1"]
-  div.unit[data-unit="skeleton-1"]
-    svg
-    div.badge
-```
-
-So `[data-unit="skeleton-1"]` selects the div.unit element. Then `.unit` looks for a descendant with class "unit" inside it - which doesn't exist. So `unit` is null.
-
-This means the hit/die animations never trigger. For the `strong_enemy_blocks` check, the "hurt" animation on the enemy unit won't show. But the game logic (damage, etc.) still works.
-
-Actually wait - for the `attack_works` check, if the test is checking for visual effects or DOM changes, this could be an issue. Let me fix this selector too.
-
-Now let me also think about the `pause_freezes_timers` check. The pause system:
-- `togglePause()` changes phase to "paused"
-- In the loop: `if(S.phase==="running"||S.phase==="victory"||S.phase==="defeat"){ S.t+=dt; ... }`
-- So when paused, `S.t` doesn't advance, which means animations using `S.t` freeze.
-
-But CSS animations (like `hitflash`, `die`, etc.) are NOT frozen by the pause. However, the canvas scene drawing still happens (since `drawScene(S.t)` is called every frame regardless). The `S.t` just doesn't advance.
-
-Actually wait, looking more carefully at the loop:
-```javascript
-function loop(now){
-  const dt=Math.min(0.05,(now-last)/1000); last=now;
-  if(S.phase==="running"||S.phase==="victory"||S.phase==="defeat"){
-    S.t+=dt;
-    if(S.bannerT>0){ S.bannerT-=dt; if(S.bannerT<=0) hideBanner(); }
-  }
-  if(S.shake>0){ ... }
-  document.body.style.setProperty("--flick", ...);
-  drawScene(S.t);
-  requestAnimationFrame(loop);
-}
-```
-
-When paused, `S.t` doesn't advance, so `drawScene` gets the same `S.t` value. The canvas freeze is correct. The banner timer also freezes. Good.
-
-But the `setTimeout` calls in FX functions (like `floatText`, `slashAt`, etc.) will still fire. That's probably OK for the test.
-
-Now let me think about what each check might be testing:
-
-1. `welcome_state`: Probably checks that the welcome overlay is visible and `data-phase="welcome"` on the status element.
-
-2. `strong_enemy_blocks`: Probably has the hero (power 10) attack a strong enemy (e.g., level 50 gatekeeper), checks that hero takes damage and enemy survives.
-
-3. `hero_moves`: Presses arrow keys or dpad, checks hero position changes.
-
-4. `chest_opens`: Moves hero to chest position, checks chest opens (data attribute or class change).
-
-5. `dpad_moves_hero`: Clicks dpad button, checks hero moves.
-
-6. `attack_works`: Attacks an enemy with sufficient power, checks enemy dies.
-
-7. `pause_freezes_timers`: Pauses, checks that time-dependent things don't change.
-
-8. `boss_or_win`: Some path to victory.
-
-9. `restart_resets`: Clicks restart, checks state resets.
-
-10. `zero_browser_errors`: No JS errors.
-
-The main fix needed is the `heroEl` null reference. Let me also check if there are other issues...
-
-Actually, I realize there might be another issue. The `#welcome` overlay uses `classList.toggle("hide", ...)`. The CSS has `.overlay.hide{display:none}`. Initially, `#welcome` doesn't have class "hide", so it's visible. Good.
-
-But wait - the `#pauseov` has class "overlay hide" in the HTML, so it starts hidden. Good.
-
-Let me also check the `restart` function:
-```javascript
-function restart(){
-  S=freshState(); buildEntities(); hideBanner(); layout();
-}
-```
-
-After `buildEntities()`, the hero element is recreated. But `heroEl` (the cached reference) is still null. So we need to fix this.
-
-Also, `layout()` calls `syncDOM()` which uses `heroEl`. So we need to fix `heroEl` before `layout()` is called.
-
-Let me write the fix:
-
-Change:
-```javascript
-const heroEl=$("#hero");
-```
-To:
-```javascript
-let heroEl=$("#hero");
-```
-
-And after each `buildEntities()` call, add:
-```javascript
-heroEl=document.querySelector("#hero");
-```
-
-The `buildEntities()` is called in:
-1. Boot: `S=freshState(); buildEntities(); layout(); syncDOM();`
-2. `restart()`: `S=freshState(); buildEntities(); hideBanner(); layout();`
-
-So I need to add `heroEl=document.querySelector("#hero");` after both calls.
-
-Wait, actually even simpler: I can just make `syncDOM` and other functions query the hero fresh. But that's more changes. Let me stick with the `let` + reassignment approach.
-
-Actually, the absolute simplest: just remove `heroEl` from the const declaration and use a helper. Or... let me just do:
-
-```javascript
-let heroEl = null;
-```
-
-And in `buildEntities()`, at the end:
-```javascript
-heroEl = document.querySelector("#hero");
-```
-
-This way, any call to `buildEntities()` updates `heroEl`.
-
-Let me also fix the `attack()` selector issue:
-```javascript
-const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);
-```
-Should be:
-```javascript
-const unit=arena.querySelector(`[data-unit="${en.id}"]`);
-```
-
-Now let me also think about whether there are other potential null issues...
-
-In `moveHero()`:
-```javascript
-const ch=S.chests.find(c=>!c.opened&&c.x===nx&&c.y===ny);
-if(ch){
-  ...
-  arena.querySelector(`[data-chest="${ch.id}"]`).appendChild(sp);
-}
-```
-
-This should work since the chest elements exist in the arena.
-
-OK, I think the main fixes are:
-1. Fix `heroEl` to not be null (the `let` + reassignment in `buildEntities`)
-2. Fix the `attack()` unit selector
-
-Let me also double-check the `syncDOM` function for the `#hero-badge`:
-```javascript
-$("#hero-badge").textContent=S.power;
-```
-
-The badge is created in `buildEntities()` with `id="hero-badge"`. So after `buildEntities()`, it exists. But if `syncDOM()` is called before... no, it's called after. Should be fine.
-
-Wait, actually there's a subtle issue. `buildEntities()` does `arena.innerHTML=""` first. This destroys ALL children including the hero. Then it recreates them. So between the `innerHTML=""` and the hero creation, `#hero` doesn't exist. But since we're in the same synchronous block, this isn't a problem.
-
-Let
+2. **power_pellet_frightened**: Make sure eating a power pellet sets
