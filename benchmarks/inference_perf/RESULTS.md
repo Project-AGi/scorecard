@@ -71,6 +71,15 @@ speculative trials — ngram-simple/map-k flat (~11.5), map-k4v aborted @8K,
 ngram-cache 25.4/20.2/22.7, mod+cache 29.0/17.3/22.5; ubatch-1024 OOMs on
 load. RS cannot run Sabi: its `loopres` tensors have no RS support.
 
+⁵ Glimmer llama.cpp (Docker server-cuda, split 1,1, ctx131072, q4 KV):
+Q4_K_M short 18.0/18.1/18.0 tok/s @512/2K/8K (`glimmer15-q4-perf`);
+long-ctx (`glimmer15-llama-128k-longctx`) 17.7/17.3/16.6 @32K/64K/120K
+(TTFT 32/70/139 s, 16.9 GB) — flat within 6% out to 120K. GSQ IQ3_XXS
+uncensored (`glimmer-gsq-iq3xxs-perf`/`-longctx`, same Docker/ctx/KV)
+22.4/22.1/21.7 short, 21.1/20.5/19.3 long (TTFT 29.5/62.9/126 s) —
+~22% faster decode and ~20–45% prefill vs Q4_K_M at every length. RS 1.8.8
+muse-glimmer loads but is 5–8 tok/s (CPU-like prefill) — not viable here.
+
 ### Notes on individual rows
 
 - `qwen4-gsq` vs `qwen4-udq4kxl`: GSQ wins every single-card metric, including
