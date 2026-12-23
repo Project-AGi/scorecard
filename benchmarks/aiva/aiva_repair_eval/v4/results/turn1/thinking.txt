@@ -1,114 +1,397 @@
-Fix failures: four_ghosts_and_dpad and power_pellet_frightened
+Let me analyze the failed checks:
 
-Likely harness checks initial? Possibly ghosts data-ghosts? Or after start, ghosts move? Need inspect broken logic.
+1. `welcome_state`: The welcome state needs to be properly set. Looking at the code, the `#welcome` overlay is shown initially. The check might be looking for specific data attributes or visibility.
 
-MAP issues: rows lengths? Some rows have spaces? Ghost homes: blinky 8,7 etc check MAP row7: "#.###.##   ##.###.#" length? Might be walls? Position 8,7 is space, okay.
+2. `strong_enemy_blocks`: When attacking an enemy with level >= power, the hero should take damage but the enemy survives.
 
-power_pellet_frightened: When eating power pellet, mode frightened, ghosts blue. But maybe harness moves hero to power pellet quickly? Spawn at 2,10 row: "#  ......o..#....#" Wait MAP row10 index10 = 'o'? Let's count: string "#  ......o..#....#" positions: 0#,1 space,2 .,3 .,4 .,5 .,6 .,7 .,8 .,9 .,10 o ... So hero at 2,10 moving right 8 steps reaches power. That should work.
+3. `hero_moves`: Hero should be able to move with arrow keys / WASD / dpad.
 
-But maybe ghosts kill before? Ghost timer 480ms, harness may do rapid clicks? Or check data-power? maze data-power = powers.size updated in sync. Initially 4? Count o: row1 2, row10 1, row13 2 =5? Actually row13 "#o....#.....#....o#" =2 total 5. data-power initial 4 wrong? sync sets to powers.size so after init 5. Hmm.
+4. `chest_opens`: Walking into a chest should open it.
 
-four_ghosts_and_dpad: maybe harness checks ghost elements visible? They are divs with no innerHTML initially? place() called in sync at init, sets innerHTML. Should be.
+5. `dpad_moves_hero`: The dpad buttons should move the hero.
 
-Maybe harness starts game then clicks dpad and expects pacman data-x/y change and ghosts count 4 via [data-ghost] elements? Those exist.
+6. `attack_works`: The attack button / walking into enemy should work.
 
-Potential bug: In move, victory check? No.
+7. `pause_freezes_timers`: Pausing should freeze timers.
 
-Wait: ghosts move interval sorts opts mutates but fine.
+8. `boss_or_win`: Defeating the boss should trigger victory.
 
-Power pellet frightened check might poll mode after eating and expect ghosts blue within something? Our fright timer decrements every 100ms by 0.1, fine 8 sec.
+9. `restart_resets`: Restart should reset everything.
 
-But maybe harness simulates moving hero using keyboard/dpad but hero gets eaten by ghosts before reaching power because ghosts chase quickly and spawn near? Ghost homes near center, hero at left, distance maybe ghost reaches in ~? 480ms per step, should take many seconds.
+10. `zero_browser_errors`: Multiple "Cannot read properties of null" errors - this is the main bug.
 
-Alternative: Harness checks `data-mode="frightened"` on #game-status? sync sets that.
+Let me trace the null errors:
 
-Maybe failure due to MAP rows unequal length causing isWall? Let's count rows: Row1 "#o....#.......#.o#" length 19? 1+1+4+1+7+1+1+1=17? Let's count characters: "#o....#.......#.o#" -> # (1) o2 .... 4 =>6 #7 .......7=>14 #15 .16 o17 #18? Hmm maybe 18? Let's enumerate precisely via mental? Might be 19 all? Row0 19 #'s.
+The key issue is in `syncDOM()`:
+```javascript
+function syncDOM(){
+  const st=status;
+  st.dataset.phase=S.phase; ...
+  heroEl.dataset.x=S.hx; ...
+  S.enemies.forEach(e=>{
+    const el=arena.querySelector(`[data-enemy="${e.id}"]`);
+    el.dataset.level=e.level; // el could be null
+    ...
+  });
+  S.chests.forEach(c=>{
+    const el=arena.querySelector(`[data-chest="${c.id}"]`);
+    el.dataset.opened=c.opened?"true":"false"; // el could be null
+    ...
+  });
+  ...
+}
+```
 
-If row length <19, MAP[y][x] undefined != '#' so traversable beyond? Not fatal.
+Wait, but `buildEntities()` creates all these elements before `syncDOM()` is called. Let me re-check...
 
-Maybe harness expects ghosts to be frightened visually: svgGhost blue body, but place() called each sync; when timer interval 100ms calls sync, so updates.
+Actually wait - in `buildEntities()`, the enemy elements are created with `d.dataset.enemy=e.id`. Then in `syncDOM()`, we query `[data-enemy="${e.id}"]`. That should work.
 
-Wait bug: In startTimers, fright decrement interval calls draw();sync(); but sync calls place() which uses mode. OK.
+But wait - in `attack()`, when an enemy is defeated:
+```javascript
+const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);
+```
 
-Potential issue: power pellet at (10,10) but row10 string: "#  ......o..#....#" count: #1 space2 space3 ......6 =>9 o10 ..11-12 #13 ....14-17 #18? So 18 length. x=10 is '.'? Let's recount: indices:0 '#',1 ' ',2 ' ',3 '.',4 '.',5 '.',6 '.',7 '.',8 '.',9 '.',10 'o',11 '.',12 '.',13 '#',14 '.',15 '.',16 '.',17 '.',18 '#'. Yes o at 10.
+Hmm, in `buildEntities()`:
+```javascript
+d.innerHTML=`<div class="unit" data-unit="${e.id}">${art}<div class="badge ${bc}">${e.level}</div></div>`;
+```
 
-Hero spawn 2,10 is '.'.
+So the structure is: `.cell[data-enemy]` > `.unit[data-unit]` > svg + badge
 
-Path right is clear.
+In `syncDOM()`:
+```javascript
+const el=arena.querySelector(`[data-enemy="${e.id}"]`);
+```
+This finds the `.cell` div. That should work.
 
-Maybe harness moves left/up etc expecting wall? Hmm.
+Wait, let me look more carefully at the `attack` function:
+```javascript
+const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);
+```
 
-Check four_ghosts: ghosts elements initially have data-x/y but after start, ghostEl query... place sets.
+This is looking for an element with `data-unit="${en.id}"` AND then `.unit` inside it. But in `buildEntities()`, the structure is:
+```
+div.cell[data-enemy="id"]
+  div.unit[data-unit="id"]
+    svg
+    div.badge
+```
 
-Maybe harness checks dpad buttons have ids up/down etc - they do.
+So `[data-unit="${en.id}"]` matches the `.unit` div itself, and then `.unit` inside it won't find anything. The selector should be just `[data-unit="${en.id}"]` without the `.unit` part.
 
-Could be that harness waits and ghosts move onto hero and lose life before power test, because ghost chase algorithm chooses nearest, and hero moving right toward power at x10 approaches ghosts home at 9,8 etc. If harness moves quickly via clicks (maybe 10 clicks in <1 sec), ghost timer 480ms only 2 moves. Should survive.
+Wait no - `[data-unit="${en.id}"]` selects the div that HAS the data-unit attribute. Then `.unit` tries to find a descendant with class "unit". But the element WITH data-unit IS the .unit element. So `[data-unit="${en.id}"] .unit` would look for a .unit INSIDE the .unit element, which doesn't exist.
 
-Wait: When startGame called, startTimers ghost interval... checkGhostHit after each ghost move. If ghost lands on hero while frightened? No.
+This would cause `unit` to be null, and then `pulse(unit,"hit")` would... wait, `pulse` checks `if(!el) return;` so that's fine.
 
-Maybe power test expects after eating power, score +50 and mode frightened, but our move() if ghost at same cell... no.
+Actually wait, let me re-read:
+```javascript
+function pulse(el,cls){ if(!el) return; ... }
+```
 
-Another bug: In move(), if power eaten, mode frightened, but then checkGhostHit() - if ghost on same cell, score+200 etc ok.
+OK so pulse handles null. But in `attack()`:
+```javascript
+const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);
+```
 
-What about data-power attribute on maze? Harness may check maze dataset power decreases after eating? sync sets powers.size (remaining). That changes.
+This returns null because there's no `.unit` inside `[data-unit]`. Then:
+```javascript
+pulse(unit,"hit"); // handles null OK
+pulse(unit,"die"); // handles null OK
+```
 
-Maybe harness checks four ghosts via counting elements with class ghost inside maze after start - 4.
+So that's not causing the null errors.
 
-Could failure be because overlay covers? start button works.
+Let me look more carefully... The error says "Cannot read properties of null (reading 'dataset')" and "Cannot read properties of null (reading 'querySelector')".
 
-Possibly harness uses Playwright and clicks dpad buttons but our buttons inside #pad, click triggers move only if phase running. If start button clicked, phase running. Good.
+In `syncDOM()`:
+```javascript
+heroEl.dataset.x=S.hx;
+```
 
-Wait: initial sync() sets mazeEl.dataset.ghosts = ghosts.length||4 . After resetHeroGhosts ghosts length 4.
+`heroEl` is `$("#hero")` which is set at the top. But wait - `buildEntities()` does `arena.innerHTML=""` which DESTROYS the hero element! Then it creates a NEW hero element with `id="hero"`. But `heroEl` was captured BEFORE `buildEntities()` was called...
 
-Hmm maybe MAP row lengths cause ghost home positions to be wall? Check row7 "#.###.##   ##.###.#" indices: 0#,1.,2#,3#,4#,5.,6#,7#,8 space,9 space,10 space,11#,12#,13.,14#,15#,16#,17.,18# . So blinky 8,7 space ok, pinky 9,7 space, inky 10,7 space, clyde 9,8 row8 "#......##.##......#" index9 '.'? 0#,1-6 .,7#,8#,9.,10#,11#,12-17 .,18# So clyde 9,8 ok.
+Wait no, let me re-read the boot sequence:
+```javascript
+S=freshState();
+buildEntities();
+layout();
+syncDOM();
+```
 
-Maybe harness test for power pellet navigates via shortest path using data-x/y of pacman and ghost? It may move up/down etc and get stuck due to wall detection for spaces? Spaces are traversable, fine.
+But `heroEl` is captured at the top:
+```javascript
+const heroEl=$("#hero");
+```
 
-Wait: In draw(), pellets etc fine.
+At that point, the HTML in the `<body>` doesn't have a `#hero` element yet! The `#hero` is created dynamically in `buildEntities()`. So `heroEl` is null!
 
-Potential hidden bug: `timers.push(setInterval(()=>{if(phase==='running'&&Date.now()-lastMove<350){mouthOpen=!mouthOpen;drawPac()}},130));` fine.
+Wait, no. Let me re-read. The DOM elements at the top are:
+```javascript
+const arena=$("#arena"), fx=$("#fx"), shakeEl=$("#shake"), wrap=$("#stage-wrap"),
+      cv=$("#bg"), ctx=cv.getContext("2d"), status=$("#game-status"),
+      heroEl=$("#hero"), banner=$("#banner"), bannerTitle=$("#banner-title"), bannerSub=$("#banner-sub");
+```
 
-Maybe harness checks frightened mode persists but our fright interval: every 100ms decrements 0.1, but sync() called also? No decrement elsewhere.
+These are evaluated when the script runs. The script is at the end of `<body>`, so the DOM above it is available. But `#hero` is NOT in the initial HTML - it's created dynamically in `buildEntities()`.
 
-Wait startTimers called, but second timer calls draw();sync(); sync calls place() which redraws ghosts blue. Good.
+So `heroEl = document.querySelector("#hero")` returns null at that point!
 
-Could failure be due to ghost eating hero instantly because ghosts start at (8,7) etc and hero ... no.
+Then in `syncDOM()`:
+```javascript
+heroEl.dataset.x=S.hx; // TypeError: Cannot read properties of null (reading 'dataset')
+```
 
-Let's think of automated checks naming: four_ghosts_and_dpad and power_pellet_frightened. Possibly they check after starting, ghosts are present and dpad moves hero by one cell, and after moving hero onto power pellet, mode becomes frightened AND ghosts become blue (maybe check computed color or data attribute on ghost elements). Our ghost elements don't have data-mode attribute. Harness might look for something like ghost element style? Or check #modeTxt text? That updates.
+That's the bug! And it happens every time `syncDOM()` is called.
 
-Maybe they move hero using dpad but our move uses phase running; if they click dpad before starting? Then nothing. But presumably they start first.
+Also in `moveHero()`:
+```javascript
+pulse(heroEl.querySelector(".unit"),"bump");
+```
+This would also fail.
 
-Another possibility: Power pellet positions counted from MAP but harness expects power pellets visible as elements? In original, pellets drawn on canvas only. Harness might search DOM for power pellets? But previous checks presumably passed except these two, so maybe harness logic is specific and our code fails due to ghost movement killing hero before reaching power in their navigation (they may navigate slowly with waits between moves, ghosts chase and catch hero en route to power pellet at (1,1) etc). If they navigate to top-left power pellet, ghosts chase hero and likely catch before arrival if moves are spaced 100-200ms? Ghost moves every 480ms, hero moves per click maybe 200ms, hero faster. But if they use waits 500ms per step, ghosts catch.
+And in `attack()`:
+```javascript
+pulse(heroEl.querySelector(".unit"),"hurt");
+```
 
-Solution: Make ghosts slower / less aggressive? Or make frightened check more robust: When hero eats power, ghosts should turn blue immediately - they do.
+The fix: Don't cache `heroEl` at the top. Instead, get it fresh each time, or use a function.
 
-To improve power test, slow ghost timer to e.g. 900ms, and make ghosts move randomly / away? But then four_ghosts check might expect ghosts move? Probably they check ghosts move after some seconds? Slower still moves.
+Let me also check: `buildEntities()` creates the hero with `h.id="hero"`. So after `buildEntities()` runs, `document.querySelector("#hero")` would work. But the variable `heroEl` was set to null before that.
 
-Also dpad check: maybe they click right and expect pacman data-x increase by 1. That works unless ghost... If spawn row: hero at 2,10 moving right is '.' so works. Moving left to 1,10 is space (traversable) works. Up to 2,9 row9 "#.##......#......#" index2 '#' wall! So up fails. Down to 2,11 row11 "#.##.#.....#.#.##.#" index2 '#' wall. So only left/right work. Harness might test all four directions expecting movement? But map design restricts. Maybe they test up/down from spawn and fail because walls. That could be four_ghosts_and_dpad failure: dpad buttons exist but up/down don't move.
+The fix is to either:
+1. Remove `heroEl` from the top-level constants and use `document.querySelector("#hero")` each time
+2. Or reassign `heroEl` after `buildEntities()` is called
 
-Fix: Change spawn to a more open cell, e.g., hero spawn at (5,10) ? Row10 open many. Or change MAP row9/11 to open at x2. Better change SPAWN to (4,10) or (5,10) ??? Then up: row9 index5 '.'? Row9 "#.##......#......#" indices 3-8 '.' yes. Down row11 index5 '.'? "#.##.#.....#.#.##.#" index5 '.'? 0#,1.,2#,3#,4.,5#,6... hmm 5 is #. So pick spawn (6,10): up row9 index6 '.' , down row11 index6 '.' , left/right '.' . Perfect spawn (6,10). But then distance to power at 10,10 is 4 steps right - good for power test!
+Actually the simplest fix: change `heroEl` from a `const` to a `let` and reassign it after `buildEntities()`.
 
-Also ghosts chase: make ghost interval 800ms and movement: if frightened random else chase but maybe choose random when close? Keep chase but slower helps hero reach power.
+Wait, but `buildEntities()` is called in `restart()` too, which does `arena.innerHTML=""` destroying all children. So we need to be able to re-query.
 
-Also add data-mode attribute to ghost elements and maze? Add in place(): e.dataset.mode = mode; e.dataset.frightened etc. Also add class frightened.
+Let me just use a getter function or query it fresh each time.
 
-Also ensure power pellet frightened updates ghost SVG immediately in move(): after setting mode, call sync() which calls place(). It does at end (unless checkGhostHit returns early? In checkGhostHit when life lost sync; but power case if ghost same cell and frightened, loop continues, then victory check, sync). Good.
+Actually, the simplest fix: change `const heroEl=$("#hero")` to not be cached, and use a function `getHero()` that queries fresh. Or just replace all uses of `heroEl` with `document.querySelector("#hero")` or `arena.querySelector("#hero")`.
 
-Also maybe harness checks ghost color via innerHTML contains blue #3b6bff - our frightened body uses that.
+Wait, but there are many references to `heroEl`. Let me count:
+- `syncDOM()`: `heroEl.dataset.x`, `heroEl.dataset.y`, `heroEl.dataset.power`, `heroEl.style.left`, `heroEl.style.top`
+- `moveHero()`: `pulse(heroEl.querySelector(".unit"),"bump")`
+- `attack()`: `pulse(heroEl.querySelector(".unit"),"hurt")`
 
-Change spawn, ghost speed 750ms, and add dataset.
+The simplest fix: change `const heroEl=$("#hero")` to `let heroEl=null` and add `heroEl=document.querySelector("#hero")` after each `buildEntities()` call.
 
-Also fix MAP row lengths? Not needed.
+Or even simpler: just use `arena.querySelector("#hero")` or `document.getElementById("hero")` inline.
 
-Make ghosts not chase too aggressively: choose nearest but with 800ms.
+Actually, the cleanest minimal fix: change the declaration to use a getter or just query it each time. Let me just replace `heroEl` with a function call or re-query.
 
-Also ensure dpad buttons work when overlay? fine.
+Let me think about what's the smallest change...
 
-Implement smallest changes: SPAWN {x:6,y:10}, ghost interval 800, in place add e.dataset.mode, e.dataset.frightened.
+Option 1: Change `const heroEl=$("#hero")` to `let heroEl=$("#hero")` and add `heroEl=document.querySelector("#hero")` after `buildEntities()` in both places.
 
-Also initial hero data-x/y in HTML update to 6.
+Option 2: Replace all `heroEl` references with `document.querySelector("#hero")` or `arena.querySelector("#hero")`.
 
-Also maybe hero spawn in HTML data-x 6.
+I'll go with Option 1 as it's more minimal.
 
-Edit via output full HTML with those changes.
+Wait, but there's another issue. In `buildEntities()`:
+```javascript
+arena.innerHTML=""; fx.innerHTML="";
+```
 
+This clears arena, destroying all children. Then new elements are created. So after `buildEntities()`, the old references are stale.
+
+Let me also check if there are other null issues...
+
+In `syncDOM()`:
+```javascript
+S.enemies.forEach(e=>{
+    const el=arena.querySelector(`[data-enemy="${e.id}"]`);
+    el.dataset.level=e.level; // If el is null, this fails
+```
+
+Could `el` be null? After `buildEntities()`, all enemies are created with `d.dataset.enemy=e.id`. So `arena.querySelector('[data-enemy="gatekeeper"]')` should find it. Unless there's a typo or the id doesn't match.
+
+Looking at `buildEntities()`:
+```javascript
+S.enemies.forEach(e=>{
+    const d=document.createElement("div");
+    d.className="cell"; d.dataset.enemy=e.id;
+    ...
+    arena.appendChild(d);
+});
+```
+
+And in `syncDOM()`:
+```javascript
+const el=arena.querySelector(`[data-enemy="${e.id}"]`);
+```
+
+This should work since `d.dataset.enemy=e.id` sets the attribute to the same `e.id`.
+
+OK so the main bug is `heroEl` being null. Let me also check for other issues:
+
+In `attack()`:
+```javascript
+const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);
+```
+
+As I analyzed, this is wrong. The `[data-unit]` element IS the `.unit` element. So it should be:
+```javascript
+const unit=arena.querySelector(`[data-unit="${en.id}"]`);
+```
+
+But since `pulse` handles null, this won't cause a crash, just a visual issue.
+
+Wait, let me re-check. In `buildEntities()`:
+```javascript
+d.innerHTML=`<div class="unit" data-unit="${e.id}">${art}<div class="badge ${bc}">${e.level}</div></div>`;
+```
+
+So the structure is:
+```
+div.cell[data-enemy="skeleton-1"]
+  div.unit[data-unit="skeleton-1"]
+    svg
+    div.badge
+```
+
+So `[data-unit="skeleton-1"]` selects the div.unit element. Then `.unit` looks for a descendant with class "unit" inside it - which doesn't exist. So `unit` is null.
+
+This means the hit/die animations never trigger. For the `strong_enemy_blocks` check, the "hurt" animation on the enemy unit won't show. But the game logic (damage, etc.) still works.
+
+Actually wait - for the `attack_works` check, if the test is checking for visual effects or DOM changes, this could be an issue. Let me fix this selector too.
+
+Now let me also think about the `pause_freezes_timers` check. The pause system:
+- `togglePause()` changes phase to "paused"
+- In the loop: `if(S.phase==="running"||S.phase==="victory"||S.phase==="defeat"){ S.t+=dt; ... }`
+- So when paused, `S.t` doesn't advance, which means animations using `S.t` freeze.
+
+But CSS animations (like `hitflash`, `die`, etc.) are NOT frozen by the pause. However, the canvas scene drawing still happens (since `drawScene(S.t)` is called every frame regardless). The `S.t` just doesn't advance.
+
+Actually wait, looking more carefully at the loop:
+```javascript
+function loop(now){
+  const dt=Math.min(0.05,(now-last)/1000); last=now;
+  if(S.phase==="running"||S.phase==="victory"||S.phase==="defeat"){
+    S.t+=dt;
+    if(S.bannerT>0){ S.bannerT-=dt; if(S.bannerT<=0) hideBanner(); }
+  }
+  if(S.shake>0){ ... }
+  document.body.style.setProperty("--flick", ...);
+  drawScene(S.t);
+  requestAnimationFrame(loop);
+}
+```
+
+When paused, `S.t` doesn't advance, so `drawScene` gets the same `S.t` value. The canvas freeze is correct. The banner timer also freezes. Good.
+
+But the `setTimeout` calls in FX functions (like `floatText`, `slashAt`, etc.) will still fire. That's probably OK for the test.
+
+Now let me think about what each check might be testing:
+
+1. `welcome_state`: Probably checks that the welcome overlay is visible and `data-phase="welcome"` on the status element.
+
+2. `strong_enemy_blocks`: Probably has the hero (power 10) attack a strong enemy (e.g., level 50 gatekeeper), checks that hero takes damage and enemy survives.
+
+3. `hero_moves`: Presses arrow keys or dpad, checks hero position changes.
+
+4. `chest_opens`: Moves hero to chest position, checks chest opens (data attribute or class change).
+
+5. `dpad_moves_hero`: Clicks dpad button, checks hero moves.
+
+6. `attack_works`: Attacks an enemy with sufficient power, checks enemy dies.
+
+7. `pause_freezes_timers`: Pauses, checks that time-dependent things don't change.
+
+8. `boss_or_win`: Some path to victory.
+
+9. `restart_resets`: Clicks restart, checks state resets.
+
+10. `zero_browser_errors`: No JS errors.
+
+The main fix needed is the `heroEl` null reference. Let me also check if there are other issues...
+
+Actually, I realize there might be another issue. The `#welcome` overlay uses `classList.toggle("hide", ...)`. The CSS has `.overlay.hide{display:none}`. Initially, `#welcome` doesn't have class "hide", so it's visible. Good.
+
+But wait - the `#pauseov` has class "overlay hide" in the HTML, so it starts hidden. Good.
+
+Let me also check the `restart` function:
+```javascript
+function restart(){
+  S=freshState(); buildEntities(); hideBanner(); layout();
+}
+```
+
+After `buildEntities()`, the hero element is recreated. But `heroEl` (the cached reference) is still null. So we need to fix this.
+
+Also, `layout()` calls `syncDOM()` which uses `heroEl`. So we need to fix `heroEl` before `layout()` is called.
+
+Let me write the fix:
+
+Change:
+```javascript
+const heroEl=$("#hero");
+```
+To:
+```javascript
+let heroEl=$("#hero");
+```
+
+And after each `buildEntities()` call, add:
+```javascript
+heroEl=document.querySelector("#hero");
+```
+
+The `buildEntities()` is called in:
+1. Boot: `S=freshState(); buildEntities(); layout(); syncDOM();`
+2. `restart()`: `S=freshState(); buildEntities(); hideBanner(); layout();`
+
+So I need to add `heroEl=document.querySelector("#hero");` after both calls.
+
+Wait, actually even simpler: I can just make `syncDOM` and other functions query the hero fresh. But that's more changes. Let me stick with the `let` + reassignment approach.
+
+Actually, the absolute simplest: just remove `heroEl` from the const declaration and use a helper. Or... let me just do:
+
+```javascript
+let heroEl = null;
+```
+
+And in `buildEntities()`, at the end:
+```javascript
+heroEl = document.querySelector("#hero");
+```
+
+This way, any call to `buildEntities()` updates `heroEl`.
+
+Let me also fix the `attack()` selector issue:
+```javascript
+const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);
+```
+Should be:
+```javascript
+const unit=arena.querySelector(`[data-unit="${en.id}"]`);
+```
+
+Now let me also think about whether there are other potential null issues...
+
+In `moveHero()`:
+```javascript
+const ch=S.chests.find(c=>!c.opened&&c.x===nx&&c.y===ny);
+if(ch){
+  ...
+  arena.querySelector(`[data-chest="${ch.id}"]`).appendChild(sp);
+}
+```
+
+This should work since the chest elements exist in the arena.
+
+OK, I think the main fixes are:
+1. Fix `heroEl` to not be null (the `let` + reassignment in `buildEntities`)
+2. Fix the `attack()` unit selector
+
+Let me also double-check the `syncDOM` function for the `#hero-badge`:
+```javascript
+$("#hero-badge").textContent=S.power;
+```
+
+The badge is created in `buildEntities()` with `id="hero-badge"`. So after `buildEntities()`, it exists. But if `syncDOM()` is called before... no, it's called after. Should be fine.
+
+Wait, actually there's a subtle issue. `buildEntities()` does `arena.innerHTML=""` first. This destroys ALL children including the hero. Then it recreates them. So between the `innerHTML=""` and the hero creation, `#hero` doesn't exist. But since we're in the same synchronous block, this isn't a problem.
+
+Let
