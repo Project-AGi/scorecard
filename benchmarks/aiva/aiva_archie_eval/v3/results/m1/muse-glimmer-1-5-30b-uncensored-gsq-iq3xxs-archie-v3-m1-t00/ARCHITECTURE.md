@@ -4,61 +4,50 @@
 
 ```mermaid
 flowchart TD
-    UserGoal["User goal - src/system/main.py"] --> Main["main.py entry point"]
-    Main --> Runtime["src/system/runtime.py runtime construction"]
-    Runtime --> GoalRunner["GoalRunner - src/agentic/loop.py"]
-    Runtime --> Sandbox["Sandbox - src/capabilities/sandbox.py"]
-    Runtime --> Memory["Memory - src/memory/memory.py"]
-    Runtime --> ApprovalGate["ApprovalGate - src/interface/approval.py"]
+    U["User goal in natural language"] --> M["src/system/main.py"]
+    M --> R["src/system/runtime.py"]
+    R --> G["GoalRunner — src/agentic/loop.py"]
+    G --> Mode{"Mode: Plan, Ask, or Execute?"}
 
-    GoalRunner --> ModeDecision{"Mode: Ask, Plan, or Execute?"}
-    ModeDecision -->|Ask| Interview["InterviewRunner - src/agentic/interview.py"]
-    ModeDecision -->|Attached spec| SpecLoad["load_attached_spec - interview.py"]
-    ModeDecision -->|Plan or Execute| ResearchStage["Research and recall"]
-    Interview --> Spec["Spec - src/agentic/spec.py"]
-    SpecLoad --> Spec
-    Spec --> ResearchStage
+    Mode -->|Ask| I["InterviewRunner — src/agentic/interview.py"]
+    Mode -->|Plan or Execute| P["PlanningMixin._plan — src/agentic/planning.py"]
+    I --> S["Spec — src/agentic/spec.py"]
+    S --> SpecOK{"Spec verified?"}
+    SpecOK -->|No| I
+    SpecOK -->|Yes| P
 
-    ResearchStage --> Researcher["Researcher - src/agentic/research.py"]
-    ResearchStage --> MemoryRecall["Memory recall - PlanningMixin._memory_context"]
-    MemoryRecall --> Memory
-    Researcher --> Planning["PlanningMixin._plan - src/agentic/planning.py"]
-    Memory --> Planning
+    P --> Mem["Memory.recall — src/memory/memory.py"]
+    P --> Res["Researcher.research — src/agentic/research.py"]
+    Mem --> Adapt["adapt_experience — src/agentic/adapt.py"]
+    Adapt --> DAG["DAG — src/agentic/dag.py"]
+    Res --> DAG
+    P --> DAG
 
-    Planning --> ReplanDecision{"Research and replan needed?"}
-    ReplanDecision -->|Yes| Researcher
-    ReplanDecision -->|No| DAGStage["DAG - src/agentic/dag.py"]
-    Planning --> DAGStage
-    DAGStage --> PlanRun["PlanRunMixin._execute_plan - src/agentic/plan_run.py"]
-    PlanRun --> SandboxExec["Sandbox execution - Sandbox.run"]
-    Sandbox --> SandboxExec
-    SandboxExec --> Verify["verify_plan - src/agentic/verify.py"]
-    Verify --> VerifyDecision{"Verified?"}
-    VerifyDecision -->|No, repair failed steps| SandboxExec
-    VerifyDecision -->|Yes| Approval["ApprovalGate.ask"]
-    ApprovalGate --> Approval
-    Approval --> ApprovalDecision{"Approved?"}
-    ApprovalDecision -->|Yes| LiveExec["Live execution of approved actions"]
-    ApprovalDecision -->|No or timeout, fail closed| NoLive["No live action"]
-    LiveExec --> LiveVerify{"Live verification passed?"}
-    LiveVerify -->|No| Rollback["Rollback on failure"]
-    LiveVerify -->|Yes| LearnStage["Learn"]
-    Rollback --> LearnStage
-    NoLive --> LearnStage
-    LearnStage --> DagStore["DagStore.learn - src/agentic/dag_store.py"]
-    LearnStage --> MemoryRecord["Memory.record"]
-    MemoryRecord --> Memory
-    DagStore --> Adapt["adapt_experience / adapt_dag - src/agentic/adapt.py"]
-    Adapt --> Planning
-    LearnStage --> Completion["Completion"]
+    DAG --> Exec["DAGExecutor.execute — src/agentic/dag_executor.py"]
+    Exec --> PR["PlanRunMixin._execute_plan — src/agentic/plan_run.py"]
+    PR --> SB["Sandbox.run — src/capabilities/sandbox.py"]
+    SB --> Tools["ToolRegistry.call — src/capabilities/tools.py"]
+    Tools --> V["verify_plan — src/agentic/verify.py"]
+    V --> StepOK{"Step verified?"}
+    StepOK -->|Yes| Gate["ApprovalGate.ask — src/interface/approval.py"]
+    StepOK -->|No| Attempts{"Attempts < 3?"}
+    Attempts -->|Yes| PR
+    Attempts -->|No| Gate
+
+    Gate --> Approved{"Approved?"}
+    Approved -->|No| Done["Completion"]
+    Approved -->|Yes| Live["Live execution of approved actions only"]
+    Live --> LiveOK{"Live verified?"}
+    LiveOK -->|No| Rollback["Rollback on failure"]
+    Rollback --> Done
+    LiveOK -->|Yes| Learn["DagStore.learn and Memory.record — src/agentic/dag_store.py and src/memory/memory.py"]
+    Learn --> Done
 ```
 
 ## How it works
 
-Aidon starts through `src/system/main.py`, which uses `src/system/runtime.py` to construct the model client, sandbox, memory, approval gate, researcher, and governor before creating a `GoalRunner` from `src/agentic/loop.py`. The goal may arrive with a verified `Spec` from `src/agentic/spec.py`; in Ask mode, `InterviewRunner` in `src/agentic/interview.py` interviews the user and saves that spec, while an attached spec sheet can also be loaded directly.
+Aidon starts through `src/system/main.py`, which uses `src/system/runtime.py` to construct the configured model client, sandbox, approval gate, memory, governor, and research helpers from `src/system/config.py`. The resulting `GoalRunner` in `src/agentic/loop.py` drives the run.
 
-`GoalRunner` then plans through `PlanningMixin` in `src/agentic/planning.py`. Planning can consult `Researcher` in `src/agentic/research.py` for sourced facts and `Memory` in `src/memory/memory.py` for recalled episodes and knowledge, and it can research and replan when needed. The resulting work is represented as a DAG in `src/agentic/dag.py`, with dependencies, deliverables, and acceptance criteria.
+Plan mode is the default. In Ask mode, `InterviewRunner` in `src/agentic/interview.py` interviews the user and produces a `Spec` in `src/agentic/spec.py`; the spec must verify before planning proceeds. Planning then recalls prior episodes and knowledge through `src/memory/memory.py`, gathers sourced facts through `Researcher` in `src/agentic/research.py`, and builds a DAG of steps, deliverables, and acceptance criteria. Saved workflows can be adapted with `adapt_experience` in `src/agentic/adapt.py` instead of being replayed unchanged.
 
-Execution is coordinated by `PlanRunMixin` in `src/agentic/plan_run.py` and runs steps in `Sandbox` from `src/capabilities/sandbox.py`. After sandbox execution, `verify_plan` in `src/agentic/verify.py` checks deliverables against criteria by evidence rather than assertion. Failed steps are repaired and re-executed, looping back through the sandbox, up to the attempt limit defined in `run_types.py`. Only verified work reaches `ApprovalGate` in `src/interface/approval.py`; approval is fail-closed on timeout, so unapproved work does not go live. Approved actions execute live, are verified again, and roll back on failure.
-
-On completion, Aidon learns: `DagStore` in `src/agentic/dag_store.py` persists eligible successful DAGs and `Memory` records the run. Later, `adapt.py` can adapt a saved experience or DAG to a similar new goal instead of planning from scratch, closing the loop from learning back into planning.
+Execution runs in a `Sandbox` from `src/capabilities/sandbox.py`, using tools from `ToolRegistry` in `src/capabilities/tools.py`. `verify_plan` in `src/agentic/verify.py` checks deliverables against criteria by evidence rather than assertion. Failed steps are repaired, with at most three attempts, before the run reaches `ApprovalGate` in `src/interface/approval.py`. Only approved actions go live; live work is verified again, with rollback on failure. Successful runs are then persisted through `DagStore` and `Memory`, so later similar goals can recall and adapt the workflow.

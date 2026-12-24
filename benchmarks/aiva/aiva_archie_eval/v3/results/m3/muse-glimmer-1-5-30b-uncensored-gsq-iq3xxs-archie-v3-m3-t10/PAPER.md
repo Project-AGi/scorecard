@@ -1,135 +1,124 @@
-# Aidon: An Autonomous Agent for Safe, Verifiable Goal Execution
+# Aidon: A Human-Gated Autonomous Agent for Verifiable Goal Execution
 
 ## Abstract
 
-Aidon is an autonomous AI agent built to let a user state a goal in plain natural language and have the agent plan, execute, verify, and learn from the attempt. It was developed between October 26 and November 4, 2026, for the Meta Global AI Developer Hackathon, and is described in its repository as experimental and under active development.
+Aidon is an experimental autonomous AI agent built during the Meta Global AI Developer Hackathon between October 26 and November 4, 2026. It takes a goal expressed in plain natural language — in chat, on WhatsApp or Slack, or on the command line — and plans, executes, verifies, and learns from the work required to complete it. Aidon represents plans as directed acyclic graphs (DAGs) of steps with dependencies, deliverables, and acceptance criteria. Work is first executed in a sandbox and verified by code, with only failed steps repaired, at most three attempts. Consequential live actions require human approval before they go live, with verification and rollback on failure, and the approval gate fails closed on timeout. Successful workflows and skills are persisted so similar later goals can recall and adapt previous work instead of planning from scratch. Meta models power the main agentic reasoning and optional image and speech-to-text features, supported by local conversation, decision-routing, embedding, memory, and execution services. The pinned snapshot provides a system description and source layout, but no benchmark measurements.
 
-Aidon accepts goals through chat, WhatsApp, Slack, or the command line. Plan mode is the default; Ask mode conducts a guided interview that produces a verified specification before planning, and Execute mode runs straight through. Aidon then researches and recalls relevant information, constructs a plan as a directed acyclic graph (DAG) of steps with dependencies, deliverables, and acceptance criteria, executes the plan in a sandbox, verifies results by code, repairs only failed steps, and obtains human approval before live actions. Successful workflows and skills are persisted so similar later goals can reuse and adapt them. The main agentic model is Muse Spark Open, served through Baseten; supporting models and services handle local chat, decision routing, embeddings and memory, speech, and images. No benchmark measurements are reported in the pinned snapshot.
+## Introduction
 
-## 1. Introduction
+Many people want to use AI to accomplish complex tasks but do not know how to write effective prompts or guide an AI through the necessary steps. Aidon addresses this gap by letting users express goals in natural language while the agent plans, builds capabilities it needs, and validates its work.
 
-Many people want AI assistance for complex tasks but do not know how to write effective prompts or guide an AI through the necessary steps. Aidon addresses this gap by allowing users to express goals in natural language while the agent plans the workflow, builds capabilities it needs, and validates its work.
+Its central contribution is a goal-execution pipeline that separates planning, sandboxed trial execution, human approval, live execution, and learning. Plans are not loose lists but DAGs with dependencies, deliverables, and acceptance criteria, so the agent knows what depends on what and what "done" means for each step. Nothing unproven goes live: work runs in a sandbox first, is verified by code, and only failed steps are repaired. Every consequential action passes through human review and approval before it goes live, with verification and rollback on failure, so autonomy does not outrun the owner's consent.
 
-The contributions described in the snapshot are fourfold:
+Aidon also grows its own capabilities. Tools and skills can be drafted, sandbox-tested, scanned for unsafe patterns, and adopted only on human approval, after which their tools are usable immediately in the current run and in every later goal. Skills move through a candidate, validated, and trusted lifecycle, and only trusted skills enter plan prompts.
 
-1. **Natural-language and interview input.** Users without programming or AI experience can drive the agent by talking to it. Plan mode is the default; Ask mode interviews the user to fill in missing details and produces a verified spec before planning.
-2. **Self-created tools and skills.** Aidon drafts, sandbox-tests, and adopts tools and skills, including niche ones tailored to a user's task.
-3. **Human-in-the-loop decisions.** Consequential actions pass through human review and approval before going live, with verification and rollback on failure.
-4. **DAG-based learning.** Successful workflows are represented as DAGs and can be recalled and adapted to similar goals, reducing repeated planning work.
+## Related Work
 
-Aidon is presented as a single local application with no central Aidon-hosted service: the app and WebUI run on the user's own computer or server, with optional remote services such as Modal used when configured.
+Aidon is presented as one approach among autonomous-agent systems that take natural-language goals and act over multiple steps. In general terms, such approaches differ in how they represent plans, whether they test work before committing it, whether humans approve consequential actions, and whether successful runs are reused.
 
-## 2. Related Work
+Aidon relates to approaches that use a model for planning and tool use, but it adds an explicit DAG representation, code-based verification in a sandbox, a fail-closed human approval gate before live action, and persistence and adaptation of successful workflows. It also relates to approaches that acquire tools or skills during execution, but its adoption process combines sandbox testing, safety scanning, and human approval, and restricts plan prompts to trusted skills. These comparisons are kept general and descriptive; the snapshot does not cite other papers or systems, and no external citations are invented here.
 
-Aidon belongs to the general class of autonomous agents that combine language-model reasoning, tool use, planning, memory, and execution environments. Within that class, some approaches emphasize free-form conversational interaction, others emphasize structured plans, and others emphasize sandboxed execution before effects are applied to the real environment.
+## Method / Architecture
 
-Aidon distinguishes itself within the snapshot by combining these elements in one loop: an interview that can produce a verified specification, DAG plans rather than loose step lists, code-based verification in a sandbox, a fail-closed human approval step, and persistence of successful DAGs and skills for later reuse. The snapshot does not present a comparative study against other named agent systems, and this paper therefore makes no claim that Aidon outperforms any particular prior approach. Its related-work context is kept general and descriptive rather than citing specific benchmark results.
+### Goal intake and mode selection
 
-## 3. Method / Architecture
+A user gives Aidon a goal in plain language in chat, on WhatsApp or Slack, or on the command line. Aidon chooses a mode. Plan mode is the default. Ask mode provides a guided interview that turns chat answers into a verified spec; an attached spec sheet can also provide the requirements, or the goal can run straight through in Execute mode. The same conversation works across chat, WhatsApp or Slack, and the command line.
 
-### 3.1 Entry and mode selection
+The system entry point is `src/system/main.py`, with configuration loaded from the environment and `.env` by `src/system/config.py`. Runtime construction helpers are shared by CLI and service startup in `src/system/runtime.py`.
 
-A user gives Aidon a goal in plain language in chat, on WhatsApp or Slack, or on the command line. The entry point is `src/system/main.py`, with runtime construction shared by the CLI and service startup in `src/system/runtime.py`. Configuration is loaded from the environment and `.env` in `src/system/config.py`.
+### Research and recall
 
-Aidon chooses a mode:
+After intake, Aidon researches and recalls relevant material. It uses web search and YouTube, plus hybrid recall over past episodes and knowledge. Facts are accepted only if a source excerpt contains them.
 
-- **Plan mode** is the default.
-- **Ask mode** performs a guided interview that turns chat answers into a verified spec. The interview is implemented in `src/agentic/interview.py`, and the verified specification model and Markdown spec-sheet parsing are in `src/agentic/spec.py`. An attached spec sheet can also provide the requirements.
-- **Execute mode** runs straight through.
+Research is implemented in `src/agentic/research.py` and related research modules. Memory is implemented in `src/memory/`, with SQLite and FAISS preferred and Qdrant as a fallback. Text and images are embedded with Google EmbeddingGemma 2, loaded locally through Sentence Transformers and PyTorch. With `sqlite-faiss` or `sqlite`, SQLite stores memory points and metadata and optional FAISS CPU indexes dense vectors; with `qdrant`, Qdrant stores points under the Aidon home or at a configured server. Automatic selection preserves an existing or configured Qdrant store, otherwise prefers SQLite+FAISS and falls back to Qdrant, then plain SQLite. `AIDON_MEMORY_BACKEND` can force a backend.
 
-The same conversation works in chat, on WhatsApp or Slack, or on the command line.
+### Planning as a DAG
 
-### 3.2 Research and recall
+Aidon then plans steps, deliverables, and acceptance criteria as a DAG, not a loose list. Planning is implemented in `src/agentic/planning.py` and `src/agentic/dag.py`, which supports adding, modifying, removing, and reordering nodes, validation, topological ordering, conversion to plan steps, and adaptation of saved DAGs.
 
-Next, Aidon researches and recalls. Research includes web search and YouTube. The research implementation in `src/agentic/research.py` treats facts as requiring source excerpts, rather than model assertions alone. Recall is hybrid over past episodes and knowledge, drawing on the memory framework in `src/memory/memory.py` and its stores in `src/memory/stores.py`.
+Eligible successful workflows are saved and can be recalled and adapted to similar goals, reducing repeated planning work. Adaptation is implemented in `src/agentic/adapt.py` and `src/agentic/dag_executor.py`, the latter including crash-resume checkpoints. Saved DAGs are also managed by `src/agentic/dag_store.py`.
 
-Memory uses embeddings and a vector store. In the configured setup, Google EmbeddingGemma 2, loaded locally through Sentence Transformers and PyTorch, turns text and images into dense embedding vectors. SQLite stores memory points and metadata; optional FAISS CPU indexes dense vectors. With `qdrant`, Qdrant stores points under the Aidon home or at a configured server. Automatic selection preserves an existing or configured Qdrant store, otherwise prefers SQLite+FAISS and falls back to Qdrant, then plain SQLite. The backend can be forced with `AIDON_MEMORY_BACKEND`. Optional FastEmbed/SPLADE adds learned sparse retrieval; keyword vectors are used when it is not enabled.
+### Sandbox execution and verification
 
-### 3.3 Planning as a DAG
+Aidon executes the plan in a sandbox — Modal Sandbox, Docker, subprocess, or on a VM over SSH — and verifies it by code, with an optional model second opinion that is off by default. Only failed steps are repaired, at most three attempts. The sandbox implementation is `src/capabilities/sandbox.py`; the goal loop is `src/agentic/loop.py`, with plan execution coordinated by `src/agentic/plan_run.py` and verification by `src/agentic/verify.py`.
 
-Aidon then plans. Plans are steps, deliverables, and criteria, represented as a DAG, not a loose list. The adaptive DAG implementation is in `src/agentic/dag.py`, planning and research replanning in `src/agentic/planning.py`, and plan-wide validation, repair, and execution coordination in `src/agentic/plan_run.py`. The main goal loop is in `src/agentic/loop.py`, whose docstring summarizes the order as plan, execute in sandbox, verify, approve, learn.
+Sandbox tools are the tools the loop executes directly, implemented in `src/capabilities/tools.py`. For local execution, Aidon also supports Bubblewrap and Docker; an SSH connection can target a VM the owner already operates. Modal runs the configured remote sandbox and the Clef inference service.
 
-The DAG representation records dependencies and acceptance criteria so the agent knows what depends on what and what "done" means for each step. Saved workflows can be adapted rather than replayed blindly, as implemented in `src/agentic/adapt.py`; DAG execution with crash-resume checkpoints is in `src/agentic/dag_executor.py`, and the file-based DAG library is in `src/agentic/dag_store.py`.
+### Human approval
 
-### 3.4 Sandbox execution and verification
+Before any live action, Aidon presents one decision card. The approval gate fails closed on timeout, and approvals can also be given by replying approve or reject on WhatsApp or Slack. The gate is implemented in `src/interface/approval.py`.
 
-Aidon executes the plan in a sandbox. Possible execution environments include Modal Sandbox, Docker, subprocess, or a VM over SSH. The sandbox implementation in `src/capabilities/sandbox.py` runs a command in an isolated workdir. Results are verified by code, implemented in `src/agentic/verify.py`, with an optional model second opinion that is off by default. Only failed steps are repaired, at most 3 attempts.
+### Live execution
 
-### 3.5 Human approval
+Aidon then executes only what was approved, verifies the result, and rolls back on failure. Live execution therefore follows approval rather than preceding it.
 
-Before any live action, one decision card is presented for approval. The approval gate is in `src/interface/approval.py`. The card fails closed on timeout, so absence of a decision does not permit a live action. Approvals can also be given by replying approve or reject on WhatsApp or Slack. The human-in-the-loop design is intended so the agent's autonomy does not outrun its owner's consent, and nothing unproven goes live: work runs in a sandbox first, is verified by code, and only failed steps are repaired.
+### Learning
 
-### 3.6 Live execution
+Finally, Aidon persists the DAG and new skills, so the next similar goal reuses and adapts them, saving tokens and calls. Learning over the skill library is also supported by an idle self-improvement cycle in `src/agentic/learn_cycle.py`.
 
-Aidon executes only what was approved. After live execution, results are verified, with rollback on failure.
+### Models and supporting services
 
-### 3.7 Learning
+Muse Spark Open, served from the Baseten API, is the reasoning engine: goal understanding, interviewing, plan and DAG construction, recalling and adapting past workflows, repairing failed steps, and verifying results. Lightweight phases can use a fast model tier to keep costs down. Muse Image 1.0 generates and edits images and diagrams for workflows that need them, with generation approval-gated and credit-aware. Muse Voice Transcribe provides speech-to-text via a transcribe tool backed by Meta's transcription API. Llama 3.2, served through local Ollama, handles the front-end chat experience. SAM, via the Meta Model API Responses API, supports segmentation for video editing.
 
-Finally, Aidon learns. It persists the DAG and new skills, so the next similar goal reuses and adapts them, saving tokens and calls. Eligible successful workflows are saved and can be recalled and adapted to similar goals. Skills follow a candidate → validated → trusted lifecycle, and only trusted skills enter plan prompts. The skill and plugin lifecycle is implemented in `src/capabilities/skill_lifecycle.py`, and an idle self-improvement cycle over the skill library is in `src/agentic/learn_cycle.py`.
+Other supporting services are non-Meta. Clef 9B, served by Modal, handles compact routing and ranking decisions, including intent routing and workflow selection. Fish Audio provides text-to-speech. Optional integrations include Tavily or SearXNG for web search; YouTube Data API, Gmail API, and Slack API for their respective features; Playwright MCP for browser automation; Three.js and three-vrm for the optional 3D avatar viewer; and FFmpeg and Pillow for video and image processing. These integrations require their own local configuration or credentials when used.
 
-### 3.8 Tools, plugins, and capabilities
+A model client provides one interface with multiple clients behind it, implemented in `src/system/model_client.py`.
 
-Tools and skills are grown by Aidon itself. A tool plugin is a directory with a manifest and module files. It is tested in the sandbox first, scanned for unsafe patterns, and adopted only on human approval, after which its tools are usable immediately in the current run and every later goal. The plugin system is implemented in `src/capabilities/plugins.py`, with scanning in `src/capabilities/plugin_scan.py`.
+### Tools, plugins, and skills
 
-The capability layer in `src/capabilities/` includes sandbox and execution, tools and plugins, search, voice, GitHub, email, image, charts, Unity, Playwright MCP, SAM, and video. The interface layer in `src/interface/` includes the WebUI, messaging, v1 API, MCP, triggers, scheduler, approval, and run control. The social layer in `src/social/` includes one-way social publishing to Threads and Instagram, plus YouTube search, metadata, and transcripts.
+A tool plugin is a directory with a manifest and module files. It is tested in the sandbox first, scanned for unsafe patterns, and adopted only on human approval. Plugin handling is implemented in `src/capabilities/plugins.py` and related plugin modules. After adoption, its tools are usable immediately in the current run and every later goal. Skills follow a candidate → validated → trusted lifecycle, implemented in `src/capabilities/skill_lifecycle.py`, and only trusted skills enter plan prompts.
 
-### 3.9 Models and supporting services
+### Interfaces and layout
 
-The main agentic model is Muse Spark Open, from the Baseten API. It handles goal understanding, interviewing, plan and DAG construction, recalling and adapting past workflows, repairing failed steps, and verifying results. Lightweight phases can use a fast model tier to keep costs down.
+Code lives in `src/`, grouped rather than flat:
 
-Other models and services are:
+- `src/system/` — config, model client, and `main.py`, the entry point.
+- `src/memory/` — SQLite + FAISS and Qdrant memory stores, EmbeddingGemma embeddings, application records, entity graph, KB, experience, and redaction.
+- `src/agentic/` — goal loop, DAG, adapt, swarm, interview, validation, budgets, trace, and research.
+- `src/interface/` — WebUI, messaging, v1 API, MCP, triggers, scheduler, approval, and run control.
+- `src/capabilities/` — sandbox and execution, tools and plugins, search, voice, GitHub, email, image, charts, Unity, Playwright MCP, SAM, and video.
+- `src/social/` — one-way social publishing, Threads and Instagram, plus YouTube search, metadata, and transcripts.
 
-- **Front-end chat:** Local Ollama serving Llama 3.2 handles lightweight conversational turns.
-- **Decision model:** Clef 9B, served through Modal, handles compact routing and ranking decisions, including intent routing and workflow selection.
-- **Speech-to-text:** Muse Voice Transcribe, through a transcribe tool backed by Meta's transcription API.
-- **Images:** Muse Image 1.0 generates and edits images and diagrams for workflows that need them; generation is approval-gated and credit-aware.
-- **Segmentation, for video editing:** SAM, via the Meta Model API Responses API.
-- **Speech output:** Fish Audio provides text-to-speech.
-- **Other optional integrations:** Tavily or SearXNG for web search; YouTube Data API, Gmail API, and Slack API for their respective features; Playwright MCP for browser automation; Three.js and three-vrm for the optional 3D avatar viewer; FFmpeg and Pillow for video and image processing.
+Aidon has no central Aidon-hosted service: the app and WebUI run on the user's own computer or server. Local model, memory, and sandbox options keep their data on that machine. If Modal is selected, the configured sandbox workdir is sent to Modal for remote execution; integrations such as Fish Audio, Gmail, or Slack also send the data required for that feature to their providers. Keys remain in local Aidon configuration, outside the repository.
 
-The model client in `src/system/model_client.py` provides one interface with multiple clients behind it, including HTTP, native, and Meta Model API clients.
+Budgets are enforced through a governor concept with file-based caps, fail-closed behaviour, implemented in `src/agentic/governor.py`.
 
-## 4. Evaluation
+## Evaluation
 
-The snapshot provides a functional description rather than a quantitative evaluation. It states what Aidon can do, but gives no benchmark numbers, accuracy figures, or speed claims. Accordingly, this paper reports no invented measurements.
+The snapshot describes what Aidon can do, but it gives no benchmark numbers, accuracy figures, or speed claims. No measurement is therefore claimed for planning quality, verification accuracy, token savings, call counts, latency, or success rates. Where the snapshot does not measure something, that absence is stated rather than filled in.
 
-From the snapshot, Aidon can:
+From the snapshot alone, Aidon can accept goals in natural language through chat, WhatsApp, Slack, or the command line; interview users to fill missing details and produce a verified spec; research with web search and YouTube while grounding facts in source excerpts; recall past episodes and knowledge; construct DAG plans with dependencies, deliverables, and acceptance criteria; execute plans in a sandbox; verify by code; repair only failed steps up to three attempts; require human approval before live actions; verify live results and roll back on failure; create, sandbox-test, scan, and adopt tools and skills; and persist successful DAGs and skills for reuse and adaptation on similar goals.
 
-- Accept goals in natural language through chat, WhatsApp, Slack, or the command line.
-- Interview users in Ask mode to produce a verified spec, or accept an attached spec sheet.
-- Research with web search and YouTube, and recall past episodes and knowledge using hybrid memory.
-- Plan as a DAG with steps, deliverables, dependencies, and acceptance criteria.
-- Execute in a sandbox (Modal Sandbox, Docker, subprocess, or VM over SSH), verify by code, and repair only failed steps, at most 3 attempts.
-- Require human approval before live actions, fail closed on timeout, and accept approve/reject replies on WhatsApp or Slack.
-- Verify live results and roll back on failure.
-- Draft, sandbox-test, scan, and adopt new tools and plugins on human approval; move skills through candidate → validated → trusted, with only trusted skills entering plan prompts.
-- Persist successful DAGs and skills for reuse and adaptation on similar goals.
-- Use Muse Spark Open for agentic reasoning, Llama 3.2 via local Ollama for lightweight front-end chat, Clef 9B for decision routing, EmbeddingGemma 2 with SQLite+FAISS or Qdrant for memory, Muse Voice Transcribe for speech-to-text, Fish Audio for text-to-speech, Muse Image 1.0 for images, and SAM for video-editing segmentation.
+The project was built from scratch between October 26 and November 4, 2026, for the Meta Global AI Developer Hackathon, and is marked experimental and under active development. A three-minute demo video is described as coming soon, and the WebUI launch address is given as `http://127.0.0.1:8765/`. The snapshot does not report quantitative evaluation results for these capabilities.
 
-The README describes a demo and a 3-minute demo video as coming soon, with a placeholder video ID still to be replaced. No results from that demo are reported in the pinned snapshot, so no performance conclusions are drawn here.
+## Limitations
 
-## 5. Limitations
+Aidon is still under active development — built during a 10-day hackathon — and not all planned agentic capabilities are implemented yet. Components continue to be tested as more features are added and deployed.
 
-Aidon is experimental and under active development. The README notes that not all planned agentic capabilities are implemented yet, and that components continue to be tested as more features are added and deployed.
+Post-hackathon items described as ideas only, not fully in the repository, include:
 
-Several future items are explicitly ideas only, not in the repository:
+- **Procedural 3D game-asset generation.** Cube, sphere, and cylinder primitives exist; a game maker asking for an arbitrary crate, chair, or sword gets no usable mesh yet.
+- **A dedicated live toolset.** Individual live tools exist (YouTube, webcam); a dedicated live toolset as a subsystem, distinct from sandbox tools, does not yet exist.
+- **A stronger sandbox backend (spike).** A Tier-2 backend behind the isolation seam is proposed, with Bubblewrap staying default until probes say otherwise.
+- **Deterministic plan validation.** A canonical plan format plus a cross-file validator, so plan, ledger, and deliverables must agree by code before approval, is not yet built.
+- **A Biological Simulation Layer with fruit fly connectome.** This is a long-term open research direction involving bio-inspired neural circuits, reinforcement learning with reward signals, adaptive neural processes, and emergent decision-making; whether increasingly integrated learning, memory, motivation, and self-regulation could give rise to more complex agent behaviours — and, as an open question, whether any form of machine sentience could emerge — is presented as an investigation, not a result.
 
-1. **Procedural 3D game-asset generation.** Cube, sphere, and cylinder primitives exist; a game maker asking for an arbitrary crate, chair, or sword gets no usable mesh yet.
-2. **Dedicated live toolset.** Individual live tools exist (YouTube, webcam); a dedicated live toolset as a subsystem, distinct from sandbox tools, does not yet exist.
-3. **Stronger sandbox backend.** A Tier-2 backend behind the isolation seam is a spike; bubblewrap stays default until probes say otherwise.
-4. **Deterministic plan validation.** A canonical plan format plus a cross-file validator, so plan, ledger, and deliverables must agree by code before approval, is not yet implemented.
-5. **Biological Simulation Layer with fruit fly connectome.** This is a long-term open research direction, not a built component.
+The snapshot also notes that the demo video is still to come, and that optional integrations require their own local configuration or credentials when used. No quantitative limits on accuracy, speed, or coverage are given in the snapshot, and none are invented here.
 
-Other limits follow from the design described: live actions depend on human approval, so Aidon is not fully autonomous in effect; optional integrations require their own local configuration or credentials; if Modal is selected, the configured sandbox workdir is sent to Modal; and integrations such as Fish Audio, Gmail, or Slack send the data required for that feature to their providers. The pinned snapshot also reports no quantitative evaluation, so effectiveness, accuracy, latency, and token savings are not measured here.
+## Conclusion
 
-## 6. Conclusion
-
-Aidon is a compact, hackathon-built autonomous agent whose central idea is to turn a plain-language goal into a verified DAG, test it in a sandbox, obtain human approval before live effects, and learn from successful runs. Its snapshot shows a complete intended loop — mode selection, interview or spec, research and recall, DAG planning, sandbox execution and code verification, fail-closed approval, live execution with rollback, and persistence of DAGs and skills — supported by Muse Spark Open, Llama 3.2, Clef 9B, EmbeddingGemma 2, and a SQLite+FAISS/Qdrant memory store. The remaining work is implementation and measurement: several planned capabilities are still future items, and the snapshot provides no benchmark numbers.
+Aidon contributes a human-gated, verifiable goal-execution pipeline: natural-language intake, optional interview to a verified spec, research and hybrid recall, DAG planning, sandboxed execution and code verification with bounded repair, fail-closed human approval, live execution with rollback, and persistence and adaptation of successful workflows and skills. Its design keeps autonomy tied to human consent and grounds work in sandbox evidence before it goes live. The snapshot presents it as an experimental, actively developing hackathon system, with qualitative capabilities described but no benchmark measurements reported.
 
 ## References
 
-- Aidon README, OppaAI/Aidon repository, pinned commit 5ecbbdec, 2026-11-04. Describes the four hackathon capabilities, the seven-step goal loop, models, supporting stack, layout, quickstart, and future items.
-- Aidon source tree (`src/` layout), pinned snapshot. Lists the `agentic`, `capabilities`, `interface`, `memory`, `social`, and `system` groups.
-- Aidon core structure (v1 snapshot — signatures, no bodies), pinned snapshot. Gives signatures for 24 flow-critical files, including `src/system/main.py`, `src/system/model_client.py`, `src/system/config.py`, `src/system/runtime.py`, `src/agentic/loop.py`, `src/agentic/interview.py`, `src/agentic/spec.py`, `src/agentic/research.py`, `src/agentic/planning.py`, `src/agentic/dag.py`, `src/agentic/adapt.py`, `src/agentic/dag_executor.py`, `src/agentic/plan_run.py`, `src/agentic/verify.py`, `src/agentic/dag_store.py`, `src/agentic/learn_cycle.py`, `src/agentic/governor.py`, `src/memory/memory.py`, `src/memory/stores.py`, `src/capabilities/sandbox.py`, `src/capabilities/tools.py`, `src/capabilities/plugins.py`, `src/capabilities/skill_lifecycle.py`, and `src/interface/approval.py`.
-- Aidon documents referenced in the README: `docs/FEATURES.md`, `docs/INSTALLATION.md`, `docs/CONFIGURATION.md`, `docs/USAGE.md`, `docs/SECURITY.md`, `docs/ARCHITECTURE.md`, and `docs/ROADMAP.md`.
-- Aidon repository: https://github.com/OppaAI/Aidon
+- Aidon repository, OppaAI/Aidon, pinned snapshot commit `5ecbbdec`, 2026-11-04.
+- Aidon README — project description, hackathon capabilities, quickstart, models, supporting stack, layout, and future items.
+- Aidon `TREE` snapshot — source tree for `src/`, excluding `vendor` and static files.
+- Aidon `STRUCTURE` snapshot — v1 core structure: signatures, imports, classes, and functions, without bodies, for 24 flow-critical files.
+- Aidon `docs/FEATURES.md` — the four hackathon capabilities and Mermaid workflow diagrams.
+- Aidon `docs/INSTALLATION.md` — prerequisites, setup, and launch.
+- Aidon `docs/CONFIGURATION.md` — models, `.env`, and the Aidon home.
+- Aidon `docs/USAGE.md` — WebUI and messaging, core loop, spec sheet, tools and plugins, triggers, research and live execution, budgets, trace, v1 API, and MCP.
+- Aidon `docs/SECURITY.md` — trust boundaries and safe operation.
+- Aidon `docs/ARCHITECTURE.md` — run order, components, storage, and security boundaries.
+- Aidon `docs/ROADMAP.md` — what is built, what is not built yet, and what is post-hackathon, NOT built, NOT demoed.
