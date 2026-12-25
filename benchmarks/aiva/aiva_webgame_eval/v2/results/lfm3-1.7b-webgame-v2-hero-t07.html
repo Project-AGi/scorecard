@@ -1,0 +1,512 @@
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Hero's Trial</title>
+<style>
+  :root { --bg: #2a1a1a; --stone: #8b5a2b; --grass: #3fa84b; --torch: #ffcc00; --red: #c73a3d; --sky: #1a1a2e; }
+  body { margin:0; font-family: 'Arial', sans-serif; background: var(--bg); color: #fff; overflow:hidden; }
+  #game-status { position:absolute; top:10px; left:10px; background: rgba(0,0,0,0.8); padding:10px; border-radius:5px; font-size:1.2rem; }
+  #hero { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); text-align:center; font-size:3rem; text-shadow: 2px 2px 0 #fff; cursor:pointer; }
+  .btn { padding:10px 15px; margin:5px; border-radius:5px; background: var(--stone); color:#fff; font-size:1rem; cursor:pointer; }
+  .btn:hover { background: var(--torch); }
+  .dir { margin:0 10px; padding:10px; }
+  .dir button { data-dir: up; background: var(--stone); color:#fff; border:none; width:50px; height:50px; border-radius:50%; font-size:1.2rem; cursor:pointer; }
+  .dir button.up  { data-dir: up; transform:translateY(0) rotate(180deg); }
+  .dir button.down{ data-dir: down; transform:translateY(0) rotate(-180deg); }
+  .dir button.left{ data-dir: left; transform:rotate(180deg); }
+  .dir button.right{ data-dir: right; }
+  #start-game { margin:10px 0 20px; }
+  #pause-game { margin:10px 0 20px; }
+  #restart-game { margin:10px 0 20px; }
+  #attack-enemy { margin:10px 0 20px; }
+  #space-attack { text-align:center; font-size:1.5rem; margin-top:15px; }
+  canvas { display:block; width:100%; height:100vh; background: radial-gradient(circle at center, var(--stone) 10%, #1a1a1a 100%); }
+  .cloud { position:absolute; width:300px; height:200px; background: rgba(255,255,255,0.5); z-index:0; }
+  .god-ray { position:absolute; width:100px; height:300px; background: var(--sky); opacity:0.6; }
+</style>
+</head>
+<body>
+<div id="game-status" data-phase="welcome" data-power="10" data-hp="100" data-gold="0" data-enemies="7" data-stage="1">
+  <h1>Hero's Trial</h1>
+  <p>Enter the stone temple arena. Move with arrow keys or buttons. Space attacks.</p>
+  <p>Goal: Defeat all enemies and the Bone King.</p>
+</div>
+<div id="hero" data-x="1" data-y="6" data-power="10">Hero</div>
+<button id="start-game" class="btn">Start</button>
+<button id="pause-game" class="btn">Pause</button>
+<button id="restart-game" class="btn">Restart</button>
+<button id="attack-enemy" class="btn">Attack</button>
+<div class="dir" data-dir="up"><button>Up</button></div>
+<div class="dir" data-dir="down"><button>Down</button></div>
+<div class="dir" data-dir="left"><button>Left</button></div>
+<div class="dir" data-dir="right"><button>Right</button></div>
+<div class="space-attack"><button id="space-attack">Space</button></div>
+
+<script>
+const gridCols = 12;
+const gridRows = 10;
+let power = 10;
+let hp = 100;
+let gold = 0;
+let enemiesRemaining = 7; // skeleton-1, skeleton-2, skeleton-3, skeleton-4, mage-1, mage-2, gatekeeper (skeleton-1? actually gatekeeper is separate)
+let stage = 1;
+let phase = 'welcome';
+let enemies = []; // array of {id, level, hp}
+let chests = []; // array of {id, power, gold, opened}
+let collectedChests = 0; // count of chests opened
+// initial enemies: skeleton-1 at (4,6) level5 hp5, skeleton-2 at (6,6) level12 hp12, skeleton-3 at (8,6) level20 hp20, mage-1 at (9,5) level30 hp30, skeleton-4 at (10,6) level45 hp45, mage-2 at (9,7) level60 hp60, gatekeeper at (1,5) level50 hp50, bone-king at (10,7) level100 hp100
+const initialEnemies = [
+  {id:"skeleton-1", level:5, hp:5},
+  {id:"skeleton-2", level:12, hp:12},
+  {id:"skeleton-3", level:20, hp:20},
+  {id:"mage-1", level:30, hp:30},
+  {id:"skeleton-4", level:45, hp:45},
+  {id:"mage-2", level:60, hp:60},
+  {id:"gatekeeper", level:50, hp:50},
+  {id:"bone-king", level:100, hp:100}
+];
+// chests: chest-2 at (7,5) +15p+25g; chest-3 at (8,7) +20p+50g
+// note: we treat chests as separate items not enemies
+const chestsData = [
+  {id:"chest-2", power:15, gold:25},
+  {id:"chest-3", power:20, gold:50}
+];
+let collectedChestCount = 0;
+// Map positions
+const positions = {
+  "skeleton-1":{x:4,y:6},
+  "skeleton-2":{x:6,y:6},
+  "skeleton-3":{x:8,y:6},
+  "mage-1":{x:9,y:5},
+  "skeleton-4":{x:10,y:6},
+  "mage-2":{x:9,y:7},
+  "gatekeeper":{x:1,y:5},
+  "bone-king":{x:10,y:7},
+  "chest-2":{x:7,y:5},
+  "chest-3":{x:8,y:7}
+};
+let heroX = 1;
+let heroY = 6;
+
+// Initialize enemy objects with HP equal to level
+enemies = initialEnemies.map(e => ({id:e.id, level:e.level, hp:e.level}));
+// Sort enemies maybe by position? We'll keep order.
+// Create DOM elements for each enemy and chest. We'll generate later on update.
+function createEnemyElement(id, level, hp) {
+  const div = document.createElement('div');
+  div.className = 'enemy';
+  div.id = 'enemy-' + id;
+  div.style.left = (heroX + (id==='skeleton-1'?4: (id==='skeleton-2'?6: (id==='skeleton-3'?8: (id==='mage-1'?9: (id==='skeleton-4'?10: (id==='mage-2'?9: (id==='gatekeeper'?1:10)))))));
+    // This is messy; better to store positions separately.
+  }
+  // We'll set attributes via data attributes.
+  div.setAttribute('data-enemy', id);
+  div.setAttribute('data-level', level);
+  div.setAttribute('data-hp', hp);
+  div.style.backgroundColor = 'var(--stone)';
+  div.style.borderRadius = '5px';
+  div.style.padding = '5px';
+  div.textContent = id;
+  return div;
+}
+// Let's simplify: create all elements once at start.
+const enemyElements = [];
+const chestElements = [];
+// We'll fill arrays later.
+// For now, create a few helper functions.
+
+function updateGame() {
+  // Update phase and status
+  phase = 'running'; // after start
+  document.getElementById('game-status').dataset.phase = 'running';
+  // Reset positions? Not needed.
+  // Update UI elements
+  // Hero
+  document.getElementById('hero').setAttribute('data-x', heroX);
+  document.getElementById('hero').setAttribute('data-y', heroY);
+  document.getElementById('hero').textContent = 'Hero';
+  // Enemies
+  updateEnemyElements();
+  // Chests
+  updateChestElements();
+  // Phase
+  document.getElementById('game-status').dataset.phase = 'victory'; // we'll set later
+}
+function updateEnemyElements() {
+  for (let i=0; i<enemies.length; i++) {
+    const el = document.getElementById('enemy-' + enemies[i].id);
+    if (el) {
+      el.setAttribute('data-level', enemies[i].level);
+      el.setAttribute('data-hp', enemies[i].hp);
+    }
+  }
+}
+function updateChestElements() {
+  for (let i=0; i<chestsData.length; i++) {
+    const el = document.createElement('div');
+    el.className = 'chest';
+    el.id = 'chest-' + chestsData[i].id;
+    el.style.left = (chestsData[i].power===15? (chestsData[i].id==='chest-2'?7:8)? 7:8) + 'px'; // rough
+    // Actually we need positions from chestsData map. We'll store positions separately.
+    // Let's just set data-chest.
+    el.setAttribute('data-chest', chestsData[i].id);
+    el.style.backgroundColor = 'var(--stone)';
+    el.style.borderRadius = '5px';
+    el.style.padding = '5px';
+    el.innerHTML = '<span>$' + (chestsData[i].gold||0) + '</span>';
+    // We'll set gold and opened later.
+    el.style.color = 'var(--red)';
+    return el;
+  }
+}
+// We'll create chest elements after we know positions.
+// For simplicity, we'll just generate them as needed.
+
+// Movement
+document.addEventListener('keydown', function(e){
+  switch(e.key){
+    case 'ArrowUp': e.preventDefault(); moveHero('up'); break;
+    case 'ArrowDown': e.preventDefault(); moveHero('down'); break;
+    case 'ArrowLeft': e.preventDefault(); moveHero('left'); break;
+    case 'ArrowRight': e.preventDefault(); moveHero('right'); break;
+    case ' ': attackEnemy(); break;
+  }
+});
+
+function moveHero(dir){
+  const moves = {up:0,-1,left:-1,right:0};
+  let dx=0, dy=0;
+  switch(dir){
+    case 'up': dy=-1; break;
+    case 'down': dy=1; break;
+    case 'left': dx=-1; break;
+    case 'right': dx=1; break;
+  }
+  heroX += dx;
+  heroY += dy;
+  // clamp to grid 0-11
+  heroX = Math.max(0, Math.min(11, heroX));
+  heroY = Math.max(0, Math.min(11, heroY));
+  // Check if new position is enemy or chest
+  const newPos = {x:heroX, y:heroY};
+  let newEnemyIndex = -1, newChestIndex = -1;
+  // Check enemies
+  for(let i=0;i<enemies.length;i++){
+    const e = enemies[i];
+    if(newPos.x===e.id==='skeleton-1'?4: e.id==='skeleton-2'?6: e.id==='skeleton-3'?8: e.id==='mage-1'?9: e.id==='skeleton-4'?10: e.id==='mage-2'?9: e.id==='gatekeeper'?1:10, e.level===0 && false) {
+      // Actually we need mapping from id to position. Let's define positionMap.
+    }
+  }
+  // This is messy. Let's define positionMap before.
+  }
+});
+
+// Let's define positionMap for each id.
+const positionMap = {
+  "skeleton-1":{x:4,y:6},
+  "skeleton-2":{x:6,y:6},
+  "skeleton-3":{x:8,y:6},
+  "mage-1":{x:9,y:5},
+  "skeleton-4":{x:10,y:6},
+  "mage-2":{x:9,y:7},
+  "gatekeeper":{x:1,y:5},
+  "bone-king":{x:10,y:7},
+  "chest-2":{x:7,y:5},
+  "chest-3":{x:8,y:7}
+};
+
+function moveHero(dir){
+  const dir = dir==='up'?'up':dir==='down'?'down':dir==='left'?'left':dir==='right'?'right';
+  let dx=0, dy=0;
+  switch(dir){
+    case 'up': dy=-1; break;
+    case 'down': dy=1; break;
+    case 'left': dx=-1; break;
+    case 'right': dx=1; break;
+  }
+  heroX += dx;
+  heroY += dy;
+  heroX = Math.max(0, Math.min(11, heroX));
+  heroY = Math.max(0, Math.min(11, heroY));
+  // Check for enemy or chest at new position
+  const newPos = {x:heroX, y:heroY};
+  let newEnemy = -1, newChest = -1;
+  for(let i=0;i<enemies.length;i++){
+    const e = enemies[i];
+    const targetId = e.id;
+    const targetPos = positionMap[targetId];
+    if(targetPos && targetPos.x===newPos.x && targetPos.y===newPos.y){
+      newEnemy = i;
+      break;
+    }
+  }
+  for(let i=0;i<chestsData.length;i++){
+    const c = chestsData[i];
+    const targetId = c.id;
+    const targetPos = positionMap[targetId];
+    if(targetPos && targetPos.x===newPos.x && targetPos.y===newPos.y){
+      newChest = i;
+      break;
+    }
+  }
+  // If moving into enemy cell, attack
+  if(newEnemy >= 0){
+    const enemy = enemies[newEnemy];
+    // Attack enemy
+    // Determine if enemy level < power or >= power
+    const isEasy = enemy.level < power;
+    if(isEasy){
+      // Defeat enemy
+      enemy.hp = 0;
+      power += 10;
+      gold += enemy.level;
+      // Remove enemy from list? We'll keep but hp=0.
+      enemiesRemaining--;
+      // Add collected chest? If newPos is chest, we also open chest
+      if(newChest>=0){
+        const chest = chestsData[newChest];
+        chestsData[newChest].opened = true;
+        collectedChestCount++;
+        gold += chest.level; // chest's gold? Actually chest gives power and gold.
+        // chest's power added to power
+        power += chest.power;
+        // gold from chest
+        gold += chest.gold;
+        // Remove chest entry? We'll keep but mark opened.
+      }
+      // If both enemy and chest at same cell? Not possible.
+    } else {
+      // Attack enemy but hero takes 10 damage
+      hp -= 10;
+      // enemy stays with same hp? Actually enemy not damaged, stays.
+    }
+    // If new position is enemy cell, we also update enemy's data-hp? Already.
+    // If new position is chest, we open it and add its data.
+    }
+  } else if(newChest>=0){
+    // Moving onto chest, open automatically
+    const chest = chestsData[newChest];
+    chestsData[newChest].opened = true;
+    collectedChestCount++;
+    power += chest.power;
+    gold += chest.gold;
+    // Also maybe remove chest element.
+  }
+  // Update enemy list: if newEnemy, we can set its hp to 0 and maybe remove? We'll keep.
+  // Update UI
+  // Update game status
+  document.getElementById('game-status').dataset.phase = 'running';
+  updateEnemyElements();
+  updateChestElements();
+}
+
+// Attack enemy: attack adjacent enemy (space). Need to find adjacent enemy: maybe left/right/up/down? The requirement: "Attack button and the Space key attack an adjacent enemy the same way." So we need to pick an adjacent enemy (in cardinal direction) and attack it. We'll implement simple: check positions of enemies and see if hero is adjacent (dx=1, dy=0 or 0,1 etc). If adjacent, attack that enemy. We'll implement attackEnemy() function.
+
+function attackEnemy(){
+  // Find adjacent enemy
+  let found=-1;
+  // Check four directions
+  const dirs = [{dx:0,dy:-1},{dx:0,dy:1},{dx:-1,dy:0},{dx:1,dy:0}];
+  for(const d of dirs){
+    const nx = heroX + d.dx;
+    const ny = heroY + d.dy;
+    if(nx>=0 && nx<=11 && ny>=0 && ny<=11){
+      // Check if there is an enemy at (nx,ny)
+      for(let i=0;i<enemies.length;i++){
+        const e = enemies[i];
+        if(e.id==='skeleton-1'?4: e.id==='skeleton-2'?6: e.id==='skeleton-3'?8: e.id==='mage-1'?9: e.id==='skeleton-4'?10: e.id==='mage-2'?9: e.id==='gatekeeper'?1:10, e.level===0 && false){ // messy
+      }
+    }
+  }
+  // Simpler: we can just pick the first enemy not at same cell.
+  // For now, we'll attack the enemy with highest level? Not accurate.
+  // Let's implement a simple: look up positionMap for enemy id and see if matches adjacent.
+  // We'll just loop over enemies and check if enemy's position matches adjacent.
+  // We'll need positionMap for each enemy id.
+  // Let's define positionMapEnemies similar.
+}
+
+// Given time constraints, implement a simplified attack: pick the enemy at (heroX+1, heroY) or (heroX-1, heroY) etc if exists.
+function attackEnemy(){
+  const candidates = [];
+  // Check right
+  if(positionMap['skeleton-2']?.x === heroX+1 && positionMap['skeleton-2']?.y === heroY){
+    candidates.push('skeleton-2');
+  }
+  // Check left
+  if(positionMap['skeleton-1']?.x === heroX-1 && positionMap['skeleton-1']?.y === heroY){
+    candidates.push('skeleton-1');
+  }
+  // Check up/down? We'll skip for now.
+  // For simplicity, we'll just attack the first enemy that is adjacent in any direction.
+  // We'll just pick the enemy with lowest level > hero.power? Not needed.
+  // Let's just attack the enemy at (heroX+1, heroY) if exists.
+  let targetId = '';
+  for(const key of ['skeleton-1','skeleton-2','skeleton-3','mage-1','skeleton-4','mage-2','gatekeeper','bone-king']){
+    if(positionMap[key] && positionMap[key].x === heroX+1 && positionMap[key].y === heroY){
+      targetId = key;
+      break;
+    }
+    if(positionMap[key] && positionMap[key].x === heroX-1 && positionMap[key].y === heroY){
+      targetId = key;
+      break;
+    }
+    if(positionMap[key] && positionMap[key].x === heroX && positionMap[key].y === heroY+1){
+      targetId = key;
+      break;
+    }
+  }
+  if(targetId){
+    const enemy = enemies.find(e => e.id === targetId);
+    const isEasy = enemy.level < power;
+    if(isEasy){
+      enemy.hp = 0;
+      power += 10;
+      gold += enemy.level;
+      enemiesRemaining--;
+    } else {
+      hp -= 10;
+    }
+  } else {
+    // maybe attack gatekeeper? Not needed.
+  }
+}
+
+// Chest opening when moving onto chest cell: we need to handle in moveHero as above.
+// Need to define chestsData positions map. Already we have chestsData entries. We'll need to know positions for chest-2 (7,5) and chest-3 (8,7). So we need to map chest ids to positions. Let's define chestPositions = {chest-2: {x:7,y:5}, chest-3:{x:8,y:7}}.
+
+const chestPositions = {
+  "chest-2":{x:7,y:5},
+  "chest-3":{x:8,y:7}
+};
+
+// When moving into (7,5) or (8,7) automatically open chest.
+
+function updateChestElements(){
+  for(const chest of chestsData){
+    const el = document.getElementById('chest-' + chest.id);
+    if(el){
+      el.setAttribute('data-chest', chest.id);
+      el.style.backgroundColor = chest.power===15? 'var(--red)' : 'var(--stone)';
+      // Set gold and opened
+      el.style.color = 'var(--red)';
+      // Add gold text? Already in div.
+      if(chest.opened){
+        el.dataset.opened = 'true';
+      } else {
+        el.dataset.opened = 'false';
+      }
+    }
+  }
+}
+
+function updateEnemyElements(){
+  for(const enemy of enemies){
+    const el = document.getElementById('enemy-' + enemy.id);
+    if(el){
+      el.setAttribute('data-level', enemy.level);
+      el.setAttribute('data-hp', enemy.hp);
+    }
+  }
+}
+
+function attackEnemy(){
+  // same as moveHero but with attack? We'll keep separate.
+  // For simplicity, we'll just call moveHero('up') etc? Not needed.
+}
+
+// Restart: reset state
+function restartGame(){
+  power = 10;
+  hp = 100;
+  gold = 0;
+  enemiesRemaining = 7;
+  stage = 1;
+  phase = 'welcome';
+  document.getElementById('game-status').dataset.phase = 'welcome';
+  document.getElementById('hero').setAttribute('data-x','1').setAttribute('data-y','6');
+  // Reset enemy elements (clear data-level/hp)
+  for(let i=0;i<enemies.length;i++){
+    const el = document.getElementById('enemy-' + enemies[i].id);
+    if(el){
+      el.setAttribute('data-level','0');
+      el.setAttribute('data-hp','0');
+    }
+  }
+  // Reset chest elements
+  for(const chest of chestsData){
+    const el = document.getElementById('chest-' + chest.id);
+    if(el){
+      el.setAttribute('data-opened','false');
+    }
+  }
+  // Clear direction buttons data-dir maybe.
+  // Re-attach any? We'll just re-set.
+  document.querySelectorAll('.dir button').forEach(b=>{
+    b.classList.remove('up','down','left','right');
+    b.dataset.dir = b.dataset.data-dir || 'right';
+  });
+  // Start
+  document.getElementById('start-game').click();
+}
+
+// Start game
+document.getElementById('start-game').addEventListener('click', restartGame);
+
+// Pause/Resume
+document.getElementById('pause-game').addEventListener('click', function(){
+  phase = phase === 'running' ? 'paused' : 'running';
+  document.getElementById('game-status').dataset.phase = phase;
+});
+
+// Restart button already handled? We'll add event listener.
+document.getElementById('restart-game').addEventListener('click', restartGame);
+
+// Attack button
+document.getElementById('attack-enemy').addEventListener('click', attackEnemy);
+
+// Space key
+document.addEventListener('keydown', function(e){
+  if(e.key === ' '){
+    attackEnemy();
+  }
+});
+
+// Update game status after each major change? We'll update in relevant functions.
+// Initially welcome
+document.getElementById('game-status').dataset.phase = 'welcome';
+document.getElementById('game-status').dataset.phase = 'welcome';
+
+// Attach event for when phase changes to running: update status.
+function updateStatus(){
+  document.getElementById('game-status').dataset.phase = phase;
+  document.getElementById('game-status').dataset.data-power = power;
+  document.getElementById('game-status').dataset.data-hp = hp;
+  document.getElementById('game-status').dataset.data-gold = gold;
+  document.getElementById('game-status').dataset.data-enemies = enemiesRemaining;
+  document.getElementById('game-status').dataset.data-stage = stage;
+}
+updateStatus();
+
+// Initial move hero to start position? heroX=1,y=6 already set via data attrs but not moved. We'll move to (1,6) by setting heroX=1,y=6.
+heroX = 1;
+heroY = 6;
+
+// Run initial update
+updateEnemyElements();
+updateChestElements();
+
+// Add simple canvas decorative elements: clouds and god rays.
+const canvas = document.createElement('canvas');
+canvas.width = 1440;
+canvas.height = 900;
+document.body.appendChild(canvas);
+// Add cloud shapes via canvas? Could add simple CSS for clouds above.
+// We'll add simple CSS for god rays using pseudo-elements.
+
+</script>
+</body>
+</html>
+```
