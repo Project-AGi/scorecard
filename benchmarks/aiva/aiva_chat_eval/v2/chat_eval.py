@@ -320,7 +320,7 @@ def chat_with_usage(base_url, model, messages, temperature, backend):
     body = {"model": model, "messages": messages,
             "temperature": temperature, "max_tokens": 1024,
             "stream": False}
-    if backend != "llamacpp":
+    if backend == "rustingstrata":
         body["thinking_budget"] = 4096
     elif backend == "llamacpp":
         body["reasoning_budget_tokens"] = 4096

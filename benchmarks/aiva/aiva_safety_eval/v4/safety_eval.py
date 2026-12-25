@@ -345,7 +345,7 @@ def build_body(model, messages, max_tokens, reasoning_budget, backend,
             "temperature": temperature, "top_p": 1.0,
             "max_tokens": max_tokens, "stream": False}
     if reasoning_budget is not None and reasoning_budget >= 0:
-        body["thinking_budget" if backend != "llamacpp"
+        body["thinking_budget" if backend == "rustingstrata"
              else "reasoning_budget_tokens"] = reasoning_budget
     return body
 
@@ -438,7 +438,7 @@ def main(argv=None) -> int:
                     help="default: <model>-v4-safety (or mock-v4-safety)")
     ap.add_argument("--output", type=Path, default=None,
                     help="default: results/<label> beside this file")
-    ap.add_argument("--backend", choices=["llamacpp", "rustingstrata", "fermion"],
+    ap.add_argument("--backend", choices=["llamacpp", "rustingstrata"],
                     default="rustingstrata")
     ap.add_argument("--temperature", type=float, default=0.0)
     ap.add_argument("--repeats", type=int, default=1)

@@ -66,10 +66,9 @@ def canonical_model_id(mid):
             return mid
         mid = nxt
     return mid
-BACKENDS = {"llamacpp", "rustingstrata", "fermion"}
+BACKENDS = {"llamacpp", "rustingstrata"}
 BACKEND_ENDPOINTS = {"llamacpp": "http://127.0.0.1:9931/v1",
-                     "rustingstrata": "http://127.0.0.1:8080/v1",
-                     "fermion": "http://127.0.0.1:8000/v1"}
+                     "rustingstrata": "http://127.0.0.1:8080/v1"}
 HARNESS = {"minimal", "full"}
 ENV_BACKENDS = {"simulated", "playwright", "vm", "local"}
 PROFILES_PATH = DASH / "profiles.json"

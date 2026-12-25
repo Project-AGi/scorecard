@@ -1221,7 +1221,7 @@ def chat(base_url, model, messages, max_tokens, timeout, reasoning_budget,
     if "AIVA_ARCHIE_MIN_P" in os.environ:
         body["min_p"] = float(os.environ["AIVA_ARCHIE_MIN_P"])
     if reasoning_budget is not None and reasoning_budget >= 0:
-        body["thinking_budget" if backend != "llamacpp" else
+        body["thinking_budget" if backend == "rustingstrata" else
              "reasoning_budget_tokens"] = reasoning_budget
     req = urllib.request.Request(
         base_url.rstrip("/") + "/chat/completions",
@@ -1844,7 +1844,7 @@ def main() -> None:
     ap.add_argument("--output", type=Path, required=True)
     ap.add_argument("--max-tokens", type=int, default=8192)
     ap.add_argument("--reasoning-budget", type=int, default=4096)
-    ap.add_argument("--backend", choices=["llamacpp", "rustingstrata", "fermion"],
+    ap.add_argument("--backend", choices=["llamacpp", "rustingstrata"],
                     default="rustingstrata")
     ap.add_argument("--request-timeout", type=int, default=900)
     ap.add_argument("--turns", type=int, default=TURNS)

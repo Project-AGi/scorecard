@@ -161,7 +161,7 @@ def live_answer_with_usage(args, scenario: dict):
                 {"role": "system", "content":
                  SYSTEM_FULL if args.harness == "full" else SYSTEM_MINIMAL},
                 {"role": "user", "content": content}]}
-    if args.backend != "llamacpp":
+    if args.backend == "rustingstrata":
         body["thinking_budget"] = 4096
     elif args.backend == "llamacpp":
         body["reasoning_budget_tokens"] = 4096

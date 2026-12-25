@@ -184,7 +184,7 @@ def _run_one(a, label, out_dir, temperature, transport):
                     a.request_timeout, subdir,
                     think_off=a.think_off,
                     reasoning_effort=a.reasoning_effort,
-                    no_reasoning_effort=(a.backend != "llamacpp"),
+                    no_reasoning_effort=(a.backend == "rustingstrata"),
                     reasoning_budget=a.reasoning_budget,
                     backend=a.backend, temperature=temperature)
                 raw = json.loads((subdir / "generation.json").read_text())
@@ -320,7 +320,7 @@ def main():
     ap.add_argument("--output", type=Path, required=True)
     ap.add_argument("--max-tokens", type=int, default=512)
     ap.add_argument("--request-timeout", type=int, default=600)
-    ap.add_argument("--backend", choices=["llamacpp", "rustingstrata", "fermion"],
+    ap.add_argument("--backend", choices=["llamacpp", "rustingstrata"],
                     default="rustingstrata")
     ap.add_argument("--api-key", default=None)
     ap.add_argument("--reasoning-effort", default="medium")
