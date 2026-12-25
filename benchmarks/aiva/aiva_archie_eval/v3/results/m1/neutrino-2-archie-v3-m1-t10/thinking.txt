@@ -1,0 +1,104 @@
+The user wants me to write ARCHITECTURE.md based on the pinned snapshot. I must not invent components or connections not in the snapshot. I need to be careful and accurate.
+
+Let me analyze the snapshot:
+
+Key components:
+- system/main.py: CLI entry, uses Config, cli_parser, cli_webui, GoalRunner, FakeClient, Sandbox, _goal_extra_tools, runtime helpers (_LazyMemory, _cli_gate, _make_governor, _make_memory, _make_web_researcher, _network_available, _run_sandbox, _run_workspace, _scheduled_gate, _startup_style, make_deep_researcher)
+- system/model_client.py: ModelClient abstraction, ChatResponse etc.
+- system/config.py: Config load from env/.env
+- system/runtime.py: runtime construction helpers
+- agentic/loop.py: GoalRunner — plan, execute in sandbox, verify, approve, learn. run_react, run, _propose_join_step, _is_image_edit_goal, _composed_plan
+- agentic/interview.py: InterviewRunner, start_from_message, ensure_template, _save_spec, load_attached_spec
+- agentic/spec.py: Spec, verify, parse_spec_sheet
+- agentic/research.py: Researcher, research, fetch
+- agentic/planning.py: PlanningMixin — _plan, _research_and_replan, memory context
+- agentic/dag.py: DAG, DAGNode, snapshot, add, modify, validate, topological_order, to_plan_steps, adapt_dag, compose_dags
+- agentic/adapt.py: adapt saved workflow to new goal
+- agentic/dag_executor.py: DAGExecutor — resume, execute, execute_parallel
+- agentic/plan_run.py: PlanRunMixin _execute_plan
+- agentic/verify.py: verify_plan, check_criterion
+- agentic/dag_store.py: DagStore — learn, save, list, get, delete
+- agentic/learn_cycle.py: run_learn_cycle
+- agentic/governor.py: Governor — check/record caps
+- memory/memory.py: Memory — record, recall, promote, etc.
+- memory/stores.py: store backends
+- capabilities/sandbox.py: Sandbox.run
+- capabilities/tools.py: ToolRegistry.call
+- capabilities/plugins.py: PluginRegistry — adopt, call, tool_names
+- capabilities/skill_lifecycle.py: LifecycleStore
+- interface/approval.py: ApprovalGate.ask, Decision
+- capabilities/execution.py: not listed in snapshot? Actually capabilities/execution.py is in layout but no signature listed. So avoid inventing it.
+
+The snapshot gives signatures only for a subset of files. I must not invent. The required content: Mermaid flowchart TD from user's goal to completion, decision diamonds, cycles. Prose ≥150 words.
+
+I should keep the diagram based on the documented flow: input (goal) -> mode selection (Plan/Ask/Execute via main/webui/repl?) — careful, modes come from CLI/webui? The snapshot mentions modes: Plan mode default, Ask mode, Execute mode in README. The code shows GoalRunner run(goal, spec, research_report, live_actions), run. InterviewRunner, spec, etc.
+
+Let me construct a faithful flow:
+
+Node: Goal input (CLI / WebUI / messaging)
+-> Choose mode (Plan default / Ask / Execute) — diamond
+-> Plan mode: research + recall -> Plan (via PlanningMixin _plan) -> DAG (DAG) -> plan_run/executor -> verify -> approval gate -> live/sandbox execution -> learn?
+
+But snapshot: loop.py run: goal, spec, research_report, live_actions. It uses PlanRunMixin._execute_plan, plan_execution, tool_dispatch, etc. There's no explicit execute chain signature besides those. I can draw at a high level with real names: GoalRunner.run → PlanningMixin._plan → DAG (dag.py) → PlanRunMixin._execute_plan → DAGExecutor.execute/resume → ToolRegistry.call (sandbox) → verify.verify_plan → ApprovalGate.ask → live action → Loop learn? The learn cycle is separate (learn_cycle.py). The loop description says "plan, execute in sandbox, verify, approve, learn."
+
+Cycles: Replan after failure (planning _research_and_replan, _plan with failure_context); DAG execution with checkpoints/resume (dag_executor resume); repair failed steps at most 3 attempts (RUN? plan_run has MAX_ATTEMPTS, MAX_PLAN_REPAIRS); approval fail-closed.
+
+I'll keep the diagram slightly higher-level but referencing real file names. Constraints: no invented connections. The flow described in README gives the steps: choose mode, research and recall, plan, sandbox, approve, live, learn. The snapshot code supports: interview→spec; research; plan; execute in sandbox; verify; approve; execute live; learn.
+
+Decision diamonds: mode selection; verify pass/fail → repair loop; approval approve/reject.
+
+Keep it honest: label edges as described in snapshot.
+
+Let me draft the Mermaid:
+
+```mermaid
+flowchart TD
+    G["User goal (CLI / WebUI / messaging)"] --> M{"Choose mode"} -- Plan --> P
+    M --> A{"Ask"} -- interview -> I["InterviewRunner"]
+    I --> S["Spec (spec.py) verified"]
+    I --> M
+    A --> E...
+```
+
+Hmm, dirty. Better:
+
+```mermaid
+flowchart TD
+    GOAL["Goal input (CLI / WebUI / messaging)"] --> MODE{"Mode"}
+    MODE -->|Plan| R["Research and recall (research.py / memories)"]
+    MODE -->|Ask| INT["InterviewRunner (interview.py)"]
+    INT --> SPEC["Spec (spec.py)"]
+    SPEC --> R
+    R --> PLAN["PlanningMixin._plan (planning.py)"]
+    PLAN --> DAG["DAG (dag.py) — steps, deps, criteria"]
+    DAG --> EXEC["PlanRunMixin._execute_plan (plan_run.py)"]
+    EXEC --> DAG["DAGExecutor.execute / resume (dag_executor.py)"]  -- wait, that's a cycle with EXEC
+```
+
+Actually EXEC calls DAGExecutor.execute. Let me draw EXEC --> DAC["DAGExecutor"] --> T["ToolRegistry.call (tools.py) via Sandbox"]. Verification: after execution, verify (verify_plan). Approval gate before live action.
+
+`EXEC --> V["verify.verify_plan"]`
+`V -->|fail| PLAN (replan)` — repair failed steps, max 3 attempts
+`V -->|pass| GATE{"ApprovalGate.ask"}`
+`GATE -->|approve| LIVE["Live action"]  ...`
+live action not in snapshot signature; keep generic "Approved live action (loop.py)".
+`GATE -->|reject/timeout| END["Stopped / fail-closed"]`
+`LIVE --> LEARN["learn (Learn cycle / DagStore.learn)"]`. Actually the loop's learn is part of loop: run_react / run — no explicit learn call signature. The README says "Learn — persist the DAG and new skills". DagStore.learn exists; learn_cycle exists. So edge LIVE --> LEARN.
+
+Cycles:
+1. V fail → replan (planning._plan with failure_context) — but code path: planning mixin _research_and_replan. OK edge from V fail to PLAN.
+2. DAGExecutor.resume on checkpoint/crash — loop between EXEC and DAGExecutor? Actually resume is a separate node. I'll draw EXEC --> D EXEC with resume loop back to EXEC on transient failure. Simpler: DAGExecutor has resume path back to itself — draw self-loop or edge back.
+
+Maybe show:
+- PLAN → EXEC → DAGExecutive → T
+- T fail → V? Hmm.
+
+Simplify to avoid over-invention: the snapshot says loop: "plan, execute in sandbox, verify, approve, learn." That's the main flow. DAGExecutor resume for crash-restart. Replan on failure. Approval loop.
+
+I'll include a "research replanning" cycle: PLAN -- fails? No. Keep: PLAN → EXEC → V → (fail) → PLAN. And DAG executor resume loop.
+
+Write prose ≥150 words. Let me compose carefully.
+
+Also note the note: "Not all planned capabilities are implemented yet." Keep honest.
+
+Now write the file.

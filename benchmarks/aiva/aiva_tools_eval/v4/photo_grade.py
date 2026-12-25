@@ -230,7 +230,7 @@ def live_grade_fn(args):
                         "url": f"data:{prepared['mime']};base64,"
                                + prepared["b64"]}},
                     {"type": "text", "text": PROMPT}]}]}
-        if args.backend == "rustingstrata":
+        if args.backend != "llamacpp":
             body["thinking_budget"] = 4096
         elif args.backend == "llamacpp":
             body["reasoning_budget_tokens"] = 4096

@@ -661,7 +661,7 @@ def chat(base_url, model, messages, max_tokens, timeout,
             "top_p": float(os.environ.get("AIVA_ARCHIE_TOP_P", "1")),
             "max_tokens": max_tokens, "stream": False}
     if reasoning_budget is not None and reasoning_budget >= 0:
-        body["thinking_budget" if backend == "rustingstrata" else
+        body["thinking_budget" if backend != "llamacpp" else
              "reasoning_budget_tokens"] = reasoning_budget
     req = urllib.request.Request(
         base_url.rstrip("/") + "/chat/completions",
@@ -786,7 +786,7 @@ def main(argv=None):
     ap.add_argument("--model", default=None)
     ap.add_argument("--label", default=None)
     ap.add_argument("--output", type=Path, default=None)
-    ap.add_argument("--backend", choices=["llamacpp", "rustingstrata"],
+    ap.add_argument("--backend", choices=["llamacpp", "rustingstrata", "fermion"],
                     default="rustingstrata",
                     help="inference backend")
     ap.add_argument("--env-backend", choices=["fixture", "live"],

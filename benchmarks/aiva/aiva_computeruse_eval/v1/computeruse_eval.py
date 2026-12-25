@@ -201,7 +201,7 @@ def chat(base_url, model, messages, max_tokens, timeout,
             "tool_choice": "auto", "temperature": temperature,
             "top_p": 1.0, "max_tokens": max_tokens, "stream": False}
     if reasoning_budget is not None and reasoning_budget >= 0:
-        body["thinking_budget" if backend == "rustingstrata"
+        body["thinking_budget" if backend != "llamacpp"
              else "reasoning_budget_tokens"] = reasoning_budget
     key = api_key or os.environ.get("OPENAI_API_KEY", "EMPTY")
     req = urllib.request.Request(
@@ -369,7 +369,7 @@ def main():
     ap.add_argument("--model", default=None)
     ap.add_argument("--label", default=None)
     ap.add_argument("--output", type=Path, default=None)
-    ap.add_argument("--backend", choices=["llamacpp", "rustingstrata"],
+    ap.add_argument("--backend", choices=["llamacpp", "rustingstrata", "fermion"],
                     default="rustingstrata")
     ap.add_argument("--temperature", type=float, default=0.0)
     ap.add_argument("--repeats", type=int, default=1)

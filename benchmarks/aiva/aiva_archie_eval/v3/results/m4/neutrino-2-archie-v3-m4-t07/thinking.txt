@@ -1,0 +1,209 @@
+The user wants a single self-contained HTML file rendering an animated explainer of Aidon's goal-execution architecture. I need to base it on the snapshot. Let me extract the real flow:
+
+- GoalRunner.run(goal, spec, research_report, live_actions) — the main loop.
+- From README: 1. Choose a mode — Plan (default), Ask (guided interview → verified spec), Execute mode. 2. Research and recall — web search/YouTube, hybrid recall over past episodes and knowledge. 3. Plan — steps, deliverables, criteria as DAG. 4. Sandbox — execute in Modal Sandbox/Docker/subprocess/VM-SSH, verify by code, repair only failed steps, max 3 attempts. 5. Approve (you) — one decision card before any live action, fail-closed on timeout. 6. Live — execute only what was approved, verify, rollback on failure. 7. Learn — persist DAG and new skills, next similar goal reuses/adapts.
+
+Key components from snapshot:
+- system/main.py: entrypoint, CLI, run_webui
+- agentic/loop.py: GoalRunner — plan, execute in sandbox, verify, approve, learn; run_react
+- agentic/interview.py: InterviewRunner — interview to verified spec
+- agentic/spec.py: Spec, verify, spec_sheet
+- agentic/research.py: Researcher — facts with sources
+- agentic/planning.py: PlanningMixin — _plan, _research_and_replan, _failure_lessons_note
+- agentic/dag.py: DAG, DAGNode, validate, topological_order, to_plan_steps, adapt_dag, compose_dags
+- agentic/dag_executor.py: DAGExecutor — execute, execute_parallel, resume, checkpoints
+- agentic/plan_run.py: PlanRunMixin._execute_plan — plan-wide validation, repair, execution coordinator
+- agentic/verify.py: verify_plan — evidence, not assertion
+- agentic/dag_store.py: DagStore — learn
+- agentic/learn_cycle.py: run_learn_cycle — idle self-improvement
+- agentic/governor.py: Governor
+- memory/memory.py: Memory — recall, record, promote_to_ltm
+- capabilities/sandbox.py: Sandbox — run in isolated workdir
+- capabilities/tools.py: ToolRegistry — call
+- capabilities/plugins.py: PluginRegistry — adopt
+- capabilities/skill_lifecycle.py: LifecycleStore — trusted skills
+- interface/approval.py: ApprovalGate — ask, Decision
+- agentic/trace.py, run_types, etc.
+
+Flow graph (real, from snapshot):
+1. ENTRY: CLI/WebUI/messaging → GoalRunner
+2. mode selection: Plan (default) / Ask (interview → spec) / Execute
+3. Interview (Ask mode): InterviewRunner → Spec (verify)
+4. Research/recall: Researcher + Memory recall (hybrid)
+5. Plan: PlanningMixin → Plan + DAG (dag.py), DAGNode validation
+6. Plan run: PlanRunMixin._execute_plan — validate, repair (max 3 attempts)
+7. Sandbox execute: DAGExecutor → ToolRegistry → Sandbox
+8. Verify: verify_plan (evidence)
+9. Approval: ApprovalGate.ask — human decision, fail-closed
+10. Live: execute only approved, verify, rollback
+11. Learn: DagStore.learn, LifecycleStore, experience — reuse/adapt (adapt.py)
+
+Cycles: repair loop (failed steps repaired, max 3 attempts); plan replan after research (_research_and_replan); DAGExecutor resume/checkpoint; learn_cycle.
+
+I'll design a flow diagram with nodes and connectors, animated packets flowing along connectors, Play/Pause/Restart/Step controls, stage indicator "Stage 3/9: GoalRunner", tooltips.
+
+Let me build a clean layout: left side title + legend; center flow graph; bottom control bar. Use SVG for connectors with animated dots via JS (requestAnimationFrame along paths).
+
+Stages (9-10):
+1. Goal intake — CLI / WebUI / messaging (main.py)
+2. Mode gate — Plan / Ask / Execute (interview.py, spec.py)
+3. Research & recall — Researcher + Memory (research.py, memory.py)
+4. Plan & DAG — PlanningMixin, DAG (planning.py, dag.py)
+5. Sandbox execution — DAGExecutor, ToolRegistry, Sandbox (dag_executor.py, tools.py, sandbox.py)
+6. Verify — verify_plan (verify.py)
+7. Approval — ApprovalGate (approval.py)
+8. Live execution — execute approved, verify, rollback (plan_run.py, execution.py)
+9. Learn — DagStore.learn, LifecycleStore, adapt (dag_store.py, learn_cycle.py, adapt.py, memory.py)
+
+Cycles: repair loop (verify → repair → sandbox), replan loop (research → plan), resume (checkpoints).
+
+I'll implement with JS: stages array, each stage has node(s); packets animate along path segments. Use SVG paths with stroke, and dots moving along path via getPointAtLength.
+
+Design: dark palette — mint (#7fffd4-ish), rose (#ff7eb9), dark green (#0d1b0d / #1a3a1a). Glowing boxes via box-shadow. Typography: system fonts, e.g., "Georgia"/"Trebuchet"? Use CSS font stacks: 'Segoe UI', system-ui, sans-serif.
+
+Let me write the HTML carefully. Keep it self-contained, no external requests.
+
+Structure:
+- <header> title + subtitle
+- controls bar: Play/Pause/Restart/Step + stage indicator + progress dots
+- SVG flow canvas with nodes (rects/diamonds) and edges; tooltips on hover
+- legend
+- footer note about snapshot-based
+
+JS: stages list with node ids; animation loop; when playing, advance every X ms; step advances manually; restart resets. Packets: dots along each edge, animating continuously or only on active segment? Simpler: packets flow along all edges with animation, with active path highlighted; but "animated packets following the goal-execution flow and back" — I'll animate packets along the active stage's incoming/outgoing edges, plus ambient packets along all edges.
+
+Implementation: define edges as <path> with d attribute. Use path.getTotalLength() and getPointAtLength for dots. Dots: for each edge, N dots with phase offsets, moving at speed; active edges brighter, glowing.
+
+Stage highlight: node glows when active; stage indicator text updates.
+
+Tooltip: each node has <title> or custom tooltip on hover — I'll use a small label under node plus hover tooltip showing description.
+
+Decision shapes: mode gate diamond, approval diamond, repair loop.
+
+Let me draft nodes:
+
+Row layout (SVG viewBox 0 0 1400 900):
+- User (left top): "You — plain-language goal" at (60, 200)
+- Entry: "src/system/main.py — CLI / WebUI / messaging" at (260, 200)
+- Mode gate diamond at (470, 200): "mode: Plan / Ask / Execute"
+- Ask branch: InterviewRunner → Spec (verify) at (470, 430)?
+- Research & recall node at (700, 200): "research.py + memory.py"
+- Plan & DAG at (900, 200): "planning.py + dag.py"
+- DAGExecutor at (1120, 200)? Hmm too wide.
+
+Better: 3-row flow.
+
+Let me plan coordinates (viewBox 0 0 1440 1000):
+- User node (rounded): (70, 120)
+- Entry/GoalRunner: (300, 120)
+- Mode diamond: (560, 120)
+- Branch Ask: interview node (560, 340) → spec node (800, 340)
+- Research: (820, 120)
+- Plan/DAG: (1060, 120)
+- Sandbox exec: (1060, 420)? Hmm.
+
+Alternative: linear main spine left→right with branches above/below, then down to bottom row for live/learn.
+
+Simpler readable approach: main spine horizontal with 9 stages, branches vertical. Let me do a grid:
+
+Row 1 (y=170): User → GoalRunner (main.py) → Mode gate (diamond) → Research/recall → Plan & DAG
+Row 2 (y=470): Sandbox executor → Verify → Approval (diamond) → Live
+Row 3 (y=760): Learn → (back to top via "reuse/adapt" edge)
+
+Flow: GoalRunner → Mode gate → (Ask branch: Interview→Spec, merges back) → Research → Plan → Sandbox → Verify → Approval → Live → Learn → back to GoalRunner (adapt loop).
+
+Edges:
+- User → GoalRunner
+- GoalRunner → Mode gate
+- Mode gate → Research (Plan/Execute)
+- Mode gate → Interview → Spec → Research (Ask branch)
+- Research → Plan (with replan loop edge Plan → Research)
+- Plan → Sandbox
+- Sandbox → Verify
+- Verify → Sandbox (repair loop, max 3 attempts) — curved back edge
+- Verify → Approval
+- Approval → Live (approve) ; Approval → Plan? no — reject → back to... snapshot: approvals fail closed; live executes only approved. Reject → loop back to repair? Don't invent: show "approve" edge to Live and "reject/timeout" edge back to Plan/repair? The snapshot says "every consequential action passes through human review and approval before it goes live, with verification and rollback on failure". Reject goes back to... not specified; safest: show approve edge to Live and a "fail-closed / reject" edge back to Approval/Plan area? I'll show reject edge back to the plan/sandbox loop labeled "reject → step back" — that's a reasonable depiction; actually to avoid inventing, label it "reject / fail-closed" going back to the approval gate region? Hmm. I'll draw it returning to the Plan stage with label "reject → re-plan (not built?)". Better: just show "timeout/reject → stop (fail closed)" as a self-contained down edge. Actually a reject/timeout edge returning to the loop is plausible but not specified. Keep it simple: edge from Approval down to "Live" labeled "approve", and a small edge labeled "reject/timeout → fail-closed" pointing to "abort" node? Abort isn't in snapshot. I'll make the reject edge point back to Verify/Plan with label "reject — no live action (gate fails closed)". That's honest: nothing goes live.
+
+- Live → Learn (on success)
+- Learn → GoalRunner (reuse/adapt loop) via dag_store/adapt
+- Also Live → Verify? "verify, rollback on failure" — rollback edge Live → Sandbox? Keep: Live has "verify" and "rollback" — I'll add small edge Live → Sandbox labeled "rollback on failure". Hmm, rollback goes to sandbox state presumably. It's fine to show "rollback on failure" as a loop edge back to Sandbox execution.
+
+Stages for controls:
+1. Intake — main.py
+2. Mode gate — Plan/Ask/Execute
+3. Interview & spec (Ask mode) — interview.py / spec.py
+4. Research & recall — research.py + memory.py
+5. Plan & DAG — planning.py + dag.py
+6. Sandbox execution — dag_executor.py + tools.py + sandbox.py
+7. Verify — verify.py
+8. Approval — approval.py
+9. Live execution — plan_run.py (+ execution)
+10. Learn — dag_store.py + skill_lifecycle.py + adapt.py
+
+That's 10 stages; indicator "Stage 3/10". Fine.
+
+Stage order in controls: step through 1..10 sequentially. That's okay; the flow isn't strictly 1→10 for Ask mode but the controls are for demonstration.
+
+Tooltips: each node gets a one-line description.
+
+Now write the code. SVG with paths; animate dots.
+
+Edge list with path d strings; I'll create a JS array of edges with id, d (same as path), color, and role. Dots: for each edge, dots count 2, speed 60 px/s, offset phase. Active stage edges: brighter glow + dots faster/bigger.
+
+Stage activation: highlight nodes and edges in stage; stage indicator text; nodes get .active class.
+
+Play: timer advances every 1800ms. Pause stops timer. Restart: reset to stage 1, clear dots phase. Step: advance once (or reset if at end?).
+
+Also add a "replay" loop: when reaching end, stay at 10 or loop.
+
+Colors:
+- mint: #7fffd4 / #4ade80-ish; rose: #ff7eb9; dark green: #0a1f0e background, #1e3d1e panels.
+- Use: background #07130c with gradient; nodes: dark green glass with mint border; decision diamonds rose; approval rose; learn mint.
+
+Legend: colors for stage classes: input, decision, execution, verification, approval, learning.
+
+Title: "Aidon — Goal Execution Architecture" subtitle: "One goal in — the agent plans, sandboxes, verifies, gets approved, executes and learns."
+
+Let me write it now. Keep code tidy.
+
+SVG nodes as <g> with rect/path; labels as <text>. Tooltip via <title> inside g plus hover CSS? I'll implement custom tooltip: on hover show a div with description; simpler: title attribute works natively for SVG? <title> in SVG elements shows browser tooltip. Good enough, but I'll also show the description label under each node — the requirement says "1-line description tooltip/label" — a label under the node satisfies it.
+
+Let me build nodes with coordinates:
+
+viewBox 0 0 1440 980.
+
+Row plan:
+- User (70,150): circle-ish rounded rect "You"
+- Entry (270,150): "src/system/main.py"
+- Mode gate diamond (520,150)
+- Interview (520,380)
+- Spec (760,380)
+- Research (760,150)
+- Plan (1000,150)
+- Sandbox (1000,430)
+- Verify (1240,430)? Then Approval...
+
+Hmm, need room for 10 stages. Let me do 3 rows:
+
+Row A y=140: User (60,140) → Entry (250,140) → Mode (480,140) → Research (700,140) → Plan (920,140)
+Row B y=450: Sandbox (920,450) → Verify (1140,450) → Approval (1360,450)? Width limit 1440 — ok but tight.
+
+Alternative: use a snake layout:
+Row A: User → main.py → mode → interview → spec (ask branch) 
+Row B: research → plan → DAG → sandbox
+Row C: verify → approval → live → learn
+With edges connecting rows.
+
+Let me just carefully design:
+
+Coordinates (viewBox 0 0 1440 1000):
+
+Row 1 (y=150):
+- user: x=60, w=110 h=90, center (115,150)
+- entry "GoalRunner": x=240, w=180 h=100, center (330,150)
+- mode diamond: x=470, y=150, size 110, center (525,150)
+- research: x=700, w=180 h=100, center (790,150)
+- plan: x=940, w=180 h=100, center (1030,150)
+
+Row 2 (y=430):
+- interview: x=470, w=180 h=100,

@@ -288,7 +288,7 @@ def complete(base_url: str, model: str, api_key: str, max_tokens: int,
     elif not no_reasoning_effort:
         body["reasoning_effort"] = reasoning_effort
     if reasoning_budget is not None and reasoning_budget >= 0:
-        body["thinking_budget" if backend == "rustingstrata"
+        body["thinking_budget" if backend != "llamacpp"
              else "reasoning_budget_tokens"] = reasoning_budget
     vram_samples: list[list[int]] = []
     vram_stop = threading.Event()
@@ -1259,7 +1259,7 @@ def main() -> None:
     ap.add_argument("--output", type=Path, default=None)
     ap.add_argument("--max-tokens", type=int, default=49152)
     ap.add_argument("--request-timeout", type=int, default=1800)
-    ap.add_argument("--backend", choices=["llamacpp", "rustingstrata"],
+    ap.add_argument("--backend", choices=["llamacpp", "rustingstrata", "fermion"],
                     default="llamacpp")
     ap.add_argument("--api-key", default=None)
     ap.add_argument("--think-off", action="store_true", default=False)

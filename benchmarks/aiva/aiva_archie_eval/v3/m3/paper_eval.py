@@ -131,7 +131,7 @@ def complete(base_url: str, model: str, api_key: str, max_tokens: int,
         # Hard cap on <think> tokens; server closes the think block and
         # forces the answer when exhausted. Essential for long-output tasks
         # so thinking cannot eat the whole max_tokens budget.
-        body["thinking_budget" if backend == "rustingstrata" else "reasoning_budget_tokens"] = reasoning_budget
+        body["thinking_budget" if backend != "llamacpp" else "reasoning_budget_tokens"] = reasoning_budget
     # Sample VRAM while the request is in flight (nvidia-smi, per-GPU).
     vram_samples: list[list[int]] = []
     ram_samples: list[tuple[int, int]] = []  # (pss_mib, rss_mib), server process
@@ -476,7 +476,7 @@ def main() -> None:
     ap.add_argument("--output", type=Path, required=True)
     ap.add_argument("--max-tokens", type=int, default=32768)
     ap.add_argument("--request-timeout", type=int, default=900)
-    ap.add_argument("--backend", choices=["llamacpp", "rustingstrata"], default="llamacpp")
+    ap.add_argument("--backend", choices=["llamacpp", "rustingstrata", "fermion"], default="llamacpp")
     ap.add_argument("--api-key", default=None)
     ap.add_argument("--think-off", action="store_true", default=False)
     ap.add_argument("--reasoning-effort", default="medium")

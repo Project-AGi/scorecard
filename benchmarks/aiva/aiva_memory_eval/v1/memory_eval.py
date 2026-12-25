@@ -410,7 +410,7 @@ def build_body(model, messages, max_tokens, reasoning_budget, backend,
         body["tools"] = tools
         body["tool_choice"] = "auto"
     if reasoning_budget is not None and reasoning_budget >= 0:
-        body["thinking_budget" if backend == "rustingstrata"
+        body["thinking_budget" if backend != "llamacpp"
              else "reasoning_budget_tokens"] = reasoning_budget
     return body
 
@@ -568,7 +568,7 @@ def main(argv=None) -> int:
     ap.add_argument("--model", default=None)
     ap.add_argument("--label", default=None)
     ap.add_argument("--output", type=Path, default=None)
-    ap.add_argument("--backend", choices=["llamacpp", "rustingstrata"],
+    ap.add_argument("--backend", choices=["llamacpp", "rustingstrata", "fermion"],
                     default="rustingstrata")
     ap.add_argument("--harness", choices=["minimal", "full"],
                     default="minimal",

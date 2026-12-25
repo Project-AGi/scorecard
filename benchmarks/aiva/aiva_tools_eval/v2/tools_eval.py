@@ -110,7 +110,7 @@ def chat(base_url, model, messages, max_tokens, timeout, reasoning_budget,
             "tool_choice": "auto", "temperature": 0, "top_p": 1,
             "max_tokens": max_tokens, "stream": False}
     if reasoning_budget is not None and reasoning_budget >= 0:
-        body["thinking_budget" if backend == "rustingstrata" else
+        body["thinking_budget" if backend != "llamacpp" else
              "reasoning_budget_tokens"] = reasoning_budget
     req = urllib.request.Request(
         base_url.rstrip("/") + "/chat/completions",
@@ -185,7 +185,7 @@ def main():
     ap.add_argument("--output", type=Path, required=True)
     ap.add_argument("--max-tokens", type=int, default=1024)
     ap.add_argument("--reasoning-budget", type=int, default=1024)
-    ap.add_argument("--backend", choices=["llamacpp", "rustingstrata"],
+    ap.add_argument("--backend", choices=["llamacpp", "rustingstrata", "fermion"],
                     default="rustingstrata")
     ap.add_argument("--request-timeout", type=int, default=600)
     args = ap.parse_args()
