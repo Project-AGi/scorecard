@@ -89,7 +89,12 @@ def complete(base_url: str, model: str, api_key: str, max_tokens: int,
     if reasoning_budget is not None and reasoning_budget >= 0:
         # Hard cap on <think> tokens; server closes the think block and
         # forces the answer when exhausted. Essential for long-output tasks
-        # so thinking cannot eat the whole max_tokens budget.
+        # so thinking cannot eat the whole max_tokens budget. A budget
+        # >= max_tokens can never trigger before the length cap, leaving
+        # an empty answer (the Agents-A1 safety artifact): clamp it to a
+        # quarter of the token budget so the answer always has room.
+        if max_tokens and reasoning_budget >= max_tokens:
+            reasoning_budget = max(64, max_tokens // 4)
         body["thinking_budget" if backend == "rustingstrata" else "reasoning_budget_tokens"] = reasoning_budget
     # Sample VRAM while the request is in flight (nvidia-smi, per-GPU).
     vram_samples: list[list[int]] = []
@@ -110,10 +115,33 @@ def complete(base_url: str, model: str, api_key: str, max_tokens: int,
 
     sampler = threading.Thread(target=_vram_sampler, daemon=True)
     sampler.start()
-    req = urllib.request.Request(
-        url, data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json",
-                 "Authorization": f"Bearer {api_key}"})
+    def _open():
+        # Some templates reject reasoning_effort=medium (Spark-X2.6 only
+        # accepts low/high). Retry once at low, then without the field;
+        # the mutated body is what generation.json records.
+        for _attempt in range(3):
+            req = urllib.request.Request(
+                url, data=json.dumps(body).encode(),
+                headers={"Content-Type": "application/json",
+                         "Authorization": f"Bearer {api_key}"})
+            try:
+                return urllib.request.urlopen(req, timeout=timeout)
+            except urllib.error.HTTPError as exc:
+                detail = ""
+                try:
+                    detail = exc.read().decode("utf-8", "replace")
+                except Exception:  # noqa: BLE001
+                    pass
+                if (exc.code == 400 and "reasoning" in detail
+                        and "reasoning_effort" in body):
+                    if body["reasoning_effort"] != "low":
+                        body["reasoning_effort"] = "low"
+                        continue
+                    del body["reasoning_effort"]
+                    continue
+                raise
+        raise RuntimeError("reasoning_effort retries exhausted")
+
     started = time.perf_counter()
     ttft = None
     chunks_text = []
@@ -121,7 +149,7 @@ def complete(base_url: str, model: str, api_key: str, max_tokens: int,
     usage = None
     finish_reason = None
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with _open() as r:
             for raw in r:
                 line = raw.decode("utf-8", errors="replace").strip()
                 if not line or not line.startswith("data:"):
