@@ -1,0 +1,841 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Dot Muncher</title>
+<style>
+  :root {
+    --cell: 48px;
+    --wall-height: 80px;
+    --floor-level: 0px;
+    --floor-depth: 20px;
+    --anim-speed: 0.15s;
+    --frightened-duration: 5000ms;
+  }
+
+  body {
+    margin: 0;
+    background: #1a1a2e;
+    color: #eee;
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  /* --- HUD --- */
+  #hud {
+    display: flex;
+    gap: 20px;
+    width: 100%;
+    max-width: 600px;
+    justify-content: space-between;
+    padding: 10px 20px;
+    box-sizing: border-box;
+    font-size: 1.1rem;
+    font-weight: bold;
+    z-index: 10;
+  }
+  .hud-group {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+  }
+
+  #game-status, #maze-status-display {
+    background: rgba(0,0,0,0.6);
+    padding: 4px 10px;
+    border-radius: 8px;
+    border: 1px solid #444;
+  }
+
+  /* --- 3D SCENE --- */
+  #scene-wrapper {
+    width: calc(var(--cell) * 15);
+    height: calc(var(--cell) * 15);
+    position: relative;
+    transform-style: preserve-3d;
+    perspective: 1000px;
+    margin-top: 20px;
+    margin-bottom: 20px;
+  }
+
+  #game-container {
+    width: 100%;
+    height: 100%;
+    display: grid;
+    grid-template-columns: repeat(15, 1fr);
+    grid-template-rows: repeat(15, 1fr);
+    gap: 2px;
+    background: #0f0c29;
+    padding: 4px;
+    border-radius: 12px;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.8), inset 0 0 20px rgba(0,0,0,0.5);
+    transform: rotateX(55deg) rotateZ(-30deg) translateZ(-10px);
+    transform-style: preserve-3d;
+    transition: transform 0.3s;
+  }
+
+  /* --- TILES --- */
+  .tile {
+    width: var(--cell);
+    height: var(--cell);
+    position: relative;
+    transform-style: preserve-3d;
+    transform: translateZ(calc(var(--cell) / 2));
+  }
+
+  .wall {
+    background: #302a40;
+    border-radius: 6px;
+    position: relative;
+    transform: translateZ(calc(var(--cell) / 2));
+    box-shadow: inset 0 0 15px rgba(0,0,0,0.8), 0 2px 5px rgba(255,255,255,0.1);
+  }
+  .wall::after {
+    content: '';
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    width: 60%; height: 60%;
+    background: #4a3b69;
+    border-radius: 4px;
+    box-shadow: inset 0 0 10px rgba(0,0,0,0.9);
+  }
+  .wall.glow {
+    box-shadow: 0 0 10px #8a6bd6;
+  }
+
+  .floor {
+    background: #161628;
+    border-radius: 4px;
+    position: relative;
+    transform: translateZ(0);
+    box-shadow: inset 0 0 8px rgba(0,0,0,0.7);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Pellets */
+  .pellet {
+    width: 14px; height: 14px;
+    background: #ffcc00;
+    border-radius: 50%;
+    box-shadow: 0 0 6px #ffcc00, 0 0 12px #ffaa00;
+    animation: pulse-pellet 1s infinite alternate;
+  }
+  .power-pellet {
+    width: 24px; height: 24px;
+    background: #ff66aa;
+    border-radius: 50%;
+    box-shadow: 0 0 8px #ff66aa, 0 0 18px #ff0066;
+    animation: pulse-power 0.8s infinite alternate;
+  }
+
+  @keyframes pulse-pellet { 0% { transform: scale(0.8); opacity: 0.7; } 100% { transform: scale(1.2); opacity: 1; } }
+  @keyframes pulse-power { 0% { transform: scale(0.8); opacity: 0.7; } 100% { transform: scale(1.2); opacity: 1; } }
+
+  /* --- CHARACTERS (3D CSS) --- */
+  .char {
+    width: var(--cell); height: var(--cell);
+    position: absolute;
+    transform: translate(-50%, -50%) translateZ(0);
+    transition: top 0.1s linear, left 0.1s linear;
+    z-index: 10;
+    pointer-events: none;
+  }
+
+  /* Pacman Body */
+  .pacman-body {
+    width: 36px; height: 36px;
+    background: #ffcc00;
+    border-radius: 50%;
+    position: relative;
+    box-shadow: 0 4px 8px rgba(0,0,0,0.6), inset 0 -4px 8px rgba(0,0,0,0.2);
+    transform: translateZ(4px);
+    animation: mouth-bite 0.2s infinite linear;
+  }
+  .pacman-body.frightened {
+    background: #aaccff;
+    animation: none;
+  }
+  .pacman-mouth {
+    position: absolute;
+    top: 0; left: 0;
+    width: 0; height: 0;
+    border-top: 18px solid transparent;
+    border-bottom: 18px solid transparent;
+    border-right: 14px solid #d4a017;
+    transform-origin: bottom center;
+    animation: mouth-bite 0.25s infinite;
+  }
+  .pacman-mouth.frightened {
+    border-right: none;
+    border-top: 14px solid #aaccff;
+    border-bottom: 14px solid #aaccff;
+    border-left: 14px solid #aaccff;
+    transform: rotate(0deg);
+    animation: none;
+  }
+
+  @keyframes mouth-bite {
+    0% { clip-path: polygon(50% 0%, 0% 100%, 100% 100%); }
+    50% { clip-path: polygon(50% 100%, 0% 0%, 100% 0%); }
+    100% { clip-path: polygon(50% 0%, 0% 100%, 100% 100%); }
+  }
+
+  /* Ghosts */
+  .ghost-body {
+    width: 36px; height: 36px;
+    border-radius: 12px 12px 0 0;
+    position: relative;
+    box-shadow: 0 4px 8px rgba(0,0,0,0.6), inset 0 -4px 8px rgba(0,0,0,0.2);
+    transform: translateZ(4px);
+    display: flex; justify-content: center;
+  }
+  .ghost-head {
+    width: 36px; height: 30px;
+    border-radius: 50%;
+    position: absolute;
+    top: -15px; left: 0;
+    z-index: 2;
+  }
+  .eye {
+    width: 8px; height: 8px;
+    background: #fff;
+    border-radius: 50%;
+    position: absolute;
+    top: 6px;
+    animation: blink 3s infinite;
+  }
+  .eye::after {
+    content: '';
+    width: 4px; height: 4px;
+    background: #111;
+    border-radius: 50%;
+    position: absolute;
+    top: 2px; left: 2px;
+  }
+  .eye.left { left: 8px; }
+  .eye.right { right: 8px; }
+  .ghost-body.frightened .ghost-head {
+    background: #aaccff;
+    border-radius: 50% 50% 0 0;
+  }
+  .ghost-body.frightened .eye {
+    animation: none;
+    top: 10px;
+  }
+  .ghost-body.frightened .eye::after {
+    background: #fff;
+    top: 0; left: 0;
+  }
+
+  @keyframes blink { 0%, 96% { transform: scaleY(1); } 98% { transform: scaleY(0.1); } 100% { transform: scaleY(1); } }
+
+  /* --- CONTROLS --- */
+  #controls {
+    display: grid;
+    grid-template-columns: 60px 60px 60px;
+    grid-template-rows: 60px 60px 60px;
+    gap: 10px;
+    margin-top: 20px;
+    z-index: 20;
+  }
+  .btn {
+    width: 60px; height: 60px;
+    border-radius: 12px;
+    border: none;
+    background: #333;
+    color: #fff;
+    font-size: 24px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 0 #111;
+    transition: transform 0.1s, box-shadow 0.1s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .btn:active {
+    transform: translateY(4px);
+    box-shadow: 0 0 0 #111;
+  }
+  .btn-up { grid-column: 2; grid-row: 1; }
+  .btn-left { grid-column: 1; grid-row: 2; }
+  .btn-down { grid-column: 2; grid-row: 2; }
+  .btn-right { grid-column: 3; grid-row: 2; }
+  .btn-action { grid-column: 2; grid-row: 3; font-size: 16px; }
+
+  /* --- SCREENS --- */
+  .overlay {
+    position: fixed;
+    top: 0; left: 0; width: 100%; height: 100%;
+    background: rgba(0,0,0,0.85);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+    backdrop-filter: blur(4px);
+  }
+  .hidden { display: none !important; }
+  
+  h1 { font-size: 3rem; color: #ffcc00; text-shadow: 0 0 20px #ff6600; margin-bottom: 0.5rem; }
+  h2 { color: #fff; margin-bottom: 1rem; }
+  .panel {
+    background: #222;
+    padding: 2rem;
+    border-radius: 16px;
+    border: 1px solid #444;
+    text-align: center;
+    max-width: 400px;
+    width: 90%;
+  }
+  .btn-primary {
+    background: #ffcc00;
+    color: #333;
+    padding: 12px 30px;
+    font-size: 1.2rem;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    font-weight: bold;
+    margin-top: 1rem;
+    box-shadow: 0 4px 15px rgba(255,200,0,0.3);
+  }
+  .btn-primary:hover { background: #ffdd44; transform: scale(1.05); }
+  .instructions { text-align: left; font-size: 0.95rem; line-height: 1.6; color: #ccc; margin: 1rem 0; }
+  .instructions ul { padding-left: 20px; }
+
+  /* Responsive */
+  @media (min-width: 800px) {
+    :root { --cell: 60px; }
+    #hud { font-size: 1.3rem; }
+  }
+</style>
+</head>
+<body>
+
+  <!-- HUD -->
+  <div id="hud">
+    <div class="hud-group">
+      <span id="game-status">Score: <b data-score="0">0</b></span>
+    </div>
+    <div class="hud-group">
+      <span id="game-status">Lives: <b data-lives="3">3</b></span>
+    </div>
+    <div class="hud-group" style="align-items: flex-end;">
+      <span id="maze-status-display">Phase: <b data-phase="welcome">Welcome</b></span>
+      <span style="font-size:0.8rem; color:#aaa;" id="phase-label"></span>
+    </div>
+  </div>
+
+  <!-- 3D VIEW -->
+  <div id="scene-wrapper">
+    <div id="game-container">
+      <!-- Maze generated by JS -->
+    </div>
+  </div>
+
+  <!-- CONTROLS -->
+  <div id="controls">
+    <button class="btn btn-up" data-dir="up" id="btn-up">▲</button>
+    <button class="btn btn-left" data-dir="left" id="btn-left">◀</button>
+    <button class="btn btn-down" data-dir="down" id="btn-down">▼</button>
+    <button class="btn btn-right" data-dir="right" id="btn-right">▶</button>
+    <button class="btn btn-action" id="btn-pause">||</button>
+  </div>
+
+  <!-- OVERLAYS -->
+  <div id="welcome-screen" class="overlay">
+    <div class="panel">
+      <h1>DOT MUNCHER</h1>
+      <div class="instructions">
+        <p><b>Goal:</b> Eat all pellets, survive the ghosts!</p>
+        <p><b>Controls:</b> Arrow Keys / WASD / On-Screen Buttons.</p>
+        <p><b>Rules:</b></p>
+        <ul>
+          <li>Eat <b>Pellets</b> (+10 pts)</li>
+          <li>Eat <b>Power Pellets</b> (+50 pts) to scare ghosts!</li>
+          <li> Eat <b>Frightened Ghosts</b> (+200 pts)</li>
+          <li>Avoid <b>Normal Ghosts</b> (-1 Life)</li>
+        </ul>
+      </div>
+      <button class="btn-primary" id="start-game">START GAME</button>
+    </div>
+  </div>
+
+  <div id="game-over-screen" class="overlay hidden">
+    <div class="panel">
+      <h1 style="color:#ff6688">GAME OVER</h1>
+      <p>Final Score: <b id="final-score">0</b></p>
+      <button class="btn-primary" id="restart-game">TRY AGAIN</button>
+    </div>
+  </div>
+
+  <div id="victory-screen" class="overlay hidden">
+    <div class="panel">
+      <h1 style="color:#66ff66">LEVEL CLEARED!</h1>
+      <p>Score: <b id="victory-score">0</b></p>
+      <button class="btn-primary" id="restart-game">PLAY AGAIN</button>
+    </div>
+  </div>
+
+<script>
+/**
+ * DOT MUNCHER
+ * Single File Game
+ */
+
+// --- CONFIG & STATE ---
+const TILE = 60; // px
+const COLS = 15;
+const ROWS = 15;
+const MAX_LIVES = 3;
+const FRIGHTENED_TIME = 8000; // ms
+
+// 1=Wall, 0=Dot, 2=GhostHouse, 3=Power, 9=Empty(Start)
+// Custom Original Maze
+const MAZE_DATA = [
+  [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+  [1,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+  [1,0,1,1,1,1,0,0,0,0,1,1,1,0,1],
+  [1,0,1,0,0,0,0,2,2,0,0,0,1,0,1],
+  [1,0,0,0,1,1,0,1,1,0,1,0,0,0,1],
+  [1,0,0,0,0,0,0,0,0,0,1,0,0,0,1],
+  [1,0,1,0,1,1,1,1,1,1,1,0,1,0,1],
+  [1,0,1,0,0,0,0,0,0,0,0,0,1,0,1],
+  [1,0,1,0,1,1,0,1,1,0,1,0,1,0,1],
+  [1,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+  [1,0,1,1,1,1,0,0,0,0,1,1,1,0,1],
+  [1,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+  [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+  [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+  [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+];
+
+// Ghost House area (Center-ish)
+const GHOST_START_POS = { x: 7, y: 7 }; // Center of maze
+// First power pellet 8 cells right of spawn
+const POWER_POS = { x: 15, y: 7 }; 
+
+let state = {
+  phase: 'welcome', // welcome, running, paused, ended, gameover, victory
+  score: 0,
+  lives: 3,
+  level: 1,
+  mode: 'normal', // normal, frightened
+  timer: null,
+  lastTime: 0,
+  grid: [],
+  hero: { x: 7, y: 7, dir: {x:1, y:0}, nextDir: {x:1, y:0}, targetX: 7, targetY: 7 },
+  ghosts: [
+    { id: 'blinky', type: 'red', x: 6, y: 7, dir: {x:0, y:0}, target: {}, home: {x:6, y:7} },
+    { id: 'pinky', type: 'pink', x: 8, y: 7, dir: {x:0, y:0}, target: {}, home: {x:8, y:7} },
+    { id: 'inky',  type: 'cyan', x: 7, y: 8, dir: {x:0, y:0}, target: {}, home: {x:7, y:8} },
+    { id: 'clyde',type: 'orange',x: 9, y: 7, dir: {x:0, y:0}, target: {}, home: {x:9, y:7} },
+  ],
+  powerPellets: 4,
+  frightenedTimer: 0,
+  pelletsEaten: 0
+};
+
+// --- DOM ELEMENTS ---
+const elContainer = document.getElementById('game-container');
+const elStatus = document.getElementById('game-status');
+const elPhaseLabel = document.getElementById('phase-label');
+const elMazeStatus = document.getElementById('maze-status-display');
+const elPacman = document.getElementById('pacman');
+const elWins = document.getElementById('victory-screen');
+const elLoss = document.getElementById('game-over-screen');
+const elFinalScore = document.getElementById('final-score');
+const elVictoryScore = document.getElementById('victory-score');
+
+// --- INITIALIZATION ---
+
+function init() {
+  // Build Grid
+  elContainer.innerHTML = '';
+  state.grid = [];
+  for(let y=0; y<ROWS; y++) {
+    for(let x=0; x<COLS; x++) {
+      const tile = document.createElement('div');
+      tile.className = 'tile';
+      const type = MAZE_DATA[y][x];
+      if(type === 1) {
+        tile.classList.add('wall');
+        // Check glow for power pellet nearby
+        if (Math.abs(x-POWER_POS.x) <= 1 && Math.abs(y-POWER_POS.y) <= 1) tile.classList.add('glow');
+      } else if (type === 0) {
+        tile.classList.add('floor');
+        tile.innerHTML = '<div class="pellet"></div>';
+      } else if (type === 3) {
+        tile.classList.add('floor');
+        tile.innerHTML = '<div class="power-pellet"></div>';
+      }
+      elContainer.appendChild(tile);
+      state.grid.push({x, y, type, el: tile});
+    }
+  }
+  
+  // Initial Render
+  updatePositions();
+  updateHUD();
+}
+
+// --- GAME LOGIC ---
+
+function startGame() {
+  // Reset State
+  state.score = 0;
+  state.lives = MAX_LIVES;
+  state.level = 1;
+  state.mode = 'normal';
+  state.frightenedTimer = 0;
+  state.pelletsEaten = 0;
+  state.hero = { x: 7, y: 7, dir: {x:1, y:0}, nextDir: {x:1, y:0}, targetX: 7, targetY: 7 };
+  
+  // Find ghost house cells
+  // Ghost house is roughly center 3x3
+  const ghCells = [
+    {x:6, y:7}, {x:7, y:7}, {x:8, y:7},
+    {x:7, y:6}, {x:7, y:8}
+  ];
+  
+  // Spawn ghosts in house (excluding hero start)
+  state.ghosts.forEach((g, i) => {
+    g.x = ghCells[i].x;
+    g.y = ghCells[i].y;
+    g.dir = {x:0, y:0};
+    g.target = null;
+  });
+
+  // Place Pellets
+  for(let y=0; y<ROWS; y++) {
+    for(let x=0; x<COLS; x++) {
+      const cell = state.grid[y*COLS + x];
+      if(cell.type === 0) cell.type = 0; // dot
+      if(cell.type === 3) cell.type = 3; // power
+    }
+  }
+  // Specific power pellet at 15,7
+  state.grid[7*15 + 15].type = 3;
+  state.powerPellets = 4;
+
+  // Clear ghosts from grid cells
+  state.ghosts.forEach(g => {
+    const idx = g.x + g.y * COLS;
+    if(state.grid[idx].type === 2) state.grid[idx].type = 0; // House is floor
+  });
+
+  state.phase = 'running';
+  state.frightenedTimer = 0;
+
+  document.getElementById('welcome-screen').classList.add('hidden');
+  document.getElementById('game-over-screen').classList.add('hidden');
+  document.getElementById('victory-screen').classList.add('hidden');
+  
+  updateHUD();
+  updatePositions();
+  startLoop();
+}
+
+function startLoop() {
+  if(state.timer) clearInterval(state.timer);
+  state.timer = setInterval(() => {
+    if(state.phase !== 'running') return;
+    updateGameLogic();
+    updatePositions();
+  }, 100); // 10 ticks per second
+}
+
+function updateGameLogic() {
+  // 1. Hero Movement
+  const h = state.hero;
+  
+  // Move hero
+  let tx = h.x + h.dir.x;
+  let ty = h.y + h.dir.y;
+  
+  // Check wall
+  if(!isWall(tx, ty)) {
+    h.x = tx;
+    h.y = ty;
+    h.targetX = tx;
+    h.targetY = ty;
+  }
+
+  // Check Pellet Collision
+  const cell = state.grid[h.y * COLS + h.x];
+  if(cell.type === 0) {
+    cell.type = 0; // keep as floor (remove pellet visually)
+    state.score += 10;
+    state.pelletsEaten++;
+    checkWin();
+  } else if(cell.type === 3) {
+    cell.type = 0; // convert to dot
+    state.score += 50;
+    state.pelletsEaten++;
+    state.powerPellets--;
+    state.mode = 'frightened';
+    state.frightenedTimer = FRIGHTENED_TIME;
+    state.ghosts.forEach(g => { g.dir = {x:0, y:0}; }); // Stop ghosts
+    if(state.powerPellets <= 0) {
+      // All power pellets gone? Reset mode
+      state.mode = 'normal';
+    }
+    checkWin();
+  }
+
+  // 2. Ghost Logic
+  state.ghosts.forEach(g => {
+    if(state.mode === 'frightened' && state.frightenedTimer > 0) {
+      state.frightenedTimer -= 16; // approx 60fps
+      if(state.frightenedTimer <= 0) state.mode = 'normal';
+    }
+
+    if(g.dir.x === 0 && g.dir.y === 0) {
+      // Decide direction
+      const moves = [
+        {x:0, y:-1}, {x:0, y:1}, {x:-1, y:0}, {x:1, y:0}
+      ];
+      // Filter valid moves (not wall, not reverse unless dead end)
+      const valid = moves.filter(m => {
+        const nx = g.x + m.x;
+        const ny = g.y + m.y;
+        if(nx < 0 || nx >= COLS || ny < 0 || ny >= ROWS) return false;
+        if(state.grid[ny*COLS+nx].type === 1) return false;
+        return true;
+      });
+
+      if(valid.length === 0) return; // stuck
+
+      let best = valid[0];
+      let bestScore = -1e9;
+
+      if(state.mode === 'frightened') {
+        // Run away logic
+        // Simple: maximize distance from hero
+        valid.forEach(m => {
+          const nx = g.x + m.x;
+          const ny = g.y + m.y;
+          const dist = Math.abs(nx - h.x) + Math.abs(ny - h.y);
+          if(dist > bestScore) { bestScore = dist; best = m; }
+        });
+      } else {
+        // Chase logic
+        // Simple: minimize distance to hero
+        valid.forEach(m => {
+          const nx = g.x + m.x;
+          const ny = g.y + m.y;
+          const dist = Math.abs(nx - h.x) + Math.abs(ny - h.y);
+          if(dist < bestScore) { bestScore = dist; best = m; }
+        });
+      }
+      
+      g.dir = best;
+    }
+
+    // Move Ghost
+    const gx = g.x + g.dir.x;
+    const gy = g.y + g.dir.y;
+    if(!isWall(gx, gy)) {
+      g.x = gx;
+      g.y = gy;
+    }
+
+    // Collision Hero vs Ghost
+    if(g.x === h.x && g.y === h.y) {
+      if(state.mode === 'frightened') {
+        // Eat Ghost
+        state.score += 200;
+        g.dir = {x:0, y:0}; // Stop
+        g.x = g.home.x;
+        g.y = g.home.y;
+      } else {
+        // Die
+        handleDeath();
+      }
+    }
+  });
+
+  // Check Loss Condition
+  if(state.lives <= 0) {
+    endGame('gameover');
+  }
+  
+  updateHUD();
+}
+
+function isWall(x, y) {
+  if(x < 0 || x >= COLS || y < 0 || y >= ROWS) return true;
+  const cell = state.grid[y * COLS + x];
+  return cell.type === 1;
+}
+
+function handleDeath() {
+  state.lives--;
+  state.phase = 'paused';
+  clearInterval(state.timer);
+  updateHUD();
+  
+  // Reset positions
+  state.hero.x = 7; state.hero.y = 7;
+  state.hero.dir = {x:1, y:0};
+  state.ghosts.forEach((g, i) => {
+    g.x = state.ghosts[i].home.x;
+    g.y = state.ghosts[i].home.y;
+    g.dir = {x:0, y:0};
+  });
+  
+  if(state.lives <= 0) {
+    endGame('gameover');
+  } else {
+    // Resume paused
+    state.phase = 'running';
+    startLoop();
+  }
+}
+
+function endGame(why) {
+  state.phase = 'ended';
+  clearInterval(state.timer);
+  if(why === 'gameover') {
+    elFinalScore.innerText = state.score;
+    elLoss.classList.remove('hidden');
+  } else {
+    elVictoryScore.innerText = state.score;
+    elWins.classList.remove('hidden');
+  }
+  updateHUD();
+}
+
+function checkWin() {
+  // Count remaining dots
+  let remaining = 0;
+  state.grid.forEach(c => { if(c.type === 0 || c.type === 3) remaining++; });
+  if(remaining === 0) {
+    endGame('victory');
+  }
+}
+
+function updateHUD() {
+  document.querySelector('#game-status b[data-score]').innerText = state.score;
+  document.querySelector('#game-status b[data-lives]').innerText = state.lives;
+  document.querySelector('#maze-status-display b').innerText = state.phase.toUpperCase();
+  elPhaseLabel.innerText = state.phase === 'running' ? 'PLAYING' : (state.phase === 'paused' ? 'PAUSED' : state.phase);
+  document.getElementById('maze-status-display').setAttribute('data-phase', state.phase);
+  document.querySelector('#maze-status-display').setAttribute('data-phase', state.phase);
+  document.getElementById('maze-status-display').setAttribute('data-score', state.score);
+  document.getElementById('maze-status-display').setAttribute('data-lives', state.lives);
+  document.getElementById('maze-status-display').setAttribute('data-pellets', state.pelletsEaten);
+  document.getElementById('maze-status-display').setAttribute('data-level', state.level);
+  document.getElementById('maze-status-display').setAttribute('data-mode', state.mode);
+  document.getElementById('maze-status-display').setAttribute('data-ghosts', state.ghosts.length);
+  document.getElementById('maze-status-display').setAttribute('data-power', state.powerPellets);
+  
+  // Ghost specific data
+  state.ghosts.forEach(g => {
+    const gEl = document.getElementById(`ghost-${g.id}`);
+    if(gEl) {
+      gEl.setAttribute('data-x', g.x);
+      gEl.setAttribute('data-y', g.y);
+    }
+  });
+  // Pacman
+  const pEl = document.getElementById('pacman');
+  if(pEl) {
+    pEl.setAttribute('data-x', state.hero.x);
+    pEl.setAttribute('data-y', state.hero.y);
+  }
+}
+
+function updatePositions() {
+  // Render Pacman
+  const p = document.getElementById('pacman');
+  if(p) {
+    p.style.left = (state.hero.x * TILE) + 'px';
+    p.style.top = (state.hero.y * TILE) + 'px';
+    p.classList.toggle('frightened', state.mode === 'frightened');
+  }
+
+  // Render Ghosts
+  state.ghosts.forEach(g => {
+    const gEl = document.getElementById(`ghost-${g.id}`);
+    if(gEl) {
+      gEl.style.left = (g.x * TILE) + 'px';
+      gEl.style.top = (g.y * TILE) + 'px';
+    }
+  });
+}
+
+// --- INPUT ---
+
+function handleInput(d) {
+  if(state.phase !== 'running') return;
+  
+  // Try to set direction
+  let dx = 0, dy = 0;
+  if(d === 'up') dy = -1;
+  if(d === 'down') dy = 1;
+  if(d === 'left') dx = -1;
+  if(d === 'right') dx = 1;
+
+  // Check if move is valid immediately
+  if(!isWall(state.hero.x + dx, state.hero.y + dy)) {
+    state.hero.nextDir = {x:dx, y:dy};
+    // Snap to center of tile to align
+    // (Simplified: just change dir, logic handles alignment)
+  }
+}
+
+// Keyboard
+window.addEventListener('keydown', e => {
+  if(e.key === 'ArrowUp' || e.key === 'w') handleInput('up');
+  if(e.key === 'ArrowDown' || e.key === 's') handleInput('down');
+  if(e.key === 'ArrowLeft' || e.key === 'a') handleInput('left');
+  if(e.key === 'ArrowRight' || e.key === 'd') handleInput('right');
+  if(e.key === 'p' || e.key === 'P') togglePause();
+});
+
+// Buttons
+document.getElementById('btn-up').addEventListener('click', () => handleInput('up'));
+document.getElementById('btn-down').addEventListener('click', () => handleInput('down'));
+document.getElementById('btn-left').addEventListener('click', () => handleInput('left'));
+document.getElementById('btn-right').addEventListener('click', () => handleInput('right'));
+
+document.getElementById('start-game').addEventListener('click', startGame);
+document.getElementById('restart-game').addEventListener('click', startGame);
+document.getElementById('pause-game').addEventListener('click', togglePause);
+
+function togglePause() {
+  if(state.phase === 'running') {
+    state.phase = 'paused';
+    clearInterval(state.timer);
+    document.querySelector('#game-status b').innerText = 'PAUSED';
+    document.getElementById('maze-status-display').setAttribute('data-phase', 'paused');
+    document.getElementById('maze-status-display').setAttribute('data-phase', 'paused');
+  } else if (state.phase === 'paused') {
+    state.phase = 'running';
+    startLoop();
+    document.querySelector('#game-status b').innerText = 'PLAYING';
+    document.getElementById('maze-status-display').setAttribute('data-phase', 'running');
+    document.getElementById('maze-status-display').setAttribute('data-phase', 'running');
+  }
+}
+
+// Start
+init();
+
+</script>
+</body>
+</html>
