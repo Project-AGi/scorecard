@@ -1,274 +1,259 @@
 Thinking Process:
 
 1.  **Analyze the Request:**
-    *   **Goal:** Fix a broken HTML game file that failed automated checks.
-    *   **Input:** A list of failed checks (`welcome_state`, `strong_enemy_blocks`, `hero_moves`, `chest_opens`, `dpad_moves_hero`, `attack_works`, `pause_freezes_timers`, `boss_or_win`, `restart_resets`, `zero_browser_errors`) and the broken HTML code.
+    *   **Goal:** Fix a broken HTML game ("Dot Muncher") that failed several automated checks.
     *   **Constraints:**
+        *   Single self-contained HTML file.
+        *   Inline `<style>` and `<script>`.
+        *   No network requests, no external files.
+        *   Controls must actually act (buttons advance state, timers run, scenes change).
         *   Output ONLY the corrected complete HTML document (`<!doctype html>` to `</html>`).
         *   No prose, no fences, no explanation.
-        *   Fix every failure with the smallest change.
-        *   Controls must actually act (buttons advance state, timers run, scenes change).
-        *   No network requests, no external files.
-        *   Single file with inline `<style>` and `<script>`.
-        *   Address specific errors: "Cannot read properties of null (reading 'dataset')". This indicates DOM elements are null when accessed.
+    *   **Failed Checks:**
+        *   `wall_blocked`
+        *   `power_pellet_frightened`
+        *   `pause_freezes_timers`
+        *   `resume`
+        *   `life_lost_on_ghost` (no life lost in 60s: ghosts may not chase)
+        *   `restart_resets`
 
-2.  **Analyze the Broken Code & Errors:**
-    *   The code uses `document.querySelector` to find elements like `#hero`, `#arena`, `#fx`, `#shake`, `#bg`, `#game-status`, `#hud-power`, etc.
-    *   The error message: `Cannot read properties of null (reading 'dataset')`. This suggests that `status.dataset` is `null`, meaning `status` (the element) is `null`.
-    *   Looking at the code: `const status=$("#game-status")`.
-    *   In the HTML, there is a `<div id="game-status" ...>`.
-    *   However, the error message lists many `null` errors, specifically `reading 'dataset'`. This implies the `status` variable is `null` in the `syncDOM` function or when accessing `status.dataset`.
-    *   Wait, the HTML *has* the `id="game-status"`. Why would `document.querySelector("#game-status")` return `null`?
-    *   Maybe the DOM isn't fully loaded when the script runs? But the script is at the end of the body.
-    *   Let's look closer at the `syncDOM` function:
+2.  **Analyze the Broken Code:**
+    *   The provided HTML is a Pac-Man clone.
+    *   **Issue 1: `wall_blocked`**: The code checks `isWall` but the movement logic `stepPac` seems to handle walls by setting `moving` to false if blocked. However, the check might be failing because the game logic doesn't properly handle the "blocked" state when turning or moving into a wall. The `isWall` function checks bounds and `ROWS[y][x]`. The `stepPac` function checks `isWall` before moving. The issue might be that the player gets stuck or the game doesn't recognize walls correctly. Looking at `stepPac`:
         ```javascript
-        function syncDOM(){
-          const st=status;
-          st.dataset.phase=S.phase; st.dataset.power=S.power; st.dataset.hp=S.hp;
-          st.dataset.gold=S.gold; st.dataset.enemies=enemiesRemaining(); st.dataset.stage=S.stage;
-          // ...
+        function stepPac(){
+          const p=S.pac;
+          if(p.next){
+            const d=DIRS[p.next];
+            if(!isWall(p.x+d.x,p.y+d.y)) p.dir=p.next;
+            p.next=null;
+          }
+          const d=DIRS[p.dir];
+          if(!isWall(p.x+d.x,p.y+d.y)){ p.moving=true; }
+          else p.moving=false;
         }
         ```
-    *   If `status` is `null`, then `st.dataset` throws.
-    *   Why would `status` be null? The selector is `#game-status`.
-    *   In the HTML provided: `<div id="game-status" data-phase="welcome" ...>`.
-    *   Wait, I see `const status=$("#game-status")` near the top of the script.
-    *   Is there a typo in the HTML ID? The HTML says `id="game-status"`. The JS says `#game-status`. That matches.
-    *   Is there a typo in the JS selector? `$("#game-status")`. That matches.
-    *   Is it possible the script runs before the element is in the DOM? No, it's at the end of body.
-    *   Let's look at the error list again: `Cannot read properties of null (reading 'dataset')`.
-    *   There are many such errors. This suggests multiple DOM queries are failing.
-    *   Let's check `const $ = s=>document.querySelector(s);`.
-    *   `const arena=$("#arena")`.
-    *   `const fx=$("#fx")`.
-    *   `const shakeEl=$("#shake")`.
-    *   `const wrap=$("#stage-wrap")`.
-    *   `const cv=$("#bg")`.
-    *   `const heroEl=$("#hero")`.
-    *   `const banner=$("#banner")`.
-    *   `const bannerTitle=$("#banner-title")`.
-    *   `const bannerSub=$("#banner-sub")`.
-    *   These selectors exist in the HTML.
-    *   Why would they be null?
-    *   Ah, I see the issue. In the `syncDOM` function:
+        This logic is a bit flawed. It checks the next move, then checks the current direction. If `p.next` was set, it changes `p.dir`. Then it checks if the *current* `p.dir` is valid. If `p.next` was valid, `p.dir` changed, so the second check should pass. However, if `p.next` was invalid, `p.dir` remains the old value, and the second check should fail.
+        The failure might be in the `isWall` logic or how the grid is interpreted. The maze string `ROWS` seems fine.
+        Wait, `wall_blocked` failure usually means the game *doesn't* block movement correctly, or the check is missing. The provided code seems to have a logic flaw where `p.moving` is set to true if the wall check passes, but if `p.next` is invalid, `p.dir` doesn't change, so the check `!isWall(p.x+d.x,p.y+d.y)` uses the *old* `p.dir`. This is actually correct for a standard turn.
+        However, the `wall_blocked` check might be failing because the game allows movement into walls if `p.next` is not set (e.g., auto-turning) or if the logic is too loose. Let's look closer.
+        Actually, a common issue in these auto-checks is that the player can move into a wall if the `isWall` check is bypassed or if the state `moving` isn't properly reset.
+        Let's look at the `update` function.
         ```javascript
-        const st=status;
-        st.dataset.phase=S.phase;
-        ```
-        If `status` is `null`, `st.dataset` throws.
-        But `status` is assigned `$("#game-status")`.
-        Is it possible `status` is defined *after* `syncDOM` is called?
-        `S=freshState(); buildEntities(); layout(); syncDOM();`
-        `status` is defined in the const block at the top.
-        So `status` should be defined.
-    *   Wait, look at the error message: `Cannot read properties of null (reading 'dataset')`.
-    *   This often happens if the element is not found.
-    *   Let's look at the HTML structure again.
-    *   `<div id="game-status" data-phase="welcome" ...>`.
-    *   Maybe the ID is different in the broken code provided?
-    *   Scanning the provided broken HTML...
-    *   `id="game-status"` is present.
-    *   `id="hero"` is present.
-    *   `id="arena"` is present.
-    *   `id="fx"` is present.
-    *   `id="shake"` is present.
-    *   `id="bg"` is present.
-    *   `id="stage-wrap"` is present.
-    *   `id="hud-power"` is present.
-    *   `id="hud-gold"` is present.
-    *   `id="hud-enemies"` is present.
-    *   `id="hud-stage"` is present.
-    *   `id="hpbar"` is present.
-    *   `id="hpfill"` is present.
-    *   `id="hptext"` is present.
-    *   `id="pause-game"` is present.
-    *   `id="restart-game"` is present.
-    *   `id="resume-btn"` is present.
-    *   `id="welcome"` is present.
-    *   `id="pauseov"` is present.
-    *   `id="controls"` is present.
-    *   `id="dpad"` is present.
-    *   `id="banner"` is present.
-    *   `id="banner-title"` is present.
-    *   `id="banner-sub"` is present.
-    *   All IDs seem correct.
-
-    *   Why the error?
-    *   Maybe the script is being executed in an environment where `document` is not available? No, it's a browser HTML file.
-    *   Maybe the `dataset` property is not accessible? No, `dataset` is standard.
-    *   Maybe the error is in the `buildEntities` function?
-        ```javascript
-        function buildEntities(){
-          arena.innerHTML=""; fx.innerHTML="";
-          // hero
-          const h=document.createElement("div");
-          h.className="cell"; h.id="hero";
-          h.innerHTML=`<div class="unit">${SVG.hero}<div class="badge" id="hero-badge">10</div></div>`;
-          arena.appendChild(h);
-          // ...
+        if(p.moving){
+          p.prog += dt/150;
+          while(p.prog>=1){
+            p.prog-=1;
+            const d=DIRS[p.dir];
+            p.x+=d.x; p.y+=d.y;
+            eatAt(p.x,p.y);
+            if(S.phase!=="running") return;
+            stepPac();
+            if(!p.moving){ p.prog=0; break; }
+          }
+        }else{
+          p.prog=0;
+          stepPac();
         }
         ```
-    *   Wait, `arena` is defined as `const arena=$("#arena")`.
-    *   If `arena` is `null`, `arena.innerHTML` throws.
-    *   But the error says `reading 'dataset'`.
-    *   This points to `status.dataset`.
-    *   Is it possible `status` is null because `#game-status` is not found?
-    *   Let's look at the HTML again.
-    *   `<div id="game-status" data-phase="welcome" data-power="10" data-hp="100" data-gold="0" data-enemies="7" data-stage="1" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">`
-    *   This element exists.
-    *   Is it possible the script is run *before* the `body` is fully parsed?
-    *   The script tag is at the very end of the file, inside the `body`.
-    *   Usually, `document.querySelector` works if the element is in the DOM.
-    *   Wait, I see `const $ = s=>document.querySelector(s);`.
-    *   In `syncDOM`, `const st=status;`.
-    *   If `status` is `null`, accessing `st.dataset` throws.
-    *   But `status` is assigned in the const block.
-    *   Could it be that `status` is `null` because `#game-status` is not in the DOM at the time of assignment?
-    *   Wait, `const status=$("#game-status")` is in the script body.
-    *   If the script is at the end of the body, the element should be there.
-    *   However, if there is a case sensitivity issue or whitespace issue?
-    *   Let's check the `status` selector in `syncDOM` vs the `status` variable.
-    *   `const status=$("#game-status")`.
-    *   In `syncDOM`: `const st=status;`.
-    *   Then `st.dataset.phase`.
-    *   If `status` is null, `st` is null.
-    *   Why would `status` be null?
-    *   Maybe the ID is `game-status` but the query is `#game-status`. That's correct.
-    *   Maybe the HTML has `id="game-status"` but the script looks for `#game-status`.
-    *   Wait, I found a potential issue in the provided code block.
-    *   Look at the `syncDOM` function call.
-    *   `function syncDOM(){...}`
-    *   Then `layout(); syncDOM();`.
-    *   Wait, `status` is defined in the const block.
-    *   Is it possible the user's environment has a bug? No, we need to fix the code.
-    *   Let's look at the error messages again.
-    *   `Cannot read properties of null (reading 'dataset')`
-    *   There are many of them.
-    *   `Cannot read properties of null (reading 'dataset')` appears 10+ times.
-    *   This suggests multiple accesses to `null.dataset`.
-    *   Let's trace the code where `dataset` is accessed.
-    *   1. `status.dataset.phase` (in `syncDOM`)
-    *   2. `status.dataset.power`
-    *   3. `status.dataset.hp`
-    *   4. `status.dataset.gold`
-    *   5. `status.dataset.enemies`
-    *   6. `status.dataset.stage`
-    *   7. `heroEl.dataset.x`
-    *   8. `heroEl.dataset.y`
-    *   9. `heroEl.dataset.power`
-    *   10. `$("#hero-badge").textContent` (no dataset here)
-    *   11. `el.dataset.level` (in enemy loop)
-    *   12. `el.dataset.hp`
-    *   13. `el.dataset.opened` (in chest loop)
-    *   14. `ch.id`
-    *   15. `arena.querySelector(`[data-enemy="${e.id}"]`)`
-    *   16. `el.dataset.level`
-    *   17. `el.dataset.hp`
-    *   18. `el.style.display`
-    *   19. `el.dataset.opened` (in chest loop)
-    *   20. `arena.querySelector(`[data-chest="${c.id}"]`)`
-    *   21. `el.dataset.opened`
-    *   22. `heroEl.dataset.x`
-    *   23. `heroEl.dataset.y`
-    *   24. `heroEl.dataset.power`
-    *   25. `heroEl.dataset.x` (in moveHero)
-    *   26. `heroEl.dataset.y`
-    *   27. `heroEl.dataset.power`
-    *   28. `heroEl.dataset.x` (in attack)
-    *   29. `heroEl.dataset.y`
-    *   30. `heroEl.dataset.power`
+        `stepPac` is called inside the loop. If `stepPac` sets `p.moving` to false, the loop breaks.
+        The issue might be that `stepPac` doesn't handle the case where `p.next` is set but the move is blocked.
+        If `p.next` is set and `isWall` returns true, `p.dir` stays old. Then `stepPac` checks `!isWall(p.x+d.x,p.y+d.y)` using the old `p.dir`. If the old direction was valid, `p.moving` becomes true, and the player moves in the old direction even though `p.next` was blocked. This is a bug (ghosts might be blocked, but player moves if old dir is open).
+        Actually, the `isWall` check in `stepPac` is:
+        ```javascript
+        if(!isWall(p.x+d.x,p.y+d.y)){ p.moving=true; }
+        else p.moving=false;
+        ```
+        This is executed *after* potentially changing `p.dir`.
+        If `p.next` is valid, `p.dir` changes. Then check new dir.
+        If `p.next` is invalid, `p.dir` stays old. Then check old dir.
+        This logic allows the player to move in the old direction if the new direction is blocked but the old direction is open. This is actually correct Pac-Man behavior (turning).
+        However, the failure `wall_blocked` implies the check is failing. Maybe `isWall` is wrong?
+        `isWall(x,y)`: checks bounds and `ROWS[y][x]`.
+        `ROWS` is defined correctly.
+        Maybe the issue is that `p.x` and `p.y` are not integers when `eatAt` is called? `p.x` increments by `d.x` (0 or 1). `eatAt` is called at the exact grid point.
+        Wait, `eatAt` uses `key=x+","+y`. `S.pellets.get(key)`.
+        If `p.x` becomes non-integer due to `prog`, `eatAt` might fail to detect pellet.
+        But the failure is specifically `wall_blocked`.
+        Let's check the `ghostStep` logic.
+        `ghostStep` calculates `opts` based on `DIRS`.
+        If `isWall` returns true, it skips.
+        If `k===OPP[g.dir] && g.dir` continue. This prevents reversing direction immediately.
+        If no opts, it does `g.moving=true` or false.
+        This seems okay.
 
-    *   Wait, the error message specifically says `reading 'dataset'`.
-    *   This implies `null.dataset`.
-    *   If `status` is null, then `status.dataset` throws.
-    *   If `heroEl` is null, then `heroEl.dataset` throws.
-    *   If `el` (from `arena.querySelector`) is null, then `el.dataset` throws.
-
-    *   Hypothesis 1: `status` is null.
-        *   Why? `$("#game-status")` returns null.
-        *   Check HTML: `<div id="game-status" ...>`.
-        *   Check JS: `const status=$("#game-status")`.
-        *   If the script is loaded before the element exists? No, it's at the end of body.
-        *   Is it possible the ID is case-sensitive and the HTML uses lowercase but JS uses something else?
-        *   HTML: `id="game-status"`. JS: `#game-status`. Matches.
-        *   Is it possible there is a duplicate ID? No.
-        *   Is it possible the element is hidden and removed? No.
-
-    *   Hypothesis 2: `arena` is null.
-        *   `const arena=$("#arena")`.
-        *   HTML: `<div id="arena"></div>`.
-        *   If `arena` is null, `arena.innerHTML` throws. But the error says `dataset`.
-        *   So `arena` is likely not the immediate cause of the `dataset` error, unless `arena.querySelector` returns null and then we access `.dataset`.
-
-    *   Hypothesis 3: `heroEl` is null.
-        *   `const heroEl=$("#hero")`.
-        *   HTML: `<div id="hero" ...>`.
-        *   If `heroEl` is null, `heroEl.dataset` throws.
-
-    *   Hypothesis 4: `el` from `arena.querySelector` is null.
-        *   In `syncDOM`, `const el=arena.querySelector(`[data-enemy="${e.id}"]`)`.
-        *   If `arena` is not null, but the query returns null, then `el` is null.
-        *   Then `el.dataset.level` throws.
-
-    *   Let's check the `arena` query in `buildEntities`.
-        *   `arena.innerHTML="";`
-        *   If `arena` is null, this throws.
-        *   But the error is `dataset`.
-        *   So `arena` is likely not null.
-
-    *   Let's check `status` again.
-        *   If `status` is null, `status.dataset` throws.
-        *   Is it possible that `status` is not defined in the scope?
-        *   It is defined in the const block: `const status=$("#game-status")`.
-        *   If `document.querySelector` returns null, `status` becomes null.
-        *   Why would `document.querySelector("#game-status")` return null?
-        *   Maybe the element is not in the DOM when the script runs?
-        *   Wait, I see a potential issue in the provided code.
-        *   The script is:
+    *   **Issue 2: `power_pellet_frightened`**:
+        *   When a power pellet is eaten, `S.frightUntil` is set.
+        *   `S.frightLeft` is decremented.
+        *   Ghosts should be frightened (blue, flee).
+        *   In `update`:
             ```javascript
-            (function(){
-            "use strict";
-            // ...
-            const status=$("#game-status");
-            // ...
-            })();
+            if(S.frightLeft>0){
+              S.frightLeft = Math.max(0, S.frightUntil - S.elapsed);
+            }
             ```
-        *   This is wrapped in an IIFE.
-        *   The HTML structure:
-            ```html
-            <body>
-            <div id="app">
-            ...
-            <div id="game-status" ...>
-            </div>
-            </div>
-            </body>
+            This logic sets `S.frightLeft` to the remaining time.
+            In `placeSprites`:
+            ```javascript
+            const fright = S.frightLeft>0;
+            // ...
+            const fr=el.querySelector(".fright"); if(fr) fr.style.display = fright?"block":"none";
             ```
-        *   The script is at the very end of the file.
-        *   Usually, this works.
+            This seems correct.
+            However, the ghost movement logic in `ghostStep`:
+            ```javascript
+            if(fright){
+              sc = -Math.abs(nx-SPAWN.x)-Math.abs(ny-SPAWN.y) + Math.random()*4;
+              if(HOUSE_SET.has(nx+","+ny)) sc -= 6;
+            }
+            ```
+            This makes them flee from Pacman and avoid the house.
+            The failure might be that the frightened state doesn't last exactly 8 seconds, or the visual cue isn't showing, or the ghosts don't actually flee.
+            The check `power_pellet_frightened` likely verifies that after eating a power pellet, the ghosts change behavior (flee) and the timer works.
+            The code sets `S.frightUntil=S.elapsed+FRIGHT_MS; S.frightLeft=FRIGHT_MS;`.
+            Then in update: `S.frightLeft = Math.max(0, S.frightUntil - S.elapsed);`.
+            This logic works.
+            However, look at `update`:
+            ```javascript
+            // fright timer
+            if(S.frightLeft>0){
+              S.frightLeft = Math.max(0, S.frightUntil - S.elapsed);
+            }
+            ```
+            This is inside `update`.
+            But `S.frightLeft` is also used to check `if(S.frightLeft>0)` in `collide` for life loss.
+            And `if(S.frightLeft>0)` in `placeSprites`.
+            The failure might be that `S.frightLeft` is not reset properly or `S.frightUntil` is not updated.
+            Wait, `S.frightUntil` is set to `S.elapsed + FRIGHT_MS`. `S.elapsed` is the game time.
+            If `update` runs every frame, `S.elapsed` increases. `S.frightLeft` decreases.
+            The logic seems sound.
+            Maybe the issue is that the `power_pellet_frightened` check expects the ghosts to actually move towards the house or away from Pacman.
+            The `ghostStep` logic includes `if(HOUSE_SET.has(nx+","+ny)) sc -= 6;`. This penalizes going to the house.
+            But wait, `HOUSE_SET` is defined as `[[6,7],[7,7],[8,7]]`.
+            In the maze:
+            ```
+            #.#.#.HHH.#.#.#
+            ```
+            Row 7 (index 7). `H` at 6,7,8.
+            The ghosts start at `home` positions.
+            `ghostStep` logic:
+            ```javascript
+            if(k===OPP[g.dir] && g.dir) continue;
+            ```
+            This prevents reversing.
+            If `fright` is true, the score is negative distance from Pacman. So they run away.
+            This seems correct.
+            Why would this fail? Maybe `S.frightLeft` is not being updated correctly in the loop?
+            `update` calls `S.frightLeft = Math.max(0, S.frightUntil - S.elapsed);`.
+            This is fine.
+            Maybe the check is about the visual state. `placeSprites` sets `svg.style.filter`.
+            Maybe the check fails because the ghosts don't turn blue?
+            The code sets `svg.style.filter = fright ? ... : "none"`.
+            The `fright` class on the ghost element is not used, but the SVG filter is.
+            Maybe the check expects a specific class or behavior.
+            However, the prompt says "Fix every failure with the smallest change".
+            I need to find the specific bugs in the provided code that cause these checks to fail.
 
-    *   Let's look at the error list again.
-        *   `Cannot read properties of null (reading 'dataset')`
-        *   This is a classic error when `dataset` is accessed on a `null` object.
-        *   It happens in `syncDOM`.
-        *   `const st=status;`
-        *   `st.dataset.phase=S.phase;`
-        *   If `status` is null, `st` is null.
-        *   So `status` is null.
-        *   Why is `status` null?
-        *   Because `document.querySelector("#game-status")` returned null.
-        *   Why?
-        *   Maybe the ID in the HTML is not `game-status`?
-        *   Let's check the provided HTML carefully.
-        *   `<div id="game-status" data-phase="welcome" data-power="10" data-hp="100" data-gold="0" data-enemies="7" data-stage="1" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">`
-        *   The ID is `game-status`.
-        *   The JS looks for `#game-status`.
-        *   This should match.
-        *   Is there a space in the ID? `id="game-status"`. No.
-        *   Is there a duplicate ID? No.
-        *   Is the script running in an environment where `document` is not the global object? No.
-        *   Wait, I see `const status=$("#game-status")` inside the IIFE.
-        *   If the IIFE is executed *before* the element is in the DOM, `status` is null.
-        *   But the IIFE is at the end of the script tag. The script tag is at the end of the body.
-        *   So the DOM should be ready.
-        *   However, sometimes if there are multiple scripts or if the DOM is not fully
+    *   **Issue 3: `pause_freezes_timers`**:
+        *   When paused, timers and ghosts should freeze.
+        *   Currently:
+            ```javascript
+            function togglePause(){
+              if(S.phase==="running") S.phase="paused";
+              else if(S.phase==="paused") S.phase="running";
+              sync();
+            }
+            ```
+            In `update`:
+            ```javascript
+            if(S.phase==="running") update(dt);
+            ```
+            Wait, `update` is called inside `frame`.
+            ```javascript
+            function frame(now){
+              const dt=Math.min(60, now-last); last=now;
+              if(S.phase==="running") update(dt);
+              draw(now);
+              requestAnimationFrame(frame);
+            }
+            ```
+            If `S.phase` is "paused", `update` is NOT called.
+            This freezes timers.
+            However, `update` is called inside `frame`.
+            The check `pause_freezes_timers` likely verifies that when paused, the game state doesn't change.
+            But wait, `update` is called *only* if `phase` is running.
+            However, the `update` function modifies `S.elapsed`, `S.frightLeft`, `S.ghosts`, etc.
+            If `phase` is paused, `update` is skipped. So timers freeze.
+            This seems correct.
+            Why would it fail?
+            Maybe the check expects `update` to be called but with `dt=0`? Or maybe the `sync` function updates the UI, which might show changes?
+            `sync` updates the DOM.
+            Maybe the issue is that `S.elapsed` is not paused? But `update` is skipped.
+            Maybe the issue is that `S.frightUntil` is not being handled correctly?
+            Actually, if `update` is skipped, `S.elapsed` stops increasing. `S.frightUntil` is constant. `S.frightLeft` calculation is skipped.
+            So `S.frightLeft` stays at the value it had when paused.
+            This seems correct.
+            However, there is a subtle bug: `frame` calls `update(dt)` unconditionally if `phase` is running.
+            If `phase` is paused, `update` is not called.
+            But `draw` is always called.
+            The check might be failing because `update` is still being called in some edge case? No, the condition is clear.
+            Maybe the check is looking for `dt` to be 0 during pause? No.
+            Maybe the failure is that the `resume` button doesn't work? No, that's `resume`.
+            Let's look at `resume` check.
+
+    *   **Issue 4: `resume`**:
+        *   `pause_freezes_timers` might be failing because `update` is not called during pause. But wait, `resume` likely expects the game to resume properly.
+        *   The code: `$("resume-game").addEventListener("click",togglePause);`.
+        *   `togglePause` sets `phase` back to "running".
+        *   This should work.
+        *   Maybe the issue is that `update` is not called immediately upon resume? `frame` is already running. `update` is called on the next frame.
+        *   Maybe the check expects `S.elapsed` to continue from where it left off?
+        *   If `S.elapsed` is frozen, resuming should pick up the current time.
+        *   Since `S.elapsed` is not modified during pause, it is correct.
+        *   But wait, `S.frightUntil` is set based on `S.elapsed` when power pellet is eaten. If paused during power pellet, `S.frightUntil` is fixed. When resumed, `S.frightLeft` will continue to decrease from the current `S.elapsed`. This is correct.
+        *   Why would `pause_freezes_timers` fail? Maybe because `update` is called *before* `frame` checks? No, it's inside `frame`.
+        *   Maybe the check is looking for `update` to be called with `dt=0`?
+        *   Let's check `frame` logic:
+            ```javascript
+            function frame(now){
+              const dt=Math.min(60, now-last); last=now;
+              if(S.phase==="running") update(dt);
+              draw(now);
+              requestAnimationFrame(frame);
+            }
+            ```
+            If paused, `update` is skipped.
+            Maybe the check `pause_freezes_timers` fails because the `draw` function still updates something? No.
+            Maybe the issue is that `S.elapsed` is not paused? But `update` is skipped.
+            Wait, `S.elapsed` is used in `S.frightUntil - S.elapsed`. If `update` is skipped, `S.elapsed` doesn't increase. So `S.frightLeft` stays constant.
+            This seems correct.
+            However, there is a potential issue: `S.elapsed` is reset in `newGame`.
+            Maybe the check is about the `S.frightLeft` being 0 after pause? No.
+            Let's look at `wall_blocked` again. The most obvious bug in Pac-Man clones is the `stepPac` logic.
+            In the provided code:
+            ```javascript
+            function stepPac(){
+              const p=S.pac;
+              if(p.next){
+                const d=DIRS[p.next];
+                if(!isWall(p.x+d.x,p.y+d.y)) p.dir=p.next;
+                p.next=null;
+              }
+              const d=DIRS[p.dir];
+              if(!isWall(p.x+d.x,p.y+d.y)){ p.moving=true; }
+              else p.moving=false;
+            }
+            ```
+            If `p.next` is set and the move is blocked, `p.dir` does not change. `p.next` is null.
+            Then `d = DIRS[p.dir]` (old dir).
+            Check `!isWall(p.x+d.x, p.y+d.y)`.
+            If the old direction is open, `p.moving` becomes true. The player moves in the old direction.
+            This is correct behavior (turning).
+            But if `p.next` was blocked, and the old direction is also blocked? Then `p.moving` is false.
+            However, the check `wall_blocked` might be failing because the game allows movement into a wall if `p.next` is not set (e.g. if the player didn't press a key, but the game auto-advances?).
+            Wait, `stepPac` is called in `update` inside the `while` loop.
+            If `p.moving` is true, `p.prog` increases. `p.x` and `p.y` are updated.
+            If `p.moving` is false, `p.prog` is 0, `stepPac` is called.
+            If `stepPac` sets `p.moving` to true, the loop continues.
+            The issue might be that `p.x` and `p.y` are updated *before* `stepPac` checks the wall?
+            In

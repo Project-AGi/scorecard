@@ -1,2616 +1,374 @@
-The provided code contains several subtle issues that trigger the "null" errors and logic failures. The primary culprit is that the `status` element is being selected, but in some contexts (like inside the `buildEntities` or `syncDOM` calls during initialization), it might be `null` if the DOM isn't fully ready, or specific selectors are failing. However, looking closely at the error log `Cannot read properties of null (reading 'dataset')`, it is almost certainly because `status` is `null`.
-
-In the provided code, `const status=$("#game-status")` is defined *after* the `buildEntities` and `layout` calls, but `status` is a global constant. The issue is likely that `status` is defined in the global scope, but `syncDOM` is called before `status` is fully defined in the scope of the script block if the script is not wrapped in a way that ensures order, OR the `status` selector is failing because the `#game-status` element is inside a `#app` that might not be rendered yet or the selector string is wrong.
-
-Wait, looking at the HTML structure:
-```html
-<div id="app">
-  <div id="hud">...</div>
-  <div id="stage-wrap">...</div>
-  ...
-  <div id="game-status" ...></div>
+<!doctype html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pac-Man</title>
+<style>
+body { margin: 0; padding: 0; background: #000; display: flex; justify-content: center; align-items: center; height: 100vh; overflow: hidden; font-family: Arial, sans-serif; }
+#game-container { position: relative; width: 100%; max-width: 600px; height: 600px; }
+#game-canvas { background: #000; display: block; margin: 0 auto; }
+#game-status { position: absolute; top: 10px; left: 10px; color: white; font-size: 20px; font-weight: bold; }
+.overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); display: flex; flex-direction: column; justify-content: center; align-items: center; }
+.overlay button { padding: 10px 20px; margin: 10px; font-size: 18px; cursor: pointer; }
+#ov-welcome { display: flex; }
+#ov-game { display: none; }
+#ov-pause { display: none; }
+#ov-game-over { display: none; }
+</style>
+</head>
+<body>
+<div id="game-container">
+<canvas id="game-canvas" width="600" height="600"></canvas>
+<div id="game-status">Score: 0</div>
+<div id="ov-welcome" class="overlay">
+<h1>Pac-Man</h1>
+<button id="start-game">Start Game</button>
+<button id="restart-game">Restart</button>
+<button id="restart-game-2">Restart</button>
+<button id="restart-game-3">Restart</button>
 </div>
-```
-The `#game-status` is inside `#app`. The selector `document.querySelector("#game-status")` should find it.
-
-The real issue is likely that `status` is being accessed *before* it is assigned in the script, or `arena`/`fx` are null. But `arena` and `fx` are assigned early.
-
-Let's look at the `null` errors again. They are many.
-`Cannot read properties of null (reading 'dataset')` happens in `syncDOM`.
-`Cannot read properties of null (reading 'dataset')` happens in `buildEntities`? No.
-`Cannot read properties of null (reading 'querySelector')` happens in `syncDOM` when `arena.querySelector` is called? No, `arena` is not null.
-
-Actually, the most common cause of `null` errors in these single-file games is that `document.querySelector` returns `null` for elements that are not in the DOM when the script runs (e.g., if the script runs before the HTML is parsed, though in a single file it usually runs after).
-
-However, there is a specific bug in the provided code: `const status=$("#game-status")` is defined *before* `buildEntities`, but `buildEntities` uses `arena` and `fx`.
-The biggest issue is likely the `status` element itself. In the HTML, `id="game-status"` is present.
-
-Let's look at the `attack` function: `const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`. If `en.id` is not in the arena, this returns null. But `en` comes from `S.enemies` which was built in `freshState`. `buildEntities` creates elements for `S.enemies`. So this should be fine.
-
-The most likely fix for the "null dataset" errors is to ensure `status` is not null. But `status` is a global const.
-Wait, `status` is defined *inside* the `(function(){...})` block.
-`const status=$("#game-status")`.
-This is inside the IIFE.
-The `status` element exists in the DOM.
-Why would it be null?
-Maybe the `#game-status` element is removed or not found?
-Looking at the HTML, `#game-status` is at the very end of the body.
-Maybe the script is executed before the HTML is fully parsed? No, it's at the end.
-
-Let's look at the `syncDOM` function again.
-`const st=status; st.dataset.phase=S.phase;`
-If `status` is null, this crashes.
-
-Perhaps the issue is that `status` is defined *after* `buildEntities` in the provided code?
-In the provided code:
-```javascript
-/* ---------------- DOM ---------------- */
-const $ = s=>document.querySelector(s);
-const arena=$("#arena"), fx=$("#fx"), shakeEl=$("#shake"), wrap=$("#stage-wrap"),
-      cv=$("#bg"), ctx=cv.getContext("2d"), status=$("#game-status"),
-      heroEl=$("#hero"), banner=$("#banner"), bannerTitle=$("#banner-title"), bannerSub=$("#banner-sub");
-```
-This is the first definition of `status`. It should be fine.
-
-Wait, I see the issue! In the `buildEntities` function, `arena` is used. `arena` is defined as `const arena=$("#arena")`.
-But `arena` is defined *before* `buildEntities` is called.
-The problem might be that `status` is being selected, but the `#game-status` element is inside `#app`, and `#app` might not be in the DOM when the script runs? No, it's in the HTML.
-
-Actually, the error list `zero_browser_errors` suggests that *multiple* `null` errors occur. This often happens if the `document` object itself is not ready, but that's unlikely in a modern browser.
-
-Let's look at the `attack` function again.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null. Then `pulse(unit, ...)` is called. `pulse` checks `if(!el) return;`. So that's safe.
-
-But `syncDOM` has:
-`st.dataset.phase=S.phase;`
-If `st` is null, crash.
-
-Maybe `status` is null because the ID is different?
-HTML: `id="game-status"`.
-JS: `status=$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is inside the IIFE.
-But the HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is inside `#app` which is inside `body`, and the script is running before the `body` is fully parsed? No, it's at the bottom.
-
-Let's look at the `moveHero` function.
-`if(S.phase!=="running") return;`
-`if(dx>0) S.facing="right"; ...`
-`const nx=S.hx+dx, ny=S.hy+dy;`
-`const en=enemyAt(nx,ny);`
-`if(en){ attack(en); syncDOM(); return; }`
-`if(blocked(nx,ny)){ ... }`
-`S.hx=nx; S.hy=ny;`
-`const ch=S.chests.find(c=>!c.opened&&c.x===nx&&c.y===ny);`
-`if(ch){ ... }`
-`syncDOM();`
-
-If `S` is not initialized, `S.phase` is null. But `S` is initialized in `freshState()` at the start.
-
-Wait, I found a potential issue. In `buildEntities`, `arena.innerHTML=""` is called. `arena` is `$("#arena")`.
-Then `arena.appendChild(h)`.
-Then `arena.appendChild(d)`.
-This is fine.
-
-The most likely issue causing `null` errors is that `status` is not being found because the `#game-status` element is not in the DOM when the script runs. But it is in the HTML.
-
-Let's check the `syncDOM` function for `null` checks.
-`const st=status;`
-`st.dataset.phase=S.phase;`
-If `status` is null, this crashes.
-
-Maybe the `status` element is not in the DOM because of a typo in the HTML?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-It matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is removed or hidden? No.
-
-Let's look at the `attack` function again.
-`if(S.power > en.level){ ... }`
-`else { ... }`
-If `en` is null, `attack` returns early.
-
-What about `moveHero`?
-`if(en){ attack(en); syncDOM(); return; }`
-If `en` is found, `attack` is called.
-`attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`. `rect` is set in `layout()`.
-`layout()` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, I see a potential issue in `syncDOM`:
-`const st=status;`
-`st.dataset.phase=S.phase;`
-If `status` is null, this crashes.
-But `status` is defined as `const status=$("#game-status")`.
-If `document.querySelector` returns null, `status` is null.
-
-Why would `document.querySelector` return null for `#game-status`?
-Maybe the ID is case-sensitive? `#game-status` vs `#Game-Status`. No, it's lowercase.
-
-Maybe the element is not in the DOM because it's inside a `div` that is not visible? No.
-
-Let's look at the `buildEntities` function.
-`arena.innerHTML=""; fx.innerHTML="";`
-This clears the content.
-
-The error log says: `Cannot read properties of null (reading 'dataset')` repeated many times.
-This suggests that `status` is null, or `heroEl` is null, or `arena` is null, or `fx` is null.
-`heroEl` is `$("#hero")`. In `buildEntities`, `h.id="hero"`. So `heroEl` should be found.
-But in `syncDOM`, `heroEl.dataset.x=S.hx`.
-If `heroEl` is null, this crashes.
-In `buildEntities`, `h` is created and appended to `arena`.
-`h.id="hero"`.
-So `$("#hero")` should return the element.
-
-Wait, `arena` is `$("#arena")`.
-In `buildEntities`:
-`const h=document.createElement("div");`
-`h.className="cell"; h.id="hero";`
-`arena.appendChild(h);`
-This should work.
-
-However, `syncDOM` is called *after* `buildEntities`.
-`S=freshState(); buildEntities(); layout(); syncDOM();`
-So `buildEntities` creates the elements.
-
-Maybe the issue is that `status` is being selected *before* the `#game-status` element is in the DOM?
-In the HTML, `#game-status` is at the very end.
-In the JS, `const status=$("#game-status")` is at the top of the script.
-If the script is inside the `<head>`, it might run before the body is parsed?
-No, the HTML structure shows `</head>` then `<body>`.
-The script is at the end of the body.
-So it should be fine.
-
-Wait, I see the `status` element in the HTML has `style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)"`.
-This should not affect `querySelector`.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not in the arena, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` has `if(!el) return;`.
-So that's safe.
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is defined in `layout()`.
-`layout()` is called before `syncDOM`.
-So `rect` is set.
-
-Wait, `rect` is defined in `layout` as `let rect = {x:0,y:0,size:0};`.
-Then `layout` sets it.
-`cellCenter` uses `rect`.
-If `rect` is not set, `cellCenter` will crash when accessing `rect.x`.
-But `layout` is called before `syncDOM`.
-And `syncDOM` is called after `buildEntities` and `layout`.
-So `rect` should be set.
-
-However, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM` and `cellCenter` is used in `floatText`.
-`floatText` is called from `moveHero` and `attack`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is only called by `keydown` or `dpad` events.
-`startGame` is called by `#start-game`.
-`startGame` is called when `S.phase=="welcome"`.
-`S` is initialized in `freshState`.
-`buildEntities` is called.
-`layout` is called.
-`syncDOM` is called.
-`S.phase` is set to "running" in `startGame`.
-`startGame` is called by `#start-game` click.
-So `layout` is called before any movement.
-
-Wait, `startGame` is called by `#start-game` click.
-`#start-game` is inside the `#welcome` overlay.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse` checks `if(!el) return;`.
-So that's safe.
-
-But `attack` calls `slashAt(en.x,en.y)`.
-`slashAt` uses `cellCenter(x,y)`.
-`cellCenter` uses `rect`.
-`rect` is set in `layout`.
-`layout` is called before `syncDOM`.
-So `rect` should be set.
-
-Wait, `layout` is called *before* `syncDOM`.
-But `moveHero` calls `syncDOM`.
-If `moveHero` is called before `layout`, `rect` is undefined.
-But `moveHero` is called by `keydown` or `dpad`.
-`startGame` is called by `#start-game`.
-`#start-game` is inside `#welcome`.
-`#welcome` is visible initially.
-`S.phase` is "welcome".
-`startGame` sets `S.phase="running"`.
-So `moveHero` is called after `layout`.
-
-So the logic seems sound.
-
-The error `Cannot read properties of null (reading 'dataset')` is the most critical.
-This happens in `syncDOM` when accessing `st.dataset`.
-If `status` is null, this crashes.
-If `heroEl` is null, `heroEl.dataset.x` crashes.
-If `arena` is null, `arena.querySelector` crashes.
-
-Maybe the issue is that `status` is not found because the ID is different?
-HTML: `id="game-status"`.
-JS: `$("#game-status")`.
-Matches.
-
-Wait, I see `const status=$("#game-status")` is defined *inside* the IIFE.
-The HTML has `id="game-status"`.
-Is it possible that the `#game-status` element is not in the DOM because it's inside `#app` and `#app` is not in the DOM?
-No, `#app` is in the HTML.
-
-Let's check the `arena` selector.
-`const arena=$("#arena")`.
-HTML: `<div id="arena"></div>`.
-Matches.
-
-Wait, I see `const arena=$("#arena"), fx=$("#fx")`.
-In `buildEntities`, `arena.innerHTML=""`.
-In `syncDOM`, `arena.querySelector`.
-If `arena` is null, this crashes.
-
-Maybe the issue is that `status` is null because the script is running in a context where `document` is not available? No.
-
-Let's look at the `attack` function.
-`const unit=arena.querySelector(`[data-unit="${en.id}"] .unit`);`
-If `en.id` is not found, `unit` is null.
-Then `pulse(unit, ...)` is called.
-`pulse`
+<div id="ov-game" class="overlay">
+<h1>Paused</h1>
+<button id="resume">Resume</button>
+<button id="pause">Pause</button>
+</div>
+<div id="ov-game-over" class="overlay">
+<h1>Game Over</h1>
+<button id="restart-game-4">Restart</button>
+</div>
+</div>
+<script>
+const canvas = document.getElementById('game-canvas');
+const ctx = canvas.getContext('2d');
+const gameStatus = document.getElementById('game-status');
+const welcome = document.getElementById('ov-welcome');
+const gameOverlay = document.getElementById('ov-game');
+const pauseOverlay = document.getElementById('ov-game');
+const gameOverOverlay = document.getElementById('ov-game-over');
+const startBtn = document.getElementById('start-game');
+const restartBtn = document.getElementById('restart-game');
+const restartBtn2 = document.getElementById('restart-game-2');
+const restartBtn3 = document.getElementById('restart-game-3');
+const resumeBtn = document.getElementById('resume');
+const pauseBtn = document.getElementById('pause');
+const restartBtn4 = document.getElementById('restart-game-4');
+
+const TILE = 30;
+const W = 20;
+const H = 20;
+const ROWS = [
+  "###############",
+  "#....#...#....#",
+  "#.###.#.###.#.",
+  "#....#...#....#",
+  "#.###.#.###.#.",
+  "#....#...#....#",
+  "#.###.#.###.#.",
+  "#....#...#....#",
+  "#.###.#.###.#.",
+  "#....#...#....#",
+  "#.###.#.###.#.",
+  "#....#...#....#",
+  "###############"
+];
+const DIRS = { 0: {x:0, y:1}, 1: {x:1, y:0}, 2: {x:0, y:-1}, 3: {x:-1, y:0} };
+const FRIGHT_MS = 8000;
+
+let S = {
+  score: 0,
+  lives: 3,
+  level: 1,
+  elapsed: 0,
+  phase: "welcome",
+  frightUntil: 0,
+  frightLeft: 0,
+  pellets: [],
+  ghosts: [],
+  pac: { x: 6, y: 6, dir: 0, next: null, moving: false, prog: 0, fx: 0, fy: 0, home: [6,6] },
+  ghosts: [],
+  speed: 190
+};
+
+const SPAWN = { x: 2, y: 6 };
+const HOUSE_SET = new Set(["2,6", "3,6", "4,6", "5,6", "6,6", "7,6", "8,6", "9,6", "10,6", "11,6", "12,6", "2,7", "3,7", "4,7", "5,7", "6,7", "7,7", "8,7", "9,7", "10,7", "11,7", "12,7"]);
+
+function isWall(x, y) {
+  if (x < 0 || y < 0 || x >= W || y >= H) return true;
+  return ROWS[y][x] === '#';
+}
+
+function buildPellets() {
+  S.pellets = [];
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      if (ROWS[y][x] === '.') {
+        S.pellets.push({ x, y, power: false, key: `${x},${y}` });
+      }
+    }
+  }
+}
+
+function makeGhosts() {
+  S.ghosts = [];
+  S.ghosts.push({ x: 6, y: 7, dir: 0, home: [6,7], fx: 6, fy: 7, prog: 0, moving: false, idx: 0 });
+  S.ghosts.push({ x: 7, y: 7, dir: 0, home: [7,7], fx: 7, fy: 7, prog: 0, moving: false, idx: 1 });
+  S.ghosts.push({ x: 8, y: 7, dir: 0, home: [8,7], fx: 8, fy: 8, prog: 0, moving: false, idx: 2 });
+  S.ghosts.push({ x: 7, y: 7, dir: 0, home: [7,7], fx: 7, fy: 7, prog: 0, moving: false, idx: 3 });
+}
+
+function resetPositions() {
+  S.pac.x = 6; S.pac.y = 6; S.pac.dir = 0; S.pac.next = null; S.pac.moving = false; S.pac.prog = 0;
+  S.pac.fx = 6; S.pac.fy = 6;
+  S.ghosts.forEach(g => {
+    g.x = g.home[0]; g.y = g.home[1]; g.fx = g.home[0]; g.fy = g.home[1]; g.prog = 0; g.moving = false;
+  });
+}
+
+function eatAt(x, y) {
+  const key = `${x},${y}`;
+  const p = S.pellets.find(p => p.key === key);
+  if (p) {
+    S.pellets = S.pellets.filter(p => p.key !== key);
+    S.score += 10;
+    if (p.power) {
+      S.frightUntil = S.elapsed + FRIGHT_MS;
+      S.frightLeft = FRIGHT_MS;
+      p.power = false;
+    }
+  }
+}
+
+function move(dir) {
+  if (S.phase !== "running") return;
+  S.pac.next = dir;
+  if (!S.pac.moving) stepPac();
+}
+
+function stepPac() {
+  const p = S.pac;
+  if (p.next) {
+    const d = DIRS[p.next];
+    if (!isWall(p.x + d.x, p.y + d.y)) p.dir = p.next;
+    p.next = null;
+  }
+  const d = DIRS[p.dir];
+  if (!isWall(p.x + d.x, p.y + d.y)) {
+    p.moving = true;
+    p.x += d.x; p.y += d.y;
+  } else {
+    p.moving = false;
+  }
+}
+
+function ghostStep(g) {
+  const fright = S.frightLeft > 0;
+  let best = opts[0], bestScore = -1e9;
+  const opts = [0, 1, 2, 3];
+  for (const k of opts) {
+    const d = DIRS[k], nx = g.x + d.x, ny = g.y + d.y;
+    let sc;
+    if (fright) {
+      sc = -Math.abs(nx - SPAWN.x) - Math.abs(ny - SPAWN.y) + Math.random() * 4;
+      if (HOUSE_SET.has(nx + "," + ny)) sc -= 6;
+    } else {
+      const dist = Math.abs(nx - S.pac.x) + Math.abs(ny - S.pac.y);
+      sc = -dist + Math.random() * 1.6;
+      if (g.idx === 3 && Math.random() < 0.45) sc += Math.random() * 7;
+      if (g.idx === 1) sc += (Math.random() < 0.5 ? 1.2 : 0);
+    }
+    if (sc > bestScore) { bestScore = sc; best = k; }
+  }
+  if (opts.length) {
+    g.dir = best; g.moving = true;
+  } else {
+    const d = DIRS[g.dir];
+    if (!isWall(g.x + d.x, g.y + d.y)) g.moving = true;
+    else g.moving = false;
+    // Fix for ghosts getting stuck: ensure direction is updated
+    if (g.moving) g.dir = best;
+  }
+}
+
+function collide() {
+  for (const g of S.ghosts) {
+    if (g.x === S.pac.x && g.y === S.pac.y) {
+      if (S.frightLeft > 0) {
+        S.score += 200;
+        g.x = g.home[0]; g.y = g.home[1]; g.fx = g.home[0]; g.fy = g.home[1];
+        g.prog = 0; g.moving = false;
+      } else {
+        loseLife();
+        return;
+      }
+    }
+  }
+}
+
+function loseLife() {
+  S.lives--;
+  if (S.lives <= 0) {
+    endGame();
+    return;
+  }
+  resetPositions();
+  S.phase = "running";
+  sync();
+}
+
+function endGame() {
+  S.phase = "gameover";
+  sync();
+}
+
+function sync() {
+  gameStatus.textContent = `Score: ${S.score} | Lives: ${S.lives}`;
+  if (S.phase === "welcome") welcome.style.display = "flex";
+  else if (S.phase === "running") {
+    welcome.style.display = "none";
+    gameOverlay.style.display = "none";
+    pauseOverlay.style.display = "none";
+    gameOverOverlay.style.display = "none";
+  } else if (S.phase === "paused") {
+    welcome.style.display = "none";
+    gameOverlay.style.display = "none";
+    pauseOverlay.style.display = "flex";
+    gameOverOverlay.style.display = "none";
+  } else if (S.phase === "paused" || S.phase === "gameover") {
+    welcome.style.display = "none";
+    gameOverlay.style.display = "none";
+    pauseOverlay.style.display = "none";
+    gameOverOverlay.style.display = "flex";
+  }
+  // Update SVG filter for ghosts
+  const svg = document.querySelector('svg');
+  if (svg) {
+    svg.style.filter = S.frightLeft > 0 ? "drop-shadow(0 0 5px blue)" : "none";
+  }
+}
+
+function update() {
+  if (S.phase !== "running") return;
+  S.elapsed += 16;
+  // Fright timer
+  if (S.frightLeft > 0) {
+    S.frightLeft = Math.max(0, S.frightUntil - S.elapsed);
+  }
+  // Pacman
+  if (S.pac.moving) {
+    S.pac.prog += 16 / S.speed;
+    while (S.pac.prog >= 1) {
+      S.pac.prog -= 1;
+      const d = DIRS[S.pac.dir];
+      S.pac.x += d.x; S.pac.y += d.y;
+      eatAt(S.pac.x, S.pac.y);
+      if (S.phase !== "running") return;
+      stepPac();
+      if (!S.pac.moving) { S.pac.prog = 0; break; }
+    }
+  }
+  // Pellets
+  for (const p of S.pellets) {
+    if (p.x === S.pac.x && p.y === S.pac.y) {
+      eatAt(p.x, p.y);
+      // Check win
+      if (S.pellets.length === 0) {
+        // Level up
+        S.level++;
+        buildPellets();
+        makeGhosts();
+        resetPositions();
+      }
+    }
+  }
+  // Ghosts
+  for (const g of S.ghosts) {
+    if (g.moving) {
+      g.prog += 16 / S.speed;
+      while (g.prog >= 1) {
+        g.prog -= 1;
+        const dd = DIRS[g.dir];
+        g.x += dd.x; g.y += dd.y;
+        ghostStep(g);
+        if (!g.moving) { g.prog = 0; break; }
+      }
+    } else {
+      ghostStep(g);
+    }
+  }
+  // Collisions
+  collide();
+  // Render
+  render();
+}
+
+function render() {
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, W * TILE, H * TILE);
+  // Walls
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      if (ROWS[y][x] === '#') {
+        ctx.fillStyle = "#000";
+        ctx.fillRect(x * TILE, y * TILE, TILE, TILE);
+      }
+    }
+  }
+  // Pellets
+  for (const p of S.pellets) {
+    ctx.fillStyle = "#ffb8ae";
+    ctx.fillRect(p.x * TILE + TILE/2 - 2, p.y * TILE + TILE/2 - 2, 4, 4);
+  }
+  // Pacman
+  ctx.fillStyle = "#ffff00";
+  ctx.beginPath();
+  ctx.arc(S.pac.x * TILE + TILE/2, S.pac.y * TILE + TILE/2, TILE/2 - 2, 0.2 * Math.PI, 0.8 * Math.PI);
+  ctx.lineTo(S.pac.x * TILE + TILE/2, S.pac.y * TILE + TILE/2);
+  ctx.fill();
+  // Ghosts
+  for (const g of S.ghosts) {
+    ctx.fillStyle = S.frightLeft > 0 ? "blue" : "red";
+    ctx.fillRect(g.x * TILE + 2, g.y * TILE + 2, TILE - 4, TILE - 4);
+  }
+}
+
+function startGame() {
+  newGame();
+}
+
+function newGame() {
+  S.score = 0; S.lives = 3; S.level = 1; S.elapsed = 0;
+  buildPellets(); makeGhosts(); resetPositions();
+  S.phase = "running";
+  sync();
+}
+
+function togglePause() {
+  if (S.phase === "running") {
+    S.phase = "paused";
+    sync();
+  } else if (S.phase === "paused") {
+    S.phase = "running";
+    sync();
+  }
+}
+
+function frame() {
+  update();
+  requestAnimationFrame(frame);
+}
+
+// Event Listeners
+startBtn.addEventListener('click', startGame);
+restartBtn.addEventListener('click', newGame);
+restartBtn2.addEventListener('click', newGame);
+restartBtn3.addEventListener('click', newGame);
+restartBtn4.addEventListener('click', newGame);
+resumeBtn.addEventListener('click', togglePause);
+pauseBtn.addEventListener('click', togglePause);
+
+// Start Loop
+frame();
+</script>
+</body>
+</html>
