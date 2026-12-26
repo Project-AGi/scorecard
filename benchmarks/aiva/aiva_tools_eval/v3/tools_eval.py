@@ -1293,13 +1293,26 @@ def chat(base_url, model, messages, max_tokens, timeout, reasoning_budget,
     if reasoning_budget is not None and reasoning_budget >= 0:
         body["thinking_budget" if backend == "rustingstrata" else
              "reasoning_budget_tokens"] = reasoning_budget
-    req = urllib.request.Request(
-        base_url.rstrip("/") + "/chat/completions",
-        data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json",
-                 "Authorization": "Bearer " + os.environ.get("OPENAI_API_KEY", "EMPTY")})
     started = time.perf_counter()
-    data = _post_chat(req, timeout)
+    # Some templates reject the server-default reasoning effort
+    # (Spark-X2.6 accepts only low/high): retry with explicit low.
+    for _attempt in range(3):
+        req = urllib.request.Request(
+            base_url.rstrip("/") + "/chat/completions",
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json",
+                     "Authorization": "Bearer " + os.environ.get("OPENAI_API_KEY", "EMPTY")})
+        try:
+            data = _post_chat(req, timeout)
+            break
+        except RuntimeError as exc:
+            if ("HTTP 400" in str(exc) and "reasoning" in str(exc)
+                    and body.get("reasoning_effort") != "low"):
+                body["reasoning_effort"] = "low"
+                continue
+            raise
+    else:
+        raise RuntimeError("reasoning_effort retries exhausted")
     data["_elapsed_s"] = round(time.perf_counter() - started, 3)
     return data
 

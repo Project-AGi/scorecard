@@ -1059,13 +1059,29 @@ def chat(base_url, model, messages, max_tokens, timeout, reasoning_budget,
     if reasoning_budget is not None and reasoning_budget >= 0:
         body["thinking_budget" if backend == "rustingstrata" else
              "reasoning_budget_tokens"] = reasoning_budget
-    req = urllib.request.Request(
-        base_url.rstrip("/") + "/chat/completions",
-        data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json",
-                 "Authorization": "Bearer " + os.environ.get("OPENAI_API_KEY", "EMPTY")})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode())
+    # Some templates reject the server-default reasoning effort
+    # (Spark-X2.6 accepts only low/high): retry once with explicit low.
+    for _attempt in range(3):
+        req = urllib.request.Request(
+            base_url.rstrip("/") + "/chat/completions",
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json",
+                     "Authorization": "Bearer " + os.environ.get("OPENAI_API_KEY", "EMPTY")})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read().decode())
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                detail = exc.read().decode("utf-8", "replace")
+            except Exception:  # noqa: BLE001
+                pass
+            if (exc.code == 400 and "reasoning" in detail
+                    and body.get("reasoning_effort") != "low"):
+                body["reasoning_effort"] = "low"
+                continue
+            raise
+    raise RuntimeError("reasoning_effort retries exhausted")
 
 
 def verify_track(root: Path, track: dict, gh_ctx=None, baseline=False) -> dict:
