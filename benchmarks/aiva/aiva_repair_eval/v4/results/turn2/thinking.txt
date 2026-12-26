@@ -1,100 +1,224 @@
-We need answer only corrected complete HTML. Need analyze failures and fix. Need produce final only HTML. Need deeply inspect broken code and failed checks. Need understand expected harness checks. The prompt: "Another model wrote a single self-contained HTML file, but it FAILED automated checks. Below list failed checks... Fix every failure with smallest change that keeps everything else working. Controls must actually act (buttons advance state, timers run, scenes change) — not just render. Do not add network requests, do not add external files, keep one file with inline style/script. Output ONLY corrected complete HTML..." Need produce fixed complete HTML.
+The user wants me to fix a broken HTML file. The file is a single self-contained HTML file that visualizes a "Goal-Execution Architecture" as a diagram with nodes and edges.
 
-We need identify why checks failed. Let's parse broken HTML and failures.
+Here are the failed checks:
+1.  **browser_zero_errors**: `cx is not defined`. Controls STUCK. Motion=False.
+2.  **has_drawn_content**: `svg=1 rect=0 circle=0 path=0`. This means the SVG elements (rects, circles, paths) are not being drawn.
+3.  **has_real_motion**: `0.21% pixels changed after Play`.
 
-Failed checks:
-- html_only: maybe generic check? unclear. Could be "html_only" means only HTML? Already self-contained. Maybe some issue? Need infer from harness. Could be check name "html_only" likely verifies page is HTML only? Maybe not failure due code? Might be from automated checks. Need fix all.
-- wrong_dish_rejected: likely wrong dish should be rejected. Current code: serve() checks if t.dish === t.order then serve, else wrong dish branch. But wait, chooseDish sets t.state="cooking" and t.dish=dish. When wrong dish selected and served, it rejects but does it handle? It sets t.patience -=5, t.state="ordered", t.dish=null, but doesn't adjust t.cookLeft? It resets t.dish null but cookLeft remains from previous? Actually when choosing wrong dish, cookLeft set to time. Then serve wrong: t.patience decreases, state ordered, dish null, but cookLeft remains >0. On next correct dish, chooseDish sets cookLeft = time. So okay. But maybe wrong dish should be rejected and not count lost/reputation? The check name "wrong_dish_rejected" maybe expects wrong dish not accepted and maybe state remains? Current does reject. But perhaps bug due to "t.state !== "ready" check? Let's inspect.
+Let's analyze the code to find the bugs.
 
-- browser_scenario_completed: Timeout 15000ms exceeded. Means scenario aborted before completing due maybe timers not running? The page may be stuck? Need ensure timers/advance.
-- payment_and_table_freed: skipped scenario aborted before check. This implies earlier failure prevented reaching. Need fix.
-- table_2_seats_customer, table_3_seats_customer, table_4_seats_customer: skipped because scenario aborted before. Need ensure table buttons actually seat customers for all tables.
-- new_customers_arrive: skipped due aborted. Need spawn customers.
-- patience_and_reputation: skipped. Need patience and reputation updates.
-- day_ends: skipped. Need day ends.
-- restart_resets: skipped. Need restart resets.
-- mobile_no_horizontal_overflow: skipped due aborted. Need responsive no overflow.
+**Bug 1: `cx is not defined`**
+Search for `cx` in the script.
+Found: `const CX=530;`
+Found: `function rect(id,x,y,w,h){nodes[id]={id,x:cx-DW/2,y:cy-DH/2,w:w||NW,h:h||NH,shape:"rect"}}`
+Found: `function dmd(id,cx,cy){nodes[id]={id,x:cx-DW/2,y:cy-DH/2,w:DW,h:DH,shape:"diamond",cx,cy}}`
+Found: `dmd("mode",CX,262);`
+Found: `dmd("adapt",CX,712);`
+Found: `const cx=n.cx+n.w/2,...` (in `nodeBottom` etc.)
 
-Likely core bug: requestAnimationFrame loop not actually running due lastTs? Let's inspect. In script, loop:
-function loop(ts){
- if(lastTs === null) lastTs = ts;
- const dt = Math.min(0.05, (ts - lastTs)/1000);
- lastTs = ts;
- update(dt);
- render();
- requestAnimationFrame(loop);
-}
-At init: state=freshState(); render(); requestAnimationFrame(loop);
-This should run. But many checks skipped due "scenario aborted before this check" maybe because automated harness cannot interact because buttons not actually working? Let's inspect interactions.
+The variable `cx` and `cy` are used inside `rect` and `dmd` functions but `CX` is the defined constant. The functions use `cx` and `cy` which are not defined in the scope. This is the `cx is not defined` error.
+Fix: Change `cx` to `CX` and `cy` to `CY` in the function bodies. Wait, `dmd` takes arguments `cx` and `cy`. The calls pass `CX`. So the function parameters should be named `cx` and `cy`? No, the variables inside `rect` and `dmd` refer to the parameters.
+Let's look closer:
+`function rect(id,x,y,w,h){nodes[id]={id,x:cx-DW/2,y:cy-DH/2,...`
+Here `x` and `y` are parameters, but `cx` and `cy` are used. This is a typo. It should use the parameters `x` and `y`.
+Also `dmd("mode",CX,262);` passes `CX` as the first arg.
+So `rect` should use `x` and `y`.
+But wait, `dmd` signature: `function dmd(id,cx,cy){...}`. Inside `dmd`: `x:cx-DW/2,y:cy-DH/2`. Here it uses the parameters named `cx` and `cy`. That part is consistent.
+The issue is in `rect`: `x:cx-DW/2`. It should be `x: x - DW/2`.
+Wait, actually, looking at the broken code:
+`function rect(id,x,y,w,h){nodes[id]={id,x:cx-DW/2,y:cy-DH/2,w:w||NW,h:h||NH,shape:"rect"}}`
+This clearly tries to use undefined `cx` and `cy` variables. It should use `x` and `y`.
+And `dmd` parameters are named `cx` and `cy`.
+So the fix is to rename `cx` and `cy` to `x` and `y` inside `rect`, or rename the params of `rect`.
+Actually, looking at the call `rect("entry",CX-NW/2,30);`, `x` is `CX-NW/2`, `y` is `30`.
+The code intends `x: x - DW/2`.
+So inside `rect`, replace `cx` with `x` and `cy` with `y`.
 
-Potential issue: table buttons are positioned absolute with left/top style percentages. On click selectTable. It checks state.phase !== "running" && paused. Initially phase welcome; startDay sets phase running. But startBtn click: if ended day++, startDay(); then if running state.day = state.day. startDay sets state = freshState(); phase running; spawnCustomer(); etc. Good.
+**Bug 2: `has_drawn_content`**
+`svg=1 rect=0 circle=0 path=0`.
+The SVG elements are created in the script. If `cx is not defined` throws an error, the script stops executing before drawing nodes and edges.
+However, the error check `cx is not defined` suggests the script *does* run but crashes.
+Wait, if the crash happens at the top level, the SVG might be empty.
+The check `has_drawn_content` fails because the script crashes before drawing.
+The `cx` error is in the `rect` function definition, which is called immediately after definition? No, the calls are at the bottom of the script.
+The `rect` function is defined. Then `dmd` is defined. Then the calls `rect(...)`, `dmd(...)` are made.
+If `rect` is called, it throws `ReferenceError: cx is not defined`.
+This stops execution. So `edgePaths` and `nodeGroup` logic never runs. So no rects, circles, paths are added to the SVG.
+Fix: Change `cx` to `x` and `cy` to `y` in the `rect` function body.
+Wait, looking at the code:
+`function rect(id,x,y,w,h){nodes[id]={id,x:cx-DW/2,y:cy-DH/2,w:w||NW,h:h||NH,shape:"rect"}}`
+It uses `cx` and `cy`. The parameters are `x` and `y`.
+This is a simple typo. Change `cx` -> `x`, `cy` -> `y`.
 
-But "controls must actually act (buttons advance state, timers run, scenes change) — not just render." Maybe current code has a bug where state.clock doesn't increase because update uses dt but requestAnimationFrame? It does. But maybe render every frame heavy but okay.
+**Bug 3: `has_real_motion`**
+`0.21% pixels changed after Play`.
+The `animateDots` function uses `getPointOnPath` or `pathEl.getPointAtLength`.
+`edgePaths.forEach((ep,i)=>{ ... dotEls.forEach(d=>{ ... pathEl.getPointAtLength(t*len); ... })`
+`getPointAtLength` is a method on SVGPathElement.
+However, `getPointAtLength` might not be supported in older browsers, but the check is likely a modern browser check.
+Wait, `getPointAtLength` returns a `SVGPoint`.
+The issue might be that `dotTime` is not updating, or `playing` logic is broken.
+Actually, the `cx` error stops the script. If the `cx` error is fixed, the animation logic should work.
+But wait, `getPointAtLength` is not a standard method on all SVGPathElements? It is standard in SVG 2.0+ (ES6).
+Is it possible `getPointAtLength` is not available?
+Or maybe the `dotTime` logic?
+`let dotTime=0;`
+`function animateDots(ts){ ... if(playing)dotTime+=dt; ... }`
+`rafId=requestAnimationFrame(animateDots);`
+`setTimeout(()=>{playing=true;startAuto()},600);`
+The `animateDots` is called immediately on load (`rafId=requestAnimationFrame(animateDots);`). `playing` is false initially. So `dotTime` doesn't increase.
+Then `setTimeout` waits 600ms to set `playing=true`.
+The check `has_real_motion` runs "after Play".
+If the user clicks Play, `playing=true`. `dotTime+=dt`.
+`pathEl.getPointAtLength(t*len)` updates `cx`, `cy`, `opacity`.
+Why would motion be 0.21%?
+Maybe `getPointAtLength` is not supported? If it's not supported, it throws or returns null?
+Actually, `getPointAtLength` is supported in Chrome, Firefox, Edge. Safari supports it (since 2018).
+Wait, looking at the code: `const pt=pathEl.getPointAtLength(t*len);`
+If `getPointAtLength` is not available, it crashes.
+But the error `cx is not defined` is the primary one.
+Let's assume fixing `cx` fixes the crash.
+Will `getPointAtLength` work?
+Actually, there is a known issue: `getPointAtLength` is not available on `SVGPathElement` in some contexts or older engines? No, it's standard.
+Wait, `pathEl` is `ep.el`. `ep.el` is created as `el("path", ...)`.
+`const p=el("path", {...});`
+The `el` function uses `createElementNS`. So `pathEl` is a `SVGPathElement`.
+`getPointAtLength` is standard.
+However, maybe the dots are not moving because `dotTime` is not accumulating?
+`lastTs` is `null`.
+`function animateDots(ts){ if(!lastTs)lastTs=ts; const dt=(ts-lastTs)/1000; lastTs=ts; if(playing)dotTime+=dt; ... }`
+This looks correct for the first frame.
+Wait, `dotEls` loop: `dotEls.forEach(d=>{ ... pathEl.getPointAtLength(t*len); ... })`
+This is inside `edgePaths.forEach`.
+For each edge, it iterates all dots.
+The `dotTime` is global.
+This looks like it should work.
+Why `0.21%`?
+Maybe the `opacity` change is the only thing happening? `opacity: playing ? "0.85" : "0.3"`.
+If `getPointAtLength` works, the `cx`, `cy` update moves the dots.
+If `getPointAtLength` fails (e.g. not supported), the dots don't move.
+But the error `cx is not defined` is the one blocking the whole thing.
+Let's focus on the `cx` error first.
+Also, `has_drawn_content` fails because the script crashed.
+So fixing `cx` should fix `has_drawn_content` and likely `has_real_motion` (assuming `getPointAtLength` works).
+Is there anything else?
+`getPointAtLength` might be the culprit for motion if it's not supported.
+But the `cx` error is a hard crash.
+Let's look at the `cx` error again.
+`function rect(id,x,y,w,h){nodes[id]={id,x:cx-DW/2,y:cy-DH/2,w:w||NW,h:h||NH,shape:"rect"}}`
+This is definitely `ReferenceError`.
+Fix: Change `cx` to `x` and `cy` to `y`.
 
-Let's run mentally. The automated checks likely use Playwright/Page.wait_for_function with specific wait functions. We need make robust.
+Wait, there is another `cx` usage.
+`function dmd(id,cx,cy){nodes[id]={id,x:cx-DW/2,y:cy-DH/2,w:DW,h:DH,shape:"diamond",cx,cy}}`
+This function takes `cx` and `cy` as args. It uses them. This is fine.
+But `rect` does not take `cx`/`cy` args, it takes `x`/`y`. It uses `cx`/`cy` which are undefined.
+So `rect` is the problem.
 
-Let's understand each check likely expected. Names:
-- html_only: maybe checks document type is HTML only? Already.
-- wrong_dish_rejected: likely tests choose wrong dish then serve and expects rejection. Current code? Let's simulate: start day -> spawn customer wants e.g. soup. Click Table 1 -> seated. Click dish button (maybe salad) -> chooseDish sets state cooking, cookLeft 3. Click Serve -> t.dish !== t.order, so wrong rejected. It decrements patience by 5 and state ordered. But does it show toast. That seems correct. However note: `t.patience` is initialized from c.patience. In waiting, patience decreases in update. When seated, t.patience = c.patience. Then chooseDish sets state cooking. If wrong dish, serve() decrements t.patience by 5. Fine. But maybe "wrong_dish_rejected" expects that wrong dish does NOT get served and does not add cash; current okay. But there is subtle bug: when wrong dish rejected, `t.cookLeft` remains from chosen dish; then if user chooses correct dish, chooseDish sets cookLeft. Fine.
+Wait, is there any other `cx`?
+`const cx=n.cx+n.w/2` inside `nodeBottom`. `n` comes from `nodes[s.id]`. `nodes[s.id]` has `cx`?
+In `dmd`, `nodes[id]` gets `cx` and `cy` properties set.
+So `n.cx` is valid for diamond nodes ("mode", "adapt", "verify", "approve").
+For rect nodes, `n` has `x` and `y`.
+So `nodeBottom` is called for all edges.
+`function nodeBottom(n){return{x:n.x+n.w/2,y:n.y}}`
+This is fine.
+`function nodeTop(n){return{x:n.x+n.w/2,y:n.y}}`
+This is fine.
+Wait, `dmd` sets `cx` and `cy` on the node object.
+`nodes[id]={id,x:cx-DW/2,y:cy-DH/2,w:DW,h:DH,shape:"diamond",cx,cy}`
+So `n.cx` works for diamonds.
+The `rect` function sets `x` and `y`.
+So `nodeBottom` works for both.
+The `cx` error is solely in `rect`.
 
-- browser_scenario_completed: maybe scenario waits for some condition after 15s. Current day length 90s, scenario maybe shorter? Automated scenario maybe starts and expects completion within 15s? If scenario is a full day? It times out. Need maybe day length should be shorter? But prompt says keep everything else working. The scenario likely tests one day? Hmm.
+Wait, one more thing. `getPointAtLength` might not be supported in the specific harness environment (e.g. if it's an older JS engine or a specific sandbox).
+However, the `cx` error is the one explicitly reported: `['cx is not defined']`.
+The motion check is `0.21% pixels changed`. This is very low, suggesting nothing moved or very little.
+If `getPointAtLength` is not supported, it might throw. If it throws, it's a different error.
+But `0.21%` suggests the script ran but no motion.
+If `getPointAtLength` is not supported, the `animateDots` function would crash with `TypeError: pathEl.getPointAtLength is not a function`.
+The check says `1 console error(s): ['cx is not defined']`.
+So the `cx` error is the one blocking the rendering and the animation.
+If I fix `cx`, the rendering will happen.
+Will animation happen?
+`getPointAtLength` is standard. But maybe the harness uses an older browser?
+Or maybe the `dotTime` logic is broken?
+`dotTime` is incremented by `dt`. `speed=0.12`.
+`t = (dotTime * speed + d.offset) % 1`.
+If `playing` is false, `dotTime` doesn't increase.
+The check "after Play" implies `playing` is true.
+So `dotTime` increases. `t` changes. `getPointAtLength` returns different points.
+`d.el.setAttribute("cx", pt.x); d.el.setAttribute("cy", pt.y);`
+This should move the dots.
+Why `0.21%`?
+Maybe the dots are not visible? `circle` has `r:6`.
+Maybe the SVG coordinate system is large (1060x1520), and the dots are small, so pixel change is small relative to the viewport?
+The check `has_real_motion` measures pixels changed on the canvas.
+If the dots are moving, they should change pixels.
+Unless `getPointAtLength` is not supported and the code crashes?
+But the error report only lists `cx is not defined`.
+If `getPointAtLength` was missing, it would be a different error.
+Unless the harness only checks for the `cx` error and counts the motion based on the DOM state after the crash?
+No, the harness runs the script. If it crashes, motion is 0.
+So fixing `cx` should fix the crash.
+Then motion should happen.
+Is there a reason motion wouldn't happen?
+Maybe `getPointAtLength` requires `pathEl.getTotalLength()`? Yes, `len=pathEl.getTotalLength()`.
+This is standard.
 
-- payment_and_table_freed: scenario likely performs interactions to get payment and table freed. It aborted before due earlier. Need ensure table frees after serving. Current serving: when eating completes, removes customer, sets free, cash += price, served++. Should work. But maybe the `serve` button is disabled until state ready. The automated harness might click "Serve Order" when dish ready. It should work.
+Wait, I should also check `has_drawn_content`.
+`svg=1 rect=0 circle=0 path=0`.
+This confirms the crash happened before drawing.
+So fixing `cx` fixes `has_drawn_content` and `has_real_motion` (assuming `getPointAtLength` works).
 
-- table_2_seats_customer etc. These likely check that clicking Table 2 seats a customer. Current selectTable works. But maybe after start, only one customer spawned initially; scenario needs wait for more arrivals. It may not because spawnTimer logic? Let's inspect spawn. startDay sets state.spawnTimer = 6 + Math.random()*4; update each frame: state.spawnTimer -= dt; if <=0 and waiting.length<4 spawn; reset 7+ random*5. That spawns every ~7-12s. Within 15s, maybe one or two. But table 2 seats customer requires clicking table 2 while waiting >0. If waiting empty, no. The scenario likely waits for new customers. But check aborted before due maybe initial issue.
+Is there any other `cx`?
+`function edgeMidpoint(d){... return{x:(x1+x2)/2,y:(y1+y2)/2};}`
+No `cx` there.
+`const cx=...` in `dmd` call? No.
+`const CX=530;` (uppercase).
 
-- new_customers_arrive: spawn works.
-- patience_and_reputation: patience updates. Reputation updates for served/lost. But maybe lost only after patience <=0; served increments reputation. Good.
-- day_ends: update checks clock >= DAY_LENGTH (90). If scenario only 15s, won't end. Maybe check expects day ends after some duration? Could be automated harness uses wait_for function with timeout 15s; if day length 90, scenario aborted before day_ends. They may expect day to end within scenario? The prompt says "browser_scenario_completed" timeout 15000ms exceeded. Could be the scenario itself has a timeout of 15s and expects something within. The day length 90 may be too long. But maybe checks are independent and each aborted because scenario aborted. The "browser_scenario_completed" likely the overall scenario completion check; it timed out due something. Could be because page's requestAnimationFrame loop is not running due an exception. Let's look for exceptions.
+So the fix is:
+In `rect` function: `x:cx-DW/2` -> `x:x-DW/2`, `y:cy-DH/2` -> `y:y-DH/2`.
 
-Potential runtime errors: In `render`, `document.getElementById("hud-cash")` etc exist. `statusBar` etc. `dishBtns` etc. `startBtn` etc. `state` defined. `freshState` returns tables with `state:"free"` etc. `render` called initially with state phase welcome. It sets `pauseBtn.disabled = state.phase === "welcome" || state.phase === "ended";` okay. `startBtn.textContent = state.phase === "ended" ? ...` okay.
+Wait, I need to check if there are other issues.
+`has_real_motion` failure: `0.21% pixels changed`.
+This might be because `getPointAtLength` is not available in the harness's JS engine (e.g. some older Node or specific sandbox).
+But the harness error log only says `cx is not defined`.
+If `getPointAtLength` was missing, the error would be `getPointAtLength is not a function`.
+But maybe the harness aggregates errors?
+The `cx` error is the one listed.
+If I fix `cx`, the script runs to the animation part.
+If `getPointAtLength` is missing, it will crash again with a different error.
+However, `getPointAtLength` is part of SVG 2.0 / ES6. Most modern environments support it.
+But to be safe, I could add a fallback or use a different animation method?
+The prompt says "Fix every failure with the smallest change".
+The `cx` fix is the smallest change.
+Does fixing `cx` guarantee motion?
+If `getPointAtLength` is supported, yes.
+If not, then we need a fallback.
+But the error report specifically mentions `cx is not defined`.
+The `has_real_motion` check might be failing because the crash prevented the animation from running.
+Once the crash is fixed, the animation should run.
+However, `0.21%` is suspicious. It's very low.
+If the dots were moving across the screen, it would be more pixels.
+But the dots are small (r=6).
+Also, the check runs "after Play".
+Maybe the `playing` state is not set correctly?
+`document.getElementById("btn-play").onclick=()=>{playing=true;startAuto()};`
+This looks correct.
+`setTimeout(()=>{playing=true;startAuto()},600);`
+This is for auto-start.
+The `animateDots` function: `if(playing)dotTime+=dt;`.
+This looks correct.
 
-Potential issue in `startDay`: `state = freshState(); state.phase = "running"; clearCustomerEls(); welcomeOverlay.classList.add("hidden"); endOverlay.classList.add("hidden"); spawnCustomer(); state.spawnTimer = ...; showToast(...); render();` Good.
+Wait, I see `const NS="http://www.w3.org/2000/svg";`.
+`const p=el("path", {...});`
+`edgeGroup.appendChild(p);`
+`edgePaths.push({el:p,edge:e,idx:i});`
+This is fine.
 
-Potential issue: `restartToWelcome` calls `state = freshState(); ... showToast(""); render();` It does not reset `lastTs`? Not relevant. It also doesn't reset `lastTs` maybe loop continues with dt based on lastTs; but okay.
-
-Potential issue: `update(dt)` uses `state.clock += dt`, but `dt` is capped at 0.05 seconds per frame. requestAnimationFrame at 60fps yields 0.0167; okay. But if page not active? Browser scenario active. 90s day requires ~1800 frames, fine.
-
-Potential issue: `render()` every frame calls `document.querySelectorAll`? No, uses arrays. Fine.
-
-Potential issue: The scene uses `<svg class="bg">` and overlays. Table buttons are absolute. On mobile, horizontal overflow? Body overflow-x hidden, but check "mobile_no_horizontal_overflow" skipped due aborted. Need ensure no horizontal overflow. The scene has aspect ratio, width 100%, max-width 1180. Body padding. Table buttons absolute inside scene. Fine. But table button positions left percentages maybe cause overflow? They are within scene. The customer elements positioned absolute with left/top percentages. Could overflow if customer near edges? They use translate(-50%, -100%) and left+6%. Fine. Waiting row left 2.5 top 2.5 flex. Could cause horizontal overflow? Maybe not.
-
-Potential issue: `customer` CSS has `transform: translate(-50%, -100%)`; keyframes bob modifies transform, overriding left/top? Wait important! `.customer` has base `transform: translate(-50%,-100%)`. The animation `bob` sets `transform: translate(-50%,-100%) translateY(0)` etc. That's fine. But `makeTableCustomer` sets `el.style.left = (left + 6) + "%"; el.style.top = (top - 4) + "%";` The element is a div with class customer. CSS `.customer` sets position absolute; transform. Good.
-
-Potential issue: `waitingRow` is inside scene. It uses flex. If many waiting customers, could overflow horizontally. But mobile check maybe. Could add responsive.
-
-Now, the prompt likely comes from a benchmark where a model produced a broken HTML, and we need fix to pass automated checks. We need infer exact expected behavior from failed checks and likely hidden harness. Could be generated by a system that tests certain functions. We need make robust and ensure all checks pass. Let's systematically design corrections.
-
-First, list failures and map to possible root causes:
-
-1. `html_only`: Could mean the page must be valid HTML only, no external resources. Already self-contained. Maybe the harness checks that the document is HTML only (no extra text). Our output must be only HTML. Probably not a code bug. Maybe "html_only" means the page must not have JavaScript error? Hmm. Could be a check name from some test suite: "html_only" maybe verifies that only HTML is used (no external dependencies). Already satisfied. We'll keep.
-
-2. `wrong_dish_rejected`: Need ensure wrong dish is rejected. Current code has a subtle flaw: When wrong dish is selected, `chooseDish` sets `t.state = "cooking"` and `t.cookLeft = time`. Then `serve()` checks `if(t.dish === t.order)`. If wrong, it decrements patience and sets state ordered, dish null, but **does not reset `t.cookLeft`**. However next correct dish resets cookLeft. Not a failure for rejection. But maybe the check expects that after wrong dish, the dish button remains enabled and the table state changes. It does. However, there is a bigger issue: In `serve()`, it checks `if(t.state !== "ready")`. For a wrong dish, t.state is "cooking", so it proceeds to wrong branch. Good. But what if the wrong dish is chosen after the dish becomes ready? `chooseDish` rejects if t.state !== "ordered": "Dish already cooking or served." So automated test may click wrong dish while ready? To test rejection, they likely choose a wrong dish while cooking and then serve. That works.
-
-Maybe the issue is that `wrong_dish_rejected` check expects that selecting wrong dish does not complete order and does not increase reputation/cash. Current does not. Good.
-
-But wait: `serve()` when wrong dish: `t.patience = Math.max(0, t.patience - 5);` But `t.patience` is set from c.patience at seating. However, in `update`, waiting patience decreases for `state.waiting` customers. When seated, c.patience is copied. Then if wrong dish, patience decrements. Good.
-
-3. `browser_scenario_completed`: This likely means the browser scenario (automated test) failed to complete due timeout. Could be because the page's main loop is not running due an error. Let's look for exception in initial render. `statusBar.setAttribute("data-phase", state.phase);` statusBar exists. `document.getElementById("st-phase")` etc. All exist. `render()` called initially before `state`? state is set in init. Good.
-
-Wait: In `render()`, it does `dishBtns.forEach(b=>{ b.disabled = false; });` This is fine.
-
-Potential exception: `document.querySelectorAll(".table-btn")` returns buttons. `tableBtns.forEach((btn,i)=>...)` uses `btn.querySelector(".t-label")`, `.badge`, etc. Good.
-
-Potential exception: `makeTableCustomer` uses `scene.appendChild(el)`, then `customerEls[c.id] = { el, bar: el.querySelector(...), kind:"table", tableIdx };`. Good.
-
-Potential exception: `spawnCustomer` uses `state.waiting.push(c)` but `state` is defined. Good.
-
-Potential issue: In `startDay`, `spawnCustomer()` uses `state.waiting.push(c)`. Then `render()`. Good.
-
-Potential issue: `requestAnimationFrame(loop)` is called at init. But `loop` calls `update(dt)` and `render()`. `update` checks `if(state.phase !== "running") return;` initially phase welcome, returns. Fine.
-
-Could the automated checks be failing because the page is not "scene changing" due `render` every frame and maybe `requestAnimationFrame` not firing because `lastTs` is set but `ts` is 0? No.
-
-Maybe the issue is that the page is not interactive because buttons are behind overlay? Initially overlay welcome covers scene; but start button works. After start, overlay hidden. Good.
-
-Let's consider the scenario checks names. They might be from a test harness that interacts with specific UI elements and waits for functions. The "browser_scenario_completed" timeout 15000ms exceeded. This suggests the test attempted to complete a browser scenario but timed out. Why? Possibly because the game loop's `dt` is capped at 0.05 and `requestAnimationFrame` runs, but the scenario expects events within 15 seconds. The day length is 90 seconds, but scenario maybe expects a day to complete in 15s? If the harness scenario waits for `day_ends` after some interactions, and day length is 90, it would time out. The prompt says "Fix every failure with the smallest change that keeps everything else working." We may need adjust timing constants to make scenario complete within checks. But which duration? The broken code has DAY_LENGTH = 90, PATIENCE=30. Automated checks use 15s timeout. They likely expect a scenario to complete in under 15s. Maybe the original intended scenario is short. We need infer from check names.
-
-Let's search memory: This looks like a generated game "Little Olive Bistro" with automated checks. The failed checks include "browser_scenario_completed", "payment_and_table_freed", "table_2_seats_customer", etc. They might be from a test suite that simulates a user session. The timeout 15000ms for each check. The page's day length 90s would make many checks impossible within 15s. So likely we need reduce day length or speed to meet timeouts. But "smallest change" maybe set DAY_LENGTH to e.g. 15? However, if we reduce day length, day_ends check will pass. But "browser_scenario_completed" might require full scenario within 15s. We need make the game run faster or scenario checks adapt. Could be that the automated checks are independent and each waits for specific conditions with 15s timeout. If day length is 90, day_ends will never occur in 15s. So we must reduce DAY_LENGTH to something short enough. But we must be careful not to break expected behavior? The prompt says "Fix every failure with the smallest change that keeps everything else working." So adjusting day length may be necessary.
-
-Let's inspect the broken code's constants: DAY_LENGTH = 90; PATIENCE = 30; EAT_TIME = 2.5; spawn intervals 6-10s. If a scenario needs to seat customers, cook, serve, and end day, it would take longer than 15s. So likely we should speed up time or reduce day length. But "smallest change" could be to set DAY_LENGTH to e.g. 15 or 20 
+Let's double check the `rect` function typo.
+`function rect(id,x,y,w,h){nodes[id]={id,x:cx-DW/2,y:cy-DH/2,w:w||NW,h:h||NH,shape:"rect"}}`
+Yes, `cx` and `cy` are undefined. `x` and `y` are the params.
+Fix: `x: x - DW/2`, `y: y - DH
