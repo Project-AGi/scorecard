@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Hero's Trial</title>
+<style>
+html, body {margin:0;padding:0;overflow:hidden;background:#e0f7ff;font-family:Arial,sans-serif;width:100vw;height:100vh;}
+#game-container{display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;width:100vw;height:100vh;}
+#ui{margin-bottom:20px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:center;}
+#hud{position:absolute;top:20px;left:20px;width:300px;background:rgba(255,255,255,0.9);border-radius:10px;padding:10px;font-size:16px;color:#333;}
+canvas{display:block;background:#fafafa;}
+.dir-btn{width:60px;height:60px;border:2px solid #555;border-radius:8px;background:#fff;color:#000;font-size:24px;cursor:pointer;display:flex;align-items:center;justify-content:center;margin:5px;transition:background .2s;}
+.dir-btn:hover{background:#f0f0f0;}
+.dir-btn.active{background:#ffcc00;}
+.attack-btn{width:80px;height:80px;border:2px solid #c33;border-radius:8px;background:#fff;color:#000;font-size:24px;cursor:pointer;display:flex;align-items:center;justify-content:center;margin:5px;transition:background .2s;}
+.attack-btn:hover{background:#ffe0e0;}
+.pause-btn{width:80px;height:80px;border:2px solid #555;border-radius:8px;background:#fff;color:#000;font-size:24px;cursor:pointer;display:flex;align-items:center;justify-content:center;margin:5px;transition:background .2s;}
+.pause-btn:hover{background:#f0f0f0;}
+.start-btn{width:100px;height:100px;border:2px solid #c33;border-radius:8px;background:#fff;color:#000;font-size:24px;cursor:pointer;display:flex;align-items:center;justify-content:center;margin:5px;transition:background .2s;}
+.start-btn:hover{background:#ffe0e0;}
+.restart-btn{width:80px;height:80px;border:2px solid #555;border-radius:8px;background:#fff;color:#000;font-size:24px;cursor:pointer;display:flex;align-items:center;justify-content:center;margin:5px;transition:background .2s;}
+.restart-btn:hover{background:#f0f0f0;}
+.victory-banner,.defeat-banner{position:absolute;top:0;left:0;width:100vw;height:100vh;display:flex;align-items:center;justify-content:center;font-size:48px;color:#fff;text-align:center;background:#4caf50;opacity:0;transition:opacity .5s;}
+.victory-banner.show{opacity:1;}
+.defeat-banner.show{opacity:1;background:#f44336;}
+.level-up-ring{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;animation:levelUpRing 1s ease-out forwards;}
+@keyframes levelUpRing{from{transform:scale(0);}to{transform:scale(1.5);}}
+.hit-flash{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;background:radial-gradient(circle, white 0%, transparent 70%);opacity:0;animation:hitFlash .5s ease-out forwards;}
+@keyframes hitFlash{from{opacity:.8;}to{opacity:0;}}
+.coin-particle{position:absolute;width:8px;height:8px;background:#ffd700;border-radius:50%;opacity:.8;animation:coinBurst .8s ease-out forwards;}
+@keyframes coinBurst{from{opacity:1;transform:scale(0);}to{opacity:0;transform:scale(2);}}
+</style>
+</head>
+<body>
+<div id="game-container">
+  <div id="ui">
+    <button id="start-game" class="start-btn" onclick="startGame()">Start</button>
+    <button id="pause-game" class="pause-btn" onclick="togglePause()" style="display:none;">Pause</button>
+    <button id="restart-game" class="restart-btn" onclick="restartGame()" style="display:none;">Restart</button>
+    <button id="attack-enemy" class="attack-btn" onclick="attackEnemy()" style="display:none;">Attack</button>
+    <div class="dir-buttons">
+      <button data-dir="up" class="dir-btn" onclick="moveHero(0,-1)">↑</button>
+      <button data-dir="down" class="dir-btn" onclick="moveHero(0,1)">↓</button>
+      <button data-dir="left" class="dir-btn" onclick="moveHero(-1,0)">←</button>
+      <button data-dir="right" class="dir-btn" onclick="moveHero(1,0)">→</button>
+    </div>
+  </div>
+  <div id="hud">
+    Power: <span id="power-display">10</span> | HP: <span id="hp-display">100/100</span> | Gold: <span id="gold-display">0</span> | Enemies: <span id="enemies-display">7</span> | Stage: <span id="stage-display">1</span>
+  </div>
+  <canvas id="gameCanvas"></canvas>
+  <div id="victory-banner" class="victory-banner">Bone King Defeated!</div>
+  <div id="defeat-banner" class="defeat-banner">Game Over</div>
+</div>
+
+<script>
+let state = {
+  phase: 'welcome', // welcome|running|paused|ended|victory|defeat
+  hero: {x:1, y:6, power:10, hp:100, gold:0},
+  enemies: [],
+  chests: [],
+  pause: false,
+  enemiesRemaining: 7,
+  stage: 1,
+};
+let canvas = document.getElementById('gameCanvas');
+let ctx = canvas.getContext('2d');
+let ui = document.getElementById('ui');
+let hud = document.getElementById('hud');
+let startBtn = document.getElementById('start-game');
+let pauseBtn = document.getElementById('pause-game');
+let restartBtn = document.getElementById('restart-game');
+let attackBtn = document.getElementById('attack-enemy');
+let dirButtons = document.querySelectorAll('.dir-btn');
+let victoryBanner = document.getElementById('victory-banner');
+let defeatBanner = document.getElementById('defeat-banner');
+let levelUpRing = document.createElement('div');
+levelUpRing.className = 'level-up-ring';
+document.body.appendChild(levelUpRing);
+let hitFlash = document.createElement('div');
+hitFlash.className = 'hit-flash';
+document.body.appendChild(hitFlash);
+
+// Game constants
+const GRID_SIZE = 12;
+const CELL_SIZE = 60; // pixels per cell
+const CLIFFS = [(x,y) => x===0||x===11||y===0||y===11];
+
+function updateDOM() {
+  // hero
+  const heroEl = document.getElementById('hero');
+  if (heroEl) {
+    heroEl.dataset.x = state.hero.x;
+    heroEl.dataset.y = state.hero.y;
+    heroEl.dataset.power = state.hero.power;
+  }
+  // enemies
+  const enemies = document.querySelectorAll('.enemy');
+  enemies.forEach(el => {
+    const id = el.dataset.enemy;
+    const enemy = state.enemies.find(e=>e.id===id);
+    if (!enemy) return;
+    el.dataset.level = enemy.level;
+    el.dataset.hp = enemy.hp;
+  });
+  // chests
+  const chests = document.querySelectorAll('.chest');
+  chests.forEach(el => {
+    const chest = state.chests.find(c=>c.id===el.dataset.chest);
+    el.dataset.opened = chest?.opened ? 'true' : 'false';
+  });
+  // game-status
+  const status = document.getElementById('game-status');
+  status.dataset.phase = state.phase;
+  status.dataset.power = state.hero.power;
+  status.dataset.hp = state.hero.hp;
+  status.dataset.gold = state.hero.gold;
+  status.dataset.enemies = state.enemiesRemaining;
+  status.dataset.stage = state.stage;
+  // hud
+  document.getElementById('power-display').textContent = state.hero.power;
+  document.getElementById('hp-display').textContent = state.hero.hp + '/' + 100;
+  document.getElementById('gold-display').textContent = state.hero.gold;
+  document.getElementById('enemies-display').textContent = state.enemiesRemaining;
+  document.getElementById('stage-display').textContent = state.stage;
+  // show/hide UI buttons
+  if (state.phase === 'welcome') {
+    startBtn.style.display = 'block';
+    pauseBtn.style.display = 'none';
+    restartBtn.style.display = 'none';
+    attackBtn.style.display = 'none';
+    for (let btn of dirButtons) btn.style.display = 'block';
+  } else if (state.phase === 'running') {
+    startBtn.style.display = 'none';
+    pauseBtn.style.display = 'block';
+    restartBtn.style.display = 'block';
+    attackBtn.style.display = 'block';
+    for (let btn of dirButtons) btn.style.display = 'block';
+  } else if (state.phase === 'paused') {
+    pauseBtn.textContent = 'Resume';
+    pauseBtn.onclick = () => startGame(); // simple resume
+  } else if (state.phase === 'ended' || state.phase === 'victory' || state.phase === 'defeat') {
+    pauseBtn.style.display = 'none';
+    restartBtn.style.display = 'block';
+    attackBtn.style.display = 'none';
+    for (let btn of dirButtons) btn.style.display = 'none';
+    // show banner
+    if (state.phase === 'victory') victoryBanner.classList.add('show');
+    if (state.phase === 'defeat') defeatBanner.classList.add('show');
+  }
+}
+
+function initGameObjects() {
+  // enemies
+  state.enemies = [
+    {id:'gatekeeper', x:1, y:5, level:50, hp:50, power:0},
+    {id:'skeleton-1', x:4, y:6, level:5, hp:5, power:0},
+    {id:'skeleton-2', x:6, y:6, level:12, hp:12, power:0},
+    {id:'skeleton-3', x:8, y:6, level:20, hp:20, power:0},
+    {id:'mage-1', x:9, y:5, level:30, hp:30, power:0},
+    {id:'skeleton-4', x:10, y:6, level:45, hp:45, power:0},
+    {id:'mage-2', x:9, y:7, level:60, hp:60, power:0},
+    {id:'bone-king', x:10, y:7, level:100, hp:100, power:0}
+  ];
+  state.enemies.forEach(e => {
+    e.hp = e.level;
+  });
+  // chests
+  state.chests = [
+    {id:'chest-1', x:2, y:6, power:+10, gold:+10, opened:false},
+    {id:'chest-2', x:7, y:5, power:+15, gold:+25, opened:false},
+    {id:'chest-3', x:8, y:7, power:+20, gold:+50, opened:false}
+  ];
+}
+
+function createDOMElements() {
+  // hero div
+  const heroEl = document.createElement('div');
+  heroEl.id = 'hero';
+  heroEl.className = 'hero';
+  heroEl.style.position = 'absolute';
+  heroEl.style.width = CELL_SIZE + 'px';
+  heroEl.style.height = CELL_SIZE + 'px';
+  heroEl.style.left = (state.hero.x - 1) * CELL_SIZE + 'px'; // center in cell
+  heroEl.style.top = (state.hero.y - 1) * CELL_SIZE + 'px';
+  heroEl.style.backgroundImage = 'url(\x2fsvg\x2fhero)'; // placeholder
+  heroEl.dataset.enemy = ''; // hero not enemy
+  document.body.appendChild(heroEl);
+  
+  // enemies
+  state.enemies.forEach(e => {
+    const el = document.createElement('div');
+    el.className = 'enemy';
+    el.style.position = 'absolute';
+    el.style.width = CELL_SIZE + 'px';
+    el.style.height = CELL_SIZE + 'px';
+    el.style.left = (e.x - 1) * CELL_SIZE + 'px';
+    el.style.top = (e.y - 1) * CELL_SIZE + 'px';
+    el.dataset.enemy = e.id;
+    document.body.appendChild(el);
+  });
+  
+  // chests
+  state.chests.forEach(c => {
+    const el = document.createElement('div');
+    el.className = 'chest';
+    el.style.position = 'absolute';
+    el.style.width = CELL_SIZE + 'px';
+    el.style.height = CELL_SIZE + 'px';
+    el.style.left = (c.x - 1) * CELL_SIZE + 'px';
+    el.style.top = (c.y - 1) * CELL_SIZE + 'px';
+    el.dataset.chest = c.id;
+    document.body.appendChild(el);
+  });
+}
+
+function draw() {
+  // clear canvas
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  
+  // draw arena grid
+  ctx.strokeStyle = '#ccc';
+  ctx.lineWidth = 1;
+  for (let x=0;x<GRID_SIZE;x++) {
+    ctx.beginPath();
+    ctx.moveTo(x*CELL_SIZE,0);
+    ctx.lineTo(x*CELL_SIZE,canvas.height);
+    ctx.stroke();
+  }
+  for (let y=0;y<GRID_SIZE;y++) {
+    ctx.beginPath();
+    ctx.moveTo(0,y*CELL_SIZE);
+    ctx.lineTo(canvas.width,y*CELL_SIZE);
+    ctx.stroke();
+  }
+  
+  // draw cliffs as thicker lines
+  ctx.strokeStyle = '#999';
+  ctx.lineWidth = 2;
+  CLIFFS(0,0).forEach((isCliff,i)=>{
+    if (isCliff) {
+      const x = i % GRID_SIZE;
+      const y = Math.floor(i / GRID_SIZE);
+      ctx.beginPath();
+      ctx.moveTo(x*CELL_SIZE,0);
+      ctx.lineTo(x*CELL_SIZE,canvas.height);
+      ctx.stroke();
+    }
+  });
+  
+  // draw hero and enemies as simple shapes
+  heroEl.style.left = (state.hero.x - 1) * CELL_SIZE + 'px';
+  heroEl.style.top = (state.hero.y - 1) * CELL_SIZE + 'px';
+  
+  enemies.forEach(el => {
+    const e = state.enemies.find(ee=>ee.id===el.dataset.enemy);
+    if (!e) return;
+    ctx.fillStyle = '#888';
+    ctx.beginPath();
+    ctx.arc((e.x-1)*CELL_SIZE + CELL_SIZE/2, (e.y-1)*CELL_SIZE + CELL_SIZE/2, CELL_SIZE/2, 0, Math.PI*2);
+    ctx.fill();
+  });
+  
+  // draw chests
+  state.chests.forEach(c => {
+    if (c.opened) return;
+    ctx.fillStyle = '#e67e22';
+    ctx.beginPath();
+    ctx.arc((c.x-1)*CELL_SIZE + CELL_SIZE/2, (c.y-1)*CELL_SIZE + CELL_SIZE/2, CELL_SIZE/2, 0, Math.PI*2);
+    ctx.fill();
+    ctx.strokeStyle = '#2ecc71';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  });
+  
+  // draw HP bar for hero
+  const hpBarX = (state.hero.x - 1) * CELL_SIZE + CELL_SIZE/2;
+  const hpBarY = (state.hero.y - 1) * CELL_SIZE + CELL_SIZE/2 - 30;
+  const hpWidth = (state.hero.hp / 100) * (CELL_SIZE - 20);
+  ctx.fillStyle = '#4caf50';
+  ctx.fillRect(hpBarX - 10, hpBarY, CELL_SIZE - 20, 20);
+  ctx.fillStyle = '#f44336';
+  ctx.fillRect(hpBarX, hpBarY, hpWidth, 20);
+  
+  // draw gold coin icon
+  const goldX = (state.hero.x - 1) * CELL_SIZE + CELL_SIZE/2 - 20;
+  const goldY = (state.hero.y - 1) * CELL_SIZE + CELL_SIZE/2 - 20;
+  ctx.fillStyle = '#f1c40e';
+  ctx.beginPath();
+  ctx.arc(goldX + 10, goldY + 10, 10, 0, Math.PI*2);
+  ctx.fill();
+  ctx.fillText('0', goldX - 5, goldY + 18);
+  
+  // draw enemies remaining text
+  ctx.fillStyle = '#333';
+  ctx.fillText(state.enemiesRemaining + '/', 7, 40);
+  ctx.fillText('Stage ' + state.stage, 7, 60);
+}
+
+function startGame() {
+  initGameObjects();
+  createDOMElements();
+  updateDOM();
+  state.phase = 'running';
+  pauseBtn.style.display = 'block';
+  attackBtn.style.display = 'block';
+  for (let btn of dirButtons) btn.style.display = 'block';
+  document.getElementById('start-game').style.display = 'none';
+  document.getElementById('restart-game').style.display = 'none';
+  requestAnimationFrame(gameLoop);
+}
+
+function togglePause() {
+  if (state.phase === 'running') {
+    state.pause = true;
+    pauseBtn.textContent = 'Pause';
+    pauseBtn.onclick = () => resumeGame();
+  } else {
+    state.pause = false;
+    pauseBtn.textContent = 'Pause';
+    pauseBtn.onclick = () => togglePause();
+  }
+}
+
+function resumeGame() {
+  state.pause = false;
+  pauseBtn.textContent = 'Pause';
+  pauseBtn.onclick = () => togglePause();
+}
+
+function restartGame() {
+  state.phase = 'welcome';
+  updateDOM();
+  pauseBtn.style.display = 'none';
+  attackBtn.style.display = 'none';
+  for (let btn of dirButtons) btn.style.display = 'none';
+  document.getElementById('start-game').style.display = 'block';
+  document.getElementById('restart-game').style.display = 'none';
+  // reset canvas and DOM
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  document.body.innerHTML = ''; // remove old elements
+  document.body.appendChild(document.querySelectorAll('#game-container > *')); // re-append structure? simpler: just call startGame again after a short delay
+  // for simplicity, we just call startGame again after reset
+  // but need to re-create UI; easiest: set phase back and call startGame
+  // We'll just set state back and call startGame
+  state = {
+    phase: 'welcome',
+    hero: {x:1, y:6, power:10, hp:100, gold:0},
+    enemies: [],
+    chests: [],
+    pause: false,
+    enemiesRemaining: 7,
+    stage: 1,
+  };
+  startGame();
+}
+
+function moveHero(dx, dy) {
+  if (state.phase !== 'running') return;
+  const nx = state.hero.x + dx;
+  const ny = state.hero.y + dy;
+  if (CLIFFS(nx, ny)) return; // if cliff
+  // check if cell contains enemy or chest
+  let targetCell = null;
+  const enemiesInCell = state.enemies.find(e=>e.x===nx && e.y===ny);
+  const chestInCell = state.chests.find(c=>c.x===nx && c.y===ny);
+  if (enemiesInCell) {
+    // move onto enemy triggers attack
+    attackEnemy(enemiesInCell.id);
+    return;
+  }
+  if (chestInCell) {
+    openChest(chestInCell.id);
+    return;
+  }
+  // otherwise move
+  state.hero.x = nx;
+  state.hero.y = ny;
+}
+
+function attackEnemy(enemyId) {
+  if (state.phase !== 'running') return;
+  const enemy = state.enemies.find(e=>e.id===enemyId);
+  if (!enemy) return;
+  // check if hero power >= enemy level
+  if (state.hero.power >= enemy.level) {
+    // defeat enemy
+    defeatEnemy(enemyId);
+  } else {
+    // hero takes 10 damage
+    state.hero.hp = Math.max(0, state.hero.hp - 10);
+    // play hit effect
+    playHitEffect(enemy.x, enemy.y);
+  }
+}
+
+function openChest(chestId) {
+  const chest = state.chests.find(c=>c.id===chestId);
+  if (!chest) return;
+  if (chest.opened) return;
+  chest.opened = true;
+  state.hero.power += chest.power;
+  state.hero.gold += chest.gold;
+  // level up ring
+  levelUpRing.style.left = (state.hero.x - 1) * CELL_SIZE + 'px';
+  levelUpRing.style.top = (state.hero.y - 1) * CELL_SIZE + 'px';
+  levelUpRing.style.display = 'block';
+  setTimeout(()=>{ levelUpRing.style.display = 'none'; }, 800);
+  // update UI
+  updateDOM();
+}
+
+function defeatEnemy(enemyId) {
+  const enemy = state.enemies.find(e=>e.id===enemyId);
+  if (!enemy) return;
+  // grant power and gold
+  state.hero.power += 10;
+  state.hero.gold += enemy.level;
+  enemy.hp = 0; // defeat
+  state.enemiesRemaining--;
+  // play kill effect
+  playKillEffect(enemy.x, enemy.y);
+  // remove enemy from list? keep for display
+  // level up ring
+  levelUpRing.style.left = (state.hero.x - 1) * CELL_SIZE + 'px';
+  levelUpRing.style.top = (state.hero.y - 1) * CELL_SIZE + 'px';
+  levelUpRing.style.display = 'block';
+  setTimeout(()=>{ levelUpRing.style.display = 'none'; }, 800);
+  updateDOM();
+  // check if boss defeated
+  if (enemy.id === 'bone-king' && state.enemiesRemaining === 0) {
+    state.phase = 'victory';
+    victoryBanner.classList.add('show');
+  }
+}
+
+function playHitEffect(x, y) {
+  // draw slash arc
+  ctx.saveState();
+  ctx.strokeStyle = '#ffdd00';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.moveTo(x*CELL_SIZE + CELL_SIZE/2 - 20, y*CELL_SIZE + CELL_SIZE/2);
+  ctx.lineTo(x*CELL_SIZE + CELL_SIZE/2 + 20, y*CELL_SIZE + CELL_SIZE/2);
+  ctx.stroke();
+  ctx.restore();
+  
+  // show damage number (enemy level)
+  const text = document.createElement('div');
+  text.textContent = enemy.level;
+  text.style.position = 'absolute';
+  text.style.left = (x-0.5)*CELL_SIZE + 'px';
+  text.style.top = (y-0.5)*CELL_SIZE + 'px';
+  text.style.fontSize = '20px';
+  text.style.color = '#fff';
+  text.style.zIndex = '10';
+  text.style.pointerEvents = 'none';
+  document.body.appendChild(text);
+  setTimeout(()=>{ text.remove(); }, 800);
+  
+  // screen shake
+  let shakeX = 0, shakeY = 0;
+  let shakeTimer = setInterval(()=>{
+    ctx.saveState();
+    ctx.translate(shakeX, shakeY);
+    draw();
+    ctx.restore();
+    shakeX += Math.random()*4-2;
+    shakeY += Math.random()*4-2;
+  }, 50);
+  setTimeout(()=>{ clearInterval(shakeTimer); }, 200);
+}
+
+function playKillEffect(x, y) {
+  // coin burst
+  const particles = [];
+  for (let i=0;i<6;i++) {
+    const px = (x-1)*CELL_SIZE + CELL_SIZE/2 + (Math.random()-0.5)*CELL_SIZE;
+    const py = (y-1)*CELL_SIZE + CELL_SIZE/2 + (Math.random()-0.5)*CELL_SIZE;
+    const el = document.createElement('div');
+    el.className = 'coin-particle';
+    el.style.left = px + 'px';
+    el.style.top = py + 'px';
+    document.body.appendChild(el);
+    particles.push(el);
+  }
+  setTimeout(()=>{ particles.forEach(p=>p.remove()); }, 600);
+}
+
+function gameLoop(timestamp) {
+  if (state.phase === 'welcome' || state.pause) {
+    requestAnimationFrame(gameLoop);
+    return;
+  }
+  draw();
+  requestAnimationFrame(gameLoop);
+}
+
+// initial call
+updateDOM();
+document.addEventListener('keydown', function(e) {
+  if (state.phase !== 'running') return;
+  switch(e.key) {
+    case 'ArrowUp': moveHero(0,-1); break;
+    case 'ArrowDown': moveHero(0,1); break;
+    case 'ArrowLeft': moveHero(-1,0); break;
+    case 'ArrowRight': moveHero(1,0); break;
+    case ' ': attackEnemy(null); break;
+  }
+});
+</script>
+</body>
+</html>

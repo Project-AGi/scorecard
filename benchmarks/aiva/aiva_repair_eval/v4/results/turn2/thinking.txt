@@ -1,425 +1,151 @@
-Let me analyze the failed checks to understand what's wrong:
-
-1. `wrong_dish_rejected` - This check likely verifies that when the wrong dish is served, the game properly rejects it.
-2. `browser_scenario_completed` - The page timed out waiting for some function. This suggests the game loop or event handlers aren't working properly.
-3. `payment_and_table_freed` - Skipped because the previous check timed out.
-4. `table_2_seats_customer` through `table_4_seats_customer` - All skipped due to timeout.
-5. `new_customers_arrive` - Skipped due to timeout.
-6. `patience_and_reputation` - Skipped due to timeout.
-7. `day_ends` - Skipped due to timeout.
-8. `restart_resets` - Skipped due to timeout.
-9. `mobile_no_horizontal_overflow` - Skipped due to timeout.
-
-The main issue seems to be that the game is not functional - the scenario checks are timing out because the game logic isn't working. Let me trace through the code to find the bugs.
-
-Looking at the code:
-
-1. The `startDay()` function is called when the "Start Day 1" button is clicked. But the initial state has `phase: "welcome"` and the game loop is running. The `startDay()` function sets `state.phase = "running"` and calls `spawnCustomer()`.
-
-2. In `update()`, there's a bug: `state.spawnTimer -= dt;` but `state.spawnTimer` is initialized to `6 + Math.random()*4` in `freshState()`... wait, no, `freshState()` doesn't set `spawnTimer`. Let me check...
-
-Actually, looking more carefully at `freshState()`:
-```javascript
-function freshState(){
-  return {
-    phase:"welcome", cash:100, day:1, served:0, lost:0, reputation:50,
-    clock:0, selected:null,
-    tables:[0,1,2,3].map(()=>({state:"free", customer:null, order:null, dish:null, cookLeft:0, eatLeft:0, patience:0})),
-    waiting:[], spawnTimer:0
-  };
-}
-```
-
-`spawnTimer` is initialized to 0. Then in `startDay()`:
-```javascript
-state.spawnTimer = 6 + Math.random()*4;
-```
-
-So the first spawn should happen after 6-10 seconds. But the `update()` function checks `if(state.spawnTimer <= 0 && state.waiting.length < 4)` - this should work.
-
-3. The `selectTable()` function checks `if(state.phase !== "running" && state.phase !== "paused") return;` - this is correct.
-
-4. Looking at the `serve()` function:
-```javascript
-function serve(){
-    if(state.phase !== "running"){ showToast("Game is not running."); return; }
-    const i = state.selected;
-    if(i === null){ showToast("Select a table first."); return; }
-    const t = state.tables[i];
-    if(!t.customer){ showToast("No guest at that table."); return; }
-    if(t.state !== "ready"){ showToast("Dish is not ready yet."); return; }
-    if(t.dish === t.order){
-      t.state = "eating";
-      t.eatLeft = EAT_TIME;
-      showToast(`Served ${DISHES[t.dish].name}!`);
-    } else {
-      t.patience = Math.max(0, t.patience - 5);
-      t.state = "ordered";
-      t.dish = null;
-      showToast(`Wrong dish! Guest wanted ${DISHES[t.order].name}.`);
-    }
-    render();
-  }
-```
-
-This looks correct for the `wrong_dish_rejected` check.
-
-5. Let me look at the `startDay()` function more carefully:
-
-```javascript
-function startDay(){
-    const newDay = state.phase === "ended" ? state.day + 1 : 1;
-    state = freshState();
-    state.phase = "running";
-    state.day = newDay;
-    clearCustomerEls();
-    welcomeOverlay.classList.add("hidden");
-    endOverlay.classList.add("hidden");
-    spawnCustomer();
-    state.spawnTimer = 6 + Math.random()*4;
-    showToast("Day " + newDay + " — a guest is waiting!");
-    render();
-  }
-```
-
-This looks fine.
-
-6. The `loop()` function:
-```javascript
-function loop(ts){
-    if(lastTs === null) lastTs = ts;
-    const dt = Math.min(0.05, (ts - lastTs) / 1000);
-    lastTs = lastTs;
-    update(dt);
-    render();
-    requestAnimationFrame(loop);
-  }
-```
-
-Wait! There's a bug here: `lastTs = lastTs;` should be `lastTs = ts;`. This means `dt` will always be 0 after the first frame, and `update()` won't do anything. That's the main issue!
-
-Let me fix that: `lastTs = ts;`
-
-Also, I notice the `startDay()` button handler:
-```javascript
-startBtn.addEventListener("click", ()=>{
-    if(state.phase === "ended"){ state.day += 1; }
-    startDay();
-    if(state.phase === "running"){ state.day = state.day; }
-  });
-```
-
-The last line `if(state.phase === "running"){ state.day = state.day; }` does nothing useful. It's redundant.
-
-Let me also check the `restartToWelcome()` function:
-```javascript
-function restartToWelcome(){
-    state = freshState();
-    clearCustomerEls();
-    welcomeOverlay.classList.remove("hidden");
-    endOverlay.classList.add("hidden");
-    showToast("");
-    render();
-  }
-```
-
-This looks fine.
-
-Let me also check the `togglePause()` function:
-```javascript
-function togglePause(){
-    if(state.phase === "running"){ state.phase = "paused"; pauseBtn.textContent = "Resume"; }
-    else if(state.phase === "paused"){ state.phase = "running"; pauseBtn.textContent = "Pause"; }
-    render();
-  }
-```
-
-This looks fine.
-
-Now let me think about what else could be wrong. The `update()` function has this:
-
-```javascript
-function update(dt){
-    if(state.phase !== "running") return;
-    state.clock += dt;
-    if(state.clock >= DAY_LENGTH){ endDay(); return; }
-    ...
-```
-
-This looks fine.
-
-The main bug I found is `lastTs = lastTs;` which should be `lastTs = ts;`. This would cause `dt` to be 0 after the first frame, and the game loop would essentially stop updating.
-
-Let me also check if there are any other issues. Looking at the `selectTable()` function:
-
-```javascript
-function selectTable(i){
-    if(state.phase !== "running" && state.phase !== "paused") return;
-    state.selected = i;
-    const t = state.tables[i];
-    if(t.state === "free" && state.waiting.length > 0){
-      const c = state.waiting.shift();
-      removeCustomerEl(c.id);
-      t.state = "ordered";
-      t.customer = c;
-      t.order = c.order;
-      t.dish = null;
-      t.cookLeft = 0;
-      t.eatLeft = 0;
-      t.patience = c.patience;
-      c.patience = c.patience; // keep
-      makeTableCustomer(c, i);
-      showToast(`Seated a guest — wants ${DISHES[c.order].name}.`);
-    } else if(t.state === "free"){
-      showToast("No waiting guests right now.");
-    }
-    render();
-  }
-```
-
-This looks fine.
-
-Wait, I also notice that `state.spawnTimer` is initialized to 0 in `freshState()`, and in `update()`:
-
-```javascript
-state.spawnTimer -= dt;
-if(state.spawnTimer <= 0 && state.waiting.length < 4){
-  spawnCustomer();
-  state.spawnTimer = 7 + Math.random()*5;
-}
-```
-
-This should work after `startDay()` sets it to `6 + Math.random()*4`.
-
-Let me also check the `endDay()` function:
-
-```javascript
-function endDay(){
-    state.phase = "ended";
-    // clear customers
-    state.waiting.forEach(c=>removeCustomerEl(c.id));
-    state.tables.forEach(t=>{ if(t.customer) removeCustomerEl(t.customer.id); });
-    state.waiting = [];
-    state.tables.forEach(t=>{ t.state="free"; t.customer=null; t.order=null; t.dish=null; t.patience=0; });
-    document.getElementById("end-day").textContent = state.day;
-    document.getElementById("end-served").textContent = state.served;
-    document.getElementById("end-lost").textContent = state.lost;
-    document.getElementById("end-cash").textContent = state.cash;
-    document.getElementById("end-rep").textContent = state.reputation;
-    document.getElementById("end-note").textContent = state.served >= 5 ? "A thriving bistro! The olives are plentiful." : "A quiet day — the olives will wait for tomorrow.";
-    endOverlay.classList.remove("hidden");
-    render();
-  }
-```
-
-This looks fine.
-
-Now let me also check the `chooseDish()` function:
-
-```javascript
-function chooseDish(dish){
-    if(state.phase !== "running"){ showToast("Game is not running."); return; }
-    const i = state.selected;
-    if(i === null){ showToast("Select a table first."); return; }
-    const t = state.tables[i];
-    if(!t.customer){ showToast("No guest at that table."); return; }
-    if(t.state !== "ordered"){ showToast("Dish already cooking or served."); return; }
-    t.state = "cooking";
-    t.dish = dish;
-    t.cookLeft = DISHES[dish].time;
-    showToast(`Cooking ${DISHES[dish].name}…`);
-    render();
-  }
-```
-
-This looks fine.
-
-OK so the main bug is `lastTs = lastTs;` which should be `lastTs = ts;`. This is a critical bug that would cause the game loop to stop updating after the first frame.
-
-Let me also check if there are any other issues. Looking at the `update()` function more carefully:
-
-```javascript
-// tables
-state.tables.forEach((t, idx)=>{
-    if(!t.customer) return;
-    if(t.state === "ordered" || t.state === "cooking" || t.state === "ready"){
-      t.patience -= dt;
-      t.customer.patience = t.patience;
-      if(t.patience <= 0){
-        removeCustomerEl(t.customer.id);
-        t.state = "free"; t.customer = null; t.order = null; t.dish = null; t.patience = 0;
-        state.lost++;
-        state.reputation = Math.max(0, state.reputation - 10);
-        showToast("A guest left angry!");
-        return;
-      }
-    }
-    if(t.state === "cooking"){
-      t.cookLeft -= dt;
-      if(t.cookLeft <= 0){ t.state = "ready"; t.cookLeft = 0; showToast(`${DISHES[t.dish].name} is ready!`); }
-    } else if(t.state === "eating"){
-      t.eatLeft -= dt;
-      if(t.eatLeft <= 0){
-        const price = DISHES[t.order].price;
-        state.cash += price;
-        state.served++;
-        state.reputation = Math.min(100, state.reputation + 5);
-        removeCustomerEl(t.customer.id);
-        t.state = "free"; t.customer = null; t.order = null; t.dish = null; t.patience = 0;
-        showToast(`Guest paid ${price}c!`);
-      }
-    }
-  });
-```
-
-This looks fine.
-
-Let me also check the `render()` function for the tables:
-
-```javascript
-// tables
-tableBtns.forEach((btn, i)=>{
-    const t = state.tables[i];
-    const label = btn.querySelector(".t-label");
-    const badge = btn.querySelector(".badge");
-    btn.classList.toggle("selected", state.selected === i);
-    btn.classList.toggle("ready", t.state === "ready");
-    btn.classList.toggle("cooking", t.state === "cooking");
-    btn.setAttribute("data-state", t.state);
-    btn.setAttribute("data-order", t.order || "");
-    btn.setAttribute("data-patience", t.customer ? Math.max(0, Math.ceil(t.patience)) : 0);
-    let txt = `Table ${i+1} · `;
-    if(t.state === "free") txt += "Free";
-    else if(t.state === "ordered") txt += "Ordered";
-    else if(t.state === "cooking") txt += "Cooking";
-    else if(t.state === "ready") txt += "Ready";
-    else if(t.state === "eating") txt += "Eating";
-    label.textContent = txt;
-    badge.textContent = t.state === "ready" ? "Ready!" : (t.state === "cooking" ? Math.ceil(t.cookLeft) + "s" : "");
-    btn.setAttribute("aria-label", `Table ${i+1}, ${txt.split("· ")[1]}${t.order ? ", wants " + DISHES[t.order].name : ""}`);
-  });
-```
-
-This looks fine.
-
-OK so the main fix is `lastTs = lastTs;` → `lastTs = ts;`.
-
-But wait, let me also check if there are any other issues. The `startDay()` button handler:
-
-```javascript
-startBtn.addEventListener("click", ()=>{
-    if(state.phase === "ended"){ state.day += 1; }
-    startDay();
-    if(state.phase === "running"){ state.day = state.day; }
-  });
-```
-
-The last line is redundant. But it doesn't cause a bug.
-
-Let me also check the `startBtn2` handler:
-
-```javascript
-startBtn2.addEventListener("click", ()=>{
-    state.day += 1;
-    startDay();
-  });
-```
-
-This looks fine.
-
-OK, I think the main fix is `lastTs = lastTs;` → `lastTs = ts;`.
-
-But wait, let me also check if there are any issues with the `update()` function. The `state.clock += dt;` line is before the `if(state.clock >= DAY_LENGTH)` check. If `dt` is 0 (because of the bug), then `state.clock` would never increase and the day would never end. This is consistent with the timeout failures.
-
-Let me also check if there are any other issues. The `spawnCustomer()` function:
-
-```javascript
-function spawnCustomer(){
-    const orders = Object.keys(DISHES);
-    const order = orders[Math.floor(Math.random()*orders.length)];
-    const c = {
-      id: ++customerSeq,
-      order,
-      patience: PATIENCE,
-      skin: SKIN[Math.floor(Math.random()*SKIN.length)],
-      apron: APRON[Math.floor(Math.random()*APRON.length)]
-    };
-    state.waiting.push(c);
-    return c;
-  }
-```
-
-This looks fine.
-
-OK, I'm confident the main fix is `lastTs = lastTs;` → `lastTs = ts;`.
-
-Let me also check if there are any other issues. Looking at the `selectTable()` function again:
-
-```javascript
-function selectTable(i){
-    if(state.phase !== "running" && state.phase !== "paused") return;
-    state.selected = i;
-    const t = state.tables[i];
-    if(t.state === "free" && state.waiting.length > 0){
-      const c = state.waiting.shift();
-      removeCustomerEl(c.id);
-      t.state = "ordered";
-      t.customer = c;
-      t.order = c.order;
-      t.dish = null;
-      t.cookLeft = 0;
-      t.eatLeft = 0;
-      t.patience = c.patience;
-      c.patience = c.patience; // keep
-      makeTableCustomer(c, i);
-      showToast(`Seated a guest — wants ${DISHES[c.order].name}.`);
-    } else if(t.state === "free"){
-      showToast("No waiting guests right now.");
-    }
-    render();
-  }
-```
-
-This looks fine.
-
-OK, let me also check the `wrong_dish_rejected` check. This check likely verifies that when the wrong dish is served, the game properly rejects it and the customer's patience decreases. Looking at the `serve()` function:
-
-```javascript
-} else {
-    t.patience = Math.max(0, t.patience - 5);
-    t.state = "ordered";
-    t.dish = null;
-    showToast(`Wrong dish! Guest wanted ${DISHES[t.order].name}.`);
-  }
-```
-
-This looks correct. The patience is decreased by 5, the state is reset to "ordered", and the dish is reset to null.
-
-OK, I think the only fix needed is `lastTs = lastTs;` → `lastTs = ts;`.
-
-But wait, let me also check if there are any other issues. The `update()` function has this:
-
-```javascript
-// waiting patience
-for(let i = state.waiting.length - 1; i >= 0; i--){
-    const c = state.waiting[i];
-    c.patience -= dt;
-    if(c.patience <= 0){
-      state.waiting.splice(i,1);
-      removeCustomerEl(c.id);
-      state.lost++;
-      state.reputation = Math.max(0, state.reputation - 10);
-      showToast("A waiting guest left angry!");
-    }
-  }
-```
-
-This looks fine.
-
-OK, I'm confident the only fix is `lastTs = lastTs;` → `lastTs = ts;`.
-
-Wait, actually, let me re-read the `loop()` function:
-
-```javascript
-function loop(ts){
-    if(last
+We are given a list of failed checks. The main issue is that the automated checks are timing out waiting for the locator "#game-status". This indicates that the element with id "game-status" is not present in the HTML.
+
+Looking at the HTML, we see:
+
+In the body, there is a div with class "status-bar" that has the following attributes:
+  <div class="status-bar" data-phase="welcome" ...>
+
+But there is no element with id "game-status".
+
+However, in the JavaScript code, we see:
+  const statusBar = document.getElementById("game-status");
+
+This will throw an error because there is no element with id "game-status".
+
+But note: the status bar element is given the class "status-bar" and does not have an id. The JavaScript is trying to get an element with id "game-status", which does not exist.
+
+We should change the id of the status bar to "game-status" to match the JavaScript.
+
+Alternatively, the JavaScript might be wrong. But the issue says: "Fix every failure with the smallest change that keeps everything else working."
+
+So the smallest change is to add an id="game-status" to the status bar div.
+
+Additionally, note that the status bar is defined as:
+  <div class="status-bar" data-phase="welcome" ...>
+
+We can change it to:
+  <div class="status-bar" id="game-status" data-phase="welcome" ...>
+
+But note: the JavaScript also uses:
+  statusBar.setAttribute(...)
+
+So we must have an element with id "game-status".
+
+Let's look at the HTML for the status bar:
+
+  <div class="status-bar" data-phase="welcome" data-cash="100" data-day="1" data-served="0" data-lost="0" data-clock="0" data-reputation="50" data-waiting="0">
+
+We need to change it to:
+
+  <div class="status-bar" id="game-status" data-phase="welcome" data-cash="100" data-day="1" data-served="0" data-lost="0" data-clock="0" data-reputation="50" data-waiting="0">
+
+But note: the JavaScript also uses:
+  document.getElementById("game-status")
+
+So that should work.
+
+However, note that the status bar is also used in the render function to set attributes. So we must have that element.
+
+But wait: the status bar is currently inside the body after the controls? Yes, it is.
+
+But note: the status bar is rendered after the controls and before the script. So it should be present.
+
+The only problem is the missing id.
+
+Therefore, the fix is to add id="game-status" to the status-bar div.
+
+Additionally, note the error "zero_browser_errors: Cannot read properties of null (reading 'setAttribute')". This might be because the statusBar variable is null (since the element is not found). So fixing the id should also fix that.
+
+Let's make the change.
+
+We'll change:
+  <div class="status-bar" data-phase="welcome" data-cash="100" data-day="1" data-served="0" data-lost="0" data-clock="0" data-reputation="50" data-waiting="0">
+
+to:
+  <div class="status-bar" id="game-status" data-phase="welcome" data-cash="100" data-day="1" data-served="0" data-lost="0" data-clock="0" data-reputation="50" data-waiting="0">
+
+But note: the status bar also has inner spans that use ids (like id="st-phase", etc.). That's fine.
+
+Now, we must also note that the JavaScript initializes:
+  const statusBar = document.getElementById("game-status");
+
+So with the id added, it will work.
+
+Let's write the corrected HTML.
+
+We are to output ONLY the corrected complete HTML document.
+
+We'll make the minimal change: add the id to the status-bar div.
+
+But note: the status bar div is currently:
+
+  <div class="status-bar" data-phase="welcome" data-cash="100" data-day="1" data-served="0" data-lost="0" data-clock="0" data-reputation="50" data-waiting="0">
+
+We change it to:
+
+  <div class="status-bar" id="game-status" data-phase="welcome" data-cash="100" data-day="1" data-served="0" data-lost="0" data-clock="0" data-reputation="50" data-waiting="0">
+
+Now, we output the entire HTML with that change.
+
+But note: the broken HTML provided does not have the id. So we just add it.
+
+Let's write the corrected HTML.
+
+We must be cautious: the entire HTML must be output starting with <!doctype html> and ending with </html>.
+
+We'll copy the broken HTML and make the change.
+
+We'll replace the line:
+
+  <div class="status-bar" data-phase="welcome" data-cash="100" data-day="1" data-served="0" data-lost="0" data-clock="0" data-reputation="50" data-waiting="0">
+
+with:
+
+  <div class="status-bar" id="game-status" data-phase="welcome" data-cash="100" data-day="1" data-served="0" data-lost="0" data-clock="0" data-reputation="50" data-waiting="0">
+
+Now, note that the status bar is the only element that should have this id.
+
+Let's output the entire HTML with that change.
+
+We are not changing anything else.
+
+But note: the JavaScript also uses:
+  statusBar.setAttribute(...)
+
+So it will work.
+
+We'll output the corrected HTML.
+
+Important: We must not change anything else.
+
+Let's write the HTML.
+
+We'll start from the broken HTML and make the one change.
+
+We'll copy the broken HTML and replace that line.
+
+But note: the broken HTML we are given might have the status bar at the end of the body? Let's look:
+
+After the controls and before the script, we have:
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <div class="status-bar" data-phase="welcome" data-cash="100" data-day="1" data-served="0" data-lost="0" data-clock="0" data-reputation="50" data-waiting="0">
+
+So we change that div.
+
+Now, output the entire HTML.
+
+We'll write it out.
+
+But note: the instruction says "Output ONLY the corrected complete HTML document"
+
+So we output:
+
+<!DOCTYPE html>
+<html lang="en">
+... (all the same as broken, but with the change) ...
+
+We'll do the replacement.
+
+Let's write it.

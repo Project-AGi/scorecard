@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Little Olive Bistro</title>
+<style>
+body{margin:0;background:#fdf6e3;font-family:sans-serif;color:#333}
+#game-status{position:absolute;top:10px;left:10px;z-index:10;font-size:14px;color:#222}
+canvas{display:block;margin:auto;background:#fff}
+button{margin:4px;padding:6px 12px;font-size:14px;cursor:pointer}
+.btn-group{margin:4px}
+.table-btn{display:inline-block;margin:4px}
+.menu-btn{margin:4px}
+#overlay{position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);display:none;z-index:20}
+</style>
+</head>
+<body>
+<div id="game-status">Loading...</div>
+<canvas id="scene" width="800" height="600"></canvas>
+<button id="start-day">Start Day</button>
+<button id="pause-game" disabled>Pause</button>
+<button id="restart-game" disabled>Restart</button>
+<div class="menu-btns"><button data-dish="soup">Soup $5</button><button data-dish="pasta">Pasta $7</button><button data-dish="salad">Salad $4</button></div>
+<div class="table-btns"><button data-table="1">Table 1</button><button data-table="2">Table 2</button><button data-table="3">Table 3</button><button data-table="4">Table 4</button></div>
+<button id="serve-order" disabled>Serve</button>
+<div id="overlay">
+<h2>Day <span id="day-display">1</span> ended</h2>
+<p>Cash: <span id="cash-end">100</span> | Served: <span id="served-end">0</span> | Lost: <span id="lost-end">0</span> | Reputation: <span id="rep-end">0</span></p>
+<button id="restart-overlay">Restart</button>
+</div>
+<script>
+const canvas = document.getElementById('scene');
+const ctx = canvas.getContext('2d');
+const gameStatus = document.getElementById('game-status');
+const startDayBtn = document.getElementById('start-day');
+const pauseBtn = document.getElementById('pause-game');
+const restartBtn = document.getElementById('restart-game');
+const serveBtn = document.getElementById('serve-order');
+const overlay = document.getElementById('overlay');
+const dayDisp = document.getElementById('day-display');
+const cashEnd = document.getElementById('cash-end');
+const servedEnd = document.getElementById('served-end');
+const lostEnd = document.getElementById('lost-end');
+const repEnd = document.getElementById('rep-end');
+const restartOverlay = document.getElementById('restart-overlay');
+
+let paused = false;
+let phase = 'welcome'; // welcome|running|paused|ended
+let clock = 0; // seconds in current day, 0-90
+let day = 1;
+let cash = 100;
+let served = 0;
+let lost = 0;
+let waiting = 0;
+let reputation = 0;
+let selectedTable = null;
+let currentDish = null;
+let tables = [];
+let waitingQueue = []; // array of customer objects
+let nextArrivalTime = Infinity;
+let dayTimer = null;
+let patienceTimer = null;
+let cookingTimer = null;
+let eatingTimer = null;
+let timers = []; // array of timer objects {id, remaining, callback}
+
+const dishes = {
+  soup: {price:5, cookTime:3},
+  pasta: {price:7, cookTime:4},
+  salad: {price:4, cookTime:2}
+};
+
+function initTables(){
+  for(let i=1;i<=4;i++){
+    tables.push({
+      id:i,
+      free:true,
+      state:'free', // free|ordered|cooking|ready|eating
+      order:null,
+      patienceRem:0,
+      cookingRem:0,
+      eatingRem:0,
+      waitingCustomer:null
+    });
+  }
+}
+function initQueue(){
+  waitingQueue=[];
+}
+
+function updateGame(){
+  if(paused) return;
+  const now = Date.now();
+  // update day clock
+  clock++;
+  if(clock>90){
+    endDay();
+    return;
+  }
+  // update timers
+  timers.forEach(t=>{
+    if(t.remaining>0){
+      t.remaining--;
+    }else{
+      // fire callbacks
+      if(t.type==='patience'){
+        const table = tables.find(t=>t.id===t.tableId);
+        if(table && table.state==='ordered'){
+          lost++;
+          reputation = Math.max(0, reputation-1);
+          table.state='free';
+          table.free=true;
+          table.patienceRem=0;
+          // remove waiting customer from queue? actually queue already popped when seated
+        }
+      }else if(t.type==='cooking'){
+        const table = tables.find(t=>t.id===t.tableId);
+        if(table && table.state==='cooking'){
+          table.cookingRem--;
+          if(table.cookingRem===0){
+            table.state='ready';
+          }
+        }
+      }else if(t.type==='eating'){
+        const table = tables.find(t=>t.id===t.tableId);
+        if(table && table.state==='eating'){
+          table.eatingRem--;
+          if(table.eatingRem===0){
+            cash += dishes[table.order].price;
+            served++;
+            table.state='free';
+            table.free=true;
+            table.order=null;
+            // update counters
+          }
+        }
+      }
+      timers.splice(timers.indexOf(t),1);
+    }
+  });
+
+  // generate new customers
+  if(clock >= nextArrivalTime && nextArrivalTime<=90){
+    nextArrivalTime = Infinity;
+    const cust = {id:Date.now(), patience:30};
+    waiting++; waitingQueue.push(cust);
+    nextArrivalTime = clock + 20; // next arrival after 20 sec
+  }
+
+  // draw scene
+  drawScene();
+}
+
+function drawScene(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  // warm background
+  ctx.fillStyle = '#fdf6e3';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+  // stucco wall
+  ctx.fillStyle = '#e9c46a';
+  ctx.fillRect(100,200,600,200);
+  ctx.fillStyle = '#b8931b';
+  ctx.strokeRect(100,200,600,200);
+  // terracotta trim
+  ctx.fillStyle = '#d9534f';
+  ctx.fillRect(100,250,600,20);
+  ctx.strokeRect(100,250,600,20);
+  // tiled floor pattern
+  ctx.fillStyle = '#f0c040';
+  ctx.fillRect(0,300,800,200);
+  ctx.fillStyle = '#fff2cc';
+  ctx.fillRect(200,300,400,200);
+  ctx.fillRect(400,300,200,200);
+  ctx.fillRect(600,300,200,200);
+  // wooden counter
+  ctx.fillStyle = '#8b5a2b';
+  ctx.fillRect(200,350,400,40);
+  ctx.strokeRect(200,350,400,40);
+  // kitchen equipment
+  ctx.fillStyle = '#7f8c8d';
+  ctx.fillRect(300,400,80,80); // stove
+  ctx.beginPath(); ctx.arc(320,420,15,0,Math.PI*2); ctx.fillStyle='#d35400'; ctx.fill();
+  ctx.beginPath(); ctx.arc(400,420,15,0,Math.PI*2); ctx.fillStyle='#e67e22'; ctx.fill();
+  // leafy plants
+  ctx.fillStyle = '#3498db';
+  ctx.beginPath(); ctx.arc(150,280,20,0,Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(450,280,20,0,Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(300,260,30,0,Math.PI*2); ctx.fill();
+  // tables and chairs
+  tables.forEach(tbl=>{
+    const x = 200 + (tbl.id-1)*150;
+    const y = 380;
+    const w = 120, h = 80;
+    ctx.fillStyle = '#fff9c4';
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = '#f5e6a8';
+    ctx.fillRect(x+10, y+10, w-20, h-20); // cloth
+    ctx.strokeRect(x, y, w, h);
+    // table number
+    ctx.fillStyle = '#333';
+    ctx.font='14px sans-serif';
+    ctx.fillText(`Table ${tbl.id}`, x+10, y+30);
+    // state indicator
+    if(tbl.state!=='free'){
+      ctx.fillText(`Order: ${tbl.order}`, x+10, y+55);
+    }
+    if(tbl.patienceRem>0){
+      ctx.fillText(`Patience: ${tbl.patienceRem}s`, x+10, y+85);
+    }
+  });
+  // chef/server
+  ctx.fillStyle = '#27ae60';
+  ctx.beginPath(); ctx.arc(300, 500, 30, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(290,485,60,40); // hat
+  // customers
+  waitingQueue.forEach(c=>{
+    const idx = tables.findIndex(t=>t.waitingCustomer===c);
+    if(idx===-1){
+      // waiting in queue
+      ctx.fillStyle = '#ecf0f1';
+      ctx.beginPath(); ctx.arc(300, 200+c.patience*10, 15,0,Math.PI*2); ctx.fill();
+    }else{
+      const tbl = tables[idx];
+      ctx.fillStyle = '#e74c3c';
+      ctx.beginPath(); ctx.arc(300, 250, 15,0,Math.PI*2); ctx.fill();
+    }
+  });
+}
+
+function updateUI(){
+  // phase
+  gameStatus.innerHTML = `Day ${day} | Clock: ${clock}/90 | Cash: ${cash} | Waiting: ${waiting} | Served: ${served} | Lost: ${lost} | Rep: ${reputation}`;
+  gameStatus.dataset.phase = phase;
+  gameStatus.dataset.cash = cash;
+  gameStatus.dataset.day = day;
+  gameStatus.dataset.served = served;
+  gameStatus.dataset.lost = lost;
+  gameStatus.dataset.clock = clock;
+  gameStatus.dataset.reputation = reputation;
+  gameStatus.dataset.waiting = waiting;
+
+  // table buttons
+  document.querySelectorAll('[data-table]').forEach(btn=>{
+    const tid = Number(btn.dataset.table);
+    const tbl = tables.find(t=>t.id===tid);
+    if(!tbl) return;
+    btn.dataset.state = tbl.state;
+    btn.dataset.order = tbl.order || '';
+    btn.dataset.patience = tbl.patienceRem;
+    btn.disabled = tbl.state==='free' && tbl.free && selectedTable!==tid;
+    btn.textContent = `Table ${tid}`;
+  });
+
+  // menu buttons
+  document.querySelectorAll('[data-dish]').forEach(btn=>{
+    btn.disabled = currentDish!==null;
+  });
+
+  // serve button
+  serveBtn.disabled = true;
+  const readyTbl = tables.find(t=>t.state==='ready');
+  if(readyTbl){
+    serveBtn.disabled = false;
+  }
+
+  // pause button text
+  pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+  pauseBtn.disabled = paused;
+
+  // day display
+  dayDisp.textContent = day;
+  cashEnd.textContent = cash;
+  servedEnd.textContent = served;
+  lostEnd.textContent = lost;
+  repEnd.textContent = reputation;
+}
+
+function seatCustomer(tableId){
+  if(tables.find(t=>t.id===tableId).state!=='free' || waiting===0) return;
+  const tbl = tables.find(t=>t.id===tableId && t.free);
+  if(!tbl) return;
+  // take first waiting customer
+  const cust = waitingQueue.shift();
+  waiting--;
+  tbl.waitingCustomer = cust;
+  tbl.state = 'ordered';
+  tbl.free = false;
+  tbl.patienceRem = 30;
+  tbl.patience = 30;
+  selectedTable = tbl.id;
+  currentDish = null;
+  // schedule patience timer
+  const ptTimer = {type:'patience', tableId:tbl.id, remaining:30, table:tbl};
+  timers.push(ptTimer);
+  // sort timers by remaining? not needed
+}
+
+function placeOrder(dishName){
+  if(currentDish!==null) return;
+  const tbl = tables.find(t=>t.id===selectedTable);
+  if(!tbl || tbl.state!=='ordered') return;
+  tbl.order = dishName;
+  tbl.state = 'cooking';
+  tbl.cookingRem = dishes[dishName].cookTime;
+  // schedule cooking timer
+  const ctTimer = {type:'cooking', tableId:tbl.id, remaining:tbl.cookingRem, table:tbl};
+  timers.push(ctTimer);
+  // enable serve button when ready soon? will be handled by UI update
+  currentDish = dishName;
+}
+
+function serveTable(tableId){
+  if(paused) return;
+  const tbl = tables.find(t=>t.id===tableId);
+  if(!tbl || tbl.state!=='ready') return;
+  tbl.state = 'eating';
+  tbl.eatingRem = 2;
+  // schedule eating timer
+  const etTimer = {type:'eating', tableId:tbl.id, remaining:tbl.eatingRem, table:tbl};
+  timers.push(etTimer);
+  // clear selected
+  selectedTable = null;
+  currentDish = null;
+}
+
+function endDay(){
+  phase = 'ended';
+  paused = false;
+  pauseBtn.disabled = false;
+  pauseBtn.textContent = 'Pause';
+  // disable controls
+  document.querySelectorAll('[data-table]').forEach(btn=>btn.disabled=true);
+  document.querySelectorAll('[data-dish]').forEach(btn=>btn.disabled=true);
+  serveBtn.disabled = true;
+  startDayBtn.disabled = false;
+  // show overlay
+  overlay.style.display = 'block';
+  dayDisp.textContent = day+1;
+  cashEnd.textContent = cash;
+  servedEnd.textContent = served;
+  lostEnd.textContent = lost;
+  repEnd.textContent = reputation;
+  // reset timers
+  timers=[];
+  clock = 0;
+  nextArrivalTime = Infinity;
+  // reset tables? no, keep state? maybe reset tables to free
+  tables.forEach(t=>{
+    t.free = true;
+    t.state = 'free';
+    t.order = null;
+    t.patienceRem = 0;
+    t.cookingRem = 0;
+    t.eatingRem = 0;
+  });
+  waitingQueue=[];
+  waiting=0;
+  // reset reputation? maybe keep
+  // show summary
+}
+
+function resetGame(){
+  phase = 'welcome';
+  paused = false;
+  gameStatus.dataset.phase = phase;
+  // clear canvas
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  // reset state
+  cash = 100;
+  day = 1;
+  served = 0;
+  lost = 0;
+  clock = 0;
+  waiting = 0;
+  reputation = 0;
+  tables = [];
+  initTables();
+  initQueue();
+  timers = [];
+  nextArrivalTime = Infinity;
+  selectedTable = null;
+  currentDish = null;
+  // update UI
+  startDayBtn.disabled = false;
+  pauseBtn.disabled = true;
+  pauseBtn.textContent = 'Pause';
+  restartBtn.disabled = true;
+  updateUI();
+  // draw welcome screen
+  drawWelcome();
+}
+
+function drawWelcome(){
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0,0,800,600);
+  ctx.fillStyle = '#e9c46a';
+  ctx.font = '36px sans-serif';
+  ctx.fillText('Little Olive Bistro', 300, 200);
+  ctx.font = '24px sans-serif';
+  ctx.fillText('Welcome! Manage your bistro.', 300, 280);
+  ctx.font = '18px sans-serif';
+  ctx.fillText('Goal: Serve customers before they lose patience.', 300, 350);
+  ctx.font = '20px sans-serif';
+  ctx.fillText('Controls:', 300, 450);
+  ctx.font = '16px sans-serif';
+  ctx.fillText('- Table buttons: seat customers', 300, 500);
+  ctx.fillText('- Menu buttons: choose dish', 300, 530);
+  ctx.fillText('- Serve button: serve ready dish', 300, 560);
+  ctx.fillText('- Pause/Resume: pause all timers', 300, 590);
+}
+
+function startDay(){
+  if(phase==='welcome'){
+    resetGame();
+    day = 1;
+    // create first waiting customer immediately
+    const cust = {id:Date.now(), patience:30};
+    waiting++;
+    waitingQueue.push(cust);
+    nextArrivalTime = clock + 20;
+    phase = 'running';
+    // enable UI
+    document.querySelectorAll('[data-table]').forEach(btn=>btn.disabled=false);
+    document.querySelectorAll('[data-dish]').forEach(btn=>btn.disabled=false);
+    serveBtn.disabled = true;
+    pauseBtn.disabled = false;
+    pauseBtn.textContent = 'Pause';
+    restartBtn.disabled = true;
+    updateUI();
+    // start day timer
+    dayTimer = setInterval(updateGame, 1000);
+  }
+}
+
+function pauseGame(){
+  paused = !paused;
+  if(paused){
+    pauseBtn.textContent = 'Resume';
+  }else{
+    pauseBtn.textContent = 'Pause';
+  }
+}
+
+function restartGame(){
+  resetGame();
+}
+
+function overlayRestart(){
+  resetGame();
+}
+
+// event listeners
+startDayBtn.addEventListener('click', startDay);
+pauseBtn.addEventListener('click', pauseGame);
+restartBtn.addEventListener('click', restartGame);
+document.querySelectorAll('[data-table]').forEach(btn=>{
+  btn.addEventListener('click', function(){
+    const tid = Number(this.dataset.table);
+    seatCustomer(tid);
+    updateUI();
+  });
+});
+document.querySelectorAll('[data-dish]').forEach(btn=>{
+  btn.addEventListener('click', function(){
+    if(currentDish===null && selectedTable!==null){
+      const dish = this.dataset.dish;
+      placeOrder(dish);
+      updateUI();
+    }
+  });
+});
+serveBtn.addEventListener('click', function(){
+  if(serveBtn.disabled) return;
+  // find ready table that matches selectedTable? Actually any ready table can be served? We'll serve the selected table if it's ready.
+  const tid = selectedTable;
+  if(tid && tables.find(t=>t.id===tid && t.state==='ready')){
+    serveTable(tid);
+    updateUI();
+  }
+});
+overlay.addEventListener('click', function(e){
+  if(e.target===overlay){
+    overlay.style.display='none';
+  }
+});
+restartOverlay.addEventListener('click', overlayRestart);
+
+// initial load
+initTables();
+initQueue();
+resetGame();
+</script>
+</body>
+</html>
