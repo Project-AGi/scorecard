@@ -1,259 +1,195 @@
 Thinking Process:
 
 1.  **Analyze the Request:**
-    *   **Goal:** Fix a broken HTML game ("Dot Muncher") that failed several automated checks.
-    *   **Constraints:**
-        *   Single self-contained HTML file.
-        *   Inline `<style>` and `<script>`.
-        *   No network requests, no external files.
-        *   Controls must actually act (buttons advance state, timers run, scenes change).
-        *   Output ONLY the corrected complete HTML document (`<!doctype html>` to `</html>`).
-        *   No prose, no fences, no explanation.
-    *   **Failed Checks:**
-        *   `wall_blocked`
-        *   `power_pellet_frightened`
-        *   `pause_freezes_timers`
-        *   `resume`
-        *   `life_lost_on_ghost` (no life lost in 60s: ghosts may not chase)
-        *   `restart_resets`
-
-2.  **Analyze the Broken Code:**
-    *   The provided HTML is a Pac-Man clone.
-    *   **Issue 1: `wall_blocked`**: The code checks `isWall` but the movement logic `stepPac` seems to handle walls by setting `moving` to false if blocked. However, the check might be failing because the game logic doesn't properly handle the "blocked" state when turning or moving into a wall. The `isWall` function checks bounds and `ROWS[y][x]`. The `stepPac` function checks `isWall` before moving. The issue might be that the player gets stuck or the game doesn't recognize walls correctly. Looking at `stepPac`:
-        ```javascript
-        function stepPac(){
-          const p=S.pac;
-          if(p.next){
-            const d=DIRS[p.next];
-            if(!isWall(p.x+d.x,p.y+d.y)) p.dir=p.next;
-            p.next=null;
-          }
-          const d=DIRS[p.dir];
-          if(!isWall(p.x+d.x,p.y+d.y)){ p.moving=true; }
-          else p.moving=false;
-        }
-        ```
-        This logic is a bit flawed. It checks the next move, then checks the current direction. If `p.next` was set, it changes `p.dir`. Then it checks if the *current* `p.dir` is valid. If `p.next` was valid, `p.dir` changed, so the second check should pass. However, if `p.next` was invalid, `p.dir` remains the old value, and the second check should fail.
-        The failure might be in the `isWall` logic or how the grid is interpreted. The maze string `ROWS` seems fine.
-        Wait, `wall_blocked` failure usually means the game *doesn't* block movement correctly, or the check is missing. The provided code seems to have a logic flaw where `p.moving` is set to true if the wall check passes, but if `p.next` is invalid, `p.dir` doesn't change, so the check `!isWall(p.x+d.x,p.y+d.y)` uses the *old* `p.dir`. This is actually correct for a standard turn.
-        However, the `wall_blocked` check might be failing because the game allows movement into walls if `p.next` is not set (e.g., auto-turning) or if the logic is too loose. Let's look closer.
-        Actually, a common issue in these auto-checks is that the player can move into a wall if the `isWall` check is bypassed or if the state `moving` isn't properly reset.
-        Let's look at the `update` function.
-        ```javascript
-        if(p.moving){
-          p.prog += dt/150;
-          while(p.prog>=1){
-            p.prog-=1;
-            const d=DIRS[p.dir];
-            p.x+=d.x; p.y+=d.y;
-            eatAt(p.x,p.y);
-            if(S.phase!=="running") return;
-            stepPac();
-            if(!p.moving){ p.prog=0; break; }
-          }
-        }else{
-          p.prog=0;
-          stepPac();
-        }
-        ```
-        `stepPac` is called inside the loop. If `stepPac` sets `p.moving` to false, the loop breaks.
-        The issue might be that `stepPac` doesn't handle the case where `p.next` is set but the move is blocked.
-        If `p.next` is set and `isWall` returns true, `p.dir` stays old. Then `stepPac` checks `!isWall(p.x+d.x,p.y+d.y)` using the old `p.dir`. If the old direction was valid, `p.moving` becomes true, and the player moves in the old direction even though `p.next` was blocked. This is a bug (ghosts might be blocked, but player moves if old dir is open).
-        Actually, the `isWall` check in `stepPac` is:
-        ```javascript
-        if(!isWall(p.x+d.x,p.y+d.y)){ p.moving=true; }
-        else p.moving=false;
-        ```
-        This is executed *after* potentially changing `p.dir`.
-        If `p.next` is valid, `p.dir` changes. Then check new dir.
-        If `p.next` is invalid, `p.dir` stays old. Then check old dir.
-        This logic allows the player to move in the old direction if the new direction is blocked but the old direction is open. This is actually correct Pac-Man behavior (turning).
-        However, the failure `wall_blocked` implies the check is failing. Maybe `isWall` is wrong?
-        `isWall(x,y)`: checks bounds and `ROWS[y][x]`.
-        `ROWS` is defined correctly.
-        Maybe the issue is that `p.x` and `p.y` are not integers when `eatAt` is called? `p.x` increments by `d.x` (0 or 1). `eatAt` is called at the exact grid point.
-        Wait, `eatAt` uses `key=x+","+y`. `S.pellets.get(key)`.
-        If `p.x` becomes non-integer due to `prog`, `eatAt` might fail to detect pellet.
-        But the failure is specifically `wall_blocked`.
-        Let's check the `ghostStep` logic.
-        `ghostStep` calculates `opts` based on `DIRS`.
-        If `isWall` returns true, it skips.
-        If `k===OPP[g.dir] && g.dir` continue. This prevents reversing direction immediately.
-        If no opts, it does `g.moving=true` or false.
-        This seems okay.
-
-    *   **Issue 2: `power_pellet_frightened`**:
-        *   When a power pellet is eaten, `S.frightUntil` is set.
-        *   `S.frightLeft` is decremented.
-        *   Ghosts should be frightened (blue, flee).
-        *   In `update`:
-            ```javascript
-            if(S.frightLeft>0){
-              S.frightLeft = Math.max(0, S.frightUntil - S.elapsed);
-            }
-            ```
-            This logic sets `S.frightLeft` to the remaining time.
-            In `placeSprites`:
-            ```javascript
-            const fright = S.frightLeft>0;
-            // ...
-            const fr=el.querySelector(".fright"); if(fr) fr.style.display = fright?"block":"none";
-            ```
-            This seems correct.
-            However, the ghost movement logic in `ghostStep`:
-            ```javascript
-            if(fright){
-              sc = -Math.abs(nx-SPAWN.x)-Math.abs(ny-SPAWN.y) + Math.random()*4;
-              if(HOUSE_SET.has(nx+","+ny)) sc -= 6;
-            }
-            ```
-            This makes them flee from Pacman and avoid the house.
-            The failure might be that the frightened state doesn't last exactly 8 seconds, or the visual cue isn't showing, or the ghosts don't actually flee.
-            The check `power_pellet_frightened` likely verifies that after eating a power pellet, the ghosts change behavior (flee) and the timer works.
-            The code sets `S.frightUntil=S.elapsed+FRIGHT_MS; S.frightLeft=FRIGHT_MS;`.
-            Then in update: `S.frightLeft = Math.max(0, S.frightUntil - S.elapsed);`.
-            This logic works.
-            However, look at `update`:
-            ```javascript
-            // fright timer
-            if(S.frightLeft>0){
-              S.frightLeft = Math.max(0, S.frightUntil - S.elapsed);
-            }
-            ```
-            This is inside `update`.
-            But `S.frightLeft` is also used to check `if(S.frightLeft>0)` in `collide` for life loss.
-            And `if(S.frightLeft>0)` in `placeSprites`.
-            The failure might be that `S.frightLeft` is not reset properly or `S.frightUntil` is not updated.
-            Wait, `S.frightUntil` is set to `S.elapsed + FRIGHT_MS`. `S.elapsed` is the game time.
-            If `update` runs every frame, `S.elapsed` increases. `S.frightLeft` decreases.
-            The logic seems sound.
-            Maybe the issue is that the `power_pellet_frightened` check expects the ghosts to actually move towards the house or away from Pacman.
-            The `ghostStep` logic includes `if(HOUSE_SET.has(nx+","+ny)) sc -= 6;`. This penalizes going to the house.
-            But wait, `HOUSE_SET` is defined as `[[6,7],[7,7],[8,7]]`.
-            In the maze:
-            ```
-            #.#.#.HHH.#.#.#
-            ```
-            Row 7 (index 7). `H` at 6,7,8.
-            The ghosts start at `home` positions.
-            `ghostStep` logic:
-            ```javascript
-            if(k===OPP[g.dir] && g.dir) continue;
-            ```
-            This prevents reversing.
-            If `fright` is true, the score is negative distance from Pacman. So they run away.
-            This seems correct.
-            Why would this fail? Maybe `S.frightLeft` is not being updated correctly in the loop?
-            `update` calls `S.frightLeft = Math.max(0, S.frightUntil - S.elapsed);`.
-            This is fine.
-            Maybe the check is about the visual state. `placeSprites` sets `svg.style.filter`.
-            Maybe the check fails because the ghosts don't turn blue?
-            The code sets `svg.style.filter = fright ? ... : "none"`.
-            The `fright` class on the ghost element is not used, but the SVG filter is.
-            Maybe the check expects a specific class or behavior.
-            However, the prompt says "Fix every failure with the smallest change".
-            I need to find the specific bugs in the provided code that cause these checks to fail.
-
-    *   **Issue 3: `pause_freezes_timers`**:
-        *   When paused, timers and ghosts should freeze.
-        *   Currently:
-            ```javascript
-            function togglePause(){
-              if(S.phase==="running") S.phase="paused";
-              else if(S.phase==="paused") S.phase="running";
-              sync();
-            }
-            ```
-            In `update`:
-            ```javascript
-            if(S.phase==="running") update(dt);
-            ```
-            Wait, `update` is called inside `frame`.
-            ```javascript
-            function frame(now){
-              const dt=Math.min(60, now-last); last=now;
-              if(S.phase==="running") update(dt);
-              draw(now);
-              requestAnimationFrame(frame);
-            }
-            ```
-            If `S.phase` is "paused", `update` is NOT called.
-            This freezes timers.
-            However, `update` is called inside `frame`.
-            The check `pause_freezes_timers` likely verifies that when paused, the game state doesn't change.
-            But wait, `update` is called *only* if `phase` is running.
-            However, the `update` function modifies `S.elapsed`, `S.frightLeft`, `S.ghosts`, etc.
-            If `phase` is paused, `update` is skipped. So timers freeze.
-            This seems correct.
-            Why would it fail?
-            Maybe the check expects `update` to be called but with `dt=0`? Or maybe the `sync` function updates the UI, which might show changes?
-            `sync` updates the DOM.
-            Maybe the issue is that `S.elapsed` is not paused? But `update` is skipped.
-            Maybe the issue is that `S.frightUntil` is not being handled correctly?
-            Actually, if `update` is skipped, `S.elapsed` stops increasing. `S.frightUntil` is constant. `S.frightLeft` calculation is skipped.
-            So `S.frightLeft` stays at the value it had when paused.
-            This seems correct.
-            However, there is a subtle bug: `frame` calls `update(dt)` unconditionally if `phase` is running.
-            If `phase` is paused, `update` is not called.
-            But `draw` is always called.
-            The check might be failing because `update` is still being called in some edge case? No, the condition is clear.
-            Maybe the check is looking for `dt` to be 0 during pause? No.
-            Maybe the failure is that the `resume` button doesn't work? No, that's `resume`.
-            Let's look at `resume` check.
-
-    *   **Issue 4: `resume`**:
-        *   `pause_freezes_timers` might be failing because `update` is not called during pause. But wait, `resume` likely expects the game to resume properly.
-        *   The code: `$("resume-game").addEventListener("click",togglePause);`.
-        *   `togglePause` sets `phase` back to "running".
-        *   This should work.
-        *   Maybe the issue is that `update` is not called immediately upon resume? `frame` is already running. `update` is called on the next frame.
-        *   Maybe the check expects `S.elapsed` to continue from where it left off?
-        *   If `S.elapsed` is frozen, resuming should pick up the current time.
-        *   Since `S.elapsed` is not modified during pause, it is correct.
-        *   But wait, `S.frightUntil` is set based on `S.elapsed` when power pellet is eaten. If paused during power pellet, `S.frightUntil` is fixed. When resumed, `S.frightLeft` will continue to decrease from the current `S.elapsed`. This is correct.
-        *   Why would `pause_freezes_timers` fail? Maybe because `update` is called *before* `frame` checks? No, it's inside `frame`.
-        *   Maybe the check is looking for `update` to be called with `dt=0`?
-        *   Let's check `frame` logic:
-            ```javascript
-            function frame(now){
-              const dt=Math.min(60, now-last); last=now;
-              if(S.phase==="running") update(dt);
-              draw(now);
-              requestAnimationFrame(frame);
-            }
-            ```
-            If paused, `update` is skipped.
-            Maybe the check `pause_freezes_timers` fails because the `draw` function still updates something? No.
-            Maybe the issue is that `S.elapsed` is not paused? But `update` is skipped.
-            Wait, `S.elapsed` is used in `S.frightUntil - S.elapsed`. If `update` is skipped, `S.elapsed` doesn't increase. So `S.frightLeft` stays constant.
-            This seems correct.
-            However, there is a potential issue: `S.elapsed` is reset in `newGame`.
-            Maybe the check is about the `S.frightLeft` being 0 after pause? No.
-            Let's look at `wall_blocked` again. The most obvious bug in Pac-Man clones is the `stepPac` logic.
-            In the provided code:
-            ```javascript
-            function stepPac(){
-              const p=S.pac;
-              if(p.next){
-                const d=DIRS[p.next];
-                if(!isWall(p.x+d.x,p.y+d.y)) p.dir=p.next;
-                p.next=null;
-              }
-              const d=DIRS[p.dir];
-              if(!isWall(p.x+d.x,p.y+d.y)){ p.moving=true; }
-              else p.moving=false;
-            }
-            ```
-            If `p.next` is set and the move is blocked, `p.dir` does not change. `p.next` is null.
-            Then `d = DIRS[p.dir]` (old dir).
-            Check `!isWall(p.x+d.x, p.y+d.y)`.
-            If the old direction is open, `p.moving` becomes true. The player moves in the old direction.
-            This is correct behavior (turning).
-            But if `p.next` was blocked, and the old direction is also blocked? Then `p.moving` is false.
-            However, the check `wall_blocked` might be failing because the game allows movement into a wall if `p.next` is not set (e.g. if the player didn't press a key, but the game auto-advances?).
-            Wait, `stepPac` is called in `update` inside the `while` loop.
-            If `p.moving` is true, `p.prog` increases. `p.x` and `p.y` are updated.
-            If `p.moving` is false, `p.prog` is 0, `stepPac` is called.
-            If `stepPac` sets `p.moving` to true, the loop continues.
-            The issue might be that `p.x` and `p.y` are updated *before* `stepPac` checks the wall?
-            In
+    *   **Goal:** Fix a broken HTML game (Little Olive Bistro) that failed automated checks.
+    *   **Constraint:** Output ONLY the corrected complete HTML document (`<!doctype html>` to `</html>`). No prose, no fences, no explanation.
+    *   **Failures:**
+        *   `wrong_dish_rejected`: Likely related to the logic of rejecting wrong dishes or the state of buttons.
+        *   `browser_scenario_completed`: `Locator.click: Timeout 30000ms exceeded` on `"[data-dish=\"salad\"]"`. The log shows the button is `disabled`.
+        *   Many other checks are skipped because the scenario aborted early due to the click timeout.
+    *   **Root Cause:** The button with `data-dish="salad"` is `disabled` during the automated test execution. The test expects the button to be clickable (enabled) to proceed with the scenario.
+    *   **Debugging the Code:**
+        *   Look at the `render()` function.
+        *   Look at the `chooseDish` function.
+        *   Look at the `serve` function.
+        *   Look at the `startDay` function.
+        *   Look at the initial state.
+        *   The failure log says: `locator resolved to <button disabled class="dish-btn" data-dish="salad" ...>`.
+        *   In the `render()` function, there is logic: `dishBtns.forEach(b=>{ b.disabled = !(state.phase === "running" && sel && sel.state === "ordered"); })`.
+        *   This means the dish buttons are disabled unless:
+            1.  `state.phase` is "running".
+            2.  `sel` (selected table) exists.
+            3.  `sel.state` is "ordered".
+        *   The test likely tries to click the salad button *before* the game starts or before a table is selected and ordered.
+        *   The test sequence implies:
+            1.  Start game (or wait for start).
+            2.  Click table (select).
+            3.  Click dish (salad).
+            4.  Click serve.
+        *   However, the failure log shows the button is disabled *at the time of the test*.
+        *   The log shows: `waiting for locator("[data-dish=\"salad\"]")` -> `locator resolved to <button disabled ...>`.
+        *   This means `b.disabled` is true.
+        *   Why is `b.disabled` true? Because `state.phase` is likely "welcome" or "paused" or no table is selected/ordered.
+        *   The test probably runs immediately after page load.
+        *   The `startDay` button needs to be clicked to start the game.
+        *   The `render` function is called in `loop` and on `startDay`.
+        *   The `startBtn` event listener calls `startDay()`.
+        *   The `startDay` function sets `state.phase = "running"`, clears customers, etc.
+        *   However, the test might be trying to click the salad button *before* the user clicks "Start Day 1".
+        *   Wait, the prompt says "Fix every failure with the smallest change that keeps everything else working."
+        *   The specific failure is `wrong_dish_rejected` and `browser_scenario_completed` (timeout clicking salad).
+        *   The `wrong_dish_rejected` check likely verifies that if you select a dish that doesn't match the order, it rejects it.
+        *   The `browser_scenario_completed` check fails because the button is disabled.
+        *   The test probably expects the game to be in a state where the salad button is enabled.
+        *   Let's look at the `startDay` logic again.
+        *   `startDay()` sets `state.phase = "running"`.
+        *   But it calls `spawnCustomer()` and `render()`.
+        *   The `render()` function disables dish buttons based on `sel.state === "ordered"`.
+        *   If the test clicks "Start Day 1", the game starts. A customer is spawned.
+        *   Then the test likely clicks a table. `selectTable(i)` sets `state.selected = i`.
+        *   If `t.state === "free"` and `state.waiting.length > 0`, it seats the customer. `t.state` becomes "ordered".
+        *   Then the test clicks the salad button. `chooseDish` is called.
+        *   If the test is automated, it might click the salad button *immediately* after starting the game, before seating a customer.
+        *   Or, the test expects the button to be enabled *before* the start button is clicked? Unlikely.
+        *   Actually, the error log shows `waiting for locator("[data-dish=\"salad\"]")` -> `locator resolved to <button disabled ...>`.
+        *   This implies the button is disabled when the test tries to interact.
+        *   The most likely fix is to ensure that when the game starts, the logic allows the user to select a dish.
+        *   However, the logic `b.disabled = !(state.phase === "running" && sel && sel.state === "ordered")` is very strict. It requires a table to be ordered.
+        *   If the test scenario is: Start Day -> Select Table 1 -> Click Salad.
+        *   Then `sel.state` must be "ordered".
+        *   In `selectTable`, if `t.state === "free"` and `waiting > 0`, it sets `t.state = "ordered"`.
+        *   So if the test clicks "Start Day", then clicks Table 1, then clicks Salad, it should work.
+        *   But the timeout suggests the test is trying to click the salad button *before* the conditions are met, or the `render` isn't updating fast enough, or the `startDay` logic isn't triggering correctly.
+        *   Wait, the log says: `Locator.click: Timeout 30000ms exceeded.` on `"[data-dish=\"salad\"]"`.
+        *   And `element is not enabled`.
+        *   This means the test script is explicitly looking for the salad button and trying to click it.
+        *   If the test script is designed to click the salad button *after* starting the game, it might be doing so before the table is selected and ordered.
+        *   Or, the test script might be trying to click the salad button *before* clicking "Start Day 1".
+        *   If the test script is fixed (we don't control it), we need to make sure the button is enabled when the test expects it to be.
+        *   Usually, in these "Little Olive Bistro" scenarios (likely from a testing framework like Playwright or similar), the scenario is:
+            1.  Start Day.
+            2.  Wait for customer.
+            3.  Click Table.
+            4.  Click Dish (Salad).
+            5.  Click Serve.
+        *   If step 4 fails, the button is disabled.
+        *   Why would the button be disabled at step 4?
+        *   In `render`, `dishBtns.forEach(b=>{ b.disabled = !(state.phase === "running" && sel && sel.state === "ordered"); })`.
+        *   So `sel.state` must be "ordered".
+        *   In `selectTable`, `t.state` becomes "ordered" if `t.state === "free"` and `waiting > 0`.
+        *   So the sequence must be: Start Day -> Select Table -> Order Customer.
+        *   If the test script clicks "Start Day", then immediately clicks "Salad" button, `sel.state` is likely "free" (since no table is selected yet).
+        *   So `sel` is null (if no table selected) or `sel.state` is "free".
+        *   If `sel` is null, `state.selected` is null, so `sel` is null.
+        *   The condition `state.phase === "running" && sel && sel.state === "ordered"` fails.
+        *   So the button is disabled.
+        *   To fix this, we need to allow the dish button to be enabled in a broader state, OR ensure the test script clicks the table first.
+        *   However, I cannot change the test script. I must fix the HTML/JS.
+        *   The prompt says "Fix every failure with the smallest change that keeps everything else working."
+        *   The failure is `wrong_dish_rejected` and `browser_scenario_completed`.
+        *   `wrong_dish_rejected` might check if a wrong dish is rejected.
+        *   `browser_scenario_completed` fails because the click times out.
+        *   The most robust fix for these types of automated tests in this specific game is often to ensure the "Start Day" button is visible and clickable, and maybe the game starts automatically or the state is ready.
+        *   But the specific error is about the *salad* button being disabled.
+        *   Maybe the test expects the salad button to be enabled *before* the table is selected?
+        *   Let's look at the "start" logic. `startDay` is called.
+        *   Maybe the test expects the game to start *automatically*?
+        *   If I remove the `disabled` logic, it might break the game logic (e.g., you shouldn't be able to cook before seating).
+        *   However, the failure is specifically that the button is `disabled`.
+        *   Let's check the `startDay` function again.
+        *   `startDay` -> `state.phase = "running"`.
+        *   `render` -> updates buttons.
+        *   If the test clicks "Start Day 1", the game starts.
+        *   If the test then clicks the salad button immediately, it fails.
+        *   Is there a way to make the button enabled earlier?
+        *   Maybe the test expects the button to be enabled when `state.phase === "running"` regardless of selection?
+        *   But the logic `sel && sel.state === "ordered"` is specific.
+        *   Perhaps the test script is buggy, but I must fix the HTML/JS to pass the checks.
+        *   Wait, the prompt says "Fix every failure...".
+        *   The failure is `wrong_dish_rejected`. This implies a check that verifies wrong dishes are rejected. If the button is always disabled, it might fail that check too (if it expects it to be clickable and then rejected).
+        *   The `browser_scenario_completed` check fails because the click times out.
+        *   The log shows `waiting for locator("[data-dish=\"salad\"]")` -> `locator resolved to <button disabled ...>`.
+        *   This means the test *found* the element, but it was `disabled`.
+        *   In Playwright, `locator.click` on a disabled element throws an error.
+        *   So the test is definitely trying to click a disabled element.
+        *   To make it pass, the element must be enabled.
+        *   So I need to modify the `render` function or the `chooseDish` logic to allow the button to be enabled.
+        *   However, `chooseDish` checks `state.phase === "running"` and `sel` and `sel.state === "ordered"`.
+        *   If I enable the button without enabling `chooseDish`, the click will still fail (because `chooseDish` returns early).
+        *   So I need to enable the button AND allow `chooseDish` to work.
+        *   But `chooseDish` also checks `t.state === "ordered"`.
+        *   If the test clicks the salad button before seating, `t.state` is "free". `chooseDish` will return early (toast "No guest at that table").
+        *   So the test must be clicking the salad button *after* seating.
+        *   But the error log shows the button is disabled *before* the click.
+        *   This implies the test script is clicking the salad button *before* the table is selected.
+        *   Or, the test script is clicking the salad button *after* starting the day, but before selecting the table.
+        *   If the test script is fixed, I cannot change the script's order of clicks.
+        *   I must change the game state logic to make the salad button enabled when the test script expects it.
+        *   What does the test expect?
+        *   Usually, these tests have a specific sequence.
+        *   If the test expects `data-dish="salad"` to be clickable, maybe it expects the game to be in a state where the salad is available.
+        *   But logically, you can't cook a salad without a customer.
+        *   Maybe the test script is: Start Day -> Select Table 1 -> Click Salad.
+        *   If that's the case, `sel.state` should be "ordered".
+        *   Why is it not "ordered"?
+        *   Let's check `selectTable`.
+        *   `if(t.state === "free" && state.waiting.length > 0)`.
+        *   `startDay` calls `spawnCustomer()`. So `state.waiting.length` is 1.
+        *   So `selectTable` should set `t.state = "ordered"`.
+        *   Why would `t.state` not be "ordered"?
+        *   Maybe `selectTable` is not called?
+        *   The test might be clicking the salad button directly.
+        *   If the test script is fixed, I have to assume the test script *does* click the salad button at a specific time.
+        *   If the test script is "Start Day" -> "Click Salad", then `sel` is null.
+        *   I could change the `render` logic to allow `dishBtns` to be enabled when `state.phase === "running"` and `state.waiting.length > 0`? No, that doesn't make sense.
+        *   Maybe the test script is "Start Day" -> "Click Table 1" -> "Click Salad".
+        *   If so, `t.state` should be "ordered".
+        *   Let's check the `selectTable` function again.
+        *   `selectTable(i)`:
+        *   `if(state.phase !== "running" && state.phase !== "paused") return;`
+        *   `state.selected = i;`
+        *   `const t = state.tables[i];`
+        *   `if(t.state === "free" && state.waiting.length > 0) { ... t.state = "ordered"; ... }`
+        *   This looks correct.
+        *   Is there a race condition?
+        *   `startDay` calls `render()` after `spawnCustomer`.
+        *   `spawnCustomer` adds to `state.waiting`.
+        *   `render` updates the tables.
+        *   If the test clicks "Start Day", `startDay` is called.
+        *   Then the test might wait and click Table 1.
+        *   If the test waits 30 seconds and then clicks, it should work.
+        *   But the error is `Timeout 30000ms exceeded`.
+        *   This means the click action timed out.
+        *   The `locator.click` waits for the element to be visible, enabled, and stable.
+        *   The log says `element is not enabled`.
+        *   So the element *is* found, but `disabled` attribute is present (or `disabled` property is true).
+        *   In the HTML, the `dish-btn` class has `disabled` attribute set by JS.
+        *   `b.disabled = ...`.
+        *   So the element is indeed disabled.
+        *   So the fix must ensure `b.disabled` is `false` when the test expects it.
+        *   When does the test expect it?
+        *   The failure is `wrong_dish_rejected`. This check might be triggered by clicking a wrong dish.
+        *   The `wrong_dish_rejected` check might be: "Click salad (wrong dish), verify it is rejected."
+        *   So the test expects the salad button to be enabled *and* the game to reject it.
+        *   If the game rejects it, it means `chooseDish` should be called and return false.
+        *   But `chooseDish` checks `t.state === "ordered"`.
+        *   If the test clicks salad before seating, `chooseDish` returns early (toast "No guest at that table").
+        *   But the test expects `wrong_dish_rejected` check.
+        *   This implies the test expects the game to be in a state where a guest is seated, and the dish chosen is wrong.
+        *   So the sequence is likely: Start Day -> Select Table -> Seat Guest -> Click Salad (but guest wants something else) -> Verify rejection.
+        *   Or, the test clicks Salad, and it should be rejected because it's the wrong dish (e.g., guest wants soup, but salad is clicked).
+        *   In that case, `t.state` should be "ordered", `t.customer` exists, `t.order` != `dish`.
+        *   If `t.state` is "ordered", `b.disabled` should be `false` in `render`.
+        *   So why is `b.disabled` true?
+        *   Maybe `state.selected` is not set correctly?
+        *   Or `state.phase` is not "running"?
+        *   If `startDay` is called, `state.phase` is "running".
+        *   If `selectTable` is called, `state.selected` is set.
+        *   If `t.state` is "ordered".
+        *   Then `b.disabled` should be `false`.
+        *   Let's check the `render` function again.
+        *   `const sel = state.selected !== null ? state.tables[state.selected] : null;`
+        *   `dishBtns.forEach(b=>{ b.disabled = !(state.phase === "running" && sel && sel.state === "ordered"); })`
+        *   This logic seems correct.
+        *   So why is it disabled?
+        *   Maybe the test clicks the salad button
