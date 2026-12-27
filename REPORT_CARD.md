@@ -6,8 +6,7 @@ Model benchmark results for Project AGi, split by role:
   instruction following, cheap routing.
 - **[Back-end screen](BACKEND_SCREEN.md)** — Archie, Web-Game, native tools,
   research, repair, safety, vision routing.
-- **[Reference: 2–4B helper models](SMALL_MODELS.md)** — comparison only; not
-  front-end or back-end candidates.
+- **[Subagent screen](SUBAGENT_SCREEN.md)** — small-model AIVA subagent battery.
 
 The two-stage decision process is summarized below and detailed per role in
 [`FRONTEND_ELECTION.md`](FRONTEND_ELECTION.md) and
@@ -91,6 +90,7 @@ side. Per-benchmark raw data and the exact protocol live in each suite's
 | 128K/q4 finals | Canonical cells recorded for **thirteen** models (twelve in-play) in `dashboard/result_selection.json`; GSQ is dropped (2026-12-11) and excluded from the current scorecard, leaving SC117 as the only Qwen4 candidate, while its historical results remain. Per-suite `RESULTS.md` files and the 2026-12-12 snapshot in `BACKEND_SCREEN.md` are current, with Glimmer backfilled 2026-12-20 and its safety/repair rerun canonical 2026-12-21 (safety 13/14 with 1/150 empty; repair frozen-source cross-68/85). Sabi-Noema canonical cells recorded 2026-12-23 (Archie 72/79 @t1.0, clean safety 14/14, repair 65/85). Human review remains missing where those reports say so. |
 | Back-end roster trim (2026-12-18) | Human decision: `agents-a1`, `agents-a1-apex`, `occamy-apex`, `occamy-ornith`, `cyber-tiel`, and `caveling-gsq` rejected — see `BACKEND_SCREEN.md` candidate table for per-model justifications. Results retained; Occamy-Apex/Occamy-Ornith/Cyber-Tiel/Caveling-GSQ weights deleted 2026-12-18 (~80G). New candidates Ministral 5 Nano not yet intake-screened; Sabi-Noema-1.5 27B (`sabicap/sabi-noema-1.5-GGUF`) intake-registered 2026-12-20; Stage 1 complete (72/79 @t1.0) and Stage 2 filed (see `BACKEND_SCREEN.md`); canonical cells recorded 2026-12-23. |
 | GameStudio v1 (Layer-2) | Complete for run tracks: qwen4-sc117 sci-fi 31/33 (PR #5), inkling free 16/19 (PR #9), swift free 19/19 (PR #10); qwen4 free invalid (preserved). Recorded in suite `RESULTS.md`. Medieval track outstanding. |
+| Small-model screening (2026-12-26) | See [`SUBAGENT_SCREEN.md`](SUBAGENT_SCREEN.md) for the full battery (Nanbeige mean5 58.9, Agents-A1 57.8, Spark 57.1, Twil 56.3, MiniCPM5-2B 53.8, NeoHorse-1-4B 52.0, NeoHorse-1-9B 51.0, Villanova 47.6; Archie/Agent/Research/Co-work backfilled). RustingStrata 1.9.0: NemoChonk IQ2_S calibration winner chunk=512 (98.0 prefill / 16.7 decode tok/s, ctx 131072, q4 KV, devices 0,1); Qwen4/Inkling/Glimmer calibrations queued after the battery. |
 | Creation v1 (Layer-2) | Complete: qwen4 kindred 11/13\* + kloise 12/13, inkling 13/13, swift 12/13 (PRs #1–#4). Recorded in suite `RESULTS.md`; human rubric pending. |
 | Outstanding manual gates | Human review of current Archie builds and of agent/safety; the GSQ inference sweep/TurboQuant rows reported done on the PC are historical evidence only, not a blocker; rate the sixth chat script. |
 | Known temp mismatch | Swift t1.0 agent/coding/WebGame/repair are recorded; clean safety remains t0.0 because t1.0 safety was token-cap incomplete. Tools/research/co-work sweeps landed at t0.0. |
@@ -119,4 +119,3 @@ side. Per-benchmark raw data and the exact protocol live in each suite's
 | [BACKEND_SCREEN.md](BACKEND_SCREEN.md) | Agentic candidates, perf, Archie + Web-Game, tools / research / safety / repair, Canvas |
 | [FRONTEND_ELECTION.md](FRONTEND_ELECTION.md) | Formal `aiva-front` election procedure and record |
 | [BACKEND_ELECTION.md](BACKEND_ELECTION.md) | Formal `aiva-core` election procedure and record |
-| [SMALL_MODELS.md](SMALL_MODELS.md) | 2–4B helper reference data |

@@ -2,8 +2,8 @@
 
 Model benchmark results for the front-end chat role: conversation, persona,
 instruction following, and cheap routing. Back-end agentic results live in
-[`BACKEND_SCREEN.md`](BACKEND_SCREEN.md); the 2–4B helper reference is in
-[`SMALL_MODELS.md`](SMALL_MODELS.md); shared policy is in
+[`BACKEND_SCREEN.md`](BACKEND_SCREEN.md); small-model/subagent results are in
+[`SUBAGENT_SCREEN.md`](SUBAGENT_SCREEN.md); shared policy is in
 [`REPORT_CARD.md`](REPORT_CARD.md).
 
 Each section identifies its scorer and protocol; custom harness checks and
