@@ -196,9 +196,12 @@ M2 README, M3 PAPER, M4 EXPLAINER, M5 SLIDES (79 checks total).
 - Spark-X2.6 needed a transport retry on HTTP 400 (`reasoning_effort medium`
   rejected by its template); without the retry its coding/tools/WebGame/repair
   were floor artifacts.
-- RustingStrata 1.9.0 calibration: NemoChonk IQ2_S winner chunk=512
-  (98.0 prefill / 16.7 decode tok/s at ctx 131072, q4 KV, devices 0,1);
-  Qwen4 / Inkling / Glimmer calibrations were queued after the battery.
+- RustingStrata 1.8.6 calibration (2026-12-26): NemoChonk IQ2_S winner
+  chunk=1024 (1.034x baseline at ctx 16384, q4 KV, devices 0,1; MTP/draft
+  unsupported for the arch); Qwen4 SC117 chunk=4096/mtp=1 (1.423x), Inkling
+  unchanged, Glimmer calibration unsupported. NemoChonk was rejected after
+  backend screening on 2026-12-27 and its weights deleted (see
+  BACKEND_SCREEN.md).
 
 ## Sources
 

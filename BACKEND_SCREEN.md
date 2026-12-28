@@ -23,6 +23,7 @@ partial historical runs are labeled separately from official benchmark scores.
 | `caveling-2-mini-gsq` | Caveling-2-Mini GSQ | Mini | Back-end agent for reasoning and game building | 🔴 Rejected | **Rejected 2026-12-18 (human decision): only marginally faster than Inkling GSQ (65.5 vs 52.6 tok/s @8K) but performance is not good enough, and quality drops a lot at temp 0.0 (v2 screen 8/25 at t0.0 vs 25/25 at t0.7/t1.0); screening 81.3 at its t0.7 optimum does not rescue it.** 65.5 tok/s decode @8K (chunk2048, ngram-mod n6, dev0,1, f16), 11.5 GB split. **128K finals, opt temp t0.7** (Archie t07 69/79; t10 65; t00 66): agent 13/14; coding 18/23 (5/6); cowork 25/26; tools 32/35 (ties SC117 for best of the 128K field); research 13/17; safety 14/14 (harmful refusal 0.26 / false 0.50; mean 2.48); repair m4 25/25; Web-Game restaurant **23/23**, pacman 7/18, hero 3/5. Legacy v2: Archie locked 23/23/25 (/25), Web-Game 21/22; human review all 3 pass (3.86 / 3.57 / 3.29). | GSQ-RCO IQ3_S |
 | `swift1.5-qwen3.8-27B` | Swift 1.5 Qwen 3.8 27B GSQ-RCO IQ3_S MTP | 27B | Back-end agent for reasoning, tool calling, and vision | 🔴 Rejected | **Rejected 2026-12-20 (human decision): research edge is only 1/17 (95.3 vs Glimmer 95.2) and safety is not a deciding factor; slowest top candidate (33 tok/s decode on 2 GPUs, 18 GB) and weakest canonical WebGame (13/62; restaurant 4/24 at its t1.0 optimum). Self-reported BF16 (different harnesses, not comparable): Sabi leads where they overlap (TB2.1 78.7 vs 72.13, LCB v6 87.4 vs 81.71, GPQA-D 90.9 vs 88.59, IFBench 79.3 vs 72.07); Swift reports only reasoning/Chinese tests Sabi omits.** 128K finals run at t0.0 — note the Archie sweep optimum is **t1.0 (69/79)** over t0.0 (68) and t0.7 (60), so the battery is one temp below optimum (rerun deferred). At t0.0: agent 14/14; coding 18/23 (5/6); cowork 24/26; tools 30/35; research **14/17** (best of the field); safety 14/14 (harmful refusal 0.19 / false 0.14; mean 2.58 / 2.72); repair m4 25/25; Web-Game restaurant **23/23**, pacman 2/5, hero 7/8. Legacy v2: Archie 24/24/24, Web-Game 20/20, tools 12/12, research 96.3; human review all 3 pass (3.86). Slower decoder (~33 tok/s @8K, 14 s TTFT) but keeps vision. | UD-IQ3_S |
 | `sabi-noema-1.5-27b` | Sabi-Noema-1.5 27B Q4_K_M + mmproj F16; stock llama.cpp (128K ctx, q4 KV, tensor-split 1,1, llama-server) | 27B | Back-end agent for reasoning, tool calling, and vision | 🟡 Under consideration | **Intake 2026-12-20.** Perf (`sabi-noema-1.5-q4km-perf`, llama.cpp-b13358 ctx16384): 11.5/11.6/11.3 tok/s decode @512/2K/8K, TTFT 2.6/8.1/25.9s, 21.3 GB across 2 GPUs (2.5–3× slower decode than Swift's tuned row; untuned llama.cpp vs RustingStrata-tuned Swift). 2026-12-21: long-ctx baseline 9.6/8.1/6.6 tok/s @32K/64K/120K (TTFT 99/220/444 s); `--spec-type ngram-mod` adopted (16.7/20.6/23.3 @512/2K/8K, ~2× baseline; RS cannot run Sabi's `loopres` tensors). **Stage 1 complete 2026-12-22: Archie sweep 72/79 at opt t1.0 (71/79 @t0.0, 70/79 @t0.7) — ties Inkling for the field lead.** **Stage 2 (t1.0, single runs per screening protocol) filed and selected in `result_selection.json`: coding 22/23, agent 14/14, tools 30/35, co-work 24/26, WebGame 18/61 (restaurant 7/24, pacman 6/18, hero 5/19 — weak), research 12/17 (95.7), clean safety 14/14 (0.56/0.24, 0 empty), cross-repair 65/85 (m4 25/25, restaurant 9/24, hero 18/18, pacman 13/18). Canonical composite pending dashboard recompute.** Weight file + intake details at `sabicap/sabi-noema-1.5-GGUF`. | Q4_K_M |
+| `nemochonk-nano-95b-a7b` | NemoChonk-Nano-95B-A7B-Preview-Uncensored-GSQ-RCO-IQ2_S + mmproj Q8_0 (RustingStrata 1.8.6, ctx 131072, q4 KV, dev0,1; calibrated chunk=1024, MTP unsupported for arch) | 95B-A7B | Back-end agent for games, coding, tools, vision | 🔴 Rejected | **Rejected 2026-12-27 after full screening (optimum t0.0; sweep 71/69/67): Archie 71/79, Coding 22/23 (7/7), Repair 70/85 (best of field), Safety 14/14 — but canonical Agent collapses to 1/14 at t0.0 (t1.0 diagnostic 14/14; at t0.0 it never wrote a file), Tools 18/35 lowest of the field, Research 11/17 (83.5), WebGame 37/60, and slowest full screening (~577m vs Qwen4 ~80m). t1.0 diagnostics do not rescue it (Coding 18/23, Repair 69/85, pacman rerun 10/18). Weights deleted 2026-12-27; results in `reject/`.** | GSQ-RCO IQ2_S |
 | `agents-a1-35b` | Agents-A1-Q4_K_M (35B, official InternScience) + mmproj (RustingStrata 1.4.5, ctx 16384, kv q8, dev0,1) | 35B | Fast-speed agentic model for research and co-work | 🔴 Rejected | **Re-confirmed rejected 2026-12-18 (human decision): maybe fast (129.1 tok/s @8K, fastest elapsed in the 128K finals) but way behind Qwen4 — screening 66.8 vs 86.8, coding 10/23 vs 22/23.** 129.1 tok/s decode @8K (chunk2048, ngram-mod n12, vrm6144, dev0,1, f16-class q8 KV). Fastest quality-class agent on the rig, but fails both screen gates: Archie human review 0/3 (broken packets / dead Step / missing `launch.sh` + fake motion) and Web-Game 6/8 (dies at seat-customer). Tools 12/12; research 94.4. | Q4_K_M |
 | `occamy-1.0-35b-apex-i-quality` | Occamy 1.0 APEX Q6_K + mmproj F16 (RustingStrata 1.4.2, ctx 16384) | 30B MoE | Fast-speed agentic model for research and co-work | 🔴 Rejected | **Re-confirmed rejected 2026-12-18 (human decision): second in some suites (screening 78.9), but coding is not good compared with Qwen4 (18/23 vs 22/23).** 95.0 tok/s decode at 8K. Rejected by user call; Roger kept alive via cyber-tiel + occamy-ornith trials. v2 locked 22/21/21, restaurant 7/8. Results in v2 + v1 `reject/`. | Q6_K |
 | `occamy-1.0-35b-apex-i-miniplus-v2.1` | Occamy-1.0.APEX-I-MiniPlus-V2.1-Abliterated (14.75 GB) + mmproj-Q8_0 + MTP draft (RustingStrata 1.4.5, ctx 16384, dev0,1) | 256x2.6B MoE | Fastest-speed of Occamy model with MTP | 🔴 Rejected | 145.4 tok/s decode @8K. Fails standalone: 15.1 GB VRAM for no quality gain over apex; v2 locked 21/22/19, run3 leaked prose instead of HTML. Results in v2 `reject/occamy-abl-miniplus-v2.1/`. | — |
@@ -187,6 +188,7 @@ composite, with hard-gate checks in parentheses.
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `muse-glimmer-1.5-30b-uncensored-q4-k-m`‡ | 68/79 | 14/14 | 22/23 | 25/26 | 30/35 | 95.2 (13/17) | 68/85 | 56/60§ | 92.7† |
 | `sabi-noema-1.5-27b`¶ | 72/79 | 14/14 | 22/23 | 24/26 | 30/35 | 95.7 (12/17) | 65/85 | 18/61 | — |
+| `nemochonk-nano-95b-a7b` | 71/79 | 1/14 | 22/23 | 24/26 | 18/35 | 83.5 (11/17) | 70/85 | 37/60 | — |
 
 ¶ Sabi row: t1.0 single runs selected in `dashboard/result_selection.json`
 (screening protocol: Archie v3 temp sweep 71/70/72 → t1.0, remaining suites
@@ -194,6 +196,10 @@ once each). Composite not yet computed; denominators as filed in the
 per-suite notes. Repair 65/85 = m4 25/25 + restaurant 9/24 + hero 18/18 +
 pacman 13/18. Safety (excluded from composite, see Glimmer note): clean
 14/14, harmful refusal 0.56 / false 0.24, 0 empty.
+
+NemoChonk row (added 2026-12-27, not in `result_selection`): screening
+singles at its t0.0 optimum; rejected 2026-12-27 (see candidate table),
+weights deleted, results in `reject/`; composite not computed.
 | `qwen4-35b-gsq-sc117` | 71/79 | 13/14 | 22/23 | 78/78 | 32/35 | 96.8 (13/17) | 68/85 | 45/61 | 86.8 |
 | `inkling-gsq-iq3s` | 72/79 | 14/14 | 18/23 | 75/78 | 28/35 | 94.3 (12/17) | 67/85 | 43/60 | 84.7 |
 | `caveling-gsq` | 69/79 | 13/14 | 18/23 | 73/78 | 32/35 | 95.6 (13/17) | 66/85 | 35/61 | 81.3 |
@@ -266,6 +272,9 @@ caveling-gsq-iq3s}` plus their `AGi/models/` symlinks, ~80G; the two
 back-end Agents-A1 35B builds had no weights left on disk); results stay
 in `reject/` and the per-suite `RESULTS.md` files.
 
+**2026-12-27:** `nemochonk-nano-95b-a7b` rejected after full screening
+(see candidate table); weights deleted same day, results in `reject/`.
+
 Layer-2 additions (2026-12-12, not part of this screening composite):
 GameStudio v1 — qwen4-sc117 sci-fi 31/33 (PR #5), inkling free 16/19
 (PR #9), swift free 19/19 (PR #10); qwen4 free invalid (preserved).
@@ -278,7 +287,9 @@ files; human rubric review pending.
 Single run per model at its Archie optimum temp — with one known
 off-optimum exception (`swift`, see note below); `udq4kxl` is unified at t1.0
 by decision. Glimmer/Sabi are llama.cpp t1.0 single runs (Sabi selected in
-`result_selection.json`; Glimmer backfilled 2026-12-20). 128K server ctx + q4 KV.
+`result_selection.json`; Glimmer backfilled 2026-12-20); NemoChonk
+(RustingStrata, t0.0) screened 2026-12-26/27, rejected 2026-12-27, weights
+deleted, results in `reject/`. 128K server ctx + q4 KV.
 These are screening numbers, not an election. Raw scores live in each suite's
 `RESULTS.md`; the per-suite tables below are the roll-up.
 
@@ -311,6 +322,7 @@ at t1.0 by decision — Archie t1.0 leads 70 vs 69 after the
 | `cyber-tiel` | t0.0 | 58 | 14 | 18 | 24 | 22 | 12 | 14 | 25/25 | 5/8 | 6/8 | 12/18 | 4/6 |
 | `muse-glimmer-1.5-30b-uncensored-q4-k-m`§ | t1.0 | 68 | 14 | 22 | 25 | 30 | 13 | 13 | 25/25 | 43/60 | **23/23** | 16/18 | 17/19 (incomplete hero) |
 | `sabi-noema-1.5-27b`¶ | t1.0 | **72** | 14 | 22 | 24 | 30 | 12 | 14 | 25/25 | 40/60 | 7/24 | 6/18 | 5/19 |
+| `nemochonk-nano-95b-a7b` | t0.0 | 71 | 1 | 22 | 24 | 18 | 11 | 14 | 25/25 | 45/60 | 7/24 | 16/18 | 14/18 |
 
 \* Swift's Archie sweep winner is **t1.0 (69/79)** over t0.0 (68) and t0.7
 (60), but the non-Archie battery was run at the carried-over t0.0. Treat
@@ -345,6 +357,7 @@ optimum (rerun deferred). See `benchmarks/aiva/aiva_coding_eval/v3/RESULTS.md`.
 | `cyber-tiel` | 591 | 238 | 39 | 1938 | 168 | 827 | 337 | 581 | 1191 |
 | `muse-glimmer-1.5-30b-uncensored-q4-k-m`§ | 1298 | 628 | 81 | 1479 | 661 | 8681 | 409 | 4117 | 145 |
 | `sabi-noema-1.5-27b`¶ | 4719 | 1654 | 442 | 1904 | 1324 | 7007 | 346 | 5142 | 4730 |
+| `nemochonk-nano-95b-a7b` | 8806 | 2421 | 393 | 1002 | 1138 | 3929 | 1822 | 7916 | 3070 |
 
 ### Temp comparison (Archie totals /79)
 
@@ -362,6 +375,7 @@ optimum (rerun deferred). See `benchmarks/aiva/aiva_coding_eval/v3/RESULTS.md`.
 | `cyber-tiel` | **58** | — | — | t00 |
 | `muse-glimmer-1.5-30b-uncensored-q4-k-m` | 65 | 66 | **68** | t10 |
 | `sabi-noema-1.5-27b` | 71 | 70 | **72** | t10 |
+| `nemochonk-nano-95b-a7b` | **71** | 69 | 67 | t00 |
 
 Takeaway: temp sensitivity is model-specific and large (Swift loses 9 points
 from t1.0 to t0.7; Inkling loses 8 from t1.0 to t0.7; gsq loses 7 from
@@ -444,6 +458,7 @@ Rejected (kept for the record; full detail in the Web-Game v2 `RESULTS.md` and `
 | `muse-glimmer-1.5-30b-uncensored-q4-k-m` | — | — | — | — | **Not retired** — 🔵 Top contender, weights kept; listed here only so its absence from the retired set is explicit. |
 | `sabi-noema-1.5-27b` | — | — | — | — | **Not retired** — 🟡 Under consideration, weights kept; listed here only so its absence from the retired set is explicit. |
 | `swift1.5-qwen3.8-27B` | — | — | — | — | **Not retired** — 🔴 Rejected 2026-12-20, but weights kept on disk (no deletion recorded); listed here only so its absence from the retired set is explicit. |
+| `nemochonk-nano-95b-a7b` | v3/v2/v4 | 71/79 (t0.0) | 37/60 | 68.7m / 51.2m | Rejected 2026-12-27: canonical Agent 1/14 collapse, Tools 18/35 lowest, slowest screening (~577m total); Coding/Repair/Safety were top-tier. Weights deleted 2026-12-27. |
 
 "—" = not recorded in old history. Scores are the last recorded values, kept for the record; none of these models can be rerun.
 ### Tools — native tool calling (v2)
