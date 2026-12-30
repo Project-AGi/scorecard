@@ -1,0 +1,183 @@
+The user wants a single self-contained HTML file that renders an animated explainer of Aidon's goal-execution architecture. I need to depict the real flow from the snapshot: user goal → main.py → GoalRunner (loop.py) → mode selection (Plan/Ask/Execute) → InterviewRunner → Spec → research → planning → DAG → sandbox execution → verify → repair loop → approval gate → live execution → learn (dag_store, memory) → back.
+
+Let me design stages. The snapshot gives:
+
+- src/system/main.py — entry point, `main(argv)`, builds Config, GoalRunner, Sandbox, ToolRegistry, ApprovalGate, memory.
+- src/agentic/loop.py — GoalRunner.run(goal, spec, research_report, live_actions)
+- src/agentic/interview.py — InterviewRunner (Ask mode)
+- src/agentic/spec.py — Spec.verify()
+- src/agentic/research.py — Researcher.research
+- src/agentic/planning.py — PlanningMixin._plan
+- src/agentic/dag.py — DAG, adapt_dag, compose_dags
+- src/agentic/dag_executor.py — DAGExecutor.execute / resume
+- src/agentic/plan_run.py — PlanRunMixin._execute_plan
+- src/capabilities/sandbox.py — Sandbox.run
+- src/capabilities/tools.py — ToolRegistry.call
+- src/agentic/verify.py — verify_plan
+- src/capabilities/repair.py — repair (only in tree, no signature given... it's in the tree listing though). README says "repair only failed steps, at most 3 attempts" — MAX_ATTEMPTS in run_types. I can reference repair.py since it's in the src tree.
+- src/interface/approval.py — ApprovalGate.ask
+- src/capabilities/live.py — live execution (in tree)
+- src/agentic/dag_store.py — DagStore.learn
+- src/memory/memory.py — Memory.record / recall
+- src/agentic/adapt.py — adapt_experience
+- src/agentic/governor.py — Governor.check
+
+Let me define 9 stages (matching "Stage 3/9" example):
+
+1. Goal intake — src/system/main.py (CLI/WebUI/messaging → main(argv))
+2. Mode selection — decision: Plan (default) / Ask / Execute — from README. Which file? mode_stops.py in interface? Actually mode is a parameter of GoalRunner. I'll label it "Mode selection — Plan / Ask / Execute" and reference `GoalRunner(mode=...)`. Hmm, "Node labels name the real component or file." I could label the decision node "mode" with reference to loop.py. Let me use "Mode: Plan · Ask · Execute" and note it's a GoalRunner parameter. That's honest.
+3. Interview → verified spec — src/agentic/interview.py + spec.py (Spec.verify)
+4. Research & recall — src/agentic/research.py (Researcher.research) + memory recall (memory.py recall_both)
+5. Plan as DAG — src/agentic/planning.py (_plan) → src/agentic/dag.py (DAG)
+6. Sandbox execution — src/agentic/plan_run.py (_execute_plan) → dag_executor.py → capabilities/sandbox.py (Sandbox.run) + tools.py (ToolRegistry.call)
+7. Verify — src/agentic/verify.py (verify_plan) — decision: pass/fail → repair loop (max 3 attempts, MAX_ATTEMPTS) → back to execution
+8. Approval — src/interface/approval.py (ApprovalGate.ask) — decision: approve/reject, fail-closed on timeout
+9. Live execution — src/capabilities/live.py
+10. Learn — dag_store.py learn + memory.py record + adapt.py for next goal → cycle back to planning.
+
+That's 10 stages. Let me consolidate to 9:
+
+Stage 1: Goal intake — src/system/main.py
+Stage 2: Mode selection (decision) — Plan / Ask / Execute
+Stage 3: Interview → Spec — src/agentic/interview.py, spec.py
+Stage 4: Research & recall — research.py + memory.py
+Stage 5: Plan as DAG — planning.py + dag.py
+Stage 6: Sandbox execution — plan_run.py → dag_executor.py → sandbox.py/tools.py
+Stage 7: Verify (decision) — verify.py; fail → repair (repair.py, ≤3 attempts) loop back to Stage 6
+Stage 8: Approval (decision) — approval.py; reject → back to planning (replan, MAX_PLAN_REPLANS)
+Stage 9: Live execution — live.py
+Stage 10: Learn & adapt — dag_store.py, memory.py, adapt.py → cycle back to Stage 5
+
+That's 10. Fine — "Stage 3/9" is just an example. I'll do 10 stages. Actually let me keep it at 10 and label "Stage N/10".
+
+Hmm, but maybe cleaner: 9 stages by merging live execution into approval→live. Let's keep 10; it's fine.
+
+Now design the HTML. Requirements:
+- Dark theme: mint (#7FDBCA-ish), rose (#E86A92 / #D9578C), dark green (#0d2b22), glowing boxes.
+- Title centered on top.
+- Animated packets/dots flowing along connectors.
+- Controls: Play/Pause/Restart/Step + stage indicator.
+- Tooltips/1-line descriptions per node.
+- Responsive at 1280×800 without horizontal scroll.
+- Zero console errors.
+
+Approach: Build an SVG diagram with nodes positioned in a layout, connectors as paths, and animate dots along paths using JS with getPointAtLength (SVGGeometryElement). Use requestAnimationFrame.
+
+Layout: A vertical-ish flow with branches. Let me design a canvas of about 1160×760 viewBox, scaled responsively with preserveAspectRatio.
+
+Let me plan a layout that reads well:
+
+Row 1 (y=90): User (illustration) → [1] main.py intake
+Row 2 (y=200): [2] Mode decision (diamond) with three branches: Ask → [3] Interview/Spec; Plan → [5] planning; Execute → [6] execution.
+Hmm, that gets complex. Let me do a mostly linear spine with side branches.
+
+Design:
+
+- Left column: User illustration at x≈90, y≈120.
+- Spine goes down the middle-left.
+
+Alternative: a horizontal "pipeline" with 3 rows (serpentine). Serpentine layouts are compact and readable. But branching decisions in serpentine get messy.
+
+Let me do a vertical flow with a central spine and side nodes for decisions/loops. Width 1160, height ~1500? But requirement: readable at 1280×800 without scrolling sideways. Vertical scrolling is allowed (only "without scrolling sideways"). But better to fit in viewport. Hmm, "readable at 1280×800 without scrolling sideways" — vertical scroll is fine. But a polished infographic ideally fits. I'll make the SVG scale to fit width and allow vertical scroll if needed. Actually let me try to fit everything in a ~1160×720 viewBox so it fits in 1280×800 with the title and controls. That's tight for 10 nodes + branches.
+
+Let me think about a layout:
+
+Main spine (vertical, x=580):
+1. main.py (y=110)
+2. Mode decision diamond (y=210)
+3. Interview/Spec (y=310) — only for Ask
+4. Research (y=410)
+5. Planning/DAG (y=510)
+6. Sandbox exec (y=610)
+7. Verify decision (y=700)
+8. Approval decision (y=790)
+9. Live (y=880)
+10. Learn (y=970)
+
+That's 1000px tall. With title and controls, total ~1200. Vertical scroll needed at 800px height. Acceptable but not ideal.
+
+Alternative: two-column layout. Left column: intake → mode → interview → research. Right column: plan → execute → verify → approval → live → learn. With a connector crossing over. That halves height to ~550. That could work nicely.
+
+Let me design a two-column serpentine:
+
+Column A (x center 300), Column B (x center 860).
+
+Column A (top to bottom):
+- User illustration (x=120, y=120) — actually put user at top-left as an illustration.
+- [1] main.py intake (x=300, y=150)
+- [2] Mode decision (x=300, y=270) diamond
+- [3] Interview → Spec (x=300, y=390)
+- [4] Research & recall (x=300, y=510)
+
+Then arrow from [4] to [5] in column B top:
+- [5] Plan as DAG (x=860, y=150)
+- [6] Sandbox execution (x=860, y=270)
+- [7] Verify decision (x=860, y=390) — with repair loop back to [6]
+- [8] Approval decision (x=860, y=510)
+- [9] Live execution (x=860, y=630)
+- [10] Learn (x=860, y=750)? Getting tall again.
+
+Hmm. Let me instead do a 3-row layout:
+
+Row 1 (y=140): User → [1] main.py → [2] Mode decision → [3] Interview/Spec
+Row 2 (y=380): [4] Research → [5] Plan/DAG → [6] Sandbox exec → [7] Verify
+Row 3 (y=620): [8] Approval → [9] Live → [10] Learn → (cycle back up to [5])
+
+With connectors: Row1 flows left→right, then down from [3] to [4]? That's a diagonal. Or serpentine: Row 1 left→right, then down at right end to Row 2 right→left, then down to Row 3 left→right. Serpentine is standard and readable with arrows.
+
+Serpentine:
+Row 1 (y=150): [1] main.py (x=180) → [2] Mode (x=430) → [3] Interview/Spec (x=680) → [4] Research (x=930)
+Then down from [4] to Row 2 rightmost.
+Row 2 (y=400): [7] Verify (x=930) ← [6] Sandbox (x=680) ← [5] Plan/DAG (x=430) ← ... wait direction: from [4] down to [5]? If serpentine, row 2 goes right→left: [5] at x=930, [6] at x=680, [7] at x=430, [8] at x=180.
+Row 3 (y=650): left→right: [9] at x=180, [10] at x=430... but we have 10 nodes: 4 + 4 + 2. Row 3: [9] Live (x=180) → [10] Learn (x=430), then cycle back from [10] up to [5] (Plan/DAG at x=930 row2) — a long curved arrow. Hmm, that crosses.
+
+Alternatively make row 3 have: [8] Approval at x=180 (row2 end), then row 3: [9] Live (x=430) → [10] Learn (x=680) → and cycle back to [5] Plan (x=930, row 2) via a curve going right and up. That works: from Learn at (680,650) curve right/up to Plan at (930,400). Actually the arrow would go up-right. Fine.
+
+Hmm, but the repair loop from Verify back to Sandbox: Verify at (430,400) → back to Sandbox at (680,400) — a short arc above the row. Good.
+
+Approval reject → back to Plan: from Approval (180,650) curve up to Plan (930,400)? Long. Maybe route it along the bottom/left. Could be messy. Let me instead have reject → back to [5] Plan via a path going left and up around. Hmm.
+
+Maybe simplify: I'll include the repair loop (Verify fail → repair → back to Sandbox) and the learn cycle (Learn → Plan). For approval reject, I'll show it as a terminal "reject → stop (fail closed)" rather than a loop back, since the snapshot doesn't explicitly say reject loops back. Actually README says "one decision card before any live action, fail-closed on timeout". So reject → no live action. I'll show reject → "halt (fail closed)" as a small terminal node? That would be an invented node... but it's implied by "fail-closed on timeout" and Decision. Hmm, "Do not invent steps, components, or connections." A "halt" node is arguably invented. I could label the reject branch as "reject / timeout → fail closed (no live action)" as an edge label rather than a node. That's safer — edge label only.
+
+Similarly for mode: Ask → Interview; Plan → Planning (default); Execute → straight through to execution. README: "run straight through in Execute mode". So Execute → skip to execution. I'll draw edges: Mode →(Ask) Interview; Mode →(Plan, default) Research/Planning; Mode →(Execute) straight to Sandbox execution. Hmm, in Execute mode does it skip research? README says "or run straight through in Execute mode". I'll draw Execute → Sandbox execution edge with label "Execute — straight through". That's supported.
+
+And Ask → Interview → Spec → then continues to research/planning. Interview produces verified spec, then GoalRunner.run(goal, spec, ...). So Interview → Research edge labeled "verified Spec".
+
+OK. Let me now decide the final node list with real file names:
+
+1. **main.py** — `src/system/main.py` — "Entry point: builds Config, Sandbox, Memory, ApprovalGate and starts GoalRunner." (Stage 1)
+2. **Mode** — decision diamond — "Plan (default) · Ask (interview) · Execute (straight through)". Reference: `GoalRunner(mode=…)`. Hmm, node label should name a real component or file. I could label it "mode" and subtitle "GoalRunner mode". Let me label the node "Mode selection" with sub-label "loop.py · mode". Acceptable.
+3. **interview.py** — "InterviewRunner turns chat answers into a verified Spec (spec.py)." (Stage 3)
+4. **research.py** — "Researcher.research: facts with sources; Memory.recall_both for past episodes." (Stage 4)
+5. **planning.py + dag.py** — "PlanningMixin._plan builds a DAG of steps, deliverables, criteria." (Stage 5)
+6. **plan_run.py → dag_executor.py → sandbox.py** — "PlanRunMixin._execute_plan runs the DAG in Sandbox.run / ToolRegistry.call." (Stage 6)
+7. **verify.py** — decision "verify_plan: evidence, not assertion" (Stage 7) with repair loop → repair.py (≤3 attempts, MAX_ATTEMPTS).
+8. **approval.py** — decision "ApprovalGate.ask — human decides before any live action; fail closed on timeout." (Stage 8)
+9. **live.py** — "Live execution of approved actions only, verify, rollback on failure." (Stage 9)
+10. **dag_store.py + memory.py** — "DagStore.learn persists the DAG; Memory records the episode; adapt.py adapts it next time." (Stage 10) → cycle back to planning.
+
+Also repair.py as a node in the loop? The repair loop: Verify fail → repair.py → back to Sandbox. I'll make repair a small node (it's a real file: src/capabilities/repair.py). Good — that gives a genuine cycle.
+
+So nodes: 10 main + 1 repair = 11. Stages: I'll count stages as the 10 main ones and treat repair as part of stage 7's loop... Actually simpler: make the stage sequence include repair as its own stage? Let's define stages array of 10 and the repair node is highlighted during stage 7 (verify) as part of the loop. Hmm, but the animation should highlight nodes per stage. Let me just include repair as stage 7 and verify as stage 6? Let me re-count:
+
+Stage 1: main.py (intake)
+Stage 2: Mode (decision)
+Stage 3: interview.py → Spec
+Stage 4: research.py (+ memory recall)
+Stage 5: planning.py → dag.py
+Stage 6: plan_run.py / dag_executor.py → sandbox.py (execution)
+Stage 7: verify.py (decision)
+Stage 8: repair.py (loop back to 6, ≤3 attempts)
+Stage 9: approval.py (decision)
+Stage 10: live.py
+Stage 11: dag_store.py / memory.py (learn) → cycle back to stage 5
+
+11 stages. That's fine: "Stage 7/11".
+
+Hmm, but the repair loop only happens on failure. In the animation, I'll show it as part of the flow with a "fail" edge. That's honest — the flow branches.
+
+Now, layout. Let me use a serpentine with 4 columns × 3 rows.
+
+Grid: columns x = 175, 435, 695, 955 (spacing 260). Rows y = 150, 400, 650. Node size ~200×86.
+
+Row 1 (left→right): [1] main.py (175,150), [2]

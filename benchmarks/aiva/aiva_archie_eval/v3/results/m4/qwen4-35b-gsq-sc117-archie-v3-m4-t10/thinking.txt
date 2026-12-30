@@ -1,0 +1,139 @@
+I need to generate a single HTML file with dark theme, animated explainer of Aidon's goal-execution architecture, with nodes for real components/files, decision shapes, cycles, controls (Play/Pause/Restart/Step), stage indicator, tooltips, legend.
+
+Let me design the flow from the snapshot:
+
+1. main.py (src/system/main.py) — CLI entry, `main(argv)`, builds Config, GoalRunner, etc.
+2. runtime.py — runtime construction helpers (Sandbox, ApprovalGate, Memory, deep researcher, governor).
+3. GoalRunner.run (loop.py) — the goal loop.
+4. Mode choice: Plan (default) / Ask (interview via InterviewRunner → Spec verify) / Execute (spec sheet). Decision shape "mode" → InterviewRunner (interview.py) → Spec.verify (spec.py) → back to planning. Attached spec sheet parse.
+5. Research (research.py Researcher) + recall (memory.py Memory, stores.py).
+6. Planning (planning.py) → Plan (run_types.Plan), DAG (dag.py), adapt (adapt.py, dag.adapt_dag).
+7. Plan execution: plan_run.py _execute_plan → dag_executor.py DAGExecutor → sandbox.py Sandbox.run → tools.py ToolRegistry.call → verify.py verify_plan. Decision: all steps ok? Failed steps → repair (at most 3 attempts, MAX_ATTEMPTS) — loop back. plan_guard.py? replanning MAX_REPLANS.
+8. Approval: interface/approval.py ApprovalGate.ask → Decision approved? → live.py execution (capabilities/live.py) or repair/replan.
+9. Learn: memory/experience.py? not in snapshot with signatures... memory/experience.py is imported in adapt.py (`from memory.experience import dag_similarity_threshold, goal_shape_for`). Experience is a file in src/memory/. Also dag_store.py DagStore.learn, skill_lifecycle.py record_learn. learn_cycle.py idle self-improvement.
+
+Cycles: repair loop (at most 3 attempts), replan loop (MAX_REPLANS), recall → plan → execute → verify → repair → execute (loop), and learn → memory → recall (loop for next goal).
+
+Let me define 9 stages for the stage indicator. The prompt example says "Stage 3/9: GoalRunner". Let's do 9 stages:
+
+1. Entry — src/system/main.py + config.py (Config.load), runtime.py builds Sandbox/ApprovalGate/Memory.
+2. Goal intake — loop.py GoalRunner.run + _chat_goal_with_memory; mode decision (Plan/Ask/Execute).
+3. Interview & spec — interview.py InterviewRunner, spec.py Spec.verify (only in Ask mode / spec sheet).
+4. Research & recall — research.py Researcher, memory.py Memory recall_both, stores.py hybrid search.
+5. Plan & DAG — planning.py _plan → run_types.Plan; dag.py DAG (topological_order), adapt.py adapt_experience.
+6. Sandbox execution — plan_run.py _execute_plan → dag_executor.py DAGExecutor → sandbox.py Sandbox → tools.py ToolRegistry.
+7. Verify & repair — verify.py verify_plan; decision: criteria met? no → repair only failed steps, ≤3 attempts → loop back to 6 (cycle) or replan (MAX_REPLANS → back to 5).
+8. Human approval — interface/approval.py ApprovalGate.ask → Decision; decision diamond: approved? no → replan/abort; timeout → fail closed.
+9. Live execution & learn — capabilities/live.py executes only approved actions, verify, rollback; dag_store.py learn, skill_lifecycle.py, memory record → loop back to stage 4 for next similar goal.
+
+That's 9 stages. Good.
+
+Now design the layout. Horizontal-ish flow with rows. To avoid sideways scrolling at 1280x800, I'll make a single SVG that scales with viewBox and width:100%. Inside SVG, place nodes across a serpentine layout (rows), with connectors, decision diamonds, cycle-back arrows. Animated packets travel along connectors via requestAnimationFrame using path.getPointAtLength.
+
+Better approach: define connectors as SVG paths, then for each active edge animate a dot along it. Use a global SVG that includes defs for glow filters, gradients, markers.
+
+Plan the geometry: SVG viewBox e.g. 0 0 1200 1500, with width 100% and height auto. But responsive at 1280x800 without scrolling sideways — vertical scroll is allowed presumably; better to fit. Hmm "readable at 1280×800 without scrolling sideways" — vertical scrolling is fine but ideally minimal. Let's use a layout that is a vertical serpentine but scaled to fit within ~840px height region... That could get tiny text. Alternative: put controls + legend + info panel in an HTML layout with the SVG in the middle, and allow vertical scroll. I'll make the SVG viewBox 1200x820 approximately, laid out as a left-to-right flow with wrap-around rows (serpentine, 3 rows). Text at ~13-15px within viewBox scaled to ~ full width. If SVG displayed at 1200px wide, viewBox 1200 wide → 1:1 scale, readable. Height 820px means page total height ~ 1100px → vertical scroll needed. That's acceptable.
+
+Actually, let me design a cleaner approach: layout in a grid of 3 rows:
+
+Row 1 (Input & Intent): User → main.py/config → runtime → GoalRunner → [mode decision] → Interview → Spec → back to planning? Hmm.
+
+Let me think of a serpentine S layout:
+
+Row A (top, left→right): 
+- N1 User goal (chat/WhatsApp/Slack/CLI) 
+- N2 src/system/main.py (main(argv)) 
+- N3 src/system/config.py Config.load + src/system/runtime.py (build Sandbox, ApprovalGate, Memory)
+- N4 src/agentic/loop.py GoalRunner.run
+- N5 ◇ mode? (Plan / Ask / Execute) — decision
+
+Row B (right→left) — Ask/Execute branch:
+- N6 interview.py InterviewRunner.start_from_message → spec.py Spec.verify (verified spec) then arrow back up to GoalRunner? Or continue to research.
+
+Hmm, serpentine makes cycles confusing. Maybe a vertical column layout with 3 columns? Let me try a different structure: a main vertical spine down the left/center with side branches, plus cycle-back arrows drawn as curves on the left margin. That reads clearly for a newcomer: top-down flow.
+
+Design: SVG viewBox 1240 x 1400 (aspect ~0.886). If displayed at width 1180px, height ~1330px. Page: header 100px + controls + svg → scroll. Eh.
+
+Compromise: use two-column layout: left = SVG diagram (larger), right = a stage-info panel + legend + stage list. That uses horizontal space efficiently and looks professional. The SVG can then be a tall vertical flow at moderate width, e.g. viewBox 700 x 1000, displayed at 640px wide → readable text ~12px. Hmm, at 640 width for a 700 viewBox, scale 0.91.
+
+Actually maybe better: full-width SVG with a flow that uses 2 lanes? Let me reconsider.
+
+Given quality bar includes layout and flow clarity, I'll do:
+
+- Full-width main stage area (SVG) with a serpentine flow of 3 rows, total viewBox 1280x760 or so. Cycle-back arrows drawn as long curves along the top/bottom margins and a right margin, with distinct styling (dashed rose) — clear enough.
+- Below/above the stage area: control bar (Play/Pause/Restart/Step + stage indicator + progress).
+- Right side? Could put legend inside the SVG bottom-left as HTML block under controls. Let's put legend as HTML in a top area next to title? Better: legend in an HTML panel below the diagram, and stage detail panel (current stage description) in HTML below too.
+
+Let me instead do: left column = diagram (flex: 1), right column = 340px panel with stage list, current stage description, legend. On narrow screens the panel wraps below. Diagram width ~ 900px at 1280 viewport (minus panel and padding). Then text in diagram must be readable at 900/960 viewBox scale ~0.94 — fine with 14px font in viewBox.
+
+Hmm, but complexity. Let me choose: diagram SVG viewBox "0 0 980 900", displayed with width:100% inside a container; the layout: header (title + subtitle + controls) at top full width; then a two-column grid: diagram (min 620px) and side panel (320px). At 1280 viewport: container padding 32 → 1216 content; grid columns 1fr 320px gap 20 → diagram 876px. Scale for 980 viewBox → 0.894. Font 13px in viewBox → 11.6px. Slightly small. Use font 15px → 13.4px rendered. OK.
+
+Let me design the diagram content, 980x900 viewBox. That's a fairly large area; let's plan coordinates.
+
+Serpentine with 3 rows, each row ~ 250px tall? Let's do:
+
+Structure: I'll do a left-to-right flow with 3 lanes:
+Lane 1 (y 60–250): Intake & intent
+Lane 2 (y 330–520): Research, recall, plan/DAG
+Lane 3 (y 600–790): Execute, verify, repair, approve, live, learn
+
+Actually there's a lot of nodes. Let me lay out with care.
+
+Alternative cleaner: A vertical main spine in the center-left with branches on the right. Total vertical space 900px allows ~6 rows of ~140px. With 9 stages we need rows:
+
+Row 1: User → main.py → Config/runtime → GoalRunner (4 nodes horizontally). Then below GoalRunner: mode decision.
+Row 2: Ask branch (interview → spec) on the right side; Execute branch note.
+Row 3: Research + Recall (parallel side by side) → Plan/DAG.
+Row 4: Sandbox execution (plan_run → DAGExecutor → Sandbox → ToolRegistry).
+Row 5: Verify decision → (no) repair loop back up to Row 4; (yes) ApprovalGate decision → (no) back to planning; (yes) live execution.
+Row 6: Live execution → run_finalization → learn (dag_store, skill_lifecycle, memory) → memory → back to recall (long cycle arrow).
+
+That's roughly 6 rows. With 900 height, each row ~140px: tight but doable with node height ~52px and spacing.
+
+Honestly, maybe reduce to a cleaner design: 4 rows of nodes with 2-4 nodes per row, viewBox 1000x920. Let me just carefully write coordinates.
+
+Let me define the node list with ids, labels, subtitle (1-line description), and stage number, color class.
+
+Stages (9):
+1. "Entry" — src/system/main.py & runtime.py
+2. "Goal intake" — loop.py GoalRunner.run, mode routing
+3. "Interview & spec" — interview.py / spec.py
+4. "Research & recall" — research.py / memory.py (+stores)
+5. "Plan & DAG" — planning.py, dag.py, adapt.py
+6. "Sandbox execution" — plan_run.py, dag_executor.py, sandbox.py, tools.py
+7. "Verify & repair" — verify.py, repair (capabilities/repair.py), loop back
+8. "Approval" — interface/approval.py
+9. "Live & learn" — capabilities/live.py, run_finalization.py, dag_store.py, skill_lifecycle.py, memory record
+
+Node list with coordinates. Let me plan a grid.
+
+Canvas: viewBox 0 0 1000 940.
+
+Row 1 (y=70, node height 56): 
+- U: User (illustration of a person, at left, x=30..110) — Actually make the user an illustrated figure with a label "Your goal" — put at left, x center 70, y 100.
+- A: src/system/main.py — `main(argv)` — "CLI & WebUI entry point; builds Config, Sandbox, Gate, Memory." x center 240
+- B: src/system/config.py + runtime.py — Hmm, two files as one node? The instruction: "Node labels name the real component or file." Could have a node "src/system/runtime.py" with description "Builds Sandbox, ApprovalGate, Memory, researcher, governor." And config as separate node? Two nodes side by side both under stage 1. Space might be tight. Let me place main.py at x=220 and runtime.py at x=420 in row 1, and put config.py mention within runtime/main? Better: Row1: User → main.py → config.py/runtime.py (as one node "src/system/config.py → runtime.py"? That's two files but a legitimate combo... Actually I'd rather show config.py separately. Hmm.
+
+Let's do row 1 with three nodes: main.py (x=215), config.py (x=395)... Actually config.load is called by main. Sequential: main.py → runtime.py (which builds everything incl. Config-driven objects). I'll do: main.py (stage 1) → runtime.py (stage 1) → then GoalRunner (stage 2). And I can mention config in runtime description: "_make_governor/_make_memory using Config.load". Fine but better to include config.py node since Config.load exists in snapshot and load_dotenv. Let me include it as a small side node attached to main.py (both from main). Place config.py above/right of main? Simpler: put config.py in row 1 next to main.py with an arrow main.py → config.py (Config.load) and then config.py → runtime.py? But runtime imports config too. Order: main → config (Config.load) → runtime (build components) → GoalRunner. But then row 1 has 4 nodes + user figure = tight in 1000px width. Node width ~165 + gaps. User illustration ~90px wide. 90 + 4*165 + gaps... 90+660 = 750 + spacing 5*30=150 → 900. Feasible but node width 165 with text of filename is okay (font 11px for file path). Hmm, readability.
+
+Alternative: 2 rows for intake. Row 1: User → main.py → config.py. Row 2: runtime.py → GoalRunner → mode ◇ → interview path.
+
+Let me structure a serpentine 3-lane plan with explicit coordinates. I'll allow total height ~1000-1100 and accept vertical scrolling on the page. Actually the stage area with side panel: vertical scroll is fine (no sideways scrolling requirement). Let me not over-constrain: viewBox 1000 x 1040.
+
+Hmm, but if the diagram is 1000x1040 displayed at 876px wide → 911px tall; plus header ~140 → 1050+ page height > 800 → vertical scroll. Acceptable.
+
+Actually, better idea for fit: make the diagram full width (1216px) and put the legend + stage list in a compact HTML strip beneath the controls (above diagram). Then the diagram scales 1216/viewBoxWidth. If viewBox width 1200 → scale 1.01, and height 1040 → 1050px tall. That's more readable text (font 14 renders ~14). I like full-width diagram + horizontal legend strip + side... hmm, but then where's the current-stage description? In the control bar area (stage indicator + description line) — that's good: "Stage 6/9 — Sandbox execution: plan_run._execute_plan runs every step in isolation..." Plus a "stage rail" showing all 9 stages as clickable chips? Chips could be nice but keep simple: a progress rail with 9 dots and the active label + description.
+
+Decision: 
+- Header: title "Aidon — Goal Execution Flow" centered, subtitle.
+- Toolbar: controls (Play, Pause, Restart, Step) + stage indicator text + stage description text + progress bar.
+- Diagram: full-width SVG, viewBox 1200x1000 (scale ~1.0 at 1216 width). Height 1000 → page scrolls vertically; fine.
+- Legend: below diagram, HTML, colour-coded stages + shape legend (process/decision/cycle/store).
+
+Hmm, at 1000px height for the diagram with a panel... Let's do 1200x900 viewBox to reduce. Let's design nodes in a 1200x900 space with 3 lanes:
+
+Lane rows: y centers 130, 400, 670? With node heights 60 and description lines. Let me think about how much info per node: label (file path, 13px bold mono), description 1 line (11px). So node height ~62px, width ~200-240px.
+
+Let me sketch the flow in 3 lanes flowing left→right, then wrapping right→left? Wrapping is confusing with arrows. Alternatively 3 lanes all left→right with lane transition arrows at the right edge going down-left... Standard serpentine: lane1 L→R, then from lane1's last node down and left to lane2's first node (which is at the left) — that means lane2 flows L→R too but the transition arrow crosses the whole width. Ugly but common. Alternative: vertical flow with two columns? 
+
+Honestly, a top-down flow in a single column with branches on the right reads best for a newcomer, and matches "flow clarity". With 1200 width available, a single vertical column of 6-8 rows at ~120px each = 900px. Nodes at x=

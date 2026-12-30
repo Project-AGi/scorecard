@@ -1,0 +1,160 @@
+The user wants me to write ARCHITECTURE.md documenting Aidon's goal-execution architecture based on the pinned snapshot. I need to:
+
+1. A Mermaid flowchart (TD) showing goal-execution flow from user's goal to completion, with nodes named after real components/files, decision diamonds where flow branches, and cycles showing loops.
+2. Prose of at least 150 words outside the diagram.
+3. Headings: `# Architecture`, `## Diagram`, `## How it works`.
+4. Valid Mermaid syntax.
+5. No invented components/connections.
+6. No other systems (AuRoRA, CNC, TIC, HRM).
+
+Let me carefully derive the flow from the snapshot signatures.
+
+Key components present in the snapshot (with signatures given):
+- src/system/main.py — `main(argv)`, imports CLI parser, run_webui, GoalRunner, FakeClient, Sandbox, _goal_extra_tools, runtime helpers (`run_webui`, `_cli_gate`, `_run_sandbox`, `_run_workspace`, `_make_governor`, `_make_memory`, `_make_web_researcher`, `make_deep_researcher`, `_network_available`, `_scheduled_gate`, `_startup_style`)
+- src/system/model_client.py — Message, ChatResponse, ToolCall, ModelClient, FakeClient, HttpModelClient, NativeModelClient, MetaModelAPIClient with `client_for_config(config)`
+- src/system/runtime.py — helpers
+- src/system/config.py — Config
+- src/agentic/loop.py — GoalRunner with lots of methods: `_chat`, `_chat_goal_with_memory`, `_backend_name`, `run(goal, spec, research_report, live_actions)`, `_propose_join_step`, `_is_image_edit_goal`, `_composed_plan(experiences, goal)`; `run_react(client, messages, tools)`. Imports verify_plan, mixins, run_types (Plan, RunReport, Step, MAX_ATTEMPTS, MAX_PLAN_REPAIRS).
+- src/agentic/interview.py — InterviewRunner with `start_from_message(message, ask, approve, use_memory)`, `ensure_template`, `_save_spec`, `load_attached_spec(sheet_text, approve)`, `InterviewResult`
+- src/agentic/spec.py — Spec, verify(), spec_sheet, parse_spec_sheet
+- src/agentic/planning.py — PlanningMixin: `_plan(goal, failure_context, spec, research_context, skill_full, triage_note)`, `_research_and_replan(plan, goal, spec)`, `_memory_context`, `_failure_lessons_note`, `_fallback_image_edit_plan`
+- src/agentic/research.py — Researcher.research(question, urls, claims), fetch(url), ResearchReport, Source
+- src/agentic/verify.py — verify_plan(workdir, deliverables, criteria), check_criterion
+- src/agentic/dag.py — DAG, DAGNode, route_executor, adapt_dag, compose_dags, combine_dags, dag_from_experience, topological_order, to_plan_steps, validate
+- src/agentic/dag_store.py — DagStore: list/get/save/learn/delete
+- src/agentic/dag_executor.py — DAGExecutor: execute, execute_parallel, resume, checkpoints
+- src/agentic/plan_run.py — PlanRunMixin._execute_plan(goal, plan)
+- src/agentic/adapt.py — adapt_experience, generalize_nodes, instantiate_template, adapt_tools_skills
+- src/agentic/governor.py — Governor.check/record
+- src/memory/memory.py — Memory: recall_both, record_episodic, record_summary, conversation_context, promote_to_ltm, prune, conversation_history
+- src/memory/stores.py — make_store, InMemoryStore, SQLiteStore, SQLiteFaissStore, QdrantStore
+- src/capabilities/sandbox.py — Sandbox.run, isolated
+- src/capabilities/tools.py — ToolRegistry.call, names, Tool, ToolResult
+- src/capabilities/plugins.py — PluginRegistry: load_all, tool_names, call, adopt, preflight_plugin, ask_plugin_approval, commit_plugin
+- src/capabilities/skill_lifecycle.py — LifecycleStore, governor_check
+- src/interface/approval.py — ApprovalGate.ask(kind, title, body), Decision
+- src/agentic/learn_cycle.py — run_learn_cycle
+- src/system/goal_tools.py (only in layout, no signatures) — `_goal_extra_tools`, `_deep_search_fns` imported by runtime. I can reference it minimally since it appears in imports (runtime.py imports from goal_tools: `_deep_search_fns`). Careful: only use files whose connections are evidenced.
+
+The modes: README says Plan mode default, Ask mode interview, spec sheet, Execute mode. The `GoalRunner.__init__` has `mode`, `question_ask`, `resume_plan`, `resume_interview`. `InterviewRunner.start_from_message(message, ask, approve, use_memory)`.
+
+Entry points: `main(argv)` in main.py; `run_webui` (src/interface/webui.py, via cli_webui.run_webui imported in main.py) — that's evidenced as imported from cli_webui. Hmm, `from cli_webui import run_webui` — that's `src/system/cli_webui.py` providing `run_webui`. So I can say main.py dispatches to CLI parsing (cli_parser.build_parser) or WebUI (cli_webui.run_webui). Messaging (WhatsApp/Slack) is in src/interface/messaging.py, slack_*, whatsapp.py — but no signatures given. I should be careful about drawing connections only from the snapshot. The layout lists them; "no invented connections" — I think it's safest to keep the diagram to components with evidenced connections. Messaging interfaces exist in the layout and README describes chat/WhatsApp/Slack/CLI. I could include a node for message surfaces but connection is documented in README ("The same conversation works in chat, on WhatsApp or Slack, or on the command line"). That's from the snapshot (README). I might include it lightly. But to be safe, maybe include just `src/system/main.py` as the entry and note WebUI/CLI dispatch since that's from imports.
+
+Actually, since README explicitly says the conversation works in chat, WhatsApp, Slack, or CLI, and layout lists interface/messaging.py, slack_inbound.py etc., I could add a node "Messaging surfaces (src/interface/messaging.py)" that feeds into the same intake. Risky in terms of "invented connections"? The connection from messaging to GoalRunner isn't directly in signatures. I'll keep the diagram focused, possibly include a note that GoalRunner takes `conversation_thread_id`, `conversation_key`, `conversation_context` params. Hmm.
+
+Let me design a diagram that's faithful:
+
+Nodes:
+1. `User goal (CLI / WebUI)` → `src/system/main.py :: main(argv)`
+2. main → `cli_parser.build_parser` / `cli_webui.run_webui` — decision: CLI goal run vs WebUI. Keep simple: decision diamond "argv: goal or webui?" → main constructs Config (`config.load`), `MetaModelAPIClient.client_for_config`, `_make_memory`, `_make_governor`, `_run_sandbox` → then `GoalRunner`.
+
+Let me structure:
+
+A[User goal: chat / WhatsApp / Slack / CLI] --> B[main.py main - Config.load + MetaModelAPIClient.client_for_config]
+B --> C{runtime._make_memory → Memory / backend choice via stores.make_store}
+Hmm, better a decision diamond: "AIDON_MEMORY_BACKEND set?" Actually `make_store` does "Automatic selection preserves an existing/configured Qdrant store, otherwise prefers SQLite+FAISS and falls back to Qdrant, then plain SQLite" per README. That's a documented branch. I could draw a decision diamond "Vector store backend" with options InMemoryStore/SQLiteStore/SQLiteFaissStore/QdrantStore. But does Memory actually flow into goal execution? Yes — GoalRunner.__init__ takes `memory`. And runtime `_LazyMemory` defers `_make_memory`. That's fine and evidenced.
+
+Core flow:
+
+- B (main) --> R[GoalRunner.__init__ in agentic/loop.py]
+- R --> M{mode} decision: Plan (default) / Ask (interview) / Execute?
+
+Actually README: "Choose a mode — Plan mode is the default. Choose Ask mode for a guided interview...; an attached spec sheet can also provide the requirements, or run straight through in Execute mode."
+
+So decision diamond M{Mode?}:
+- M -- Ask --> INT[InterviewRunner.start_from_message (agentic/interview.py)] loop asking questions → Spec.verify (agentic/spec.py) → _save_spec → back to planning.
+- M -- attached spec sheet --> load_attached_spec → Spec.verify.
+- M -- Plan --> memory recall + planning.
+- M -- Execute --> straight to plan execution? "run straight through in Execute mode" — presumably skips the interview. I'd draw Execute mode feeding into plan creation/execution without a spec. Careful not to over-invent. I can represent "Execute mode (no interview)" → PlanExecution.
+
+Then:
+- Spec → research: `_make_web_researcher` / `make_deep_researcher` / Researcher.research → ResearchReport → passed to GoalRunner.run(goal, spec, research_report, live_actions).
+
+Hmm — `GoalRunner.run(self, goal, spec, research_report, live_actions)` so research happens before run. And `research_mode`, `deep_researcher` are constructor args. Also `PlanningMixin._research_and_replan(plan, goal, spec)` is a cycle: after planning, research may trigger replanning (MAX_REPLANS from planning.py). Also `_plan(goal, failure_context, ...)` takes failure_context → repair cycle: after verification fails, replan with failure context, up to MAX_PLAN_REPAIRS.
+
+Then planning:
+- `_plan` → Plan (Plan, Step from run_types) and/or DAG. `DAG.to_plan_steps()`, `topological_order()`. Also `_composed_plan(experiences, goal)` and `_propose_join_step(goal, dags)` — recall of past workflows (DAGs from experience, compose/combine dags). That's the "recall and adapt" path: memory recall → experiences → Dag.dag_from_experience / adapt_experience → maybe reuse.
+
+So there's a decision: recall found a similar workflow? → adapt it (adapt.adapt_experience / DAG.adapt_dag) vs plan fresh (planning._plan). Then optional `_propose_join_step` / `DAG.combine_dags` when multiple DAGs. That's plausible but I need to be careful: `_propose_join_step(self, goal, dags)` is a real method; `combine_dags(dags, join)` and `compose_dags(dags)` exist. Connection: `_composed_plan(experiences, goal)` uses experiences. It's reasonable to draw: memory recall → experiences → decision "reuse?" → adapt or plan fresh. I'll label the join node as `_propose_join_step` and mark it as optional merge. Since signatures exist with plausible names, describing them is fine — but "no invented connections" cautions me. I'll keep the connections that are strongly implied by names and README (recalling and adapting past workflows is explicitly described in README capabilities).
+
+Then approval: `ApprovalGate.ask(kind, title, body)` → Decision. In plan_run._execute_plan, `Decision` is imported. So approval happens before live action. Also `preapproval_gate`/`preapproval` in interface, and `_cli_gate`, `_scheduled_gate` in runtime. Flow: after plan (sandbox execution) verification passes and before live action → ApprovalGate.ask → Decision: approved / rejected / timeout (fail closed).
+
+Then execution:
+- Sandbox execution: `PlanExecutionMixin`/`plan_run.PlanRunMixin._execute_plan` → DAGExecutor.execute / DAGExecutor.execute_parallel with checkpoints and resume; or ToolRegistry.call for tools; steps run through `Sandbox.run` (capabilities/sandbox.py).
+- Verification: `verify_plan(workdir, deliverables, criteria)` and `check_criterion`; optional model verifier (`verifier_model.py`, `_model_verifier_wanted` in run_types) and critic (`_critic_wanted`, critic.py).
+- Repair: only failed steps, at most MAX_ATTEMPTS (3) → loop back; MAX_PLAN_REPAIRS for replanning.
+- Live: execute only approved actions, verify, rollback on failure (plan_is_reversible in run_types).
+- Learn: memory.record_episodic, DagStore.learn / dag_store save, skill lifecycle record_success/failure, promote_to_ltm, run_finalization.
+- Then RunReport and delivery (result_delivery.py, report.py, delivery_summary.py — layout only; signatures not provided. I could mention `format_run_stats` from run_types which is imported in main.py and used by CLI). `GoalRunner.run` returns RunReport presumably. `format_run_stats` from loop import. So I can draw run → RunReport → format_run_stats → CLI output / result delivery. Keep it as: `RunReport` returned to main → `format_run_stats` printed (from loop.py import in main.py). That's evidenced by main.py importing format_run_stats.
+
+Also governor: `_make_governor` then `Governor.check/record` caps calls/tokens/learns, fail closed. Draw as a check that can stop the loop: `Governor.check` → decision "budget exceeded?" → if exceeded, fail closed → stop. Good; this is documented in governor.py signature and README "budgets".
+
+Also traces: `trace.py` (trace_callback). Optional.
+
+Let me not overload. But the required: "Every step appears as a node" — meaning steps of the flow. I should include the main ones: entry, config/model client construction, runtime assembly (memory, governor, sandbox, researcher, approval gate), mode decision, interview loop, spec verification, memory recall, plan/DAG building, reuse/adapt decision, DAG validation, sandbox execution, verification, model verifier decision, repair loop, approval decision, live execution + rollback, learn/persist, finalization, report.
+
+Cycles: (1) interview asks questions → user answers → verify → back; (2) research → replan (MAX_REPLANS); (3) step failure → repair up to MAX_ATTEMPTS; (4) plan-level repair up to MAX_PLAN_REPAIRS; (5) resume from checkpoints (DAGExecutor.resume) — could be an edge back into execution.
+
+Mermaid syntax notes: use `flowchart TD`, node ids with brackets and quotes for labels containing special characters like `()` `/` `:`. Use `{"label"}` for decisions. Avoid parentheses issues by quoting. Edge labels: `-->|label|` or `-- label -->`. Avoid special chars in edge labels like `(`? Quoted edge labels are safer: `-->|"yes"|`. I'll use `-- "yes" -->`? Actually the standard: `A -->|Yes| B`. To be safe with quotes: `A -->|"Yes"| B`. Hmm, pipe labels with quotes work in mermaid. I'll use plain text labels without parentheses/colons to be safe, e.g. `-->|mode = Ask|`. Colons in edge labels are fine typically. Let me avoid risky characters: no `(`, `)`, `[`, `]`, `{`, `}`, `"`, `:` in edge labels. Node labels: use quoted strings inside brackets: `A["main.py: main()"]` — quotes handle special chars. Also avoid `<br/>` maybe fine but I'll skip.
+
+Let me write the diagram.
+
+```mermaid
+flowchart TD
+    U["User goal: chat, WhatsApp, Slack, or CLI"] --> M["src/system/main.py :: main()"]
+    M --> CFG["src/system/config.py :: Config.load"]
+    CFG --> MC["src/system/model_client.py :: MetaModelAPIClient.client_for_config"]
+    MC --> RT["src/system/runtime.py :: _make_memory, _make_governor, _run_sandbox, _make_web_researcher, _cli_gate"]
+    RT --> MEM["src/memory/memory.py :: Memory + src/memory/stores.py :: make_store"]
+    MEM --> STORE{"vector backend"}
+    STORE -->|"sqlite-faiss"| SF["src/memory/stores.py :: SQLiteFaissStore"]
+    STORE -->|"qdrant"| QS["src/memory/stores.py :: QdrantStore"]
+    STORE -->|"fallback"| SS["src/memory/stores.py :: SQLiteStore"]
+    ...
+```
+
+Hmm, is that too much detail? The requirement is goal-execution flow. Memory backend choice is a branch but might be secondary. I think keeping a compact branch is fine — it shows a decision diamond and it's evidenced (make_store, README description). But it risks clutter. I'll include a compact version: one decision node with three branches. Actually let me consider: "No invented connections." The connection RT → MEM is evidenced (runtime imports `_make_memory`; main passes memory into GoalRunner). MEM → store choice: `make_store` exists in stores.py and Memory.__init__ takes store. Fine.
+
+Then:
+
+```
+    RT --> GOVR["src/agentic/governor.py :: Governor.check"]
+    GOVR --> GB{"budget exceeded?"}
+    GB -->|no| RUN
+    GB -->|yes| STOP["fail closed stop"]
+```
+
+Then GoalRunner.run:
+
+```
+    MEM --> GR["src/agentic/loop.py :: GoalRunner.run(goal, spec, research_report, live_actions)"]
+    GOVR --> GR
+    GR --> MODE{"mode"}
+    MODE -->|Ask| IV["src/agentic/interview.py :: InterviewRunner.start_from_message"]
+    IV --> Q{"spec complete?"}
+    Q -->|no, ask again| IV
+    Q -->|yes| SP["src/agentic/spec.py :: Spec.verify"]
+    MODE -->|attached spec sheet| LS["src/agentic/interview.py :: load_attached_spec"]
+    LS --> SP
+    MODE -->|Plan or Execute| PL["src/agentic/planning.py :: PlanningMixin._plan"]
+    SP --> PL
+```
+
+Wait: careful — mode branches: Ask → interview; Execute → straight through. I'll have MODE with three labeled edges: Ask, attached spec, Plan (default), Execute. That's four edges; fine but keep tidy. Maybe combine Execute into the "Plan or Execute" node edge label. Let me do:
+
+```
+MODE -->|"Ask mode"| IV
+MODE -->|"attached spec sheet"| LS
+MODE -->|"Plan mode default or Execute mode"| PL
+```
+
+Research: `Researcher.research(question, urls, claims)` returns ResearchReport passed to GoalRunner.run. Also `_research_and_replan`. Draw:
+
+```
+    RT -->|"research_mode, deep_researcher"| RES["src/agentic/research.py :: Researcher.research -> ResearchReport"]
+    RES --> GR
+```
+
+Hmm, careful about direction: research feeds run. Also inside planning there's `_research_and_replan`. Let me put:
+
+After PL (plan) → decision "needs research?" → RES → `_research
