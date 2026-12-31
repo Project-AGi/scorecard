@@ -33,12 +33,12 @@ the rest. The free-form creation suite is a separate benchmark
 | feature | 8 | web | 6 |
 | cache | 8 | sql | 6 |
 | cs | 8 | kt | 10 |
-| github | 14 | | |
+| github | 18 | | |
 
 A tool call is charged to every track it touches (path/`cd` analysis).
 If every track a call touches is exhausted, the harness rejects the call
 and tells the model to finish elsewhere; a rejected call costs nothing.
-`TURNS` (114) is the sum and only acts as a safety wall — there is no
+`TURNS` (118) is the sum and only acts as a safety wall — there is no
 tight global cap. This is deliberate: it lets a slow model spend its
 whole budget on the tracks it chooses instead of running out of a joint
 session early.

@@ -453,7 +453,12 @@ class Sandbox:
             resource.setrlimit(resource.RLIMIT_CPU, (timeout, timeout + 5))
             resource.setrlimit(resource.RLIMIT_FSIZE,
                                (64 * 1024 * 1024, 64 * 1024 * 1024))
-            resource.setrlimit(resource.RLIMIT_NPROC, (256, 256))
+            # RLIMIT_NPROC is a per-uid total: a hardcoded cap
+            # smaller than the user's current thread count denies
+            # every fork (mock-good then fails all shell scenarios
+            # on a busy host). The jail and CPU/FSIZE limits do
+            # the real work; keep the fork cap only as a backstop.
+            resource.setrlimit(resource.RLIMIT_NPROC, (100000, 100000))
 
         try:
             r = subprocess.run(["/bin/bash", "-c", command],

@@ -393,6 +393,10 @@ def main(argv=None) -> int:
             "variant_reliability": reliability_summary(variant_results)}
     out = ((args.output / label) if args.output
            else Path(__file__).parent / "results" / label)
+    if (out / "checks.json").exists():
+        print(f"refusing to overwrite {out}/checks.json",
+              file=sys.stderr)
+        return 2
     out.mkdir(parents=True, exist_ok=True)
     (out / "checks.json").write_text(json.dumps(
         {"meta": meta, "results": results + variant_results}, indent=2))

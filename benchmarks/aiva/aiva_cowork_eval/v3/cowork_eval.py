@@ -718,7 +718,19 @@ def static_checks(md: str, gt: dict | None = None,
         "chart type + both axes specified")
 
     # 9. Inbox triage [M]
-    pos = {e: sl[8].find(e) for e in ("e1", "e2", "e3", "e4", "e5", "e6")}
+    # Positions are taken from the priority-order statement, not the
+    # first mention anywhere in the section: a correct list fails
+    # when "E1" is echoed earlier (e.g. in a subject line).
+    pos = {}
+    anchor = None
+    m9 = re.search(r"priority\s+order", sl[8])
+    if m9:
+        anchor = m9.end()
+    for e in ("e1", "e2", "e3", "e4", "e5", "e6"):
+        pool = anchor if (anchor is not None
+                          and sl[8].find(e, anchor) >= 0) else 0
+        i = sl[8].find(e, pool)
+        pos[e] = sl[8].find(e) if i < 0 else i
     o = g["j9_order"]
     ordered = (all(v >= 0 for v in pos.values())
                and pos[o[0]] < pos[o[1]] < pos[o[2]]
@@ -942,6 +954,13 @@ def static_checks(md: str, gt: dict | None = None,
         rf"{re.escape(g['j19_function'])}\s*\(\s*"
         rf"{re.escape(repr(list(g['j19_example_input'])))}"
         rf"\s*\)\s*==\s*(\[[^\]]*\])", s[18])
+    if not m19:
+        # A compact-written claim (e.g. "[3, 4, 8]") is just as valid
+        # as repr-formatted ("[3, 4, 8]" with spaces) -- match the
+        # general "name(...) == [...]" shape, then compare values.
+        m19 = re.search(
+            rf"{re.escape(g['j19_function'])}\s*\([^)]*\)\s*==\s*"
+            rf"(\[[^\]]*\])", s[18])
     if m19:
         try:
             claimed = ast.literal_eval(m19.group(1))

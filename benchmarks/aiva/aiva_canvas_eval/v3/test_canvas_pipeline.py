@@ -45,7 +45,7 @@ def test_request_preserves_controls(monkeypatch, image_fallback, use_tools):
         else:
             assert body['response_format']['type'] == 'json_schema'
             schema = body['response_format']['json_schema']['schema']
-            assert schema == eval.engine.build_draw_schema(16)
+            assert schema == eval.build_production_schema(16)
     assert requests[-1]['messages'][1]['content'][0]['type'] == 'text'
 
 
@@ -85,7 +85,8 @@ def test_scene_and_render_share_missing_color_fallback():
     actions = [{'kind': 'ellipse', 'x': 100, 'y': 100, 'width': 200, 'height': 200,
                 'fill': True, 'stroke': False}]
     scene = eval.build_scene(actions)
-    assert scene['objects'][0]['fill_color'] == '#e8a87c'
+    from canvas import palette
+    assert scene['objects'][0]['fill_color'] == palette.theme_spec()['palette'][0]
     png, error = eval.render_png(actions)
     assert error is None and png.startswith(b'\x89PNG')
 

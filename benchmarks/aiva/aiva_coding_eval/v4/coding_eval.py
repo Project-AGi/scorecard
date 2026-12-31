@@ -1881,7 +1881,7 @@ def main() -> None:
         repeats.append(_run_one(a, label, a.output / label,
                                 winner["temperature"]))
     summary = {
-        "label": a.label, "model": a.model, "suite": "coding-v3",
+        "label": a.label, "model": a.model, "suite": "coding-v4",
         "screening": [{k: s[k] for k in
                        ("label", "temperature", "passed", "total", "score_pct",
                         "tracks_passed", "tracks_total", "fixed", "turns_used",

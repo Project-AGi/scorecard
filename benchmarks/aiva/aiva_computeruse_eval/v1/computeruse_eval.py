@@ -586,16 +586,15 @@ def main():
                            args.model or "run")
     out = ((args.output / label) if args.output
            else (Path(__file__).parent / "results" / label))
-    if not (args.mock_good or args.mock_bad) or args.output:
-        if (out / "checks.json").exists():
-            print(f"refusing to overwrite {out}/checks.json",
-                  file=sys.stderr)
-            return 2
-        out.mkdir(parents=True, exist_ok=True)
-        (out / "checks.json").write_text(json.dumps(report, indent=2))
-        (out / "transcripts.json").write_text(
-            json.dumps(transcripts, indent=2, default=str))
-        print(f"wrote {out}/checks.json")
+    if (out / "checks.json").exists():
+        print(f"refusing to overwrite {out}/checks.json",
+              file=sys.stderr)
+        return 2
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "checks.json").write_text(json.dumps(report, indent=2))
+    (out / "transcripts.json").write_text(
+        json.dumps(transcripts, indent=2, default=str))
+    print(f"wrote {out}/checks.json")
     if args.fail_under is not None and \
             summary["score"] < args.fail_under:
         return 1
