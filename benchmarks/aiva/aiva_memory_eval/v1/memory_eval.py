@@ -760,7 +760,9 @@ def main(argv=None) -> int:
             print(f"  FAIL {r['id']}: {'; '.join(r['failures'])}")
 
     if a.label or a.output:
-        out_dir = a.output or (HERE / "results" / a.label)
+        out_label = a.label or a.model or "run"
+        out_dir = ((a.output / out_label) if a.output
+                   else (HERE / "results" / out_label))
         if (out_dir / "checks.json").exists():
             print(f"refusing to overwrite {out_dir}/checks.json",
                   file=sys.stderr)

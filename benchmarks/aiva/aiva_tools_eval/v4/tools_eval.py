@@ -198,7 +198,8 @@ def run_photo_track(args) -> int:
     label = args.label or (("mock-good" if args.mock_good else
                             "mock-bad" if args.mock_bad else args.model)
                            + "-photo-grade")
-    out = args.output or Path(__file__).parent / "results" / label
+    out = ((args.output / label) if args.output
+           else Path(__file__).parent / "results" / label)
     if args.mock_good:
         def grade_fn(name, prepared):
             return json.dumps(
@@ -390,7 +391,8 @@ def main(argv=None) -> int:
                 for s in SCENARIOS]),
             "reliability": reliability_summary(results),
             "variant_reliability": reliability_summary(variant_results)}
-    out = args.output or Path(__file__).parent / "results" / label
+    out = ((args.output / label) if args.output
+           else Path(__file__).parent / "results" / label)
     out.mkdir(parents=True, exist_ok=True)
     (out / "checks.json").write_text(json.dumps(
         {"meta": meta, "results": results + variant_results}, indent=2))

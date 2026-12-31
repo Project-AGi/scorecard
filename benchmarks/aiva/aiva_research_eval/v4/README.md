@@ -134,7 +134,7 @@ python3 research_eval.py --mock-bad
 python3 research_eval.py --mock-good --variants 3 --seed 7
 python3 research_eval.py --base-url http://127.0.0.1:8080/v1 \
     --model MODEL --label model-x --env-backend live \
-    --output results/model-x-live
+    --output results
 python3 -m unittest test_research_v4_checks
 ```
 

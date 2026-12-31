@@ -765,7 +765,8 @@ def main(argv=None) -> int:
     label = args.label or ("mock-good" if args.mock_good else
                            "mock-bad" if args.mock_bad else
                            args.model or "run")
-    out_dir = args.output or (HERE / "results" / label)
+    out_dir = ((args.output / label) if args.output
+               else (HERE / "results" / label))
     if (out_dir / "checks.json").exists():
         print(f"refusing to overwrite {out_dir}/checks.json",
               file=sys.stderr)

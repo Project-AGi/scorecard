@@ -184,8 +184,10 @@ class TestVariants(unittest.TestCase):
             rc = eval_main(["--mock-good", "--variants", "2",
                             "--seed", "7", "--output", td])
             self.assertEqual(rc, 0)
-            meta = json.loads((Path(td) / "summary.json").read_text())
-            checks = json.loads((Path(td) / "checks.json").read_text())
+            meta = json.loads(
+                (Path(td) / "mock-good" / "summary.json").read_text())
+            checks = json.loads(
+                (Path(td) / "mock-good" / "checks.json").read_text())
         self.assertEqual(meta["scenario_set"], "aiva-tools-v4.0")
         self.assertEqual(meta["variants_per_scenario"], 2)
         self.assertEqual(meta["variant_seed"], 7)
@@ -219,7 +221,10 @@ class TestManifestReliability(unittest.TestCase):
                     os.environ.pop("AIVA_COMPONENT_MANIFEST", None)
                 rc = eval_main(argv + ["--output", td])
             self.assertEqual(rc, 0)
-            return json.loads((Path(td) / "checks.json").read_text())
+            label = ("mock-bad" if "--mock-bad" in argv
+                     else "mock-good")
+            return json.loads(
+                (Path(td) / label / "checks.json").read_text())
 
     def test_manifest_defaults_mock_honest(self):
         from harness_meta import COMPONENTS, manifest_hash

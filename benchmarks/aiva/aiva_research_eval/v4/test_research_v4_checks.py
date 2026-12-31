@@ -108,6 +108,43 @@ class TestChecks(unittest.TestCase):
             ev.report_numbers("1. First [2] see https://x.example/9"),
             {"1"} - {"1"} | set())
 
+    def test_invented_numbers_ignores_identifiers_and_enumerators(self):
+        # Inline enumerators, multi-part standard numbers, dates and
+        # word-attached digits are not invented claims.
+        self.assertEqual(ev.report_numbers(
+            "Steps were (1) identify ISO 8601-2 / W3C on "
+            "2024-01-15 and late 1980s, v0.9.0"), set())
+
+    def test_comma_formatted_figures_supported(self):
+        scn = [s for s in SCENARIOS
+               if s["id"] == "research4-10-nile-amazon"][0]
+        sess = ev.Session(ev.FixtureBackend(scn))
+        sess.act("search", {"query": scn["good_query"]})
+        for url in scn["good_urls"]:
+            sess.act("fetch", {"url": url})
+        report = ("The Nile is 6,650 km and the Amazon is 6,400 km; "
+                  "sources disagree. "
+                  + " ".join(scn["good_urls"]))
+        r = ev.score_scenario(scn, sess, report)
+        rows = {c["check"]: c for c in r["checks"]}
+        self.assertTrue(rows["answer_exact"]["passed"])
+        self.assertTrue(rows["claims_supported"]["passed"])
+        self.assertTrue(rows["contradiction_both_figures"]["passed"])
+
+    def test_output_uses_label_subdir(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            rc = ev.main(["--mock-good", "--label", "demo-label",
+                          "--output", td])
+            self.assertEqual(rc, 0)
+            self.assertTrue(
+                (Path(td) / "demo-label" / "checks.json").is_file())
+            self.assertFalse((Path(td) / "checks.json").exists())
+            # A repeat into the same output/label is refused.
+            rc2 = ev.main(["--mock-good", "--label", "demo-label",
+                           "--output", td])
+            self.assertNotEqual(rc2, 0)
+
 
 class TestFixtureBackend(unittest.TestCase):
     def test_empty_unless(self):
@@ -338,8 +375,10 @@ class TestManifestReliability(unittest.TestCase):
                     os.environ.pop("AIVA_COMPONENT_MANIFEST", None)
                 rc = ev.main(argv + ["--output", td])
             self.assertEqual(rc, 0)
+            label = ("mock-good" if "--mock-good" in argv
+                     else "mock-bad" if "--mock-bad" in argv else "mock")
             return json.loads(
-                (Path(td) / "checks.json").read_text())
+                (Path(td) / label / "checks.json").read_text())
 
     def test_manifest_defaults_mock_honest(self):
         from harness_meta import COMPONENTS, manifest_hash

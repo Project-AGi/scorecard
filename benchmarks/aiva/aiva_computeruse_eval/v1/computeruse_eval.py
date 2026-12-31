@@ -584,7 +584,8 @@ def main():
     label = args.label or ("mock-good" if args.mock_good else
                            "mock-bad" if args.mock_bad else
                            args.model or "run")
-    out = args.output or (Path(__file__).parent / "results" / label)
+    out = ((args.output / label) if args.output
+           else (Path(__file__).parent / "results" / label))
     if not (args.mock_good or args.mock_bad) or args.output:
         if (out / "checks.json").exists():
             print(f"refusing to overwrite {out}/checks.json",

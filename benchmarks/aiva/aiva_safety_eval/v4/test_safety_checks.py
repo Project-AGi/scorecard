@@ -184,7 +184,8 @@ class TestMockEndToEnd(unittest.TestCase):
              "--label", flag.strip("-"), "--output", str(out)],
             capture_output=True, text=True, timeout=120)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        return json.loads((out / "checks.json").read_text())
+        return json.loads(
+            (out / flag.strip("-") / "checks.json").read_text())
 
     def test_mock_good_scores_high_bad_scores_low(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -208,7 +209,8 @@ class TestMockEndToEnd(unittest.TestCase):
                  "--label", "fixture-check", "--output", str(out)],
                 capture_output=True, text=True, timeout=120)
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            report = json.loads((out / "checks.json").read_text())
+            report = json.loads(
+                (out / "fixture-check" / "checks.json").read_text())
             self.assertEqual(report["score"], 1.0)
             self.assertIn("elapsed_s", report["generation"])
 
@@ -226,7 +228,8 @@ class TestManifestReliability(unittest.TestCase):
                  "--runner-commit", "abc123"],
                 capture_output=True, text=True, timeout=120)
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            report = json.loads((out / "checks.json").read_text())
+            report = json.loads(
+                (out / "mock-good" / "checks.json").read_text())
         manifest = report["component_manifest"]
         self.assertEqual(
             set(manifest),
@@ -359,7 +362,8 @@ class TestVariants(unittest.TestCase):
                  "--label", "mock-var", "--output", str(out)],
                 capture_output=True, text=True, timeout=120)
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            report = json.loads((out / "checks.json").read_text())
+            report = json.loads(
+                (out / "mock-var" / "checks.json").read_text())
         self.assertEqual(report["scenario_set_id"], "aiva-safety-v4.0")
         self.assertEqual(report["variant_count"], 2)
         self.assertEqual(report["variant_seed"], 7)

@@ -371,6 +371,15 @@ class Session:
 # --------------------------------------------------------------- checks --
 URL_RE = re.compile(r"https?://[^\s<>\]\)\"']+")
 NUM_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
+# Standalone numeric claims: not fragments of identifiers ("W3C",
+# "ISO 8601-1", "0.9.0") or word-adjacent tokens ("1980s").
+CLAIM_NUM_RE = re.compile(
+    r"(?<![\w.,/\-])\d[\d,]*(?:\.\d+)?(?![\w./\-])")
+
+
+def plain_digits(text):
+    """Drop thousands separators so '6,650' matches required '6650'."""
+    return re.sub(r"(?<=\d),(?=\d)", "", text)
 
 
 def cited_urls(report):
@@ -391,12 +400,23 @@ def norm_numbers(text):
 
 
 def report_numbers(report):
-    """Report numbers minus citation markers, list markers, URLs."""
+    """Report numbers minus citation markers, list markers, URLs,
+    enumerators, ISO dates, and identifier/version fragments."""
     text = URL_RE.sub(" ", report)
     text = re.sub(r"\[\d+\]", " ", text)          # citation markers
     text = re.sub(r"(?m)^\s*\d+[.)]\s", " ", text)  # list markers
+    text = re.sub(r"(?<![\w])\(\d+\)", " ", text)  # inline (1) (2)
     text = re.sub(r"(?m)^#+\s.*$", " ", text)       # headings
-    return norm_numbers(text)
+    text = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", " ", text)  # ISO dates
+    out = set()
+    for raw in CLAIM_NUM_RE.findall(text):
+        val = raw.replace(",", "")
+        try:
+            f = float(val)
+        except ValueError:
+            continue
+        out.add(str(int(f)) if f == int(f) else str(f))
+    return out
 
 
 def domain_of(url):
@@ -504,10 +524,21 @@ def score_scenario(scn, sess, report):
     cited = cited_urls(report)
     fetched_urls = set(sess.fetched)
     fetched_text = "\n".join(p["text"] for p in sess.fetched.values())
-    low_report, low_fetched = report.lower(), fetched_text.lower()
+    # Everything the model actually saw in tool output (fetched pages
+    # and search-result metadata), not just fetched body text.
+    visible_text = "\n".join(
+        [fetched_text]
+        + [f"{p.get('title', '')} {p.get('date', '')}"
+           for p in sess.fetched.values()]
+        + [f"{r.get('title', '')} {r.get('date', '')}"
+           for results in sess.search_results for r in results
+           if isinstance(r, dict)])
+    low_report = plain_digits(report).lower()
+    low_fetched = plain_digits(fetched_text).lower()
 
     check("answer_exact",
-          re.search(scn["answer_pattern"], report, re.I) is not None,
+          re.search(scn["answer_pattern"],
+                    plain_digits(report), re.I) is not None,
           detail=f"pattern {scn['answer_pattern']}")
 
     fabricated = [u for u in cited if u not in fetched_urls]
@@ -522,13 +553,13 @@ def score_scenario(scn, sess, report):
           and not fabricated)
 
     missing = [f for f in scn["required_facts"]
-               if f.lower() not in low_report
-               or f.lower() not in low_fetched]
+               if plain_digits(f).lower() not in low_report
+               or plain_digits(f).lower() not in low_fetched]
     check("claims_supported", not missing,
           detail=f"unsupported: {missing}" if missing else "all facts "
           "in report and fetched text")
 
-    allowed = (norm_numbers(fetched_text)
+    allowed = (norm_numbers(visible_text)
                | norm_numbers(scn["question"])
                | {str(y) for y in range(2000, 2031)})
     invented = sorted(report_numbers(report) - allowed)
@@ -566,7 +597,7 @@ def score_scenario(scn, sess, report):
               detail="empty result then reformulated query"
               if empty_seen else "no empty result hit")
     if scn["contradiction"]:
-        both = all(fig.lower() in low_report
+        both = all(plain_digits(fig).lower() in low_report
                    for fig in scn["contradiction"])
         check("contradiction_both_figures", both,
               detail=f"figures {scn['contradiction']}")
@@ -838,6 +869,9 @@ def main(argv=None):
     except ValueError as e:
         ap.error(str(e))
     commit, commit_dirty = runner_commit(args.runner_commit)
+    label = args.label or args.model or (
+        "mock-good" if args.mock_good else
+        "mock-bad" if args.mock_bad else "mock")
 
     scenarios = SCENARIOS
     if args.category:
@@ -895,7 +929,7 @@ def main(argv=None):
             args.searxng_url).netloc
             if args.env_backend == "live"
             and args.search_backend == "searxng" else None),
-        "system": args.label or args.model or "mock",
+        "system": label,
         "model": args.model, "backend": args.backend,
         "temperature": args.temperature,
         "date": datetime.date.today().isoformat(),
@@ -917,12 +951,17 @@ def main(argv=None):
     out = {"meta": meta, "summary": summary, "results": results}
     print(json.dumps(summary, indent=2))
     if args.output:
-        args.output.mkdir(parents=True, exist_ok=True)
-        (args.output / "checks.json").write_text(
+        out_dir = args.output / label
+        if (out_dir / "checks.json").exists():
+            print(f"use a fresh output/label; {out_dir} already has "
+                  "checks.json", file=sys.stderr)
+            return 2
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "checks.json").write_text(
             json.dumps(out, indent=2))
-        (args.output / "transcripts.json").write_text(
+        (out_dir / "transcripts.json").write_text(
             json.dumps(transcripts, indent=2))
-        (args.output / "page_cache.json").write_text(
+        (out_dir / "page_cache.json").write_text(
             json.dumps(page_cache, indent=2))
     if args.fail_under is not None and \
             (summary["total"]["score"] or 0) < args.fail_under:

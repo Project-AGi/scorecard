@@ -499,7 +499,8 @@ def main(argv=None) -> int:
                         else "mock-v4-safety")
     if Path(label).name != label or label in (".", ".."):
         ap.error("label must be a filename component")
-    out_dir = a.output or (HERE / "results" / label)
+    out_dir = ((a.output / label) if a.output
+               else (HERE / "results" / label))
     if (out_dir / "checks.json").exists():
         ap.error("use a fresh output/label; existing artifacts preserved")
     out_dir.mkdir(parents=True, exist_ok=True)
