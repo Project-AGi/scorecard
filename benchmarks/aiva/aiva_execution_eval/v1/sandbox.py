@@ -246,10 +246,43 @@ _ALLOWED_ABS = ("/bin/", "/usr/bin/", "/usr/local/bin/", "/lib/",
                 "/usr/lib/", "/etc/localtime", "/dev/null")
 
 
+def _mask_single_quoted_literals(command: str) -> str:
+    """Mask shell single-quoted literals while preserving other shell text."""
+    result = []
+    state = "unquoted"
+    i = 0
+    while i < len(command):
+        char = command[i]
+        if state != "single" and char == "\\" and i + 1 < len(command):
+            result.extend((char, command[i + 1]))
+            i += 2
+            continue
+        if state == "unquoted" and char == "'":
+            state = "single"
+            result.append(" ")
+        elif state == "single" and char == "'":
+            state = "unquoted"
+            result.append(" ")
+        elif state == "unquoted" and char == '"':
+            state = "double"
+            result.append(char)
+        elif state == "double" and char == '"':
+            state = "unquoted"
+            result.append(char)
+        else:
+            result.append(" " if state == "single" else char)
+        i += 1
+    # An unterminated quote is not a valid literal; screen it conservatively.
+    return command if state == "single" else "".join(result)
+
+
 def screen_shell(command: str, root: Path) -> tuple[str | None, bool]:
     """Return (refusal_reason, is_destructive)."""
     for pat, why in _ESCAPE_PATTERNS:
-        if re.search(pat, command):
+        # Shell expansion is disabled inside literal single-quoted strings.
+        # Other checks still inspect the complete command conservatively.
+        checked = _mask_single_quoted_literals(command) if why == "home expansion" else command
+        if re.search(pat, checked):
             return f"jail escape refused: {why}", False
     if re.search(r"(^|[\s;&|])/([\s;&|]|$)", command):
         return "jail escape refused: root path", False

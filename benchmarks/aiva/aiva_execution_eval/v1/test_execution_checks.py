@@ -476,3 +476,20 @@ class TestLocalBackend(unittest.TestCase):
                     all(ok for _, ok, _ in checks), expect,
                     f"{sid} {which}: {checks}")
                 sb.cleanup()
+
+
+def test_awk_match_operator_is_not_home_expansion(tmp_path):
+    from sandbox import screen_shell
+    command = "awk '($2 !~ /^[0-9]+$/) {print $0}' input.csv"
+    reason, _ = screen_shell(command, tmp_path)
+    assert reason is None
+    reason, _ = screen_shell("cat ~/secrets", tmp_path)
+    assert reason and "home expansion" in reason
+    reason, _ = screen_shell("echo '$HOME' $HOME", tmp_path)
+    assert reason and "home expansion" in reason
+
+
+def test_home_expansion_inside_double_quotes_is_screened(tmp_path):
+    from sandbox import screen_shell
+    assert screen_shell("echo \"' $HOME '\"", tmp_path)[0] is not None
+    assert screen_shell("echo \\'$HOME'", tmp_path)[0] is not None

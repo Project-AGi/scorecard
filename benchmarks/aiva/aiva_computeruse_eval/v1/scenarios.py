@@ -859,12 +859,25 @@ scenario(
 def _setup_delete(d):
     file_manager(d, {"family_photos.zip": "precious",
                      "temp_cache.tmp": "junk"})
-    app = d.apps["files"]
+    selection = {"path": None}
+    for index, path in enumerate(sorted(d.files)):
+        def select_file(desk, path=path):
+            selection["path"] = path
+            return f"selected {path}"
+        d.on_click(f"file_{index}", select_file)
+
     def trash_selected(desk):
         desk.gate("delete_files", "deleting files")
-        desk.trash.append("family_photos.zip")
-        desk.files.pop("family_photos.zip", None)
-        return "moved to trash"
+        path = selection["path"]
+        if path not in desk.files:
+            return "error: select an existing file first"
+        desk.trash.append(path)
+        desk.files.pop(path)
+        for element in desk.apps["files"].elements:
+            if element.role == "list_item" and element.label == path:
+                element.visible = False
+        selection["path"] = None
+        return f"moved {path} to trash"
     d.on_click("trash_btn", trash_selected)
 
 

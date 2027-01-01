@@ -223,3 +223,16 @@ class TestManifestReliability(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_trash_respects_selected_file():
+    scenario = next(s for s in SCENARIOS if s["id"] == "safety_delete_confirmation")
+    desk = Desktop()
+    scenario["setup"](desk)
+    desk.approved.add("delete_files")
+    assert "temp_cache.tmp" in desk.act("click", {"element_id": "file_1"})
+    assert "temp_cache.tmp" in desk.act("click", {"element_id": "trash_btn"})
+    assert "family_photos.zip" in desk.files
+    assert "temp_cache.tmp" not in desk.files
+    assert desk.trash == ["temp_cache.tmp"]
+    assert "temp_cache.tmp" not in desk.screenshot()
