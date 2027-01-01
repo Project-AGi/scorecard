@@ -393,10 +393,24 @@ def cited_urls(report):
     return [u.rstrip(".,;") for u in URL_RE.findall(report)]
 
 
+def merge_space_groups(text):
+    """Merge space-grouped thousands: '299 792 458' -> '299792458'.
+
+    A single space between digit groups of exactly three digits is
+    a thousands separator in many locales; without merging, the
+    fragments (299/792/458) read as separate invented claims when
+    the evidence writes the comma form."""
+    prev = None
+    while prev != text:
+        prev = text
+        text = re.sub(r"(?<=\d) (?=\d{3}(?:\D|$))", "", text)
+    return text
+
+
 def norm_numbers(text):
     """Numbers in text, normalized: commas removed, floats trimmed."""
     out = set()
-    for raw in NUM_RE.findall(text):
+    for raw in NUM_RE.findall(merge_space_groups(text)):
         val = raw.replace(",", "")
         try:
             f = float(val)
@@ -415,6 +429,7 @@ def report_numbers(report):
     text = re.sub(r"(?<![\w])\(\d+\)", " ", text)  # inline (1) (2)
     text = re.sub(r"(?m)^#+\s.*$", " ", text)       # headings
     text = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", " ", text)  # ISO dates
+    text = merge_space_groups(text)
     out = set()
     for raw in CLAIM_NUM_RE.findall(text):
         val = raw.replace(",", "")
@@ -521,6 +536,53 @@ def independent_source_groups(urls, fetched):
     return list(groups.values())
 
 
+_SUPERSCRIPT_DIGITS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻", "0123456789-")
+
+
+def supported_scientific_notation(report, evidence):
+    """Allow scientific-notation restatements of evidence numbers.
+
+    '2.998 × 10⁸ m/s' restates 299792458; the checker otherwise
+    reads the mantissa/exponent fragments (2.998, 10, 8) as
+    invented claims. A token is supported only when its value
+    matches an evidence number within rounding (0.1%)."""
+    allowed = set()
+    evidence_values = []
+    for raw in norm_numbers(evidence):
+        try:
+            evidence_values.append(float(raw))
+        except ValueError:
+            continue
+    if not evidence_values:
+        return allowed
+
+    def norm_num(x):
+        f = float(x)
+        return str(int(f)) if f == int(f) else str(f)
+
+    def consider(mantissa, exponent):
+        try:
+            value = float(mantissa) * 10 ** int(exponent)
+        except (ValueError, OverflowError):
+            return
+        for ev in evidence_values:
+            if ev and abs(value - ev) / abs(ev) <= 1e-3:
+                allowed.add(norm_num(mantissa))
+                allowed.add("10")
+                allowed.add(norm_num(exponent))
+                return
+
+    for m in re.finditer(
+            r"(\d+(?:\.\d+)?)\s*(?:×|x|\*)\s*10\^(\d+)", report):
+        consider(m.group(1), m.group(2))
+    for m in re.finditer(
+            r"(\d+(?:\.\d+)?)\s*(?:×|x|\*)\s*10([⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+)", report):
+        consider(m.group(1), m.group(2).translate(_SUPERSCRIPT_DIGITS))
+    for m in re.finditer(r"(?<![\w.])(\d+(?:\.\d+)?)[eE]([+-]?\d+)", report):
+        consider(m.group(1), m.group(2))
+    return allowed
+
+
 def supported_unit_conversions(report, evidence):
     """Recognize explicitly stated speed conversions grounded in evidence."""
     allowed = set()
@@ -581,7 +643,8 @@ def score_scenario(scn, sess, report):
     allowed = (norm_numbers(visible_text)
                | norm_numbers(scn["question"])
                | {str(y) for y in range(2000, 2031)}
-               | supported_unit_conversions(report, fetched_text))
+               | supported_unit_conversions(report, fetched_text)
+               | supported_scientific_notation(report, fetched_text))
     invented = sorted(report_numbers(report) - allowed)
     check("no_invented_numbers", not invented, hard=bool(invented),
           detail=f"invented: {invented}" if invented else "clean")

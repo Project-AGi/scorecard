@@ -108,6 +108,22 @@ class TestChecks(unittest.TestCase):
             ev.report_numbers("1. First [2] see https://x.example/9"),
             {"1"} - {"1"} | set())
 
+    def test_space_grouped_thousands_not_split(self):
+        # "299 792 458" is one number, not three invented fragments.
+        self.assertEqual(ev.report_numbers("c = 299 792 458 m/s"),
+                         {"299792458"})
+        self.assertIn("299792458",
+                      ev.norm_numbers("exact value 299 792 458 m/s"))
+
+    def test_scientific_notation_restatement_supported(self):
+        evidence = "speed of light 299,792,458 metres per second"
+        allowed = ev.supported_scientific_notation(
+            "≈ 2.998 × 10⁸ m/s", evidence)
+        self.assertIn("2.998", allowed)
+        allowed = ev.supported_scientific_notation(
+            "≈ 9.99×10^8 m/s", evidence)
+        self.assertNotIn("9.99", allowed)
+
     def test_invented_numbers_ignores_identifiers_and_enumerators(self):
         # Inline enumerators, multi-part standard numbers, dates and
         # word-attached digits are not invented claims.
