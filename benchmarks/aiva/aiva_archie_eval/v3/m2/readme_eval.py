@@ -318,6 +318,13 @@ def static_checks(md: str) -> list[dict]:
     ]
     for name, pattern, label in sections:
         found = _has_section(md, pattern)
+        if name == "section_overview" and not found:
+            # An opening paragraph directly under the document title is
+            # an overview section even when no second heading labels it.
+            preamble = re.split(r"(?m)^#{2,}\s+", md, maxsplit=1)[0]
+            found = bool(re.search(r"(?im)^#\s+aidon\s*$", preamble)
+                         and (re.search(r"\baidon\s+is\s+.{20,}", preamble, re.I)
+                              or re.search(r"\byou\s+(?:tell|give)\s+aidon\b.{30,}", preamble, re.I)))
         out.append({"name": name, "ok": found,
                     "detail": f"{'found' if found else 'MISSING'}: {label}"})
 

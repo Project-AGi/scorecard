@@ -601,6 +601,7 @@ def _run_one(a, label: str, out_dir: Path, temperature: float) -> dict:
     not_run = [c["name"] for c in checks if c.get("ok") is None]
     report = {"label": label, "model": a.model, "temperature": temperature,
               "bytes": len(md), "passed": passed, "total": len(checks),
+              "executed_total": len(checks) - len(not_run),
               "failed": failed, "not_run": not_run, "checks": checks,
               "elapsed_s": time.perf_counter() - started,
               "visual_judge": None}
