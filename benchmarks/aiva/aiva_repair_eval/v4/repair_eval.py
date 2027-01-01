@@ -261,8 +261,13 @@ def main():
         ap.error(f'no suite .html in {args.input}')
     if not rep_paths:
         ap.error(f'no suite .checks.json in {args.input}')
-    orig_html = max(orig_htmls, key=lambda p: p.stat().st_size).read_text()
-    orig_report = json.loads(sorted(rep_paths)[0].read_text())
+    pairs = [(html, report) for html in orig_htmls for report in rep_paths
+             if html.name.removesuffix('.html') == report.name.removesuffix('.checks.json')]
+    if len(pairs) != 1:
+        ap.error(f'expected exactly one matching HTML and checks pair for {args.suite}; found {len(pairs)}')
+    html_path, report_path = pairs[0]
+    orig_html = html_path.read_text()
+    orig_report = json.loads(report_path.read_text())
     filed_passed, filed_total = orig_report.get('passed'), orig_report.get('total')
     failed0 = [c for c in orig_report.get('checks', []) if not c.get('ok')]
     if not failed0:

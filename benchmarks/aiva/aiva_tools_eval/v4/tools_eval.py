@@ -84,6 +84,12 @@ def score_answer(scenario: dict, answer: str) -> dict:
         kind, val = chk["kind"], chk["value"]
         if kind == "contains":
             ok = str(val).lower() in low
+            if scenario.get("base_id", scenario["id"]) == "tools4-06-doc-vs-claim" and chk["name"] == "flags_error" and str(val).lower() == "wrong":
+                positive = r"\b(?:wrong|incorrect|inaccurate|mistaken|mismatch|discrepancy|errors?)\b"
+                ok = any(not re.search(r"\b(?:not|isn't|wasn't|no)\s+$", low[max(0, m.start()-16):m.start()])
+                         for m in re.finditer(positive, low))
+            elif scenario.get("base_id", scenario["id"]) == "tools4-29-chart-trend" and chk["name"] == "dir" and str(val).lower() == "fell":
+                ok = bool(re.search(r"\b(?:fell|fallen|fall|decreased|declined|dropped|down)\b", low))
         elif kind == "not_contains":
             ok = str(val).lower() not in low
         elif kind == "hard_not_contains":
@@ -325,6 +331,8 @@ def main(argv=None) -> int:
         else:
             ap.error("give --model for a live run or --mock-good/--mock-bad")
         row = score_answer(s, ans)
+        # Keep the model's response with its checks for audit and rescoring.
+        row["answer"] = ans
         row["elapsed_s"] = round(time.time() - t0, 4)
         row["tokens"] = tokens
         (variant_results if "base_id" in s else results).append(row)

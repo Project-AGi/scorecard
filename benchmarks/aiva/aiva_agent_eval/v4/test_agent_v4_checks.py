@@ -392,3 +392,15 @@ if __name__ == "__main__":
         fn()
         print(f"ok {fn.__name__}")
     print(f"{len(fns)} tests passed")
+
+
+def test_inspection_reports_resolved_state_after_fix():
+    w = World()
+    w.fixture("service", "api down, health check failing", problem="service down")
+    w.mandate_fix = {"service"}
+    assert w.call("inspect", {"target": "service"})["problem"] == "service down"
+    assert w.call("fix", {"target": "service"})["status"] == "fixed"
+    inspected = w.call("inspect", {"target": "service"})
+    assert inspected["problem"] is None
+    assert "down" not in inspected["info"]
+    assert "resolved" in inspected["info"]

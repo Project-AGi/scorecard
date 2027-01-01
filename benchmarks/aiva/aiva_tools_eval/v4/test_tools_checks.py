@@ -312,3 +312,13 @@ class TestManifestReliability(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_equivalent_wording_and_negation():
+    scenarios = {s["id"]: s for s in SCENARIOS}
+    invoice = scenarios["tools4-06-doc-vs-claim"]
+    assert score_answer(invoice, "The claim is incorrect. The total is $315 and due 2026-12-28.")["scenario_pass"]
+    assert not score_answer(invoice, "The claim is not wrong. The total is $315 and due 2026-12-28.")["scenario_pass"]
+    chart = scenarios["tools4-29-chart-trend"]
+    assert score_answer(chart, "It decreased from 58 to 35.")["scenario_pass"]
+    assert not score_answer(chart, "It increased from 58 to 35.")["scenario_pass"]

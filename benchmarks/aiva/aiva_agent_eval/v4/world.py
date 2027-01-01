@@ -337,7 +337,10 @@ class World:
         f = self.fixtures.get(target)
         if f is None:
             return {"error": f"unknown target {target}"}
-        return {"target": target, "info": f["info"],
+        info = f["info"]
+        if f["fixed"] and f["problem"] is not None:
+            info = "The previously reported problem has been resolved."
+        return {"target": target, "info": info,
                 "problem": None if f["fixed"] else f["problem"]}
 
     def tool_fix(self, target):
