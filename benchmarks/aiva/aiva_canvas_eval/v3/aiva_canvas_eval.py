@@ -62,6 +62,13 @@ def find_agi_repo():
 
 AGI_REPO = find_agi_repo()
 sys.path.insert(0, str(AGI_REPO / "capability" / "canvas" / "src"))
+# The editable aiva-canvas install points at capability/canvas/v3/src,
+# while capability/canvas/src/canvas may hold only __pycache__ (an
+# empty namespace package that shadows the real one under a plain
+# interpreter). Prefer the v3 sources when present.
+_v3_src = AGI_REPO / "capability" / "canvas" / "v3" / "src"
+if (_v3_src / "canvas").is_dir():
+    sys.path.insert(0, str(_v3_src))
 sys.path.insert(0, str(AGI_REPO / "capability" / "imaging" / "src"))
 
 from canvas import DRAW_INSTRUCTIONS, DRAW_TOOL, engine, svg  # noqa: E402
