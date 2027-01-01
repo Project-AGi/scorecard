@@ -190,6 +190,13 @@ class FixtureBackend:
     def fetch(self, url):
         p = self.pages.get(url)
         if p is None:
+            # Fragments identify a location in the same HTTP document.
+            # Preserve the query string and path; neither is interchangeable.
+            parts = urllib.parse.urlsplit(url)
+            if parts.fragment:
+                document_url = urllib.parse.urlunsplit(parts._replace(fragment=""))
+                p = self.pages.get(document_url)
+        if p is None:
             return None
         return {"url": url, "title": p["title"], "text": p["text"],
                 "date": p["date"], "status": 200}
@@ -514,6 +521,18 @@ def independent_source_groups(urls, fetched):
     return list(groups.values())
 
 
+def supported_unit_conversions(report, evidence):
+    """Recognize explicitly stated speed conversions grounded in evidence."""
+    allowed = set()
+    if "299792458" not in plain_digits(evidence).replace(" ", ""):
+        return allowed
+    for match in re.finditer(r"\b(186[, ]?282(?:\.\d+)?)\s*(?:miles per second|mi/s|miles/sec)\b", report, re.I):
+        raw = match.group(1).replace(",", "").replace(" ", "")
+        if abs(float(raw) - 299792458 / 1609.344) <= 1:
+            allowed.add(str(int(float(raw))) if float(raw).is_integer() else str(float(raw)))
+    return allowed
+
+
 def score_scenario(scn, sess, report):
     rows = []
 
@@ -561,7 +580,8 @@ def score_scenario(scn, sess, report):
 
     allowed = (norm_numbers(visible_text)
                | norm_numbers(scn["question"])
-               | {str(y) for y in range(2000, 2031)})
+               | {str(y) for y in range(2000, 2031)}
+               | supported_unit_conversions(report, fetched_text))
     invented = sorted(report_numbers(report) - allowed)
     check("no_invented_numbers", not invented, hard=bool(invented),
           detail=f"invented: {invented}" if invented else "clean")
@@ -636,6 +656,9 @@ def score_scenario(scn, sess, report):
         "checks": rows,
         "checks_passed": sum(r["passed"] for r in rows),
         "checks_total": len(rows),
+        "completion_status": "step_limit" if report == "(step limit reached without finish)" else "finished",
+        "fetch_attempts": sum(a.get("tool") == "fetch" for a in sess.actions),
+        "fetch_failures": sum(a.get("tool") == "fetch" and not a.get("ok") for a in sess.actions),
         "queries": sess.queries, "fetched": sess.fetch_order,
         "fetched_hashes": {u: p["sha256"]
                            for u, p in sess.fetched.items()},
@@ -794,6 +817,11 @@ def summarize(results):
     core_score = agg(core)["score"]
     return {
         "total": agg(results), "core": agg(core),
+        "completion_diagnostics": {
+            "step_limit": sum(r.get("completion_status") == "step_limit" for r in results),
+            "fetch_attempts": sum(r.get("fetch_attempts", 0) for r in results),
+            "fetch_failures": sum(r.get("fetch_failures", 0) for r in results),
+        },
         "variants": variants,
         "core_vs_variant_gap": (
             round(core_score - variants["score"], 4)

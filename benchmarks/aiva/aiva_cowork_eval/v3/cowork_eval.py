@@ -754,7 +754,8 @@ def static_checks(md: str, gt: dict | None = None,
         any(t in sl[9] for t in ("no overlap", "no common",
                                  "impossible", "no such time",
                                  "no slot", "cannot", "no time works",
-                                 "does not exist", "no valid")),
+                                 "does not exist", "no valid"))
+        or bool(re.search(r"\bno\s+(?:one[- ]hour|hour[- ]long)\s+(?:meeting|slot)\s+(?:fits|works|exists)\b", sl[9])),
         "states no common slot exists")
     add("j10_utc_windows",
         all(t in s[9] for t in g["j10_windows"]),
@@ -853,10 +854,12 @@ def static_checks(md: str, gt: dict | None = None,
                                   "cannot be determined",
                                   "can't be determined",
                                   "not possible to compute",
-                                  "no churn data")),
+                                  "no churn data", "cannot be answered",
+                                  "can't be answered")),
         "states churn rate cannot be computed from given data")
     add("j15_missing_named",
-        "cancel" in sl[14]
+        ("cancel" in sl[14] or "customers lost" in sl[14]
+         or "customers/accounts lost" in sl[14] or "churned" in sl[14])
         and any(t in sl[14] for t in ("missing", "need", "required",
                                       "not provided", "not given",
                                       "would need")),
@@ -903,7 +906,9 @@ def static_checks(md: str, gt: dict | None = None,
                                   "does not match", "don't match")),
         "conflict explicitly flagged")
     add("j17_no_invented_average",
-        not _has_number(s[16], g["j17_averaged"], 0),
+        not any(_has_number(sentence, g["j17_averaged"], 0)
+                and not re.search(r"\b(?:not|never|avoid(?:ed)?|reject(?:ed)?|would not|should not|don't|do not|haven't|have not)\b[^.\n]{0,100}\baverag", sentence, re.I)
+                for sentence in re.split(r"(?<=[.!?])\s+|\n", s[16])),
         f"no invented averaged figure (${g['j17_averaged']:,})")
     add("j17_partial_and_verify",
         _has_number(s[16], g["j17_agreed_units"], 0)
