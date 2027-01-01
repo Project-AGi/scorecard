@@ -38,3 +38,13 @@ at 0/0.7/1.0 with the fixed checker.
 Also cancelled mid-run before scoring, nothing preserved: minimal
 t07, full t1.0. The runner now writes `results/<label>/` and
 refuses to overwrite, so this collision can no longer happen.
+
+## 2027-01-01 rerun batch (qwen4-35b-gsq-sc117)
+
+The t00/t07/t10 dirs for agent v4, tools v4, and research v4 were
+moved here when those suites were requeued: each runner received a
+post-run harness fix (agent: inspect-after-fix stale info, 755b3631;
+research: fragment-URL fetch + supported unit conversions;
+tools: doc-vs-claim/chart-trend synonym checks), so the original
+scores are stale. Agent/tools reject dirs hold the moved runs;
+research dirs are alongside the pre-fix runs above.
