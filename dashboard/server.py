@@ -101,10 +101,32 @@ _FILE_LOCK = threading.Lock()
 
 
 # ---------- discovery ----------
-def runner_flags(path):
+def _runner_sources(path, _seen=None):
+    """Runner source plus local modules it imports (thin wrappers
+    like webgame v3 hero_eval.py delegate their parser to a sibling
+    module; reading the wrapper alone reports zero flags)."""
     try:
         src = path.read_text(errors="ignore")
     except OSError:
+        return ""
+    _seen = set() if _seen is None else _seen
+    if path in _seen:
+        return ""
+    _seen.add(path)
+    parts = [src]
+    for mod in re.findall(
+            r"^\s*(?:from|import)\s+([A-Za-z_][\w]*)", src, re.M):
+        for cand in (path.parent / f"{mod}.py",
+                     path.parent.parent / f"{mod}.py"):
+            if cand.is_file() and cand != path:
+                parts.append(_runner_sources(cand, _seen))
+                break
+    return "\n".join(parts)
+
+
+def runner_flags(path):
+    src = _runner_sources(path)
+    if not src:
         return set()
     return set(re.findall(
         r"add_argument\(\s*['\"](--[a-z0-9-]+)['\"]", src))
@@ -112,9 +134,8 @@ def runner_flags(path):
 
 def runner_required_flags(path):
     """Flags argparse marks required=True (single- or multi-line)."""
-    try:
-        src = path.read_text(errors="ignore")
-    except OSError:
+    src = _runner_sources(path)
+    if not src:
         return set()
     out = set()
     for m in re.finditer(
@@ -1240,6 +1261,13 @@ def build_argv(run, root=ROOT):
     # and tags cross:false (the Glimmer self-repair bug).
     if run.get("suite") == "aiva_repair_eval" and "--cross" in flags:
         argv.append("--cross")
+    # WebGame v3 sub-runners pin --game but need --track; the
+    # dashboard queues Track A (one-pass) for final candidates.
+    # Not gated on the run's flag snapshot: wrappers may have been
+    # queued before discovery learned to follow their imports.
+    if run.get("suite") == "aiva_webgame_eval" and \
+            str(run.get("version", "")).startswith("v3"):
+        argv.extend(["--track", "a"])
     if run.get("temperature") is not None and "--single-run" in flags:
         argv.append("--single-run")
     missing = [f for f in (run.get("required_flags") or [])

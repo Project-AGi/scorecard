@@ -539,9 +539,15 @@ def run_track(module, cfg, track, label, run_dir, generate=None,
 def build_parser(game=None):
     ap = argparse.ArgumentParser(description=__doc__)
     if game is None:
-        ap.add_argument("--game", choices=GAMES, required=True)
+        # Not required=True: dashboard flag discovery is textual
+        # and cannot see the conditional; main() errors when absent.
+        ap.add_argument("--game", choices=GAMES, default=None)
     ap.add_argument("--track", choices=["a", "b", "one-pass", "multi-pass"],
-                    required=True, help="a/one-pass or b/multi-pass (max 5)")
+                    default="a",
+                    help="a/one-pass (default) or b/multi-pass (max 5). "
+                    "Default exists so the dashboard (which has no "
+                    "track field) can queue Track A runs; pass "
+                    "explicitly for anything else.")
     ap.add_argument("--base-url", help="OpenAI-compatible base, e.g. http://127.0.0.1:18080/v1")
     ap.add_argument("--model")
     ap.add_argument("--quant", help="quantisation on record, e.g. IQ3_XXS")
@@ -578,6 +584,8 @@ def main(argv=None, game=None):
     ap = build_parser(game)
     args = ap.parse_args(argv)
     game = game or args.game
+    if game is None:
+        ap.error("--game is required (or use a per-game wrapper runner)")
     track = {"a": "a", "one-pass": "a", "b": "b", "multi-pass": "b"}[args.track]
     if Path(args.label).name != args.label or args.label in (".", ".."):
         ap.error("label must be a filename component")
